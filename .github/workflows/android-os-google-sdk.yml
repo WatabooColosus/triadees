@@ -52,6 +52,7 @@ jobs:
       - name: Validate Google integration without publication
         env:
           GOOGLE_CONFIG: ${{ secrets.TRIADE_GOOGLE_SERVICES_JSON }}
+          TRIADE_ADMIN_EMAIL: ${{ secrets.TRIADE_ADMIN_EMAIL }}
         shell: bash
         run: |
           set -euo pipefail
@@ -59,6 +60,7 @@ jobs:
           CFG="$(mktemp)"
           trap 'rm -f "$CFG" "$GITHUB_WORKSPACE/android-native/app/google-services.json"' EXIT
           if [ -n "$GOOGLE_CONFIG" ]; then
+            test -n "$TRIADE_ADMIN_EMAIL" || { echo "::error::Configure TRIADE_ADMIN_EMAIL"; exit 1; }
             printf '%s' "$GOOGLE_CONFIG" > "$CFG"
             echo 'FIREBASE_CONFIG: PROVIDED'
           else
@@ -72,9 +74,11 @@ jobs:
               "configuration_version":"1"}
           open(sys.argv[1],"w").write(json.dumps(data))
           PY
+            export TRIADE_ADMIN_EMAIL=compile-admin@example.test
             echo 'FIREBASE_CONFIG: COMPILE_FIXTURE_ONLY'
           fi
           unset GOOGLE_CONFIG
+          export TRIADE_ADMIN_EMAIL
           cd android-native
           export TRIADE_VERSION_CODE=20
           bash ../android-os-cognition/bootstrap.sh
@@ -82,6 +86,7 @@ jobs:
           bash ../android-os-profiles/bootstrap.sh
           printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
           TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
+          unset TRIADE_ADMIN_EMAIL
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_profiles.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-google-auth" -p test_google_profiles.py -v)
           npm install --no-audit --no-fund
