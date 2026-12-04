@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 import psutil
 
+from triade.federation.edge_router import EdgeRouter
 from triade.hypothalamus.senses import SystemSenses
 from triade.models.hardware_profile import HardwareProfile, HardwareProfiler
 from triade.models.ollama_client import OllamaClient
@@ -114,7 +115,18 @@ def host_platform_adapters(telemetry, observed):
         # sensor names, rather than marking fabricated zero values healthy.
         raise RuntimeError("desktop NVIDIA sensor unavailable in embedded profile")
 
+    def local_platform(*_args, **_kwargs):
+        observed.append("local_platform_identity")
+        info = os.uname()
+        return f"{info.sysname}-{info.release}-{info.machine}"
+
+    def local_edge(_router, task, text):
+        observed.append("federation_disabled")
+        return False, "embedded_local_only"
+
     with ExitStack() as stack:
+        stack.enter_context(patch.object(platform, "platform", local_platform))
+        stack.enter_context(patch.object(EdgeRouter, "should_route_to_edge", local_edge))
         stack.enter_context(patch.object(HardwareProfiler, "detect", detect))
         stack.enter_context(patch.object(OllamaClient, "health", legacy_health))
         stack.enter_context(patch.object(SystemSenses, "_query_nvidia_smi", unsupported_gpu))
