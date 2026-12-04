@@ -173,7 +173,20 @@ jobs:
               nodes=list(ET.parse(output).iter("node"))
               hits=[n for n in nodes if target in (n.attrib.get("text","")+" "+n.attrib.get("content-desc",""))]
               if op=="field":
-                  hits=[n for n in hits if n.attrib.get("class")=="android.widget.EditText"]
+                  fields=[n for n in nodes if n.attrib.get("class")=="android.widget.EditText" and n.attrib.get("enabled")=="true"]
+                  hits=[n for n in hits if n in fields]
+                  # WebView exposes the HTML label inconsistently across Android
+                  # versions. The login has exactly two visible editable fields:
+                  # user then password. The chat composer has exactly one.
+                  if not hits:
+                      if target in {"Usuario","Contraseña"} and len(fields)==2:
+                          password=[n for n in fields if n.attrib.get("password")=="true"]
+                          if len(password)==1:
+                              hits=password if target=="Contraseña" else [n for n in fields if n not in password]
+                          else:
+                              hits=[fields[0 if target=="Usuario" else 1]]
+                      elif target=="Mensaje" and len(fields)==1:
+                          hits=fields
               elif op=="tap":
                   hits=[n for n in hits if n.attrib.get("clickable")=="true"]
               if hits:
@@ -186,7 +199,11 @@ jobs:
                           subprocess.run(["adb","shell","input","keyevent","4"],check=True)
                   break
               time.sleep(2)
-          else:raise SystemExit("missing UI control: "+target)
+          else:
+              # Never print input content or passwords. Retain only accessibility metadata.
+              for n in nodes:
+                  print({k:n.attrib.get(k) for k in ("class","clickable","enabled","password","bounds")})
+              raise SystemExit("missing UI control: "+target)
           PY
           python3 ui.py 'Cuenta local' see login.xml
           ! grep -Fq 'Mapa cognitivo' login.xml
@@ -237,5 +254,7 @@ jobs:
             final-screen.png
             login.xml
             recovered.xml
+            user.xml
+            message.xml
             bob-history.xml
             STATUS.txt
