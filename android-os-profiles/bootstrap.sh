@@ -33,6 +33,15 @@ edit(java,[
      output.remove("token");
     }
     if("localLogout".equals(op)&&output.optBoolean("ok")){localToken="";localUser="";}
+    if("localSend".equals(op)&&"completed".equals(output.optString("status"))){
+     JSONObject ev=output.optJSONObject("last");
+     if(ev!=null&&"verified".equals(ev.optString("trace_integrity"))&&ev.optInt("generated_tokens")>0)android.util.Log.i("TriadeProfiles","LOCAL_CHAT_NATIVE_PASS tokens="+ev.optInt("generated_tokens")+" trace=verified");
+    }
+    if("localStatus".equals(op)){
+     try(android.content.res.AssetFileDescriptor fd=getAssets().openFd("qwen.gguf")){output.put("modelAssetBytes",fd.getLength());}
+     output.put("processPssMiB",android.os.Debug.getPss()/1024.0);
+     output.put("pythonStarted",com.chaquo.python.Python.isStarted());
+    }
     reply(id,output);
    }catch(Exception|LinkageError e){reply(id,error("Operación local bloqueada: "+e.getClass().getSimpleName()));}
    finally{localBusy=false;}});
