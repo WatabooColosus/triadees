@@ -1,4 +1,5 @@
 """Build an explicit mobile Python subset. Never edit the repository originals."""
+
 import hashlib
 import json
 import shutil
@@ -61,9 +62,16 @@ def package(source, target):
     # is provided by Java; unsupported desktop metrics must raise, not fake values.
     p = target / "triade/db/sqlite3.py"
     text = p.read_text()
-    text = replace_once(text, "import psutil\n", "try:\n    import psutil\nexcept ImportError:\n    psutil = None\n")
-    text = replace_once(text, '    database_path = str(Path(database).resolve())',
-                        '    if psutil is None:\n        raise RuntimeError("desktop resource metrics unavailable on mobile")\n    database_path = str(Path(database).resolve())')
+    text = replace_once(
+        text,
+        "import psutil\n",
+        "try:\n    import psutil\nexcept ImportError:\n    psutil = None\n",
+    )
+    text = replace_once(
+        text,
+        "    database_path = str(Path(database).resolve())",
+        '    if psutil is None:\n        raise RuntimeError("desktop resource metrics unavailable on mobile")\n    database_path = str(Path(database).resolve())',
+    )
     p.write_text(text, encoding="utf-8")
     manifest["triade/db/sqlite3.py"]["packaged_sha256"] = sha(p)
     manifest["triade/runtime/__init__.py"] = {
@@ -72,14 +80,22 @@ def package(source, target):
         "profile": "task_status_only",
     }
     for relative, destination in (
-        ("android-os-bridge/android_native_provider.py", "triade/models/android_native_provider.py"),
+        (
+            "android-os-bridge/android_native_provider.py",
+            "triade/models/android_native_provider.py",
+        ),
         ("android-os-cognition/mobile_cycle.py", "mobile_cycle.py"),
         ("android-os-cognition/cycle_probe.py", "cycle_probe.py"),
     ):
         dst = target / destination
         shutil.copy2(source / relative, dst)
-        manifest[destination] = {"source_sha256": sha(source / relative), "packaged_sha256": sha(dst)}
-    (target / "mobile_sources.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        manifest[destination] = {
+            "source_sha256": sha(source / relative),
+            "packaged_sha256": sha(dst),
+        }
+    (target / "mobile_sources.json").write_text(
+        json.dumps(manifest, indent=2), encoding="utf-8"
+    )
 
 
 if __name__ == "__main__":
