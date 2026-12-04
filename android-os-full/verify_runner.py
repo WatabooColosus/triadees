@@ -18,7 +18,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-def main() -> int:
+def main(native_transport=None, native_telemetry=None) -> int:
+    device = native_transport is not None
+    if device and (not hasattr(sys, "getandroidapilevel") or native_telemetry is None):
+        raise RuntimeError("native probe requires Android telemetry and transport")
     root = Path.cwd().resolve()
     if os.environ.get("TRIADE_RUNTIME_SCOPE") != "test":
         raise RuntimeError("test scope required")
@@ -30,9 +33,9 @@ def main() -> int:
     transport_calls = []
     platform_calls = []
     report = {
-        "scope": "original_runner_host_contract",
+        "scope": "original_runner_device_probe" if device else "original_runner_host_contract",
         "status": "BLOCKED",
-        "transport": "synthetic",
+        "transport": "jni" if device else "synthetic",
         "real_android_inference": False,
         "stable_memory_promoted": False,
         "full_android_certified": False,
@@ -79,6 +82,13 @@ def main() -> int:
                     "max_tokens": limit,
                 }
             )
+            if device:
+                raw = str(native_transport.generate(system, prompt, limit))
+                evidence = json.loads(raw)
+                transport_calls[-1]["generated_tokens"] = evidence.get("generated_tokens")
+                transport_calls[-1]["prompt_tokens"] = evidence.get("prompt_tokens")
+                transport_calls[-1]["elapsed_ms"] = evidence.get("elapsed_ms")
+                return raw
             return json.dumps(
                 {
                     "status": "PASS",
@@ -134,7 +144,12 @@ def main() -> int:
         runs = root / "quarantine" / "runs"
         cfg = root / "triade.yml"
         cfg.write_text("models:\n  provider: android-native\n", encoding="utf-8")
-        telemetry = PlatformTelemetry.capture_host()
+        telemetry = (
+            PlatformTelemetry(**native_telemetry)
+            if device
+            else PlatformTelemetry.capture_host()
+        )
+        native_before = int(native_transport.getCalls()) if device else 0
         report["platform_profile"] = telemetry.source
         # Explicit platform adapters and model factory only. No cognitive
         # module or Safety decision is substituted.
@@ -220,17 +235,25 @@ def main() -> int:
                     outside.append(name)
         report["outside_source_modules"] = outside
         assert not outside, "unexpected repository fallback"
-        report["status"] = "HOST_CONTRACT_PASS"
+        if device:
+            count = int(native_transport.getCalls()) - native_before
+            report["native_calls"] = count
+            assert count == len(transport_calls) and count > 0
+            assert all((item.get("generated_tokens") or 0) > 0 for item in transport_calls)
+            report["real_android_inference"] = True
+            report["status"] = "DEVICE_RUNNER_PASS"
+        else:
+            report["status"] = "HOST_CONTRACT_PASS"
     except Exception as exc:  # noqa: BLE001 - diagnostic boundary, fail closed
         report["blocker"] = f"{type(exc).__name__}: {exc}"
     finally:
         report["platform_adapter_calls"] = platform_calls
         report["provider_calls"] = calls
-        report["synthetic_transport_calls"] = transport_calls
+        report["transport_calls"] = transport_calls
         report["denied_operations"] = denied
         report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report, indent=2))
-    return 0 if report["status"] == "HOST_CONTRACT_PASS" else 1
+    return 0 if report["status"] in {"HOST_CONTRACT_PASS", "DEVICE_RUNNER_PASS"} else 1
 
 
 if __name__ == "__main__":
