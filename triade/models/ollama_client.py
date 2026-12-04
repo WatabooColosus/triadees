@@ -181,7 +181,12 @@ class OllamaClient:
         """
         if use_active_peft and response_format is not None:
             raise ValueError("structured_output_not_supported_by_peft")
-        if use_active_peft:
+        android_limits = os.getenv(
+            "TRIADE_ANDROID_BLOOD_LIMITS", "0"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+
+        # Android restringido: una sola ruta generativa CPU.
+        if use_active_peft and not android_limits:
             peft_result = self._generate_with_active_peft(
                 model, prompt, system=system, options=options
             )
@@ -212,6 +217,8 @@ class OllamaClient:
             payload["system"] = system
         if response_format is not None:
             payload["format"] = response_format
+
+        self._android_resource_limits(payload, embedding=False)
 
         data = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
