@@ -1,20 +1,24 @@
-name: Triade Android experimental APK
+name: Triade Android signed update channel
 on:
   push:
     branches: [android-native-v0.1]
-    paths:
-      - 'android-native/**'
-      - '.github/workflows/android-native.yml'
+    paths: ['android-native/**', '.github/workflows/android-native.yml']
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: triade-android-signed
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: android-signing
     defaults:
       run:
         working-directory: android-native
+    env:
+      TRIADE_VERSION_CODE: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -31,30 +35,47 @@ jobs:
         with:
           packages: 'platform-tools'
       - name: Generate project
-        run: bash bootstrap.sh
-      - name: Build React
         run: |
-          npm install --no-audit --no-fund
-          npm run build
-      - name: Build APK
+          bash bootstrap.sh
+          grep -q 'TRIADE_VERSION_CODE' app/build.gradle
+          test -f app/src/main/java/co/wataboo/triade/Updates.java
+      - name: Build React
+        run: npm install --no-audit --no-fund && npm run build
+      - name: Build unsigned APK
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-          gradle --no-daemon :app:assembleDebug
-      - name: Verify and package
+          gradle --no-daemon :app:assembleRelease :app:lintRelease
+      - name: Sign and verify
+        env:
+          KEYSTORE_B64: ${{ secrets.TRIADE_ANDROID_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.TRIADE_ANDROID_STORE_PASSWORD }}
         run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ]; then
+            echo "::error::Permanent signing secrets required; unsigned build is not published"
+            exit 1
+          fi
+          umask 077
+          KS="$(mktemp)"
+          trap 'rm -f "$KS"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Triade-Android-0.1-lab.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/Triade-Android-0.1-lab.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Triade-Android-0.1-lab.apk > dist/badging.txt
-          head -n 12 dist/badging.txt
-          (cd dist && sha256sum Triade-Android-0.1-lab.apk > SHA256SUMS)
+          "$BT/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias triade --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out dist/Triade-Android.apk aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk
+          "$BT/aapt" dump badging dist/Triade-Android.apk > dist/badging.txt
+          grep -F "versionCode='$((100 + TRIADE_VERSION_CODE))'" dist/badging.txt
+          (cd dist && sha256sum Triade-Android.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: triade-android-lab
+          name: triade-android-signed
           path: android-native/dist/
           if-no-files-found: error
-      - name: Publish experimental prerelease
+      - name: Publish signed update
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "android-lab-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" dist/Triade-Android-0.1-lab.apk dist/SHA256SUMS --target "$GITHUB_SHA" --title "Tríade Android 0.1 · Experimental" --notes "Debug-signed APK for local testing. Requires a separately installed authenticated engine. No production, no automatic restarts, no OS sandbox certification. Debug keys can change between builds." --prerelease
+          CODE=$((100 + TRIADE_VERSION_CODE))
+          TAG="android-native-v$CODE"
+          gh release create "$TAG" dist/Triade-Android.apk dist/SHA256SUMS --target "$GITHUB_SHA" --title "Tríade Android · $CODE" --notes "Signed experimental Android channel. Same signing identity required for all subsequent updates. Engine installed separately." --prerelease
