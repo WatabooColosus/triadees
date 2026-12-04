@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Run after android-os-cognition/bootstrap.sh; no change to previous release.
+cp ../android-os-profiles/local_profiles.py app/src/main/python/
+python3 - <<'PY'
+from pathlib import Path
+def edit(path,pairs):
+    p=Path(path);s=p.read_text()
+    for a,b in pairs:
+        assert s.count(a)==1,(path,a[:100])
+        s=s.replace(a,b,1)
+    p.write_text(s)
+java="app/src/main/java/co/wataboo/triade/MainActivity.java"
+edit(java,[
+    (' private volatile String token="",cid="";',' private volatile String token="",cid="";\n private volatile String localToken="",localUser="";\n private volatile boolean localBusy=false;'),
+    ('  restoreSession();\n  try { Updates.schedule','  stopService(new Intent(this,Monitor.class));\n  try { Updates.schedule'),
+    ('    j.put("native",device.snapshot());','    j.put("localUser",localUser);j.put("localAuthenticated",!localToken.isEmpty());j.put("localBusy",localBusy);\n    j.put("native",device.snapshot());'),
+    ('  @JavascriptInterface public void action(String action){\n   switch(action){','''  @JavascriptInterface public void action(String action){
+   if(localToken.isEmpty())return;
+   if(!java.util.Arrays.asList("sensorToggle","installer","updateCheck","updateToggle","updateInstall","notifications","battery","appSettings").contains(action))return;
+   switch(action){'''),
+    ('  @JavascriptInterface public void call(String id,String op,String raw){\n   if(id.length()>80||raw.length()>10000)return;\n   io.execute(()->{try{','''  @JavascriptInterface public void call(String id,String op,String raw){
+   if(id.length()>80||raw.length()>10000)return;
+   if(!java.util.Arrays.asList("localLogin","localRegister","localLogout","localList","localNew","localHistory","localSend","localStatus").contains(op)){reply(id,error("Operación anterior desactivada en perfil interno"));return;}
+   io.execute(()->{localBusy=true;try{
+    if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(getApplicationContext()));
+    String root=new java.io.File(getFilesDir(),"local-profiles-v1").getAbsolutePath();
+    Object transport=new co.wataboo.triade.standalone.ProviderTransport(getApplicationContext());
+    String result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();
+    JSONObject output=new JSONObject(result);
+    if(output.has("token")){
+     localToken=output.getString("token");localUser=output.getString("user");
+     output.remove("token");
+    }
+    if("localLogout".equals(op)&&output.optBoolean("ok")){localToken="";localUser="";}
+    reply(id,output);
+   }catch(Exception|LinkageError e){reply(id,error("Operación local bloqueada: "+e.getClass().getSimpleName()));}
+   finally{localBusy=false;}});
+  }
+  private void legacyCall(String id,String op,String raw){
+   if(id.length()>80||raw.length()>10000)return;
+   io.execute(()->{try{'''),
+    ('closed=true;token="";cid="";','closed=true;token="";cid="";localToken="";localUser="";'),
+])
+# Keep the original Observatory shell and graph. Replace the user-facing sections
+# as a cohesive native-profile UI; the old bridge paths are unavailable above.
+p=Path("ui.jsx")
+s=p.read_text()
+a=s.index("function App(){")
+b=s.index("createRoot(document.getElementById('root'))",a)
+s=s[:a]+Path("../android-os-profiles/profile-ui.jsx").read_text()+"\n"+s[b:]
+p.write_text(s)
+with Path("app/src/main/assets/style.css").open("a") as f:
+    f.write("""
+.profile-login{max-width:460px;margin:8vh auto;padding:24px}.profile-login label{display:block;margin:14px 0}
+.profile-login input,.profile-chat textarea{width:100%;box-sizing:border-box;font:inherit;color:#edf8ff;background:#0a1728;border:1px solid #36516b;border-radius:12px;padding:12px}
+.profile-login .row button{flex:1}.profile-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.profile-chat{min-height:55vh;display:flex;flex-direction:column;gap:12px}.chat-thread{min-height:28vh;max-height:58vh;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:10px 0}
+.chat-bubble{max-width:86%;padding:12px 15px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+.chat-bubble.user{align-self:flex-end;background:#294864;color:#eaf8ff}.chat-bubble.assistant{align-self:flex-start;background:#152a40;border:1px solid #34546f}
+.chat-bubble small{display:block;color:#a8c3d5;margin-bottom:5px}.chat-pending{color:#76d9db;align-self:flex-start}
+.profile-chat textarea{resize:vertical;min-height:74px}.chat-composer{display:flex;align-items:end;gap:8px}.chat-composer textarea{flex:1;min-width:0}
+.profile-list{display:grid;gap:8px}.profile-list button{text-align:left}.metric-detail{color:#9fbcd1;font-size:.85rem}
+.profile-meter{width:100%;accent-color:#45cfc3;height:14px}.module-state{border-left:3px solid #4fa8b2;padding:10px 14px;margin:8px 0;background:#152a40;border-radius:8px}.module-state small{display:block;color:#adc5d7}
+@media(max-width:520px){.chat-bubble{max-width:95%}.chat-composer{flex-wrap:wrap}.chat-composer button{width:100%}}
+""")
+PY
+echo "LOCAL_PROFILE_UI_GENERATED"
