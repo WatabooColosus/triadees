@@ -153,7 +153,7 @@ class HardwareProfiler:
 
     @staticmethod
     def _memory_kb() -> tuple[int, int]:
-        if platform.system().lower() == "linux":
+        if platform.system().lower() in {"linux", "android"}:
             return HardwareProfiler._linux_memory_kb()
         if platform.system().lower() == "windows":
             return HardwareProfiler._windows_memory_kb()
@@ -236,7 +236,7 @@ class HardwareProfiler:
 
     @staticmethod
     def _physical_cores(cpu_count: int) -> int:
-        if platform.system().lower() == "linux":
+        if platform.system().lower() in {"linux", "android"}:
             cpuinfo = Path("/proc/cpuinfo")
             if cpuinfo.exists():
                 cores: set[tuple[str, str]] = set()
@@ -267,7 +267,7 @@ class HardwareProfiler:
         gpus = HardwareProfiler._nvidia_smi_gpus()
         if gpus:
             return gpus
-        if platform.system().lower() == "linux":
+        if platform.system().lower() in {"linux", "android"}:
             return HardwareProfiler._linux_lspci_gpus()
         if platform.system().lower() == "windows":
             return HardwareProfiler._windows_wmic_gpus()
