@@ -1,0 +1,280 @@
+name: Triade OS isolated original Runner Android probe
+on:
+  push:
+    branches: [android-os-convergence]
+    paths: ['android-os-full/bootstrap_device.sh','android-os-full/device_probe.py','.github/workflows/android-os-full-device.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: triade-os-full-device
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 8deb091fef748cb85b9f66bbc14098d2fd0f169c
+          path: baseline-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d518b08cee3730eea6d0db73f621ca9d8909b400
+          path: observatory-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Prepare SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Build old console and new OS with same laboratory signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p baseline dist
+          cp baseline-source/android-native/bootstrap.sh baseline/bootstrap.sh
+          (
+            cd baseline
+            export TRIADE_VERSION_CODE=14
+            bash bootstrap.sh
+            npm install --no-audit --no-fund
+            npm run build
+            for attempt in 1 2 3; do
+              if gradle --no-daemon --max-workers=2 :app:assembleDebug > ../baseline-gradle.log 2>&1; then break; fi
+              tail -n 100 ../baseline-gradle.log
+              grep -q '429.*Too Many Requests' ../baseline-gradle.log && test "$attempt" -lt 3 || exit 1
+              sleep "$((attempt*30))"
+            done
+          )
+          cp baseline/app/build/outputs/apk/debug/app-debug.apk dist/baseline.apk
+          (
+            cd android-native
+            export TRIADE_VERSION_CODE=20
+            bash ../android-os-full/bootstrap_device.sh
+            (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p 'test_mobile_cycle.py' -v)
+            (cd ../android-standalone && PYTHONPATH=app/src/main/python python3.13 -m unittest -v test_runtime.py)
+            npm install --no-audit --no-fund
+            npm run build
+            printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
+            gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug > ../candidate-gradle.log 2>&1 || { tail -n 100 ../candidate-gradle.log; exit 1; }
+          )
+          cp android-native/app/build/outputs/apk/debug/app-debug.apk dist/candidate.apk
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in baseline candidate; do
+            "$BT/apksigner" verify --print-certs "dist/$apk.apk" > "dist/$apk-cert.txt"
+            "$BT/aapt" dump badging "dist/$apk.apk" > "dist/$apk-badging.txt"
+            grep -F "package: name='co.wataboo.triade'" "dist/$apk-badging.txt"
+          done
+          grep 'certificate SHA-256 digest:' dist/baseline-cert.txt > old-cert.txt
+          grep 'certificate SHA-256 digest:' dist/candidate-cert.txt > new-cert.txt
+          cmp old-cert.txt new-cert.txt
+          grep -F "versionCode='114'" dist/baseline-badging.txt
+          grep -F "versionCode='120'" dist/candidate-badging.txt
+          unzip -l dist/candidate.apk > dist/contents.txt
+          grep -F 'lib/arm64-v8a/libtriade_inference.so' dist/contents.txt
+          grep -F 'lib/x86_64/libtriade_inference.so' dist/contents.txt
+          grep -F 'lib/arm64-v8a/libpython3.13.so' dist/contents.txt
+          unzip -p dist/candidate.apk assets/qwen.gguf | sha256sum | grep -F '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+          (cd dist && sha256sum baseline.apk candidate.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-device-build-logs
+          path: |
+            baseline-gradle.log
+            candidate-gradle.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-device-debug-inputs
+          path: dist/
+          if-no-files-found: error
+  upgrade-smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-device-debug-inputs
+          path: dist
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Enable emulator acceleration
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Same-package upgrade and offline native inference
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name convergence --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd convergence -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'adb logcat -b crash -d > crash.txt || true; adb logcat -d -s TriadeRuntime:I > runtime-final.txt || true; adb logcat -d -s TriadeFull:V > runner-final.txt || true; adb exec-out screencap -p > final-screen.png || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell input keyevent 224
+          adb shell wm dismiss-keyguard
+          adb shell input keyevent 82
+          adb shell wm size 1200x1600
+          adb shell wm density 160
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell pm list packages > packages.txt
+          ! grep -Fx 'package:com.termux' packages.txt
+          adb install dist/baseline.apk
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee old-launch.txt
+          grep -q 'Status: ok' old-launch.txt
+          sleep 5
+          adb shell am force-stop co.wataboo.triade
+          adb shell "run-as co.wataboo.triade sh -c 'mkdir -p files; echo triade-upgrade-canary > files/convergence-canary.txt'"
+          adb install -r dist/candidate.apk
+          adb shell run-as co.wataboo.triade cat files/convergence-canary.txt | grep -Fx triade-upgrade-canary
+          adb logcat -b crash -c
+          adb logcat -c
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee new-launch.txt
+          grep -q 'Status: ok' new-launch.txt
+          sleep 8
+          cat > tap.py <<'PY'
+          import sys, subprocess, xml.etree.ElementTree as ET, re, time
+          for _ in range(8):
+              subprocess.run(["adb","shell","uiautomator","dump","/sdcard/triade-ui.xml"],check=True)
+              subprocess.run(["adb","pull","/sdcard/triade-ui.xml",sys.argv[2]],check=True)
+              nodes=ET.parse(sys.argv[2]).iter("node")
+              hits=[n for n in nodes if sys.argv[1] in (n.attrib.get("text","")+" "+n.attrib.get("content-desc",""))]
+              if hits:
+                  x1,y1,x2,y2=map(int,re.findall(r"\d+",hits[0].attrib["bounds"]))
+                  if x2>x1 and y2>y1:
+                      subprocess.run(["adb","shell","input","tap",str((x1+x2)//2),str((y1+y2)//2)],check=True)
+                      break
+              time.sleep(2)
+          else:
+              raise SystemExit("UI control not found: "+sys.argv[1])
+          PY
+          adb shell uiautomator dump /sdcard/triade-observatory.xml
+          adb pull /sdcard/triade-observatory.xml observatory.xml
+          adb exec-out screencap -p > observatory.png
+          # Retain the first tree and capture later trees while the WebView starts.
+          for attempt in $(seq 1 12); do
+            if grep -Fq 'TRÍADE OS' observatory.xml && grep -Fq 'Mapa cognitivo' observatory.xml; then break; fi
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' || true
+            sleep 2
+            adb shell uiautomator dump /sdcard/triade-observatory.xml
+            adb pull /sdcard/triade-observatory.xml observatory.xml
+          done
+          adb exec-out screencap -p > observatory.png
+          cat observatory.xml
+          grep -F 'TRÍADE OS' observatory.xml
+          grep -F 'Mapa cognitivo' observatory.xml
+          python3 tap.py 'Motor interno' home.xml
+          timeout 120 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -q "RUNTIME_PROBE_PASS recovered=false"; do sleep 2; done'
+          adb exec-out screencap -p > runtime.png
+          python3 tap.py 'Probar modelo local' runtime.xml
+          timeout 240 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -Eq "NATIVE_INFERENCE_PASS tokens=[1-9][0-9]*"; do sleep 3; done'
+          adb logcat -d -s TriadeRuntime:I > first.txt
+          grep -E 'NATIVE_INFERENCE_PASS tokens=[1-9][0-9]* elapsed_ms=[0-9]+ load_ms=[0-9]+ setup_ms=[0-9]+ first_token_ms=[0-9]+ generation_ms=[0-9]+' first.txt
+          adb exec-out screencap -p > inference.png
+          python3 tap.py 'Probar proveedor cognitivo' provider.xml
+          timeout 240 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -Eq "NATIVE_PROVIDER_PASS tokens=[1-9][0-9]* calls=1"; do sleep 3; done'
+          adb logcat -d -s TriadeRuntime:I > provider.txt
+          adb exec-out screencap -p > provider.png
+          python3 tap.py 'Probar ciclo cognitivo' cycle.xml
+          timeout 240 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -Eq "MOBILE_CYCLE_PASS tokens=[1-9][0-9]* calls=1 trace=verified"; do sleep 3; done'
+          adb logcat -d -s TriadeRuntime:I > cycle.txt
+          adb exec-out screencap -p > cycle.png
+          python3 tap.py 'Probar Runner original' runner-entry.xml
+          python3 tap.py 'Ejecutar Runner completo' runner-probe.xml
+          timeout 600 bash -c 'until adb logcat -d -s TriadeFull:I | grep -Eq "DEVICE_RUNNER_PASS calls=[1-9][0-9]* trace=verified sqlite=ok"; do if adb logcat -d -s TriadeFull:E | grep -q DEVICE_RUNNER_BLOCKED; then adb logcat -d -s TriadeFull:V; exit 1; fi; sleep 3; done'
+          adb logcat -d -s TriadeFull:V > runner-probe.txt
+          adb exec-out screencap -p > runner-probe.png
+          adb shell am force-stop co.wataboo.triade
+          adb logcat -c
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee restart.txt
+          sleep 8
+          python3 tap.py 'Motor interno' restart-ui.xml
+          timeout 120 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -q "RUNTIME_PROBE_PASS recovered=true"; do sleep 2; done'
+          adb logcat -d -s TriadeRuntime:I > second.txt
+          A="$(grep -oE 'marker=[a-f0-9]{32}' first.txt | tail -1)"
+          B="$(grep -oE 'marker=[a-f0-9]{32}' second.txt | tail -1)"
+          test -n "$A"
+          test "$A" = "$B"
+          adb shell run-as co.wataboo.triade cat files/convergence-canary.txt | grep -Fx triade-upgrade-canary
+          adb shell input keyevent 4
+          sleep 3
+          python3 tap.py 'Conversar' conversation-entry.xml
+          python3 tap.py 'Abrir conversación interna' conversation-route.xml
+          sleep 3
+          adb shell uiautomator dump /sdcard/triade-local-chat.xml
+          adb pull /sdcard/triade-local-chat.xml local-chat.xml
+          grep -F 'Conversación interna' local-chat.xml
+          grep -F 'Enviar al núcleo local' local-chat.xml
+          ! grep -Fq 'Contraseña' local-chat.xml
+          adb exec-out screencap -p > local-chat.png
+          adb logcat -b crash -d > crash.txt
+          if grep -Fq 'Process: co.wataboo.triade' crash.txt; then cat crash.txt; exit 1; fi
+          printf 'OBSERVATORY_HOME: PASS\nSAME_PACKAGE_UPGRADE: PASS\nDEBUG_SIGNER_MATCH: PASS\nAPP_DATA_CANARY: PASS\nOFFLINE_NATIVE_INFERENCE: PASS\nPYTHON_JAVA_JNI_PROVIDER: PASS\nORIGINAL_MOBILE_CYCLE: PASS\nINTERNAL_CONVERSATION_ENTRY: PASS\nSQLITE_PROCESS_RECOVERY: PASS\nPRODUCTION_SIGNED_UPGRADE: NOT_TESTED\nORIGINAL_RUNNER_NATIVE_PROBE: PASS\nFULL_PRODUCTION_RUNTIME: NOT_CERTIFIED\n' | tee STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-device-evidence
+          path: |
+            emulator.log
+            packages.txt
+            old-launch.txt
+            new-launch.txt
+            restart.txt
+            observatory.xml
+            observatory.png
+            home.xml
+            runtime.xml
+            restart-ui.xml
+            runtime.png
+            inference.png
+            conversation-entry.xml
+            conversation-route.xml
+            local-chat.xml
+            local-chat.png
+            runner-entry.xml
+            runner-probe.xml
+            runner-probe.txt
+            runner-probe.png
+            cycle.xml
+            cycle.txt
+            cycle.png
+            provider.xml
+            provider.txt
+            provider.png
+            first.txt
+            second.txt
+            crash.txt
+            runtime-final.txt
+            runner-final.txt
+            final-screen.png
+            STATUS.txt
