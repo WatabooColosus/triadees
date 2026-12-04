@@ -12,15 +12,33 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     environment: android-signing
     defaults:
       run:
-        working-directory: android-native
+        working-directory: convergence-source/android-native
     env:
       TRIADE_VERSION_CODE: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Exact source which passed mobile-cycle run 47439352112.
+      - uses: actions/checkout@v4
+        with:
+          ref: fcbe380085b2082a1b96e508ca41e6feb94fa2ee
+          path: convergence-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d518b08cee3730eea6d0db73f621ca9d8909b400
+          path: convergence-source/observatory-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -38,7 +56,11 @@ jobs:
           packages: 'platform-tools'
       - name: Generate project
         run: |
-          bash bootstrap.sh
+          test "$(git rev-parse HEAD)" = "fcbe380085b2082a1b96e508ca41e6feb94fa2ee"
+          test "$((100 + TRIADE_VERSION_CODE))" -gt 117
+          bash ../android-os-cognition/bootstrap.sh
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/convergence-source/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/convergence-source/android-os-cognition" -p 'test_mobile_cycle.py' -v)
+          (cd ../android-standalone && PYTHONPATH=app/src/main/python python3.13 -m unittest -v test_runtime.py)
           grep -q 'TRIADE_VERSION_CODE' app/build.gradle
           test -f app/src/main/java/co/wataboo/triade/Updates.java
           grep -q 'android.permission.ACCESS_NETWORK_STATE' app/src/main/AndroidManifest.xml
@@ -50,7 +72,8 @@ jobs:
         run: npm install --no-audit --no-fund && npm run build
       - name: Build unsigned APK
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
           set -euo pipefail
           for attempt in 1 2 3; do
             if gradle --no-daemon --max-workers=2 :app:assembleRelease :app:lintRelease > gradle-build.log 2>&1; then
@@ -88,16 +111,24 @@ jobs:
           grep -Fx "Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb" dist/signature.txt
           "$BT/aapt" dump badging dist/Triade-Android.apk > dist/badging.txt
           grep -F "versionCode='$((100 + TRIADE_VERSION_CODE))'" dist/badging.txt
+          grep -F "package: name='co.wataboo.triade'" dist/badging.txt
+          unzip -l dist/Triade-Android.apk > dist/contents.txt
+          grep -F 'lib/arm64-v8a/libtriade_inference.so' dist/contents.txt
+          grep -F 'lib/x86_64/libtriade_inference.so' dist/contents.txt
+          grep -F 'lib/arm64-v8a/libpython3.13.so' dist/contents.txt
+          unzip -p dist/Triade-Android.apk assets/qwen.gguf | sha256sum | grep -F '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+          test "$(stat -c %s dist/Triade-Android.apk)" -le "$((768*1024*1024))"
+          printf '%s\n' 'fcbe380085b2082a1b96e508ca41e6feb94fa2ee' > dist/CORE_SOURCE_SHA
           (cd dist && sha256sum Triade-Android.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: triade-android-signed
-          path: android-native/dist/
+          path: convergence-source/android-native/dist/
           if-no-files-found: error
   startup-smoke:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -112,79 +143,177 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Android 16 startup smoke
+      - name: Download and verify actual production baseline 117
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir baseline
+          gh release download android-native-v117 --repo "$GH_REPO" --pattern Triade-Android.apk --pattern SHA256SUMS --dir baseline
+          (cd baseline && sha256sum -c SHA256SUMS)
+          sdkmanager 'build-tools;35.0.0'
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in baseline/Triade-Android.apk dist/Triade-Android.apk; do
+            "$BT/apksigner" verify --print-certs "$apk" | grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb'
+            "$BT/aapt" dump badging "$apk" | head -1
+          done
+          "$BT/aapt" dump badging baseline/Triade-Android.apk > baseline-badging.txt
+          grep -F "versionCode='117'" baseline-badging.txt
+      - name: Same-package upgrade and offline native inference
         shell: bash
         run: |
           set -euo pipefail
           (cd dist && sha256sum -c SHA256SUMS)
           sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
-          echo no | avdmanager create avd --force --name triade-ci --package 'system-images;android-36;google_apis;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -avd triade-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          echo no | avdmanager create avd --force --name convergence --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd convergence -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           EMU_PID=$!
-          trap 'adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          trap 'adb logcat -b crash -d > crash.txt || true; adb logcat -d -s TriadeRuntime:I > runtime-final.txt || true; adb exec-out screencap -p > final-screen.png || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
           timeout 300 adb wait-for-device
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell input keyevent 224
+          adb shell wm dismiss-keyguard
           adb shell input keyevent 82
-          adb install dist/Triade-Android.apk
-          adb logcat -b crash -c
-          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee launch.txt
-          grep -q 'Status: ok' launch.txt
-          sleep 10
-          adb shell pidof co.wataboo.triade
-          adb shell dumpsys package co.wataboo.triade > package.txt
-          grep -F 'android.permission.ACCESS_NETWORK_STATE: granted=true' package.txt
-          adb shell dumpsys jobscheduler > jobs.txt
-          grep -E 'co\.wataboo\.triade/[^ ]*UpdateJob' jobs.txt
-          adb shell dumpsys activity activities > activities.txt
-          grep -E '(topResumedActivity|mResumedActivity).*co\.wataboo\.triade' activities.txt
-          adb logcat -b crash -d > crash.txt
-          if grep -Fq 'Process: co.wataboo.triade' crash.txt; then cat crash.txt; exit 1; fi
           adb shell wm size 1200x1600
           adb shell wm density 160
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell pm list packages > packages.txt
+          ! grep -Fx 'package:com.termux' packages.txt
+          adb install baseline/Triade-Android.apk
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee old-launch.txt
+          grep -q 'Status: ok' old-launch.txt
           sleep 5
-          adb shell uiautomator dump /sdcard/triade-home.xml
-          adb pull /sdcard/triade-home.xml home.xml
-          grep -F 'TRÍADE OS' home.xml
-          grep -F 'Conversar' home.xml
-          grep -F 'Mapa cognitivo' home.xml
-          adb exec-out screencap -p > home.png
-          python3 - <<'PY'
-          import subprocess, re, xml.etree.ElementTree as ET
-          nodes=list(ET.parse("home.xml").iter("node"))
-          hits=[n for n in nodes if n.attrib.get("class")=="android.widget.Button" and n.attrib.get("clickable")=="true" and (n.attrib.get("text","").split(" ",1)[0]=="Conversar" or n.attrib.get("content-desc","")=="Conversar")]
-          assert hits, "Conversation control not rendered"
-          for n in hits:
-              x1,y1,x2,y2=map(int,re.findall(r"\d+",n.attrib["bounds"]))
-              if x2>x1 and y2>y1:
-                  subprocess.run(["adb","shell","input","tap",str((x1+x2)//2),str((y1+y2)//2)],check=True)
-                  break
+          adb shell am force-stop co.wataboo.triade
+          adb shell dumpsys package co.wataboo.triade > before-upgrade.txt
+          adb shell pm list packages -U co.wataboo.triade > before-uid.txt
+          adb install -r dist/Triade-Android.apk
+          adb shell dumpsys package co.wataboo.triade > after-upgrade.txt
+          adb shell pm list packages -U co.wataboo.triade > after-uid.txt
+          cmp before-uid.txt after-uid.txt
+          grep -m1 'firstInstallTime=' before-upgrade.txt > before-install-time.txt
+          grep -m1 'firstInstallTime=' after-upgrade.txt > after-install-time.txt
+          cmp before-install-time.txt after-install-time.txt
+          adb logcat -b crash -c
+          adb logcat -c
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee new-launch.txt
+          grep -q 'Status: ok' new-launch.txt
+          sleep 8
+          cat > tap.py <<'PY'
+          import sys, subprocess, xml.etree.ElementTree as ET, re, time
+          for _ in range(8):
+              subprocess.run(["adb","shell","uiautomator","dump","/sdcard/triade-ui.xml"],check=True)
+              subprocess.run(["adb","pull","/sdcard/triade-ui.xml",sys.argv[2]],check=True)
+              nodes=ET.parse(sys.argv[2]).iter("node")
+              hits=[n for n in nodes if sys.argv[1] in (n.attrib.get("text","")+" "+n.attrib.get("content-desc",""))]
+              if hits:
+                  x1,y1,x2,y2=map(int,re.findall(r"\d+",hits[0].attrib["bounds"]))
+                  if x2>x1 and y2>y1:
+                      subprocess.run(["adb","shell","input","tap",str((x1+x2)//2),str((y1+y2)//2)],check=True)
+                      break
+              time.sleep(2)
           else:
-              raise AssertionError("Conversation control has no visible bounds")
+              raise SystemExit("UI control not found: "+sys.argv[1])
           PY
+          adb shell uiautomator dump /sdcard/triade-observatory.xml
+          adb pull /sdcard/triade-observatory.xml observatory.xml
+          adb exec-out screencap -p > observatory.png
+          # Retain the first tree and capture later trees while the WebView starts.
+          for attempt in $(seq 1 12); do
+            if grep -Fq 'TRÍADE OS' observatory.xml && grep -Fq 'Mapa cognitivo' observatory.xml; then break; fi
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' || true
+            sleep 2
+            adb shell uiautomator dump /sdcard/triade-observatory.xml
+            adb pull /sdcard/triade-observatory.xml observatory.xml
+          done
+          adb exec-out screencap -p > observatory.png
+          cat observatory.xml
+          grep -F 'TRÍADE OS' observatory.xml
+          grep -F 'Mapa cognitivo' observatory.xml
+          adb shell dumpsys jobscheduler > jobs.txt
+          grep -E 'co\.wataboo\.triade/[^ ]*UpdateJob' jobs.txt
+          python3 tap.py 'Motor interno' home.xml
+          timeout 120 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -q "RUNTIME_PROBE_PASS recovered=false"; do sleep 2; done'
+          adb exec-out screencap -p > runtime.png
+          python3 tap.py 'Probar modelo local' runtime.xml
+          timeout 240 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -Eq "NATIVE_INFERENCE_PASS tokens=[1-9][0-9]*"; do sleep 3; done'
+          adb logcat -d -s TriadeRuntime:I > first.txt
+          grep -E 'NATIVE_INFERENCE_PASS tokens=[1-9][0-9]* elapsed_ms=[0-9]+ load_ms=[0-9]+ setup_ms=[0-9]+ first_token_ms=[0-9]+ generation_ms=[0-9]+' first.txt
+          adb exec-out screencap -p > inference.png
+          python3 tap.py 'Probar proveedor cognitivo' provider.xml
+          timeout 240 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -Eq "NATIVE_PROVIDER_PASS tokens=[1-9][0-9]* calls=1"; do sleep 3; done'
+          adb logcat -d -s TriadeRuntime:I > provider.txt
+          adb exec-out screencap -p > provider.png
+          python3 tap.py 'Probar ciclo cognitivo' cycle.xml
+          timeout 240 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -Eq "MOBILE_CYCLE_PASS tokens=[1-9][0-9]* calls=1 trace=verified"; do sleep 3; done'
+          adb logcat -d -s TriadeRuntime:I > cycle.txt
+          adb exec-out screencap -p > cycle.png
+          adb shell am force-stop co.wataboo.triade
+          adb logcat -c
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee restart.txt
+          sleep 8
+          python3 tap.py 'Motor interno' restart-ui.xml
+          timeout 120 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -q "RUNTIME_PROBE_PASS recovered=true"; do sleep 2; done'
+          adb logcat -d -s TriadeRuntime:I > second.txt
+          A="$(grep -oE 'marker=[a-f0-9]{32}' first.txt | tail -1)"
+          B="$(grep -oE 'marker=[a-f0-9]{32}' second.txt | tail -1)"
+          test -n "$A"
+          test "$A" = "$B"
+          adb shell input keyevent 4
           sleep 3
-          adb shell uiautomator dump /sdcard/triade-conversation.xml
-          adb pull /sdcard/triade-conversation.xml conversation.xml
-          grep -F 'Conversación local autenticada' conversation.xml
-          adb exec-out screencap -p > conversation.png
+          python3 tap.py 'Conversar' conversation-entry.xml
+          python3 tap.py 'Abrir conversación interna' conversation-route.xml
+          sleep 3
+          adb shell uiautomator dump /sdcard/triade-local-chat.xml
+          adb pull /sdcard/triade-local-chat.xml local-chat.xml
+          grep -F 'Conversación interna' local-chat.xml
+          grep -F 'Enviar al núcleo local' local-chat.xml
+          ! grep -Fq 'Contraseña' local-chat.xml
+          adb exec-out screencap -p > local-chat.png
           adb logcat -b crash -d > crash.txt
           if grep -Fq 'Process: co.wataboo.triade' crash.txt; then cat crash.txt; exit 1; fi
-          echo 'OBSERVATORY_HOME_AND_NAVIGATION: PASS'
-          echo 'ANDROID_16_STARTUP_SMOKE: PASS'
+          printf 'OBSERVATORY_HOME: PASS\nSAME_PACKAGE_UPGRADE: PASS\nPERMANENT_SIGNER_MATCH: PASS\nINSTALL_IDENTITY_PRESERVED: PASS\nLEGACY_PRIVATE_DATA_CANARY: NOT_TESTED_ON_RELEASE\nOFFLINE_NATIVE_INFERENCE: PASS\nPYTHON_JAVA_JNI_PROVIDER: PASS\nORIGINAL_MOBILE_CYCLE: PASS\nINTERNAL_CONVERSATION_ENTRY: PASS\nSQLITE_PROCESS_RECOVERY: PASS\nPRODUCTION_SIGNED_UPGRADE: PASS\nCOGNITIVE_RUNNER: NOT_INTEGRATED\n' | tee STATUS.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: triade-android-startup-evidence
+          name: triade-android-signed-upgrade-evidence
           path: |
             emulator.log
-            launch.txt
-            package.txt
+            packages.txt
+            before-upgrade.txt
+            after-upgrade.txt
+            before-uid.txt
+            after-uid.txt
+            before-install-time.txt
+            after-install-time.txt
+            old-launch.txt
+            new-launch.txt
+            restart.txt
+            observatory.xml
+            observatory.png
             jobs.txt
-            activities.txt
-            crash.txt
             home.xml
-            home.png
-            conversation.xml
-            conversation.png
+            runtime.xml
+            restart-ui.xml
+            runtime.png
+            inference.png
+            conversation-entry.xml
+            conversation-route.xml
+            local-chat.xml
+            local-chat.png
+            cycle.xml
+            cycle.txt
+            cycle.png
+            provider.xml
+            provider.txt
+            provider.png
+            first.txt
+            second.txt
+            crash.txt
+            runtime-final.txt
+            final-screen.png
+            STATUS.txt
   publish:
     needs: [build, startup-smoke]
     runs-on: ubuntu-latest
@@ -207,4 +336,4 @@ jobs:
           test "$HEAD" = "$GITHUB_SHA" || { echo "::error::Superseded candidate"; exit 1; }
           CODE=$((100 + TRIADE_VERSION_CODE))
           TAG="android-native-v$CODE"
-          gh release create "$TAG" dist/Triade-Android.apk dist/SHA256SUMS --target "$GITHUB_SHA" --title "Tríade Android Full Console · $CODE" --notes "Signed experimental Android channel. Android 16 startup and Observatory home navigation smoke passed. Termux engine remains separate; internal inference and full cognitive migration are not yet included." --prerelease
+          gh release create "$TAG" dist/Triade-Android.apk dist/SHA256SUMS --target "$GITHUB_SHA" --title "Tríade OS · Motor interno experimental · $CODE" --notes "Signed experimental update: actual production 117 upgrade, internal Python/SQLite, offline Qwen model, JNI provider and original mobile cognitive cycle tested on Android 16 emulator. No Termux needed for internal conversation. No persistent chat history or full Runner, Creadora/Formadora or autonomous supervisor certification. Legacy private data canary not tested on release; installation identity and internal SQLite recovery verified." --prerelease
