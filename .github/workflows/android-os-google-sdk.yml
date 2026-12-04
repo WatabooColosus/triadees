@@ -1,0 +1,92 @@
+name: Triade OS Google SDK integration preflight
+on:
+  push:
+    branches: [android-os-convergence]
+    paths: ['android-os-google-auth/**','.github/workflows/android-os-google-sdk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: triade-google-sdk-preflight
+  cancel-in-progress: true
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d518b08cee3730eea6d0db73f621ca9d8909b400
+          path: observatory-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0e7fc85ea1a189ee8f02e33af2156c81f2605089
+          path: updater-source
+          sparse-checkout: android-os-updater/progress.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Prepare SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Validate Google integration without publication
+        env:
+          GOOGLE_CONFIG: ${{ secrets.TRIADE_GOOGLE_SERVICES_JSON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          CFG="$(mktemp)"
+          trap 'rm -f "$CFG" "$GITHUB_WORKSPACE/android-native/app/google-services.json"' EXIT
+          if [ -n "$GOOGLE_CONFIG" ]; then
+            printf '%s' "$GOOGLE_CONFIG" > "$CFG"
+            echo 'FIREBASE_CONFIG: PROVIDED'
+          else
+            python3 - "$CFG" <<'PY'
+          import json,sys
+          data={
+              "project_info":{"project_number":"123456789000","project_id":"triadeos-b1df1","storage_bucket":"compile-fixture.invalid"},
+              "client":[{"client_info":{"mobilesdk_app_id":"1:123456789000:android:0000000000000000000000","android_client_info":{"package_name":"co.wataboo.triade"}},
+              "oauth_client":[{"client_type":1,"client_id":"123456789000-compilefixtureandroid.apps.googleusercontent.com","android_info":{"package_name":"co.wataboo.triade","certificate_hash":"44570885d15915cdfb5e0ab3202c4b43b76281e9"}},{"client_type":3,"client_id":"123456789000-compilefixtureweb.apps.googleusercontent.com"}],
+              "api_key":[{"current_key":"COMPILE_ONLY_NOT_A_REAL_API_KEY"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],
+              "configuration_version":"1"}
+          open(sys.argv[1],"w").write(json.dumps(data))
+          PY
+            echo 'FIREBASE_CONFIG: COMPILE_FIXTURE_ONLY'
+          fi
+          unset GOOGLE_CONFIG
+          cd android-native
+          export TRIADE_VERSION_CODE=20
+          bash ../android-os-cognition/bootstrap.sh
+          bash "$GITHUB_WORKSPACE/updater-source/android-os-updater/progress.sh"
+          bash ../android-os-profiles/bootstrap.sh
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
+          TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_profiles.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-google-auth" -p test_google_profiles.py -v)
+          npm install --no-audit --no-fund
+          npm run build
+          gradle --no-daemon --max-workers=2 :app:compileReleaseJavaWithJavac :app:lintRelease
+          echo 'GOOGLE_SDK_COMPILE: PASS'
+          echo 'GOOGLE_LIVE_SIGN_IN: NOT_TESTED'
+          echo 'PRODUCTION_PUBLICATION: NOT_ATTEMPTED'
