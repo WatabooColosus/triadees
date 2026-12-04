@@ -21,7 +21,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install 'psutil==7.0.0'
+          python -m pip install -r requirements.txt
+          python -m pip check
           cp android-os-bridge/android_native_provider.py triade/models/
           export PYTHONPATH="$PWD:$PWD/android-os-cognition"
           export PYTHONDONTWRITEBYTECODE=1 TRIADE_RUNTIME_SCOPE=test TRIADE_DISABLE_BACKGROUND=1 TRIADE_POST_RUN_LEARNING=0
