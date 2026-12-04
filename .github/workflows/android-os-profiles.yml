@@ -1,0 +1,29 @@
+name: Triade OS local account and chat contracts
+on:
+  push:
+    branches: [android-os-convergence]
+    paths: ['android-os-profiles/**','android-os-cognition/mobile_cycle.py','.github/workflows/android-os-profiles.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Isolated package with no desktop dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG="$(mktemp -d)"
+          python android-os-cognition/package_mobile.py "$PWD" "$PKG"
+          cp android-os-profiles/local_profiles.py "$PKG/"
+          cd /tmp
+          PYTHONPATH="$PKG" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v
+          PYTHONPATH="$PKG" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_profiles.py -v
