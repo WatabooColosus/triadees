@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Run from android-native after the profile bootstrap. Never modify the production
+# workflow until the identity-enabled candidate is certified.
+: "${TRIADE_GOOGLE_CONFIG:?Path to the official Wataboo google-services.json is required}"
+test -f "$TRIADE_GOOGLE_CONFIG"
+python3 - "$TRIADE_GOOGLE_CONFIG" <<'PY'
+import json,sys
+from pathlib import Path
+data=json.loads(Path(sys.argv[1]).read_text())
+clients=[c for c in data["client"] if c["client_info"]["android_client_info"]["package_name"]=="co.wataboo.triade"]
+assert len(clients)==1, "Wrong or ambiguous Android package"
+client=clients[0]
+assert data["project_info"]["project_id"], "Firebase project required"
+assert any(o.get("client_type")==3 and o.get("client_id","").endswith(".apps.googleusercontent.com") for o in client.get("oauth_client",[])), "Web OAuth client missing"
+assert any(o.get("client_type")==1 and o.get("android_info",{}).get("certificate_hash","").lower()=="44570885d15915cdfb5e0ab3202c4b43b76281e9" for o in client.get("oauth_client",[])), "Permanent signing certificate not registered"
+PY
+cp "$TRIADE_GOOGLE_CONFIG" app/google-services.json
+mkdir -p app/src/main/java/co/wataboo/triade/auth
+cp ../android-os-google-auth/GoogleIdentity.java app/src/main/java/co/wataboo/triade/auth/
+cp ../android-os-google-auth/google_profiles.py app/src/main/python/
+python3 - <<'PY'
+from pathlib import Path
+def edit(p, replacements):
+    p=Path(p)
+    s=p.read_text()
+    for old,new in replacements:
+        assert s.count(old)==1,(str(p),old[:100])
+        s=s.replace(old,new,1)
+    p.write_text(s)
+p=Path("build.gradle")
+s=p.read_text()
+assert s.count("plugins {")==1
+p.write_text(s.replace("plugins {","plugins {\n id 'com.google.gms.google-services' version '4.4.4' apply false",1))
+edit("app/build.gradle",[
+    ("plugins {","plugins {\n id 'com.google.gms.google-services'"),
+])
+with Path("app/build.gradle").open("a") as f:
+    f.write("""
+dependencies {
+ implementation platform('com.google.firebase:firebase-bom:35.2.0')
+ implementation 'com.google.firebase:firebase-auth'
+ implementation 'androidx.credentials:credentials:1.3.0'
+ implementation 'androidx.credentials:credentials-play-services-auth:1.3.0'
+ implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
+}
+""")
+with Path("gradle.properties").open("a") as f:
+    f.write("\nandroid.useAndroidX=true\n")
+edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
+    (' private volatile boolean localBusy=false;', ''' private volatile boolean localBusy=false;
+ private final co.wataboo.triade.auth.GoogleIdentity googleIdentity=new co.wataboo.triade.auth.GoogleIdentity();
+
+ private String profileRoot(){return new java.io.File(getFilesDir(),"local-profiles-v1").getAbsolutePath();}
+ private String googleProject(){return com.google.firebase.FirebaseApp.getInstance().getOptions().getProjectId();}
+ private void beginGoogleLogin(){
+  if(localBusy||!localToken.isEmpty())return;
+  localBusy=true;
+  googleIdentity.signIn(this,getString(R.string.default_web_client_id),new co.wataboo.triade.auth.GoogleIdentity.Callback(){
+   public void failed(String reason){
+    localBusy=false;reply("notice",error("Google: "+reason));
+   }
+   public void verified(String project,String uid,String sub,String email){
+    if(closed||isFinishing()||isDestroyed()){localBusy=false;return;}
+    android.widget.LinearLayout content=new android.widget.LinearLayout(MainActivity.this);
+    content.setOrientation(android.widget.LinearLayout.VERTICAL);
+    android.widget.TextView label=new android.widget.TextView(MainActivity.this);
+    label.setText("Cuenta verificada: "+email+"\\nCrea o restablece una clave LOCAL de mínimo 10 caracteres. No escribas tu contraseña de Google.");
+    content.addView(label);
+    android.widget.EditText pass=new android.widget.EditText(MainActivity.this);
+    pass.setInputType(129);pass.setHint("Clave local");content.addView(pass);
+    android.widget.EditText confirmation=new android.widget.EditText(MainActivity.this);
+    confirmation.setInputType(129);confirmation.setHint("Repite clave local");content.addView(confirmation);
+    android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(MainActivity.this)
+      .setTitle("Acceso sin conexión").setView(content).setNegativeButton("Cancelar",(d,w)->{localBusy=false;})
+      .setPositiveButton("Registrar",null).create();
+    dialog.setOnCancelListener(d->localBusy=false);
+    dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+     String secret=pass.getText().toString();
+     if(secret.length()<10||secret.length()>128||!secret.equals(confirmation.getText().toString())){
+      pass.setError("Usa 10 a 128 caracteres y confirma la misma clave");return;
+     }
+     pass.setText("");confirmation.setText("");dialog.dismiss();
+     io.execute(()->{try{
+      if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(getApplicationContext()));
+      String raw=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("enroll_json",profileRoot(),project,uid,sub,email,secret).toString();
+      JSONObject out=new JSONObject(raw);
+      if(!closed){localToken=out.getString("token");localUser=out.getString("user");}
+     }catch(Exception|LinkageError e){reply("notice",error("Registro local no completado"));}
+     finally{localBusy=false;}});
+    }));
+    dialog.show();
+   }
+  });
+ }'''),
+    ('   if(localToken.isEmpty())return;\n   if(!java.util.Arrays.asList', '''   if("googleSignIn".equals(action)){runOnUiThread(()->beginGoogleLogin());return;}
+   if(localToken.isEmpty())return;
+   if(!java.util.Arrays.asList'''),
+    ('"localLogin","localRegister","localLogout","localList","localNew","localHistory","localSend","localStatus","localDiagnostic").contains(op)', '"localGoogleProfiles","localOffline","localLogout","localList","localNew","localHistory","localSend","localStatus","localDiagnostic").contains(op)'),
+    ('    String result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();', '''    String result;
+    if("localGoogleProfiles".equals(op)){
+     result=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("list_json",root,googleProject()).toString();
+    }else if("localOffline".equals(op)){
+     if(!localToken.isEmpty())throw new SecurityException("Sign out first");
+     JSONObject args=new JSONObject(raw);
+     result=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("unlock_json",root,googleProject(),args.getString("owner"),args.getString("password")).toString();
+    }else{
+     result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();
+    }'''),
+])
+p=Path("ui.jsx")
+s=p.read_text()
+a=s.index(" if(!s.localAuthenticated)return ")
+b=s.index("\n return <main><header>",a)
+s=s[:a]+''' if(!s.localAuthenticated)return <GoogleAccess state={s} request={request} note={note} busy={busy}/>;'''+s[b:]
+s=s.replace("function App(){",'''function GoogleAccess({state,request,note,busy}){
+ const [profiles,SetProfiles]=useState([]),[owner,SetOwner]=useState(''),[key,SetKey]=useState(''),[error,SetError]=useState('');
+ useEffect(()=>{request('localGoogleProfiles').then(r=>{if(r.profiles){SetProfiles(r.profiles);SetOwner(r.profiles[0]?.owner||'')}});const listener=e=>SetError(e.detail?.error||'');window.addEventListener('native-notice',listener);return()=>window.removeEventListener('native-notice',listener)},[]);
+ return <main><section className="profile-login"><Logo/><h1>TRÍADE OS</h1><small>Agencia Digital Wataboo · Identidad Google</small>
+ <p>Valida tu cuenta con Google. Tus conversaciones permanecen en este dispositivo.</p>
+ <button className="primary" disabled={busy||state.localBusy} onClick={()=>{SetError('');action('googleSignIn')}}>Iniciar sesión con Google</button>
+ {profiles.length>0&&<><h2>Acceso local sin conexión</h2><label>Cuenta registrada<select value={owner} onChange={e=>SetOwner(e.target.value)}>{profiles.map(p=><option key={p.owner} value={p.owner}>{p.email}</option>)}</select></label>
+ <label>Clave local<input type="password" value={key} onChange={e=>SetKey(e.target.value)} autoComplete="off" maxLength={128}/></label>
+ <button disabled={busy||state.localBusy||key.length<10} onClick={async()=>{await request('localOffline',{owner,password:key});SetKey('')}}>Desbloquear sin conexión</button></>}
+ {(note||error)&&<p role="status">{note||error}</p>}<small>No se solicitan permisos para leer Gmail. Revalidación en línea requerida cada 30 días.</small>
+ </section></main>
+}
+function App(){''',1)
+p.write_text(s)
+PY
+echo GOOGLE_PROFILE_INTEGRATION_GENERATED
