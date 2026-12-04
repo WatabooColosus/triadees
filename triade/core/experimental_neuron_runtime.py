@@ -158,6 +158,27 @@ def should_activate(
 
     reasons: list[str] = []
 
+    foundational_domains = {
+        "cognitive_coordination",
+        "neuron_design",
+        "neuron_formation",
+    }
+
+    routed_domain = str(
+        context.get("semantic_domain")
+        or context.get("domain")
+        or ""
+    ).strip().lower()
+
+    if (
+        domain in foundational_domains
+        and domain == routed_domain
+        and neuron.get("status") == "stable"
+    ):
+        reasons.append(
+            "foundational_domain:explicit_context_match"
+        )
+
     if domain == "federation_android_edge" and any(
         x in text for x in ["android", "apk", "nodo", "edge", "feder", "pulso"]
     ):
