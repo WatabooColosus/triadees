@@ -55,7 +55,7 @@ public final class GoogleIdentity {
             GetSignInWithGoogleOption option = new GetSignInWithGoogleOption.Builder(webClientId).build();
             GetCredentialRequest request = new GetCredentialRequest.Builder()
                 .addCredentialOption(option).build();
-            Executor main = activity.getMainExecutor();
+            Executor main = activity::runOnUiThread;
             CredentialManager.create(activity).getCredentialAsync(
                 activity, request, new CancellationSignal(), main,
                 new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
