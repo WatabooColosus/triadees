@@ -269,7 +269,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Esa distinción importa aquí, donde ya hubo rutinas de arranque que
         # borraron lo aprendido.
         capabilities_result = bootstrap_core_capabilities()
-        model_acquisition_result = start_model_acquisition_background()
+        if __import__("platform").system().lower() == "android":
+            model_acquisition_result = {
+                "status": "disabled_android",
+                "reason": "manual_model_install_only",
+            }
+        else:
+            model_acquisition_result = start_model_acquisition_background()
         cfg = load_always_on_config()
         continuous_result = LIFE_PULSE.configure_continuous_runner(
             enabled=bool(cfg.get("continuous_runner_enabled", False)),
