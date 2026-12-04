@@ -1,0 +1,259 @@
+"""Private, per-account conversation ledger for the mobile cognitive profile.
+
+No remote login, no default credentials, no import of the legacy Bodega.
+Passwords are salted PBKDF2 hashes; sessions are process-local. History is
+app-private SQLite, not yet an encrypted multi-device vault or semantic memory.
+"""
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import closing
+from pathlib import Path
+
+_ITERATIONS = 600_000
+_SESSIONS = {}
+
+
+def _connect(root):
+    root = Path(root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(root / "profiles.sqlite3", timeout=10)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA journal_mode=WAL")
+    con.executescript("""
+        CREATE TABLE IF NOT EXISTS accounts(
+            id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, salt BLOB NOT NULL,
+            password_hash BLOB NOT NULL, failed INTEGER NOT NULL DEFAULT 0,
+            locked_until INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS conversations(
+            id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id),
+            title TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS turns(
+            id TEXT PRIMARY KEY, conversation TEXT NOT NULL REFERENCES conversations(id),
+            question TEXT NOT NULL, answer TEXT, status TEXT NOT NULL,
+            provenance TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '{}',
+            created TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE INDEX IF NOT EXISTS idx_turns_conversation ON turns(conversation);
+        CREATE TABLE IF NOT EXISTS auth_attempts(
+            name TEXT PRIMARY KEY, failed INTEGER NOT NULL, locked_until INTEGER NOT NULL);
+    """)
+    return con
+
+
+def _password(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, _ITERATIONS)
+
+
+def _username(name):
+    if not isinstance(name, str):
+        raise ValueError("Usuario inválido")
+    name = name.strip().casefold()
+    if not re.fullmatch(r"[a-z0-9_.-]{3,32}", name):
+        raise ValueError("Usuario: 3 a 32 letras, números, puntos o guiones")
+    return name
+
+
+def _check_password(password):
+    if not isinstance(password, str) or not 10 <= len(password) <= 128:
+        raise ValueError("Contraseña: 10 a 128 caracteres")
+
+
+def authenticate(root, name, password, create=False):
+    name = _username(name)
+    _check_password(password)
+    root = str(Path(root).resolve())
+    now = int(time.time())
+    with closing(_connect(root)) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        rate = con.execute(
+            "SELECT * FROM auth_attempts WHERE name=?", (name,)
+        ).fetchone()
+        if rate and rate["locked_until"] > now:
+            return {"error": "Demasiados intentos. Reintenta en 30 segundos."}
+        row = con.execute("SELECT * FROM accounts WHERE name=?", (name,)).fetchone()
+        if create:
+            if row:
+                return {"error": "No se pudo crear el usuario"}
+            salt = secrets.token_bytes(32)
+            ident = secrets.token_hex(16)
+            con.execute(
+                "INSERT INTO accounts(id,name,salt,password_hash) VALUES (?,?,?,?)",
+                (ident, name, salt, _password(password, salt)),
+            )
+        else:
+            salt = row["salt"] if row else bytes(32)
+            calculated = _password(password, salt)
+            expected = row["password_hash"] if row else bytes(32)
+            if not hmac.compare_digest(calculated, expected) or row is None:
+                failed = (rate["failed"] if rate else 0) + 1
+                until = now + 30 if failed >= 5 else 0
+                con.execute(
+                    "INSERT OR REPLACE INTO auth_attempts VALUES (?,?,?)",
+                    (name, 0 if until else failed, until),
+                )
+                return {"error": "Usuario o contraseña incorrectos"}
+            ident = row["id"]
+        con.execute("DELETE FROM auth_attempts WHERE name=?", (name,))
+        # A pending turn from a previous process is never silently re-executed.
+        con.execute(
+            "UPDATE turns SET status='interrupted' WHERE status='pending' "
+            "AND conversation IN (SELECT id FROM conversations WHERE owner=?)",
+            (ident,),
+        )
+    for token, value in list(_SESSIONS.items()):
+        if value[0] == root:
+            del _SESSIONS[token]
+    token = secrets.token_urlsafe(32)
+    _SESSIONS[token] = (root, ident)
+    return {"token": token, "user": name}
+
+
+def _owner(root, token):
+    session = _SESSIONS.get(token)
+    if not session or session[0] != str(Path(root).resolve()):
+        raise PermissionError("Inicia sesión local")
+    return session[1]
+
+
+def _conversation(con, owner, ident):
+    row = con.execute(
+        "SELECT id,title FROM conversations WHERE id=? AND owner=?", (ident, owner)
+    ).fetchone()
+    if not row:
+        raise PermissionError("Conversación no disponible")
+    return row
+
+
+def _history(con, ident):
+    rows = con.execute(
+        "SELECT id,question,answer,status,provenance,created FROM turns "
+        "WHERE conversation=? ORDER BY rowid DESC LIMIT 200", (ident,)
+    ).fetchall()
+    return [dict(row) for row in reversed(rows)]
+
+
+def _send(root, token, ident, question, transport):
+    owner = _owner(root, token)
+    if (
+        not isinstance(question, str)
+        or not question.strip()
+        or len(question.encode("utf-8")) > 512
+        or "<|" in question
+        or "\x00" in question
+    ):
+        raise ValueError("Mensaje de 1 a 512 bytes UTF-8, sin tokens de control")
+    from mobile_cycle import run_slice
+    from triade.models.android_native_provider import AndroidNativeProvider
+
+    with closing(_connect(root)) as con, con:
+        _conversation(con, owner, ident)
+        history = [
+            {"question": row["question"], "answer": row["answer"]}
+            for row in _history(con, ident)
+            if row["status"] == "completed" and row["answer"]
+        ]
+        turn = secrets.token_hex(16)
+        con.execute(
+            "INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'pending')",
+            (turn, ident, question),
+        )
+    observed = []
+
+    def generate(system, prompt, limit):
+        raw = str(transport.generate(system, prompt, limit))
+        observed.append(json.loads(raw))
+        return raw
+
+    try:
+        result = run_slice(
+            Path(root) / "scratch", question, AndroidNativeProvider(generate),
+            history=history[-4:],
+        )
+        provenance = result.get("provider", "policy")
+        answer = result.get("response")
+        if result.get("status") == "ok":
+            if len(observed) != 1 or result.get("trace_integrity") != "verified":
+                raise RuntimeError("native response not verified")
+            if (
+                history and len(str(answer)) > 40
+                and question.strip() != history[-1]["question"].strip()
+                and str(answer).strip() == str(history[-1]["answer"]).strip()
+            ):
+                raise RuntimeError("respuesta repetida sin evidencia de continuidad")
+            status = "completed"
+        elif result.get("status") == "policy" and not observed:
+            provenance, status = "policy", "completed"
+        else:
+            answer, provenance, status = None, "", "blocked"
+        evidence = {
+            key: result.get(key)
+            for key in ("run_id", "scope", "safety", "trace_integrity", "intent", "reason")
+        }
+        if observed:
+            evidence["generated_tokens"] = observed[0].get("generated_tokens")
+            evidence["prompt_tokens"] = observed[0].get("prompt_tokens")
+            evidence["elapsed_ms"] = observed[0].get("elapsed_ms")
+    except Exception as exc:  # noqa: BLE001 - persist failure, never fake response
+        answer, provenance, status = None, "", "blocked"
+        evidence = {"reason": type(exc).__name__}
+    with closing(_connect(root)) as con, con:
+        _conversation(con, _owner(root, token), ident)
+        con.execute(
+            "UPDATE turns SET answer=?,status=?,provenance=?,evidence=? "
+            "WHERE id=? AND status='pending'",
+            (answer, status, provenance, json.dumps(evidence), turn),
+        )
+        return {"turns": _history(con, ident), "last": evidence, "status": status}
+
+
+def dispatch(root, token, op, raw, transport=None):
+    args = json.loads(raw)
+    if op in {"localLogin", "localRegister"}:
+        result = authenticate(root, args.get("username"), args.get("password"),
+                              create=op == "localRegister")
+    elif op == "localLogout":
+        _owner(root, token)
+        _SESSIONS.pop(token, None)
+        result = {"ok": True}
+    else:
+        owner = _owner(root, token)
+        if op == "localSend":
+            result = _send(root, token, args.get("id"), args.get("text"), transport)
+        else:
+            with closing(_connect(root)) as con, con:
+                if op == "localList":
+                    result = {"conversations": [
+                        dict(row) for row in con.execute(
+                            "SELECT id,title,created FROM conversations WHERE owner=? "
+                            "ORDER BY rowid DESC LIMIT 200", (owner,)
+                        )
+                    ]}
+                elif op == "localNew":
+                    ident = secrets.token_hex(16)
+                    title = str(args.get("title") or "Nueva conversación")[:80]
+                    con.execute(
+                        "INSERT INTO conversations(id,owner,title) VALUES (?,?,?)",
+                        (ident, owner, title),
+                    )
+                    result = {"id": ident}
+                elif op == "localHistory":
+                    ident = args.get("id")
+                    _conversation(con, owner, ident)
+                    result = {"turns": _history(con, ident)}
+                elif op == "localStatus":
+                    row = con.execute(
+                        "SELECT t.evidence,t.status,t.provenance FROM turns t JOIN conversations c "
+                        "ON t.conversation=c.id WHERE c.owner=? ORDER BY t.rowid DESC LIMIT 1",
+                        (owner,),
+                    ).fetchone()
+                    result = {"sqlite": con.execute("PRAGMA quick_check").fetchone()[0],
+                              "last": dict(row) if row else None}
+                else:
+                    raise ValueError("Operación local no permitida")
+    return json.dumps(result, ensure_ascii=False)
