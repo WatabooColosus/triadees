@@ -4,6 +4,17 @@ set -euo pipefail
 # workflow until the identity-enabled candidate is certified.
 : "${TRIADE_GOOGLE_CONFIG:?Path to the official Wataboo google-services.json is required}"
 test -f "$TRIADE_GOOGLE_CONFIG"
+: "${TRIADE_ADMIN_EMAIL:?Authorized administrator email required}"
+python3 - <<'PY'
+import hashlib,os,re
+from pathlib import Path
+email=os.environ["TRIADE_ADMIN_EMAIL"].strip().casefold()
+assert re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",email), "Invalid administrator email"
+digest=hashlib.sha256(email.encode()).hexdigest()
+p=Path("app/src/main/res/values/triade_admin.xml")
+p.parent.mkdir(parents=True,exist_ok=True)
+p.write_text('<resources><string name="triade_admin_hash" translatable="false">'+digest+'</string></resources>')
+PY
 python3 - "$TRIADE_GOOGLE_CONFIG" <<'PY'
 import json,sys
 from pathlib import Path
@@ -53,6 +64,14 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
 
  private String profileRoot(){return new java.io.File(getFilesDir(),"local-profiles-v1").getAbsolutePath();}
  private String googleProject(){return com.google.firebase.FirebaseApp.getInstance().getOptions().getProjectId();}
+ private String adminHash(){return getString(R.string.triade_admin_hash);}
+ private boolean isAuthorizedAdmin(String email){
+  try{
+   byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(email.trim().toLowerCase(java.util.Locale.ROOT).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+   StringBuilder hex=new StringBuilder();for(byte b:hash)hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+   return java.security.MessageDigest.isEqual(hex.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII),adminHash().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+  }catch(Exception e){return false;}
+ }
  private void beginGoogleLogin(){
   if(localBusy||!localToken.isEmpty())return;
   localBusy=true;
@@ -62,6 +81,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
    }
    public void verified(String project,String uid,String sub,String email){
     if(closed||isFinishing()||isDestroyed()){localBusy=false;return;}
+    if(!isAuthorizedAdmin(email)){localBusy=false;reply("notice",error("Esta cuenta de Google no está autorizada para Tríade."));return;}
     android.widget.LinearLayout content=new android.widget.LinearLayout(MainActivity.this);
     content.setOrientation(android.widget.LinearLayout.VERTICAL);
     android.widget.TextView label=new android.widget.TextView(MainActivity.this);
@@ -83,7 +103,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
      pass.setText("");confirmation.setText("");dialog.dismiss();
      io.execute(()->{try{
       if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(getApplicationContext()));
-      String raw=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("enroll_json",profileRoot(),project,uid,sub,email,secret).toString();
+      String raw=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("enroll_admin_json",profileRoot(),project,uid,sub,email,secret,adminHash()).toString();
       JSONObject out=new JSONObject(raw);
       if(!closed){localToken=out.getString("token");localUser=out.getString("user");}
      }catch(Exception|LinkageError e){reply("notice",error("Registro local no completado"));}
@@ -99,11 +119,11 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     ('"localLogin","localRegister","localLogout","localList","localNew","localHistory","localSend","localStatus","localDiagnostic").contains(op)', '"localGoogleProfiles","localOffline","localLogout","localList","localNew","localHistory","localSend","localStatus","localDiagnostic").contains(op)'),
     ('    String result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();', '''    String result;
     if("localGoogleProfiles".equals(op)){
-     result=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("list_json",root,googleProject()).toString();
+     result=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("list_admin_json",root,googleProject(),adminHash()).toString();
     }else if("localOffline".equals(op)){
      if(!localToken.isEmpty())throw new SecurityException("Sign out first");
      JSONObject args=new JSONObject(raw);
-     result=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("unlock_json",root,googleProject(),args.getString("owner"),args.getString("password")).toString();
+     result=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("unlock_admin_json",root,googleProject(),args.getString("owner"),args.getString("password"),adminHash()).toString();
     }else{
      result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();
     }'''),
@@ -117,7 +137,7 @@ s=s.replace("function App(){",'''function GoogleAccess({state,request,note,busy}
  const [profiles,SetProfiles]=useState([]),[owner,SetOwner]=useState(''),[key,SetKey]=useState(''),[error,SetError]=useState('');
  useEffect(()=>{request('localGoogleProfiles').then(r=>{if(r.profiles){SetProfiles(r.profiles);SetOwner(r.profiles[0]?.owner||'')}});const listener=e=>SetError(e.detail?.error||'');window.addEventListener('native-notice',listener);return()=>window.removeEventListener('native-notice',listener)},[]);
  return <main><section className="profile-login"><Logo/><h1>TRÍADE OS</h1><small>Agencia Digital Wataboo · Identidad Google</small>
- <p>Valida tu cuenta con Google. Tus conversaciones permanecen en este dispositivo.</p>
+ <p>Acceso reservado a la cuenta administradora autorizada. Tus conversaciones permanecen en este dispositivo.</p>
  <button className="primary" disabled={busy||state.localBusy} onClick={()=>{SetError('');action('googleSignIn')}}>Iniciar sesión con Google</button>
  <details><summary>Actualización y recuperación</summary><p>{state.update?.version||'—'} · {state.update?.status||'Sin comprobación'}</p>{state.update?.progress?.total>0&&<progress max={state.update.progress.total} value={state.update.progress.received}/>}<div className="row"><button disabled={state.update?.busy} onClick={()=>action('updateCheck')}>Buscar actualización</button><button disabled={!state.update?.ready||state.update?.busy} onClick={()=>action('updateInstall')}>Instalar</button></div></details>
  {profiles.length>0&&<><h2>Acceso local sin conexión</h2><label>Cuenta registrada<select value={owner} onChange={e=>SetOwner(e.target.value)}>{profiles.map(p=><option key={p.owner} value={p.owner}>{p.email}</option>)}</select></label>
