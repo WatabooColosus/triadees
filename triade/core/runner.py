@@ -1429,6 +1429,7 @@ class TriadeRunner:
             )
 
         neuron_orchestration = orchestrate_run_neurons(
+            semantic_domain=semantic_domain,
             db_path=self.db_path,
             input_packet=input_packet,
             signals=signals,

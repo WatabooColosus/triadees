@@ -33,6 +33,7 @@ def orchestrate_run_neurons(
     output: Any,
     edge_usage: dict[str, Any],
     autopromotion_events: list[dict[str, Any]] | None = None,
+    semantic_domain: str | None = None,
 ) -> dict[str, Any]:
     """Construye eventos de sistema y ejecuta neuronas activas con contributions."""
     system_events = build_system_events(
@@ -44,13 +45,18 @@ def orchestrate_run_neurons(
     )
     system_events = filter_obsolete_edge_debt(system_events, edge_usage)
 
-    living_context = (input_packet.context or {}).get("living_context")
+    routing_context = dict(input_packet.context or {})
+
+    if semantic_domain and semantic_domain.strip():
+        routing_context["semantic_domain"] = semantic_domain.strip()
+
+    living_context = routing_context.get("living_context")
     mission_selection = select_relevant_missions(
         user_input=input_packet.user_input,
-        domain=str((input_packet.context or {}).get("semantic_domain") or ""),
+        domain=str(routing_context.get("semantic_domain") or routing_context.get("domain") or ""),
         memory_context=living_context
         if isinstance(living_context, dict)
-        else input_packet.context or {},
+        else routing_context,
         db_path=db_path,
         limit=5,
     )
@@ -58,7 +64,7 @@ def orchestrate_run_neurons(
     experimental_neuron_activity = run_experimental_neurons(
         db_path=str(db_path),
         user_input=input_packet.user_input,
-        context=input_packet.context or {},
+        context=routing_context,
         signals=signals,
         edge_usage=edge_usage,
         system_events=system_events,
