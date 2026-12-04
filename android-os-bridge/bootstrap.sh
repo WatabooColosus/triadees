@@ -52,7 +52,7 @@ edit("app/src/main/java/co/wataboo/triade/standalone/MainActivity.java",[
    result=out.toString(2);
    android.util.Log.i("TriadeRuntime","NATIVE_PROVIDER_PASS tokens="+out.getInt("generated_tokens")+" calls="+out.getInt("native_calls"));
   }catch(Exception|LinkageError e){result="Proveedor bloqueado: "+e.getClass().getSimpleName()+" "+e.getMessage();android.util.Log.e("TriadeRuntime","Provider bridge failure",e);}
-  final String value=result;runOnUiThread(()->{active=false;show(value);});
+  final String value=result;runOnUiThread(()->{active=false;show(value);});});
  }
  private void infer(String prompt,int max){''')
 ])
