@@ -212,6 +212,62 @@ def _send(root, token, ident, question, transport):
         return {"turns": _history(con, ident), "last": evidence, "status": status}
 
 
+def _diagnostic(root, command, transport):
+    """Read-only diagnostics. No shell, arbitrary code, or conversational writes."""
+    if command == "help":
+        return {"commands": ["help", "version", "doctor", "model.test"],
+                "shell": False, "scope": "authenticated local diagnostics"}
+    if command == "version":
+        import sys
+
+        return {"python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version,
+                "profile": "mobile_accounts_v1", "full_runner": False}
+    if command == "doctor":
+        with closing(_connect(root)) as con:
+            integrity = con.execute("PRAGMA quick_check").fetchone()[0]
+            con.execute("CREATE VIRTUAL TABLE temp.probe_fts USING fts5(body)")
+            con.execute("INSERT INTO probe_fts VALUES ('triade')")
+            fts = con.execute(
+                "SELECT count(*) FROM probe_fts WHERE probe_fts MATCH 'triade'"
+            ).fetchone()[0] == 1
+        return {"sqlite_integrity": integrity, "fts5": fts,
+                "status": "PASS" if integrity == "ok" and fts else "BLOCKED",
+                "full_runner": False, "semantic_recall": False}
+    if command == "model.test":
+        from triade.models.android_native_provider import AndroidNativeProvider, MODEL
+
+        observations = []
+
+        def generate(system, prompt, limit):
+            raw = str(transport.generate(system, prompt, limit))
+            observations.append(json.loads(raw))
+            return raw
+
+        provider = AndroidNativeProvider(generate)
+        # Separate successful transport from a tiny, objectively scored task.
+        result = provider.generate(
+            MODEL, "Cuanto es 7 + 5? Responde solamente con el numero.",
+            system="Responde con un numero entero, sin explicacion.",
+            options={"num_predict": 24},
+        )
+        exact = bool(result.ok and re.fullmatch(r"\s*12[.]?\s*", result.text))
+        sample = observations[-1] if observations else {}
+        return {
+            "status": "PASS" if exact else "BLOCKED",
+            "transport_ok": result.ok,
+            "arithmetic_exact": exact,
+            "response": result.text if result.ok else None,
+            "generated_tokens": sample.get("generated_tokens"),
+            "elapsed_ms": sample.get("elapsed_ms"),
+            "model_sha256": sample.get("model_sha256"),
+            "cpu_threads": sample.get("cpu_threads"),
+            "gpu_layers": sample.get("gpu_layers"),
+            "knowledge_accuracy_certified": False,
+            "scope": "single arithmetic diagnostic; not general knowledge",
+        }
+    return {"error": "Comando no permitido. Escribe help."}
+
+
 def dispatch(root, token, op, raw, transport=None):
     args = json.loads(raw)
     if op in {"localLogin", "localRegister"}:
@@ -225,6 +281,8 @@ def dispatch(root, token, op, raw, transport=None):
         owner = _owner(root, token)
         if op == "localSend":
             result = _send(root, token, args.get("id"), args.get("text"), transport)
+        elif op == "localDiagnostic":
+            result = _diagnostic(root, args.get("command"), transport)
         else:
             with closing(_connect(root)) as con, con:
                 if op == "localList":
