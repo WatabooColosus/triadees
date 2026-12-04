@@ -11,7 +11,7 @@ data=json.loads(Path(sys.argv[1]).read_text())
 clients=[c for c in data["client"] if c["client_info"]["android_client_info"]["package_name"]=="co.wataboo.triade"]
 assert len(clients)==1, "Wrong or ambiguous Android package"
 client=clients[0]
-assert data["project_info"]["project_id"], "Firebase project required"
+assert data["project_info"]["project_id"]=="triadeos-b1df1", "Wrong Wataboo Firebase project"
 assert any(o.get("client_type")==3 and o.get("client_id","").endswith(".apps.googleusercontent.com") for o in client.get("oauth_client",[])), "Web OAuth client missing"
 assert any(o.get("client_type")==1 and o.get("android_info",{}).get("certificate_hash","").lower()=="44570885d15915cdfb5e0ab3202c4b43b76281e9" for o in client.get("oauth_client",[])), "Permanent signing certificate not registered"
 PY
@@ -94,7 +94,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
   });
  }'''),
     ('   if(localToken.isEmpty())return;\n   if(!java.util.Arrays.asList', '''   if("googleSignIn".equals(action)){runOnUiThread(()->beginGoogleLogin());return;}
-   if(localToken.isEmpty())return;
+   if(localToken.isEmpty()&&!java.util.Arrays.asList("updateCheck","updateInstall","installer").contains(action))return;
    if(!java.util.Arrays.asList'''),
     ('"localLogin","localRegister","localLogout","localList","localNew","localHistory","localSend","localStatus","localDiagnostic").contains(op)', '"localGoogleProfiles","localOffline","localLogout","localList","localNew","localHistory","localSend","localStatus","localDiagnostic").contains(op)'),
     ('    String result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();', '''    String result;
@@ -119,6 +119,7 @@ s=s.replace("function App(){",'''function GoogleAccess({state,request,note,busy}
  return <main><section className="profile-login"><Logo/><h1>TRÍADE OS</h1><small>Agencia Digital Wataboo · Identidad Google</small>
  <p>Valida tu cuenta con Google. Tus conversaciones permanecen en este dispositivo.</p>
  <button className="primary" disabled={busy||state.localBusy} onClick={()=>{SetError('');action('googleSignIn')}}>Iniciar sesión con Google</button>
+ <details><summary>Actualización y recuperación</summary><p>{state.update?.version||'—'} · {state.update?.status||'Sin comprobación'}</p>{state.update?.progress?.total>0&&<progress max={state.update.progress.total} value={state.update.progress.received}/>}<div className="row"><button disabled={state.update?.busy} onClick={()=>action('updateCheck')}>Buscar actualización</button><button disabled={!state.update?.ready||state.update?.busy} onClick={()=>action('updateInstall')}>Instalar</button></div></details>
  {profiles.length>0&&<><h2>Acceso local sin conexión</h2><label>Cuenta registrada<select value={owner} onChange={e=>SetOwner(e.target.value)}>{profiles.map(p=><option key={p.owner} value={p.owner}>{p.email}</option>)}</select></label>
  <label>Clave local<input type="password" value={key} onChange={e=>SetKey(e.target.value)} autoComplete="off" maxLength={128}/></label>
  <button disabled={busy||state.localBusy||key.length<10} onClick={async()=>{await request('localOffline',{owner,password:key});SetKey('')}}>Desbloquear sin conexión</button></>}
