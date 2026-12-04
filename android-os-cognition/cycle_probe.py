@@ -1,4 +1,5 @@
 """Device entrypoint. Nonpersistent and explicit about limited cognitive scope."""
+
 import json
 
 from mobile_cycle import run_slice
