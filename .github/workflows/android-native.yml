@@ -63,7 +63,9 @@ jobs:
           mkdir -p dist
           "$BT/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
           "$BT/apksigner" sign --ks "$KS" --ks-key-alias triade --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out dist/Triade-Android.apk aligned.apk
-          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk
+          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk > dist/signature.txt
+          cat dist/signature.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb" dist/signature.txt
           "$BT/aapt" dump badging dist/Triade-Android.apk > dist/badging.txt
           grep -F "versionCode='$((100 + TRIADE_VERSION_CODE))'" dist/badging.txt
           (cd dist && sha256sum Triade-Android.apk > SHA256SUMS)
