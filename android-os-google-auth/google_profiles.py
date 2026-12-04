@@ -7,6 +7,7 @@ This module does not itself verify Google tokens or make network requests.
 """
 import hashlib
 import hmac
+import json
 import secrets
 import time
 from contextlib import closing
@@ -147,3 +148,15 @@ def unlock(root, project, owner, offline_password):
     result = _session(root, owner, row["email"])
     result["identity"] = "google_registered_offline"
     return result
+
+
+def enroll_json(root, project, uid, sub, email, offline_password):
+    return json.dumps(enroll_verified(root, project, uid, sub, email, offline_password), ensure_ascii=False)
+
+
+def list_json(root, project):
+    return json.dumps({"profiles": list_profiles(root, project)}, ensure_ascii=False)
+
+
+def unlock_json(root, project, owner, offline_password):
+    return json.dumps(unlock(root, project, owner, offline_password), ensure_ascii=False)
