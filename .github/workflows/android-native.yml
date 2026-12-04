@@ -2,7 +2,7 @@ name: Triade Android signed update channel
 on:
   push:
     branches: [android-native-v0.1]
-    paths: ['android-native/**', '.github/workflows/android-native.yml']
+    paths: ['android-native/**', 'android-os-updater/**', '.github/workflows/android-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -57,8 +57,9 @@ jobs:
       - name: Generate project
         run: |
           test "$(git rev-parse HEAD)" = "fcbe380085b2082a1b96e508ca41e6feb94fa2ee"
-          test "$((100 + TRIADE_VERSION_CODE))" -gt 117
+          test "$((100 + TRIADE_VERSION_CODE))" -gt 118
           bash ../android-os-cognition/bootstrap.sh
+          bash "$GITHUB_WORKSPACE/android-os-updater/progress.sh"
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/convergence-source/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/convergence-source/android-os-cognition" -p 'test_mobile_cycle.py' -v)
           (cd ../android-standalone && PYTHONPATH=app/src/main/python python3.13 -m unittest -v test_runtime.py)
           grep -q 'TRIADE_VERSION_CODE' app/build.gradle
@@ -143,14 +144,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Download and verify actual production baseline 117
+      - name: Download and verify actual production baseline 118
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           mkdir baseline
-          gh release download android-native-v117 --repo "$GH_REPO" --pattern Triade-Android.apk --pattern SHA256SUMS --dir baseline
+          gh release download android-native-v118 --repo "$GH_REPO" --pattern Triade-Android.apk --pattern SHA256SUMS --dir baseline
           (cd baseline && sha256sum -c SHA256SUMS)
           sdkmanager 'build-tools;35.0.0'
           BT="$ANDROID_HOME/build-tools/35.0.0"
@@ -159,7 +160,7 @@ jobs:
             "$BT/aapt" dump badging "$apk" | head -1
           done
           "$BT/aapt" dump badging baseline/Triade-Android.apk > baseline-badging.txt
-          grep -F "versionCode='117'" baseline-badging.txt
+          grep -F "versionCode='118'" baseline-badging.txt
       - name: Same-package upgrade and offline native inference
         shell: bash
         run: |
@@ -336,4 +337,4 @@ jobs:
           test "$HEAD" = "$GITHUB_SHA" || { echo "::error::Superseded candidate"; exit 1; }
           CODE=$((100 + TRIADE_VERSION_CODE))
           TAG="android-native-v$CODE"
-          gh release create "$TAG" dist/Triade-Android.apk dist/SHA256SUMS --target "$GITHUB_SHA" --title "Tríade OS · Motor interno experimental · $CODE" --notes "Signed experimental update: actual production 117 upgrade, internal Python/SQLite, offline Qwen model, JNI provider and original mobile cognitive cycle tested on Android 16 emulator. No Termux needed for internal conversation. No persistent chat history or full Runner, Creadora/Formadora or autonomous supervisor certification. Legacy private data canary not tested on release; installation identity and internal SQLite recovery verified." --prerelease
+          gh release create "$TAG" dist/Triade-Android.apk dist/SHA256SUMS --target "$GITHUB_SHA" --title "Tríade OS · Motor interno experimental · $CODE" --notes "Signed experimental update: actual production 118 upgrade; adds actual-byte download progress, speed, estimated time, stall reporting and verification phases. Download progress arithmetic tested on host; no live large-download UI certification. Internal Python/SQLite, offline Qwen model, JNI provider and original mobile cognitive cycle tested on Android 16 emulator. No Termux needed for internal conversation. No persistent chat history or full Runner, Creadora/Formadora or autonomous supervisor certification. Legacy private data canary not tested on release; installation identity and internal SQLite recovery verified." --prerelease
