@@ -2,6 +2,7 @@
 Host acceptance only until Android dependency packaging and device tests pass.
 No tools, semantic retrieval, durable conversation, learning or full Runner.
 """
+
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -20,24 +21,32 @@ from triade.core.verification import Verifier
 class MobileCentral(Central):
     @staticmethod
     def system_prompt():
-        return ("Eres Tríade Ω, prototipo local de Agencia Digital Wataboo. "
-                "Responde en el idioma del usuario, de forma breve. "
-                "No afirmes que tienes memoria conversacional, Internet, herramientas "
-                "ni aprendizaje persistente en esta prueba. No inventes datos.")
+        return (
+            "Eres Tríade Ω, prototipo local de Agencia Digital Wataboo. "
+            "Responde en el idioma del usuario, de forma breve. "
+            "No afirmes que tienes memoria conversacional, Internet, herramientas "
+            "ni aprendizaje persistente en esta prueba. No inventes datos."
+        )
 
     @staticmethod
-    def _build_prompt(identity, input_packet, signals, memory, crystal, plan, wants_audit):
+    def _build_prompt(
+        identity, input_packet, signals, memory, crystal, plan, wants_audit
+    ):
         # Compact profile: only current input and actual rule signals.
         # Never truncate the current question to fit; reject excess at entry.
-        return (f"Intención: {signals.intent}. Riesgo: {signals.risk}. "
-                f"Tono: {signals.tone}. Responde a esta solicitud:\n"
-                + input_packet.user_input)
+        return (
+            f"Intención: {signals.intent}. Riesgo: {signals.risk}. "
+            f"Tono: {signals.tone}. Responde a esta solicitud:\n"
+            + input_packet.user_input
+        )
 
     @staticmethod
     def _identity_capability_response(identity):
-        return ("Soy Tríade Ω, prototipo cognitivo local de Agencia Digital Wataboo. "
-                "Este perfil analiza señales por reglas, prepara un plan y puede consultar "
-                "un modelo local. No integra todavía memoria conversacional ni herramientas.")
+        return (
+            "Soy Tríade Ω, prototipo cognitivo local de Agencia Digital Wataboo. "
+            "Este perfil analiza señales por reglas, prepara un plan y puede consultar "
+            "un modelo local. No integra todavía memoria conversacional ni herramientas."
+        )
 
 
 def run_slice(root, text, provider):
@@ -52,38 +61,64 @@ def run_slice(root, text, provider):
     # Constructor uses isolated temporary DB; original _analyze_rules is deliberately
     # called instead of analyze, which would sample desktop sensors and persist mood.
     with TemporaryDirectory(prefix="slice-", dir=root) as stage:
-        hypo = Hypothalamus(model_client=None, db_path=str(Path(stage)/"hypo.sqlite3"))
+        hypo = Hypothalamus(
+            model_client=None, db_path=str(Path(stage) / "hypo.sqlite3")
+        )
         signals = hypo._analyze_rules(packet, mood=None)
-        memory = MemoryPacket(packet.run_id, semantic_recall={"status":"unavailable"})
+        memory = MemoryPacket(packet.run_id, semantic_recall={"status": "unavailable"})
         crystal = Crystal().regulate(signals, memory)
         plan = MobileCentral(model_client=None).plan(packet, signals, memory, crystal)
         safety = Safety().review(signals, plan, crystal, memory)
-        base = {"run_id":packet.run_id, "scope":"mobile_cognitive_slice",
-                "hypothalamus_mode":"original_rules_only", "safety":safety.status,
-                "risk":safety.risk_level, "intent":signals.intent,
-                "memory_persisted":False, "tools_executed":False, "runner_connected":False}
+        base = {
+            "run_id": packet.run_id,
+            "scope": "mobile_cognitive_slice",
+            "hypothalamus_mode": "original_rules_only",
+            "safety": safety.status,
+            "risk": safety.risk_level,
+            "intent": signals.intent,
+            "memory_persisted": False,
+            "tools_executed": False,
+            "runner_connected": False,
+        }
         if safety.status != "approved" or plan.tools:
             return dict(base, status="blocked", reason="plan_not_approved")
         central = MobileCentral(model_client=provider, central_model="qwen2.5:0.5b")
         output = central.respond(packet, signals, memory, crystal, plan)
         if output.model_provider == "policy":
-            return dict(base, status="policy", response=output.response,
-                        native_generation=False)
+            return dict(
+                base, status="policy", response=output.response, native_generation=False
+            )
         # Fail closed on Central's legacy fallback, and never publish a fallback
         # as a native response or save it to Bodega.
         if not output.model_ok or output.model_provider != "llama.cpp-android-jni":
             return dict(base, status="blocked", reason="native_generation_unverified")
-        output.memory_diff = {"stored":False,"central_model_ok":True,
-                              "hypothalamus_model_ok":False}
+        output.memory_diff = {
+            "stored": False,
+            "central_model_ok": True,
+            "hypothalamus_model_ok": False,
+        }
         report = Verifier().verify(output, safety, crystal, memory)
-        trace = build_triadic_cycle_trace(input_packet=packet, signals=signals,
-            memory=memory, crystal=crystal, plan=plan.to_dict(), safety=safety,
-            output=output, hypothalamus_model_result={"ok":False,"provider":"rules"})
+        trace = build_triadic_cycle_trace(
+            input_packet=packet,
+            signals=signals,
+            memory=memory,
+            crystal=crystal,
+            plan=plan.to_dict(),
+            safety=safety,
+            output=output,
+            hypothalamus_model_result={"ok": False, "provider": "rules"},
+        )
         integrity = verify_triadic_cycle_trace(trace)
         if report.status != "ok" or integrity["status"] != "verified":
             return dict(base, status="blocked", reason="verification_failed")
-        return dict(base,status="ok",response=output.response,
-                    provider=output.model_provider, native_generation=True,
-                    trace_integrity=integrity["status"],
-                    degraded_components=trace.degraded_components,
-                    verification_status=report.status, verification_warnings=report.warnings)
+        return dict(
+            base,
+            status="ok",
+            response=output.response,
+            provider=output.model_provider,
+            native_generation=True,
+            trace_integrity=integrity["status"],
+            degraded_components=trace.degraded_components,
+            verification_status=report.status,
+            verification_warnings=report.warnings,
+        )
