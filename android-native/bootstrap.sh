@@ -29,6 +29,7 @@ EOF
 cat > app/src/main/AndroidManifest.xml <<'EOF'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -155,8 +156,8 @@ public class MainActivity extends Activity {
   });
   web.addJavascriptInterface(new Bridge(),"Triade");
   web.loadUrl("file:///android_asset/index.html");
-  Updates.schedule(this);
-  Updates.start(this,false);
+  try { Updates.schedule(this); Updates.start(this,false); }
+  catch(RuntimeException e){android.util.Log.w("TriadeUpdates","Updater startup unavailable",e);Updates.status(this,"Actualizador no disponible; la interfaz sigue operativa");}
   if(Build.VERSION.SDK_INT>=35){web.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets b=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(b.left,b.top,b.right,b.bottom);return insets;});web.requestApplyInsets();}
  }
  private void reply(String id,JSONObject result){runOnUiThread(()->{if(!closed)web.evaluateJavascript("window.nativeReply("+JSONObject.quote(id)+","+result.toString()+")",null);});}
@@ -250,7 +251,7 @@ function App(){const [s,S]=useState(read),[tab,T]=useState('Inicio'),[note,N]=us
  {tab==='Inicio'&&<><section><h2>Supervisor local</h2><div className="row"><strong className={s.running?'ok':'muted'}>{s.running?'Activo':'Detenido'}</strong><button className="primary" onClick={()=>action(s.running?'stop':'start')}>{s.running?'Detener':'Activar supervisor'}</button></div><div className="row">API Tríade <span>{s.running&&s.checks?.timestamp?health(s.checks.api):'Sin observación activa'}</span></div><div className="row">Ollama <span>{s.running&&s.checks?.timestamp?health(s.checks.ollama):'Sin observación activa'}</span></div><small>Consulta cada 30 s. Sin arranque de modelos ni reinicios automáticos.</small></section><div className="grid">{tiles.map(([k,v])=><div key={k} className="tile"><h3>{k}</h3><div className="value">{v}</div></div>)}</div><section><h2>Arquitectura</h2><p>Central · Hipotálamo · Bodega · Cristal · Safety · Verificación</p><small>El estado individual de las neuronas requiere un endpoint certificado. No se simula actividad.</small></section></>}
  {tab==='Conversar'&&<section><h2>Conversación local autenticada</h2>{!s.logged?<><label>Usuario<input autoComplete="off" value={user} onChange={e=>U(e.target.value)}/></label><label>Contraseña<input type="password" autoComplete="off" value={pass} onChange={e=>P(e.target.value)}/></label><button className="primary" disabled={busy||!user||!pass} onClick={()=>{run('login',{username:user,password:pass});P('')}}>Iniciar sesión</button></>:<><div className="row"><button disabled={busy} onClick={()=>run('new')}>Nueva conversación</button><button disabled={busy} onClick={()=>run('logout')}>Cerrar sesión</button></div>{history.map((h,i)=><div key={i} className={'msg '+(h.role==='Tú'?'user':'')}><small>{h.role}</small><div>{h.text}</div></div>)}{s.pending&&<p className="warn">Turno sin confirmar. No se repite. Requiere reconciliación en el motor.</p>}<textarea maxLength={2000} placeholder="Escribe a Tríade" value={msg} onChange={e=>M(e.target.value)}/><button className="primary" disabled={busy||!s.conversation||s.pending||!msg.trim()} onClick={()=>{const text=msg;H(h=>[...h,{role:'Tú',text}]);M('');run('turn',{text})}}>Enviar</button></>} {busy&&<p>Operación en curso…</p>}<p>Solo 127.0.0.1:8010. Se requiere motor instalado y ruta conversacional certificada.</p></section>}
  {tab==='Permisos'&&<section><h2>Compuerta humana</h2><div className="row"><span>Notificaciones · {s.notifications?'Permitidas':'No permitidas'}</span><button onClick={()=>action('notifications')}>Solicitar</button></div><div className="row"><span>Batería · {s.batteryExempt?'Sin optimización':'Gestionada por Android'}</span><button onClick={()=>action('battery')}>Ajustes</button></div><div className="row"><span>Motor Termux</span><button onClick={()=>action('termuxSettings')}>Permisos de Termux</button><button onClick={()=>action('termux')}>Abrir Termux</button></div><div className="row"><span>Permisos de Tríade</span><button onClick={()=>action('appSettings')}>Ajustes</button></div><small>No se solicita root, acceso global a archivos ni ejecución arbitraria en Termux.</small></section>}
- {tab==='Actualizar'&&<section><h2>Tríade Update</h2><div className="row"><span>Versión instalada</span><strong>{s.update?.version||'—'}</strong></div><div className="row"><span>Descarga automática</span><button onClick={()=>action('updateToggle')}>{s.update?.auto?'Desactivar':'Activar'}</button></div><div className="notice">{s.update?.status||'Sin comprobación'}{s.update?.busy?' · En curso':''}</div><div className="row"><button disabled={s.update?.busy} onClick={()=>action('updateCheck')}>Buscar y descargar</button><button className="primary" disabled={!s.update?.ready||s.update?.busy} onClick={()=>action('updateInstall')}>Instalar actualización</button></div><p>Canal firmado de Wataboo. Comprueba cada 6 h si Android permite ejecutar el trabajo; descarga privada, verificación de SHA-256, identidad y versión. Android solicita autorización para instalar.</p></section>}
+ {tab==='Actualizar'&&<section><h2>Tríade Update</h2><div className="row"><span>Versión instalada</span><strong>{s.update?.version||'—'}</strong></div><div className="row"><span>Descarga automática</span><button onClick={()=>action('updateToggle')}>{s.update?.auto?'Desactivar':'Activar'}</button></div><div className="notice">{s.update?.status||'Sin comprobación'}{s.update?.busy?' · En curso':''}</div>{s.update?.scheduleWarning&&<p className="warn">{s.update.scheduleWarning}</p>}<div className="row"><button disabled={s.update?.busy} onClick={()=>action('updateCheck')}>Buscar y descargar</button><button className="primary" disabled={!s.update?.ready||s.update?.busy} onClick={()=>action('updateInstall')}>Instalar actualización</button></div><p>Canal firmado de Wataboo. Comprueba cada 6 h si Android permite ejecutar el trabajo; descarga privada, verificación de SHA-256, identidad y versión. Android solicita autorización para instalar.</p></section>}
  {tab==='Bodega'&&<section><h2>Memoria gobernada</h2><p>La base conversacional permanece en el motor local. La aplicación no lee archivos privados de Termux ni promueve artefactos de cuarentena.</p><p>La recuperación del historial y la reconciliación de turnos requieren integración posterior. Los mensajes visibles son de esta sesión.</p></section>}
  <footer>Ω · Toda alma cuenta · Tríade / Agencia Digital Wataboo · Experimental, sin certificación de producción.</footer></main>
 }
@@ -328,13 +329,24 @@ final class Updates {
  static JSONObject state(Context c){
   JSONObject j=new JSONObject();try{
    PackageInfo p=current(c);
-   j.put("version",p.versionName+" ("+code(p)+")");j.put("auto",prefs(c).getBoolean("auto",true));j.put("busy",busy.get());j.put("status",prefs(c).getString("status","Canal firmado pendiente de comprobar"));j.put("ready",apk(c).isFile()&&prefs(c).getLong("readyCode",0)>code(p));
+   j.put("version",p.versionName+" ("+code(p)+")");j.put("auto",prefs(c).getBoolean("auto",true));j.put("busy",busy.get());j.put("status",prefs(c).getString("status","Canal firmado pendiente de comprobar"));j.put("scheduleWarning",prefs(c).getString("scheduleWarning",""));j.put("ready",apk(c).isFile()&&prefs(c).getLong("readyCode",0)>code(p));
   }catch(Exception ignored){}return j;
  }
  static void schedule(Context c){
-  JobScheduler scheduler=c.getSystemService(JobScheduler.class);
-  if(!prefs(c).getBoolean("auto",true)){scheduler.cancel(JOB);return;}
-  if(scheduler.getPendingJob(JOB)==null)scheduler.schedule(new JobInfo.Builder(JOB,new ComponentName(c,UpdateJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(INTERVAL).setPersisted(true).build());
+  try {
+   JobScheduler scheduler=c.getSystemService(JobScheduler.class);
+   if(scheduler==null)throw new IllegalStateException("JobScheduler no disponible");
+   if(!prefs(c).getBoolean("auto",true)){scheduler.cancel(JOB);prefs(c).edit().putString("scheduleWarning","").apply();return;}
+   if(c.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE)!=PackageManager.PERMISSION_GRANTED)throw new SecurityException("ACCESS_NETWORK_STATE no disponible");
+   if(scheduler.getPendingJob(JOB)==null){
+    int result=scheduler.schedule(new JobInfo.Builder(JOB,new ComponentName(c,UpdateJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(INTERVAL).setPersisted(true).build());
+    if(result!=JobScheduler.RESULT_SUCCESS)throw new IllegalStateException("Android rechazó la tarea periódica");
+   }
+   prefs(c).edit().putString("scheduleWarning","").apply();
+  }catch(RuntimeException e){
+   android.util.Log.w("TriadeUpdates","Periodic update scheduling unavailable",e);
+   prefs(c).edit().putString("scheduleWarning","Comprobación periódica no disponible. Usa Buscar y descargar.").apply();
+  }
  }
  static void toggle(Context c){
   boolean enabled=!prefs(c).getBoolean("auto",true);
