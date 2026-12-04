@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from android_native_provider import AndroidNativeProvider, MODEL_SHA
+from triade.models.android_native_provider import AndroidNativeProvider, MODEL_SHA
 from mobile_cycle import run_slice
 from triade.core.contracts import SafetyPacket
 
