@@ -126,8 +126,12 @@ def host_platform_adapters(telemetry, observed):
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(platform, "platform", local_platform))
-        stack.enter_context(patch.object(EdgeRouter, "should_route_to_edge", local_edge))
+        stack.enter_context(
+            patch.object(EdgeRouter, "should_route_to_edge", local_edge)
+        )
         stack.enter_context(patch.object(HardwareProfiler, "detect", detect))
         stack.enter_context(patch.object(OllamaClient, "health", legacy_health))
-        stack.enter_context(patch.object(SystemSenses, "_query_nvidia_smi", unsupported_gpu))
+        stack.enter_context(
+            patch.object(SystemSenses, "_query_nvidia_smi", unsupported_gpu)
+        )
         yield
