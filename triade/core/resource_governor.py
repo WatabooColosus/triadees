@@ -144,14 +144,12 @@ def decide_work_mode(
         )
 
     # --- Observe-only por batería baja ---
-    if battery_pct is not None and battery_pct < 25 and ac is not True:
-        allowed_mode = "observe_only"
-        reasons.append(f"Batería baja ({battery_pct}%) sin AC.")
-    # La seguridad térmica tiene prioridad sobre la carga de CPU y sobre
-    # TRIADE_SLOW_FULL_LOCAL: FULL lento nunca debe anular una alarma térmica.
-    elif thermal_status == "critical":
+    if thermal_status == "critical":
         allowed_mode = "cooldown"
         reasons.append("Temperatura crítica.")
+    elif battery_pct is not None and battery_pct < 25 and ac is not True:
+        allowed_mode = "observe_only"
+        reasons.append(f"Batería baja ({battery_pct}%) sin AC.")
     elif thermal_status == "high":
         allowed_mode = "observe_only"
         reasons.append("Temperatura elevada.")
