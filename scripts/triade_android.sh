@@ -13,28 +13,22 @@ alive() {
 }
 
 start() (
-    exec 9>"$LOG/start.lock"
-    flock -n 9 || exit 1
-
     if alive; then
         echo "TRIADE YA ESTA ENCENDIDA"
         exit 0
     fi
 
-    if pgrep -f 'uvicorn apps[.]single_port_app:app' >/dev/null; then
-        echo "API existente o iniciando. No duplicar."
-        exit 1
-    fi
+    "$PY" - <<'PYTHON'
+import runpy
 
-    "$PY" -c 'import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",8010)); s.close()' || exit 1
+ns = runpy.run_path("scripts/android_watchdog.py")
+result = ns["recover"]()
 
-    nohup env TRIADE_DISABLE_BACKGROUND=1 \
-        TRIADE_CONTINUOUS_RUNNER=0 \
-        "$PY" -m uvicorn apps.single_port_app:app \
-        --host 127.0.0.1 --port 8010 --workers 1 \
-        >> "$LOG/api.log" 2>&1 < /dev/null 9>&- &
+print("ARRANQUE:", result)
 
-    echo "ARRANQUE SOLICITADO. PID: $!"
+if not result.startswith("restart_requested:"):
+    raise SystemExit(1)
+PYTHON
 )
 
 case "${1:-status}" in
@@ -51,22 +45,7 @@ case "${1:-status}" in
         tail -n 50 "$LOG/api.log"
         ;;
     watch)
-        exec 8>"$LOG/watch.lock"
-        flock -n 8 || exit 1
-        failures=0
-        while true; do
-            if alive; then
-                failures=0
-            else
-                failures=$((failures+1))
-                if [ "$failures" -ge 3 ]; then
-                    echo "FALLO PERSISTENTE. Revisar logs."
-                    exit 1
-                fi
-                start 8>&-
-            fi
-            sleep 30
-        done
+        exec "$PY" -u scripts/android_watchdog.py
         ;;
     *)
         echo "Uso: triade start|status|logs|watch"
