@@ -27,6 +27,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
       - name: Generate project
         run: bash bootstrap.sh
       - name: Build React
@@ -42,7 +43,8 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/Triade-Android-0.1-lab.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/Triade-Android-0.1-lab.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Triade-Android-0.1-lab.apk | head -n 12
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Triade-Android-0.1-lab.apk > dist/badging.txt
+          head -n 12 dist/badging.txt
           (cd dist && sha256sum Triade-Android-0.1-lab.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
