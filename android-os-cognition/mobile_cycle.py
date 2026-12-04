@@ -6,12 +6,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from triade.core.central import Central
-from triade.core.hypothalamus import Hypothalamus
-from triade.core.crystal import Crystal
-from triade.core.safety import Safety
-from triade.core.verification import Verifier
 from triade.core.contracts import InputPacket, MemoryPacket
-from triade.core.triadic_cycle import build_triadic_cycle_trace, verify_triadic_cycle_trace
+from triade.core.crystal import Crystal
+from triade.core.hypothalamus import Hypothalamus
+from triade.core.safety import Safety
+from triade.core.triadic_cycle import (
+    build_triadic_cycle_trace,
+    verify_triadic_cycle_trace,
+)
+from triade.core.verification import Verifier
 
 
 class MobileCentral(Central):
