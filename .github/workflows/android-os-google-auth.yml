@@ -1,0 +1,24 @@
+name: Triade OS Google identity contracts
+on:
+  push:
+    branches: [android-os-convergence]
+    paths: ['android-os-google-auth/**','.github/workflows/android-os-google-auth.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify identity isolation and offline access
+        run: |
+          PYTHONPATH="$PWD/android-os-profiles:$PWD/android-os-google-auth" python -m unittest discover -s android-os-google-auth -p 'test_google_profiles.py' -v
+          echo 'GOOGLE_IDENTITY_CONTRACT: PASS'
+          echo 'LIVE_GOOGLE_AUTH: NOT_TESTED'
