@@ -139,6 +139,36 @@ jobs:
           grep -E '(topResumedActivity|mResumedActivity).*co\.wataboo\.triade' activities.txt
           adb logcat -b crash -d > crash.txt
           if grep -Fq 'Process: co.wataboo.triade' crash.txt; then cat crash.txt; exit 1; fi
+          adb shell wm size 1200x1600
+          adb shell wm density 160
+          sleep 5
+          adb shell uiautomator dump /sdcard/triade-home.xml
+          adb pull /sdcard/triade-home.xml home.xml
+          grep -F 'TRÍADE OS' home.xml
+          grep -F 'Conversar' home.xml
+          grep -F 'Mapa cognitivo' home.xml
+          adb exec-out screencap -p > home.png
+          python3 - <<'PY'
+          import subprocess, re, xml.etree.ElementTree as ET
+          nodes=list(ET.parse("home.xml").iter("node"))
+          hits=[n for n in nodes if n.attrib.get("text","")=="Conversar" or n.attrib.get("content-desc","")=="Conversar"]
+          assert hits, "Conversation control not rendered"
+          for n in hits:
+              x1,y1,x2,y2=map(int,re.findall(r"\d+",n.attrib["bounds"]))
+              if x2>x1 and y2>y1:
+                  subprocess.run(["adb","shell","input","tap",str((x1+x2)//2),str((y1+y2)//2)],check=True)
+                  break
+          else:
+              raise AssertionError("Conversation control has no visible bounds")
+          PY
+          sleep 3
+          adb shell uiautomator dump /sdcard/triade-conversation.xml
+          adb pull /sdcard/triade-conversation.xml conversation.xml
+          grep -F 'Conversación local autenticada' conversation.xml
+          adb exec-out screencap -p > conversation.png
+          adb logcat -b crash -d > crash.txt
+          if grep -Fq 'Process: co.wataboo.triade' crash.txt; then cat crash.txt; exit 1; fi
+          echo 'OBSERVATORY_HOME_AND_NAVIGATION: PASS'
           echo 'ANDROID_16_STARTUP_SMOKE: PASS'
       - uses: actions/upload-artifact@v4
         if: always()
@@ -151,6 +181,10 @@ jobs:
             jobs.txt
             activities.txt
             crash.txt
+            home.xml
+            home.png
+            conversation.xml
+            conversation.png
   publish:
     needs: [build, startup-smoke]
     runs-on: ubuntu-latest
@@ -173,4 +207,4 @@ jobs:
           test "$HEAD" = "$GITHUB_SHA" || { echo "::error::Superseded candidate"; exit 1; }
           CODE=$((100 + TRIADE_VERSION_CODE))
           TAG="android-native-v$CODE"
-          gh release create "$TAG" dist/Triade-Android.apk dist/SHA256SUMS --target "$GITHUB_SHA" --title "Tríade Android Full Console · $CODE" --notes "Signed experimental Android channel. Android 16 emulator startup smoke passed. Termux engine remains separate; hardware sensors and authenticated integration require device validation." --prerelease
+          gh release create "$TAG" dist/Triade-Android.apk dist/SHA256SUMS --target "$GITHUB_SHA" --title "Tríade Android Full Console · $CODE" --notes "Signed experimental Android channel. Android 16 startup and Observatory home navigation smoke passed. Termux engine remains separate; internal inference and full cognitive migration are not yet included." --prerelease
