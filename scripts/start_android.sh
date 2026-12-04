@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
+export TRIADE_ANDROID_BLOOD_LIMITS=1
 set -eu
 
 cd "$HOME/triadees"

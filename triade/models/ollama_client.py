@@ -136,6 +136,32 @@ class OllamaClient:
             pass
         return {"device_reported": "unknown", "size_vram": None}
 
+    @staticmethod
+    def _android_resource_limits(payload, embedding=False):
+        enabled = os.getenv(
+            "TRIADE_ANDROID_BLOOD_LIMITS", "0"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+
+        if not enabled:
+            return
+
+        options = dict(payload.get("options") or {})
+        limits = {
+            "num_thread": 1,
+            "num_batch": 128 if embedding else 64,
+        }
+
+        for key, maximum in limits.items():
+            value = options.get(key)
+
+            if type(value) is int and value > 0:
+                options[key] = min(value, maximum)
+            else:
+                options[key] = maximum
+
+        options["num_gpu"] = 0
+        payload["options"] = options
+
     def generate(
         self,
         model: str,
@@ -411,6 +437,7 @@ class OllamaClient:
             payload["keep_alive"] = 0
         if dimensions is not None:
             payload["dimensions"] = dimensions
+        self._android_resource_limits(payload, embedding=True)
         request = urllib.request.Request(
             f"{self.base_url}/api/embed",
             data=json.dumps(payload).encode("utf-8"),
