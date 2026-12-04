@@ -48,7 +48,7 @@ cat > app/src/main/AndroidManifest.xml <<'EOF'
 </manifest>
 EOF
 cat > app/src/main/res/xml/network.xml <<'EOF'
-<network-security-config><base-config cleartextTrafficPermitted="false"/><domain-config cleartextTrafficPermitted="true"><domain>127.0.0.1</domain></domain-config></network-security-config>
+<network-security-config><base-config cleartextTrafficPermitted="false"/><domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">127.0.0.1</domain></domain-config></network-security-config>
 EOF
 cat > app/src/main/res/drawable/logo.xml <<'EOF'
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
@@ -351,7 +351,7 @@ final class Updates {
   if(!force&&!prefs(c).getBoolean("auto",true))return;
   if(!force&&System.currentTimeMillis()-prefs(c).getLong("lastCheck",0)<INTERVAL)return;
   if(!busy.compareAndSet(false,true))return;
-  File tmp=new File(folder(c),"download.tmp");
+  File tmp=new File(folder(c),"download.tmp.apk");
   try{
    status(c,"Consultando canal firmado");
    JSONArray list=new JSONArray(text(API,2*1024*1024));long installed=code(current(c)),best=installed;JSONObject chosen=null;
