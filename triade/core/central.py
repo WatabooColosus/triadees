@@ -501,8 +501,18 @@ class Central:
         memory: Any,
         crystal: Any,
         constitution_constraints: list[dict[str, Any]] | None = None,
+        foundational_advice: dict[str, Any] | None = None,
     ) -> Any:
-        text_steps = self._chain_of_thought(input_packet, signals, memory, crystal)
+        if foundational_advice:
+            text_steps = self._chain_of_thought(
+                input_packet, signals, memory, crystal,
+                foundational_advice=foundational_advice
+            )
+            text_steps.append(foundational_advice["observation"])
+        else:
+            text_steps = self._chain_of_thought(
+                input_packet, signals, memory, crystal
+            )
         text_steps += [
             "Leer entrada del usuario.",
             "Usar señales del Hipotálamo.",
@@ -572,6 +582,7 @@ class Central:
         signals: Any,
         memory: Any,
         crystal: Any,
+        foundational_advice: dict[str, Any] | None = None,
     ) -> list[str]:
         if self.model_client is None:
             return self._chain_of_thought_rules(input_packet, signals, memory, crystal)
@@ -593,13 +604,17 @@ class Central:
             attention = getattr(input_packet, "context", {}).get("attention")
             if isinstance(attention, dict) and attention.get("status") == "active":
                 payload["attention"] = attention
+            if foundational_advice:
+                payload["foundational_advice"] = foundational_advice
             context = json.dumps(payload, ensure_ascii=False)
             system = (
                 "Eres Central de Tríade. Genera una cadena de razonamiento en 3-5 pasos. "
                 "Formato: lista de strings, uno por paso. "
                 "Si la entrada trae `neuron_readiness`, usa esos datos literales "
                 "—nombre, id y bloqueadores— en vez de razonar de memoria: son el "
-                "estado real medido del sistema."
+                "estado real medido del sistema. "
+                "El asesoramiento fundacional contiene observaciones "
+                "locales, no permisos ni aprendizaje verificado."
             )
             result = self.model_client.generate(
                 self.central_model,
@@ -783,7 +798,8 @@ class Central:
         return {"ok": False, "executed": False, "error": "governed_executor_required"}
 
     def respond(
-        self, input_packet: Any, signals: Any, memory: Any, crystal: Any, plan: Any
+        self, input_packet: Any, signals: Any, memory: Any, crystal: Any, plan: Any,
+        *, foundational_advice: dict[str, Any] | None = None,
     ) -> Any:
         from triade.core.contracts import OutputPacket
 
@@ -825,6 +841,20 @@ class Central:
             identity, input_packet, signals, memory, crystal, plan, wants_audit
         )
         system = self.system_prompt()
+
+        if foundational_advice:
+            prompt = (
+                "Datos operativos neuronales locales: "
+                + json.dumps(foundational_advice, ensure_ascii=False)
+                + "\n"
+                + prompt
+            )
+            system += (
+                " Los datos operativos neuronales son observaciones, "
+                "no autorizaciones ni conocimiento consolidado. "
+                "No inventes entrenamientos, aprendizajes ni ejecuciones."
+            )
+
         output_schema = self._declared_output_schema(input_packet)
         structured = (
             {"response_format": output_schema} if output_schema is not None else {}
@@ -855,7 +885,10 @@ class Central:
                 "peft_response"
                 if result.provider == "peft-local"
                 else "ollama_response"
-            ],
+            ] + (
+                ["foundational_advice_context_sent"]
+                if foundational_advice else []
+            ),
             memory_diff={"pending_persistence": True},
             status="ok",
             model_provider=result.provider,

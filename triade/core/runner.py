@@ -659,8 +659,39 @@ class TriadeRunner:
             signals, memory, history=crystal_history, comparison_basis=comparison_basis
         )
         crystal_id = self.bodega.store_crystal(crystal)
-        plan = self.central.plan(input_packet, signals, memory, crystal)
+        from .foundational_advice import (
+            build_advice, advice_for_response
+        )
+
+        foundational_advice = None
+        try:
+            foundational_advice = build_advice(
+                self.db_path,
+                input_packet.user_input,
+                signals,
+                explicit=semantic_domain,
+            )
+        except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
+            from .error_bus import record_internal_error
+            record_internal_error(
+                "runner.foundational_advice",
+                exc,
+                run_id=input_packet.run_id,
+                db_path=self.db_path,
+            )
+
+        if foundational_advice:
+            plan = self.central.plan(
+                input_packet, signals, memory, crystal,
+                foundational_advice=foundational_advice,
+            )
+        else:
+            plan = self.central.plan(
+                input_packet, signals, memory, crystal
+            )
+
         plan_dict = plan.to_dict()
+        plan_dict["foundational_advice"] = foundational_advice
         plan_dict["attention"] = attention_state
         plan_dict["edge_context"] = {
             "used_edge": bool(edge_context.get("used_edge")),
@@ -723,6 +754,17 @@ class TriadeRunner:
         # este valor era el corte que dejaba `run_use_count` clavado en 0.
         knowledge_injection = self._inject_verified_knowledge(input_packet)
 
+        response_advice = advice_for_response(
+            foundational_advice,
+            signals,
+            safety,
+            constitution_state,
+        )
+
+        plan_dict["foundational_response_admitted"] = bool(
+            response_advice
+        )
+
         if safety.status == "blocked":
             output = self.central.respond(input_packet, signals, memory, crystal, plan)
             output.response = "La acción fue bloqueada por Safety."
@@ -774,7 +816,15 @@ class TriadeRunner:
             )
             output.status = "pending_approval"
         else:
-            output = self.central.respond(input_packet, signals, memory, crystal, plan)
+            if response_advice:
+                output = self.central.respond(
+                    input_packet, signals, memory, crystal, plan,
+                    foundational_advice=response_advice,
+                )
+            else:
+                output = self.central.respond(
+                    input_packet, signals, memory, crystal, plan
+                )
         if attention_state.get("status") == "active":
             output.actions_taken.append("attention_context_applied")
         output.actions_taken.append("constitution_enforced")
@@ -1429,7 +1479,10 @@ class TriadeRunner:
             )
 
         neuron_orchestration = orchestrate_run_neurons(
-            semantic_domain=semantic_domain,
+            semantic_domain=(
+                foundational_advice["domain"]
+                if foundational_advice else semantic_domain
+            ),
             db_path=self.db_path,
             input_packet=input_packet,
             signals=signals,
