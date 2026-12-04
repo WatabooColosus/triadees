@@ -61,7 +61,12 @@ jobs:
             bash bootstrap.sh
             npm install --no-audit --no-fund
             npm run build
-            gradle --no-daemon --max-workers=2 :app:assembleDebug > ../baseline-gradle.log 2>&1 || { tail -n 100 ../baseline-gradle.log; exit 1; }
+            for attempt in 1 2 3; do
+              if gradle --no-daemon --max-workers=2 :app:assembleDebug > ../baseline-gradle.log 2>&1; then break; fi
+              tail -n 100 ../baseline-gradle.log
+              grep -q '429.*Too Many Requests' ../baseline-gradle.log && test "$attempt" -lt 3 || exit 1
+              sleep "$((attempt*30))"
+            done
           )
           cp baseline/app/build/outputs/apk/debug/app-debug.apk dist/baseline.apk
           (
@@ -132,9 +137,11 @@ jobs:
           echo no | avdmanager create avd --force --name convergence --package 'system-images;android-36;google_apis;x86_64'
           "$ANDROID_HOME/emulator/emulator" -avd convergence -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           EMU_PID=$!
-          trap 'adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          trap 'adb logcat -b crash -d > crash.txt || true; adb logcat -d -s TriadeRuntime:I > runtime-final.txt || true; adb exec-out screencap -p > final-screen.png || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
           timeout 300 adb wait-for-device
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell input keyevent 224
+          adb shell wm dismiss-keyguard
           adb shell input keyevent 82
           adb shell wm size 1200x1600
           adb shell wm density 160
@@ -173,9 +180,19 @@ jobs:
           PY
           adb shell uiautomator dump /sdcard/triade-observatory.xml
           adb pull /sdcard/triade-observatory.xml observatory.xml
+          adb exec-out screencap -p > observatory.png
+          # Retain the first tree and capture later trees while the WebView starts.
+          for attempt in $(seq 1 12); do
+            if grep -Fq 'TRÍADE OS' observatory.xml && grep -Fq 'Mapa cognitivo' observatory.xml; then break; fi
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' || true
+            sleep 2
+            adb shell uiautomator dump /sdcard/triade-observatory.xml
+            adb pull /sdcard/triade-observatory.xml observatory.xml
+          done
+          adb exec-out screencap -p > observatory.png
+          cat observatory.xml
           grep -F 'TRÍADE OS' observatory.xml
           grep -F 'Mapa cognitivo' observatory.xml
-          adb exec-out screencap -p > observatory.png
           python3 tap.py 'Motor interno' home.xml
           timeout 120 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -q "RUNTIME_PROBE_PASS recovered=false"; do sleep 2; done'
           adb exec-out screencap -p > runtime.png
@@ -248,4 +265,6 @@ jobs:
             first.txt
             second.txt
             crash.txt
+            runtime-final.txt
+            final-screen.png
             STATUS.txt
