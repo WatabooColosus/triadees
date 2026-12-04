@@ -1,0 +1,154 @@
+name: Triade Standalone offline inference laboratory
+on:
+  push:
+    branches: [android-standalone-inference]
+    paths: ['android-standalone/**', '.github/workflows/android-standalone-inference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: standalone-inference-lab
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android-standalone
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: false
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Generate and test actual embedded core
+        run: |
+          bash inference-bootstrap.sh
+          PYTHONPATH=app/src/main/python python3.13 -m unittest -v test_runtime.py
+      - name: Build isolated laboratory APK
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug > gradle.log 2>&1; then cat gradle.log; break; fi
+            tail -n 100 gradle.log
+            if ! grep -q 'Received status code 429' gradle.log || [ "$attempt" = 3 ]; then exit 1; fi
+            sleep "$((attempt*60))"
+          done
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Triade-Inference-Lab.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Triade-Inference-Lab.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/Triade-Inference-Lab.apk > dist/badging.txt
+          grep -F "package: name='co.wataboo.triade.standalone.inference'" dist/badging.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions dist/Triade-Inference-Lab.apk > dist/permissions.txt
+          ! grep -E 'android.permission.INTERNET|com.termux.permission.RUN_COMMAND' dist/permissions.txt
+          unzip -l dist/Triade-Inference-Lab.apk > dist/apk-contents.txt
+          grep -F 'lib/arm64-v8a/libpython3.13.so' dist/apk-contents.txt
+          grep -F 'lib/x86_64/libpython3.13.so' dist/apk-contents.txt
+          grep -F 'lib/arm64-v8a/libtriade_inference.so' dist/apk-contents.txt
+          grep -F 'lib/x86_64/libtriade_inference.so' dist/apk-contents.txt
+          unzip -p dist/Triade-Inference-Lab.apk assets/qwen.gguf | sha256sum | grep -F '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+          (cd dist && sha256sum Triade-Inference-Lab.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inference-unvalidated
+          path: android-standalone/dist/
+          if-no-files-found: error
+  offline-smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: inference-unvalidated
+          path: dist
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Enable emulator acceleration
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 16 offline execution and process recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name triade-runtime --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd triade-runtime -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell input keyevent 82
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell pm list packages > packages.txt
+          ! grep -Fx 'package:com.termux' packages.txt
+          adb install dist/Triade-Inference-Lab.apk
+          adb logcat -b crash -c
+          adb logcat -c
+          adb shell am start -W -n co.wataboo.triade.standalone.inference/co.wataboo.triade.standalone.MainActivity | tee launch1.txt
+          grep -q 'Status: ok' launch1.txt
+          timeout 90 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -q "RUNTIME_PROBE_PASS recovered=false"; do sleep 2; done'
+          adb logcat -d -s TriadeRuntime:I > first.txt
+          PID1="$(adb shell pidof co.wataboo.triade.standalone.inference | tr -d '\r')"
+          test -n "$PID1"
+          adb shell am force-stop co.wataboo.triade.standalone.inference
+          adb logcat -c
+          adb shell am start -W -n co.wataboo.triade.standalone.inference/co.wataboo.triade.standalone.MainActivity | tee launch2.txt
+          grep -q 'Status: ok' launch2.txt
+          timeout 90 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -q "RUNTIME_PROBE_PASS recovered=true"; do sleep 2; done'
+          adb logcat -d -s TriadeRuntime:I > second.txt
+          PID2="$(adb shell pidof co.wataboo.triade.standalone.inference | tr -d '\r')"
+          test -n "$PID2"
+          test "$PID1" != "$PID2"
+          A="$(grep -oE 'marker=[a-f0-9]{32}' first.txt | tail -1)"
+          B="$(grep -oE 'marker=[a-f0-9]{32}' second.txt | tail -1)"
+          test -n "$A"
+          test "$A" = "$B"
+          adb shell am force-stop co.wataboo.triade.standalone.inference
+          adb logcat -c
+          adb shell am start -W -n co.wataboo.triade.standalone.inference/co.wataboo.triade.standalone.MainActivity --ez lab_inference_smoke true | tee inference-launch.txt
+          grep -q 'Status: ok' inference-launch.txt
+          timeout 240 bash -c 'until adb logcat -d -s TriadeRuntime:I | grep -Eq "NATIVE_INFERENCE_PASS tokens=[1-9][0-9]*"; do sleep 3; done'
+          adb logcat -d -s TriadeRuntime:I > inference.txt
+          adb logcat -b crash -d > crash.txt
+          if grep -Fq 'Process: co.wataboo.triade.standalone.inference' crash.txt; then cat crash.txt; exit 1; fi
+          printf 'OFFLINE_RUNTIME: PASS\nPROCESS_RESTART: PASS\nSQLITE_RECOVERY: PASS\nTERMUX_ABSENT: PASS\nLLM_INFERENCE: PASS (token generation only, no quality or cognitive runner certification)\n' | tee dist/RUNTIME_SMOKE.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inference-evidence
+          path: |
+            emulator.log
+            packages.txt
+            launch1.txt
+            launch2.txt
+            first.txt
+            second.txt
+            inference-launch.txt
+            inference.txt
+            crash.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: triade-inference-certified-smoke
+          path: dist/
+          if-no-files-found: error
