@@ -1,0 +1,66 @@
+name: Triade OS dependency isolation
+on:
+  push:
+    branches: [android-os-convergence]
+    paths: ['.github/workflows/android-os-dependency-isolation.yml','android-os-full/verify_runner.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install canonical dependencies for differential host probe
+        run: python -m pip install -r requirements.txt
+      - name: Inventory desktop dependencies and execute without API framework
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="$PWD"
+          PRIVATE="$(mktemp -d)"
+          PACKAGE="$PRIVATE/package"
+          python android-os-full/package_full.py "$SOURCE" "$PACKAGE"
+          python - "$PACKAGE" <<'PY'
+          import ast,json,sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          hits=[]
+          for f in sorted((p/"triade").rglob("*.py")):
+              for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                  if isinstance(n,ast.Import):
+                      mods=[a.name for a in n.names]
+                  elif isinstance(n,ast.ImportFrom) and n.level==0:
+                      mods=[n.module or ""]
+                  else:
+                      continue
+                  for mod in mods:
+                      if mod.split(".")[0] in {"pydantic","pydantic_core","fastapi","uvicorn"}:
+                          hits.append({"path":str(f.relative_to(p)),"line":n.lineno,"module":mod})
+          print(json.dumps(hits,indent=2))
+          Path("API_DEPENDENCY_INVENTORY.json").write_text(json.dumps(hits,indent=2))
+          PY
+          mkdir -p "$PRIVATE"/{work,home,tmp,cache,data}
+          cd "$PRIVATE/work"
+          timeout 180 env -i PATH="$PATH" HOME="$PRIVATE/home" TMPDIR="$PRIVATE/tmp" \
+            XDG_CACHE_HOME="$PRIVATE/cache" XDG_DATA_HOME="$PRIVATE/data" \
+            PYTHONPATH="$PACKAGE" PYTHONDONTWRITEBYTECODE=1 \
+            TRIADE_RUNTIME_SCOPE=test TRIADE_TEST_ROOT="$PRIVATE/tmp" \
+            TRIADE_DISABLE_BACKGROUND=1 TRIADE_POST_RUN_LEARNING=0 \
+            TRIADE_FULL_NO_API_DEPS=1 TRIADE_FULL_SOURCE="$PACKAGE" \
+            TRIADE_FULL_REPORT="$SOURCE/API_ISOLATION_REPORT.json" \
+            python -u "$PACKAGE/verify_runner.py" | tee "$SOURCE/API_ISOLATION_TEST.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api-isolation-evidence
+          path: |
+            API_DEPENDENCY_INVENTORY.json
+            API_ISOLATION_REPORT.json
+            API_ISOLATION_TEST.txt
