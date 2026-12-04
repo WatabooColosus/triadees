@@ -52,7 +52,7 @@ def _password(password, salt):
 
 def _username(name):
     if not isinstance(name, str):
-        raise ValueError("Usuario inválido")
+        raise TypeError("Usuario inválido")
     name = name.strip().casefold()
     if not re.fullmatch(r"[a-z0-9_.-]{3,32}", name):
         raise ValueError("Usuario: 3 a 32 letras, números, puntos o guiones")
@@ -234,7 +234,7 @@ def _diagnostic(root, command, transport):
                 "status": "PASS" if integrity == "ok" and fts else "BLOCKED",
                 "full_runner": False, "semantic_recall": False}
     if command == "model.test":
-        from triade.models.android_native_provider import AndroidNativeProvider, MODEL
+        from triade.models.android_native_provider import MODEL, AndroidNativeProvider
 
         observations = []
 
