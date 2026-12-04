@@ -65,7 +65,7 @@ public final class ProviderTransport {
  private int calls=0;
  public ProviderTransport(Context c){context=c.getApplicationContext();}
  public synchronized String generate(String system,String prompt,int max)throws Exception{
-  if(system==null||system.isBlank())throw new IllegalArgumentException("System role required");
+  if(system==null||system.trim().isEmpty())throw new IllegalArgumentException("System role required");
   calls++;
   return NativeInference.run(context,system,prompt,max).toString();
  }
