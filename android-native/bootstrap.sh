@@ -30,6 +30,8 @@ cat > app/src/main/AndroidManifest.xml <<'EOF'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+ <uses-permission android:name="android.permission.WAKE_LOCK"/>
+ <uses-permission android:name="com.termux.permission.RUN_COMMAND"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -99,6 +101,8 @@ public class Monitor extends Service {
  static volatile boolean running=false;
  static volatile String snapshot="{}";
  private ScheduledExecutorService executor;
+ private android.os.PowerManager.WakeLock wake;
+ static volatile long awakeUntil=0;
  @Override public void onCreate(){
   super.onCreate();
   NotificationManager manager=getSystemService(NotificationManager.class);
@@ -115,8 +119,10 @@ public class Monitor extends Service {
     j.put("api",api);j.put("ollama",LocalApi.health(11434,"/api/version"));snapshot=j.toString();
   }catch(Exception ignored){}},0,30,TimeUnit.SECONDS);
  }
- @Override public int onStartCommand(Intent intent,int flags,int startId){if(intent!=null&&"STOP".equals(intent.getAction()))stopSelf();return START_NOT_STICKY;}
- @Override public void onDestroy(){running=false;if(executor!=null)executor.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public int onStartCommand(Intent intent,int flags,int startId){if(intent!=null&&"STOP".equals(intent.getAction()))stopSelf();
+  else if(intent!=null&&"WAKE".equals(intent.getAction())){try{if(wake==null){wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Triade:monitor");wake.setReferenceCounted(false);}if(!wake.isHeld()){wake.acquire(15*60*1000L);awakeUntil=SystemClock.elapsedRealtime()+15*60*1000L;}}catch(RuntimeException ignored){awakeUntil=0;}}
+  return START_NOT_STICKY;}
+ @Override public void onDestroy(){running=false;awakeUntil=0;if(wake!=null&&wake.isHeld())wake.release();if(executor!=null)executor.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
  @Override public IBinder onBind(Intent intent){return null;}
 }
 EOF
@@ -142,8 +148,38 @@ public class MainActivity extends Activity {
  private volatile String token="",cid="";
  private volatile boolean pending=false;
  private volatile boolean closed=false;
+ private volatile String sessionPhase="checking";
+ private volatile String sessionNotice="";
+ private volatile String requestId="";
+ private NativeDevice device;
+ private void saveSession() throws Exception {
+  SessionVault.save(this,new JSONObject().put("token",token).put("cid",cid).put("pending",pending).put("requestId",requestId));
+ }
+ private void forgetSession(){token="";cid="";pending=false;requestId="";SessionVault.clear(this);sessionPhase="login";}
+ private void restoreSession(){
+  sessionPhase="checking";
+  io.execute(()->{try{
+   JSONObject saved=SessionVault.load(this);
+   if(saved==null){sessionPhase="login";return;}
+   String stored=saved.optString("token");
+   if(stored.isEmpty()){forgetSession();return;}
+   JSONObject r=LocalApi.request(8010,"/api/auth/api-keys","GET",null,stored,10000);
+   int http=r.getInt("http");
+   if(http==401){forgetSession();sessionNotice="Sesión expirada o revocada";return;}
+   if(http!=200){sessionPhase="offline";sessionNotice="No se pudo validar la sesión: HTTP "+http;return;}
+   token=stored;cid=saved.optString("cid");
+   if(!cid.matches("[A-Za-z0-9_-]{1,160}"))cid="";
+   pending=saved.optBoolean("pending");requestId=saved.optString("requestId");
+   sessionNotice="Sesión recuperada y validada";sessionPhase="ready";
+  }catch(Exception e){sessionPhase="offline";sessionNotice="Motor no disponible o sesión no recuperable. Puedes revalidar o iniciar sesión.";}});
+ }
+ private void requireSession(){if(!"ready".equals(sessionPhase)||token.isEmpty())throw new IllegalStateException("Sesión no validada");}
+ private void expired(int status){if(status==401){forgetSession();sessionNotice="Sesión expirada o revocada";}}
+ @Override protected void onResume(){super.onResume();if(device!=null)device.resume();}
+ @Override protected void onPause(){if(device!=null)device.pause();super.onPause();}
  @Override public void onCreate(Bundle state){
   super.onCreate(state);getWindow().setStatusBarColor(Color.rgb(10,23,40));getWindow().setNavigationBarColor(Color.rgb(10,23,40));
+  device=new NativeDevice(this);
   web=new WebView(this);web.setBackgroundColor(Color.rgb(10,23,40));setContentView(web);
   WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(false);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setAllowFileAccessFromFileURLs(false);s.setAllowUniversalAccessFromFileURLs(false);
   web.setWebViewClient(new WebViewClient(){
@@ -156,6 +192,7 @@ public class MainActivity extends Activity {
   });
   web.addJavascriptInterface(new Bridge(),"Triade");
   web.loadUrl("file:///android_asset/index.html");
+  restoreSession();
   try { Updates.schedule(this); Updates.start(this,false); }
   catch(RuntimeException e){android.util.Log.w("TriadeUpdates","Updater startup unavailable",e);Updates.status(this,"Actualizador no disponible; la interfaz sigue operativa");}
   if(Build.VERSION.SDK_INT>=35){web.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets b=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(b.left,b.top,b.right,b.bottom);return insets;});web.requestApplyInsets();}
@@ -163,6 +200,22 @@ public class MainActivity extends Activity {
  private void reply(String id,JSONObject result){runOnUiThread(()->{if(!closed)web.evaluateJavascript("window.nativeReply("+JSONObject.quote(id)+","+result.toString()+")",null);});}
  private JSONObject error(String message){JSONObject j=new JSONObject();try{j.put("error",message);}catch(Exception ignored){}return j;}
  private void settings(Intent intent){runOnUiThread(()->{try{startActivity(intent);}catch(Exception ignored){}});}
+ private void termuxAction(String op){
+  if(checkSelfPermission("com.termux.permission.RUN_COMMAND")!=PackageManager.PERMISSION_GRANTED){reply("notice",error("Autoriza ejecutar comandos en Termux desde Permisos"));return;}
+  if(!"inspect".equals(op)&&!"start".equals(op))return;
+  new AlertDialog.Builder(this).setTitle("Tríade · Motor Termux").setMessage("inspect".equals(op)?"Abrir una sesión de diagnóstico local sin modificar archivos.":"Ejecutar exclusivamente el lanzador local que hayas aprobado y configurado en Termux.").setNegativeButton("Cancelar",null).setPositiveButton("Autorizar",(d,w)->{
+   try{
+    Intent i=new Intent("com.termux.RUN_COMMAND").setClassName("com.termux","com.termux.app.RunCommandService");
+    i.putExtra("com.termux.RUN_COMMAND_PATH","/data/data/com.termux/files/usr/bin/bash");
+    String command="inspect".equals(op)?"printf '=== TRIADE ANDROID ===\\n'; getprop ro.product.model; free -m; for p in 8010 11434; do curl --max-time 3 -s -o /dev/null -w \"Puerto $p HTTP %{http_code}\\n\" http://127.0.0.1:$p/ || true; done; for d in TRIADE_PAD triadees triade-watchdog triade-hardware triade-optimizer; do test ! -d \"$HOME/$d\" || printf '%s presente\\n' \"$d\"; done; printf 'Diagnostico terminado.\\n'":"p=\"$HOME/.triade/android/start-approved.sh\"; if [ -f \"$p\" ] && [ ! -L \"$p\" ]; then exec bash \"$p\"; else printf 'Lanzador aprobado no configurado.\\n'; exit 1; fi";
+    i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",new String[]{"-c",command});
+    i.putExtra("com.termux.RUN_COMMAND_BACKGROUND",false);
+    i.putExtra("com.termux.RUN_COMMAND_WORKDIR","/data/data/com.termux/files/home");
+    startService(i);
+    reply("notice",error("Solicitud enviada a Termux; verifica su terminal y el estado HTTP"));
+   }catch(RuntimeException e){reply("notice",error("Termux no aceptó la solicitud. Revisa permisos y allow-external-apps"));}
+  }).show();
+ }
  private class Bridge {
   @JavascriptInterface public String state(){
    try{
@@ -173,11 +226,19 @@ public class MainActivity extends Activity {
     j.put("disk",new StatFs(getFilesDir().getPath()).getAvailableBytes()/1073741824L);
     j.put("notifications",getSystemService(NotificationManager.class).areNotificationsEnabled());
     j.put("batteryExempt",getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()));
-    j.put("update",Updates.state(MainActivity.this));j.put("running",Monitor.running);j.put("checks",new JSONObject(Monitor.snapshot));j.put("logged",!token.isEmpty());j.put("conversation",!cid.isEmpty());j.put("pending",pending);return j.toString();
+    j.put("native",device.snapshot());j.put("sessionPhase",sessionPhase);j.put("sessionNotice",sessionNotice);j.put("update",Updates.state(MainActivity.this));j.put("running",Monitor.running);j.put("checks",new JSONObject(Monitor.snapshot));j.put("logged","ready".equals(sessionPhase)&&!token.isEmpty());j.put("conversation",!cid.isEmpty());j.put("pending",pending);return j.toString();
    }catch(Exception e){return "{}";}
   }
   @JavascriptInterface public void action(String action){
    switch(action){
+    case "sessionRestore":if(!"checking".equals(sessionPhase)&&!"ready".equals(sessionPhase))restoreSession();break;
+    case "sessionForget":io.execute(()->{forgetSession();sessionNotice="Sesión local eliminada; la revocación remota no se confirmó";});break;
+    case "sensorToggle":runOnUiThread(()->device.toggle());break;
+    case "keepAwake":runOnUiThread(()->{if(Monitor.running){Intent i=new Intent(MainActivity.this,Monitor.class).setAction("WAKE");startService(i);}else reply("notice",error("Activa el supervisor primero"));});break;
+    case "termuxPermission":runOnUiThread(()->requestPermissions(new String[]{"com.termux.permission.RUN_COMMAND"},34));break;
+    case "termuxInspect":runOnUiThread(()->termuxAction("inspect"));break;
+    case "termuxLaunch":runOnUiThread(()->termuxAction("start"));break;
+    case "installer":settings(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));break;
     case "updateCheck":Updates.start(MainActivity.this,true);break;
     case "updateToggle":Updates.toggle(MainActivity.this);break;
     case "updateInstall":Updates.install(MainActivity.this);break;
@@ -196,27 +257,36 @@ public class MainActivity extends Activity {
     JSONObject input=new JSONObject(raw),r;
     switch(op){
      case "login":
-      token="";cid="";pending=false;
+      token="";cid="";pending=false;requestId="";sessionPhase="login";
       r=LocalApi.request(8010,"/api/auth/login","POST",new JSONObject().put("username",input.getString("username")).put("password",input.getString("password")),null,15000);
-      if(r.getInt("http")==200){token=r.getJSONObject("body").getString("access_token");}
+      if(r.getInt("http")==200){token=r.getJSONObject("body").getString("access_token");try{saveSession();sessionPhase="ready";sessionNotice="Sesión guardada de forma cifrada";}catch(Exception e){forgetSession();throw new IllegalStateException("No se pudo proteger la sesión local");}}
       reply(id,new JSONObject().put("http",r.getInt("http")).put("logged",!token.isEmpty()));return;
      case "logout":
-      try{r=LocalApi.request(8010,"/api/auth/logout","POST",null,token,10000);reply(id,new JSONObject().put("http",r.getInt("http")));}finally{token="";cid="";pending=false;}return;
+      try{r=LocalApi.request(8010,"/api/auth/logout","POST",null,token,10000);reply(id,new JSONObject().put("http",r.getInt("http")));}finally{forgetSession();}return;
      case "new":
-      if(token.isEmpty())throw new IllegalStateException("Inicia sesión");
+      requireSession();
+      if(pending)throw new IllegalStateException("Reconcilia el turno pendiente antes de crear otra conversación");
       r=LocalApi.request(8010,"/api/conversations","POST",new JSONObject().put("title","Tríade Android"),token,10000);
-      if(r.getInt("http")==201){cid=r.getJSONObject("body").getString("conversation_id");if(!cid.matches("[A-Za-z0-9_-]{1,160}")){cid="";throw new SecurityException();}pending=false;}
+      if(r.getInt("http")==201){cid=r.getJSONObject("body").getString("conversation_id");if(!cid.matches("[A-Za-z0-9_-]{1,160}")){cid="";throw new SecurityException();}pending=false;requestId="";saveSession();}
+      expired(r.getInt("http"));
       reply(id,new JSONObject().put("http",r.getInt("http")).put("conversation",!cid.isEmpty()));return;
      case "turn":
-      if(token.isEmpty()||cid.isEmpty()||pending)throw new IllegalStateException("Sesión o conversación no disponible; no se reintenta un turno pendiente");
+      requireSession();
+      if(cid.isEmpty()||pending)throw new IllegalStateException("Sesión o conversación no disponible; no se reintenta un turno pendiente");
       String text=input.getString("text");if(text.trim().isEmpty()||text.length()>2000)throw new IllegalArgumentException("Mensaje de 1 a 2000 caracteres");
-      pending=true;
-      r=LocalApi.request(8010,"/api/conversations/"+cid+"/turns","POST",new JSONObject().put("request_id",UUID.randomUUID().toString()).put("text",text),token,240000);
-      if(r.getInt("http")==200&&"completed".equals(r.getJSONObject("body").optString("status")))pending=false;
+      pending=true;requestId=UUID.randomUUID().toString();saveSession();
+      r=LocalApi.request(8010,"/api/conversations/"+cid+"/turns","POST",new JSONObject().put("request_id",requestId).put("text",text),token,240000);
+      if(r.getInt("http")==200&&"completed".equals(r.getJSONObject("body").optString("status"))){pending=false;requestId="";saveSession();}
+      expired(r.getInt("http"));
       reply(id,r);return;
+     case "neurons":requireSession();r=LocalApi.request(8010,"/api/system/neurons?limit=100","GET",null,token,15000);expired(r.getInt("http"));reply(id,r);return;
+     case "resources":requireSession();r=LocalApi.request(8010,"/api/system/resources","GET",null,token,15000);expired(r.getInt("http"));reply(id,r);return;
+     case "runtime":requireSession();r=LocalApi.request(8010,"/api/runtime/status","GET",null,token,15000);expired(r.getInt("http"));reply(id,r);return;
+     case "conversations":requireSession();r=LocalApi.request(8010,"/api/conversations","GET",null,token,15000);expired(r.getInt("http"));reply(id,r);return;
+     case "history":requireSession();if(cid.isEmpty())throw new IllegalStateException("No hay conversación activa");r=LocalApi.request(8010,"/api/conversations/"+cid+"/messages","GET",null,token,15000);expired(r.getInt("http"));reply(id,r);return;
      default:throw new SecurityException();
     }
-   }catch(Exception e){if("logout".equals(op)){token="";cid="";pending=false;}reply(id,error(e instanceof IllegalStateException||e instanceof IllegalArgumentException?e.getMessage():"Operación no confirmada: "+e.getClass().getSimpleName()));}});
+   }catch(Exception e){if("logout".equals(op)){forgetSession();}reply(id,error(e instanceof IllegalStateException||e instanceof IllegalArgumentException?e.getMessage():"Operación no confirmada: "+e.getClass().getSimpleName()));}});
   }
  }
  @Override protected void onDestroy(){closed=true;token="";cid="";io.shutdownNow();web.removeJavascriptInterface("Triade");web.destroy();super.onDestroy();}
@@ -231,6 +301,10 @@ EOF
 cat > app/src/main/assets/style.css <<'EOF'
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#0a1728;color:#eef5ff}*{box-sizing:border-box}body{margin:0}main{max-width:1100px;margin:auto;padding:22px 18px 100px}header{display:flex;align-items:center;gap:18px;margin:12px 0 24px}h1{font-size:32px;letter-spacing:.12em;margin:0;color:#e6fffc}small,p{color:#a3bbd0;line-height:1.55}h2{font-size:20px;margin:0 0 14px}h3{font-size:15px;margin:0 0 8px;color:#afc4d9}.logo{width:75px;height:75px;background:#10273a;border:1px solid #285166;border-radius:22px;padding:9px}nav{display:flex;gap:8px;overflow:auto;margin-bottom:18px}button,input,textarea{font:inherit}button{background:#153249;border:1px solid #31536c;border-radius:12px;color:#eaffff;padding:12px 16px;min-height:44px;cursor:pointer}button.active,button.primary{background:#36e6dc;color:#071b27;border-color:#36e6dc;font-weight:700}button:disabled{opacity:.45}section,.tile{background:#102238;border:1px solid #213b52;border-radius:18px;padding:19px;margin-bottom:14px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}.tile{margin:0}.value{font-size:25px;font-weight:700;color:#78f4e9}.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 0}.ok{color:#68e5ae}.warn{color:#f6c879}.muted{color:#a3bbd0}input,textarea{display:block;width:100%;background:#0a1728;border:1px solid #39546c;border-radius:10px;padding:13px;color:#fff;margin:10px 0}textarea{min-height:90px;resize:vertical}.msg{white-space:pre-wrap;overflow-wrap:anywhere;background:#19334b;border-radius:14px;padding:14px;margin:9px 0}.msg.user{background:#213953;border-left:3px solid #36e6dc}.notice{border-left:3px solid #f6c879;padding:12px;background:#282b37;border-radius:8px;margin-bottom:14px}footer{margin-top:20px;color:#7994af;font-size:12px}strong{color:#f1f6ff}@media(min-width:700px){main{padding:30px 32px 100px}.grid{grid-template-columns:repeat(4,1fr)}}
 EOF
+
+cat >> app/src/main/assets/style.css <<'EOF'
+.dashboard{background:linear-gradient(145deg,#172e46,#0c1f33);border:1px solid #29445d;padding:24px;border-radius:26px;margin-bottom:20px}.dashboard h2{text-align:center;font-size:34px;letter-spacing:.07em;color:#78ddeb}.dashboard>p{text-align:center}.modules{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.module{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:114px;background:#203950;border-radius:18px;padding:12px;text-align:center}.module svg{width:32px;height:32px;stroke:#78ddeb;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.module small{font-size:11px}.module:hover{border-color:#78ddeb}.subhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0 20px}.subhead h2{margin:0}.data{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;font-size:12px;color:#c0d4e4}.sensor{border-top:1px solid #284156;padding:10px 0}.sectiontitle{color:#78ddeb}@media(max-width:440px){.modules{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard{padding:14px}.module{min-height:100px}}
+EOF
 cat > ui.jsx <<'EOF'
 import React,{useState,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -240,19 +314,23 @@ const read=()=>{try{return JSON.parse(Triade.state())}catch{return {}}};
 const call=(op,data={})=>new Promise(resolve=>{const id=String(++seq);waiting.set(id,resolve);Triade.call(id,op,JSON.stringify(data))});
 const action=x=>Triade.action(x);
 function Logo(){return <svg className="logo" viewBox="0 0 108 108" aria-label="Logo Tríade"><path d="M54 18L89 79H19Z" fill="none" stroke="#36e6dc" strokeWidth="4"/><path d="M54 31V62L31 75M54 62L77 75" stroke="#a78bfa" fill="none" strokeWidth="4"/>{[[54,18],[19,79],[89,79]].map(([x,y])=><circle key={x} cx={x} cy={y} r="8" fill="#36e6dc"/>)}<circle cx="54" cy="62" r="9" fill="#a78bfa"/></svg>}
-function App(){const [s,S]=useState(read),[tab,T]=useState('Inicio'),[note,N]=useState(''),[busy,B]=useState(false),[user,U]=useState(''),[pass,P]=useState(''),[msg,M]=useState(''),[history,H]=useState([]);
+const modules=[['Conversar','chat','Sesión y diálogo'],['Supervisor','pulse','Motor local'],['Permisos','shield','Compuerta humana'],['Bodega','db','Memoria gobernada'],['Neuronas','brain','Inventario real'],['Recursos','cpu','Hardware y sensores'],['Actualizar','update','Canal firmado']];
+function Glyph({type}){const paths={chat:'M4 4h16v12H9l-5 4z',pulse:'M3 12h4l3-7 4 14 3-7h4',shield:'M12 3l8 3v6c0 5-4 8-8 10-4-2-8-5-8-10V6z M8 12l3 3 5-6',db:'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0 M4 6v12a8 3 0 0 0 16 0V6 M4 12a8 3 0 0 0 16 0',brain:'M12 5c-4-5-9 0-7 4-5 4-2 10 3 9 0 5 4 4 4 1V5 M12 5c4-5 9 0 7 4 5 4 2 10-3 9 0 5-4 4-4 1 M7 10l2 2 M17 10l-2 2',cpu:'M6 6h12v12H6z M9 9h6v6H9z M9 2v4 M15 2v4 M9 18v4 M15 18v4 M2 9h4 M2 15h4 M18 9h4 M18 15h4',update:'M20 11a8 8 0 0 0-14-5L3 9 M3 3v6h6 M4 13a8 8 0 0 0 14 5l3-3 M15 15h6v6'};return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[type]}/></svg>}
+function App(){const [s,S]=useState(read),[tab,T]=useState('Inicio'),[note,N]=useState(''),[busy,B]=useState(false),[user,U]=useState(''),[pass,P]=useState(''),[msg,M]=useState(''),[history,H]=useState([]),[data,D]=useState({});
  useEffect(()=>{const timer=setInterval(()=>S(read()),1500);const n=e=>N(e.detail.error||'Aviso');window.addEventListener('native-notice',n);return()=>{clearInterval(timer);window.removeEventListener('native-notice',n)}},[]);
  const health=x=>x===200?'Disponible':x?'HTTP '+x:'Sin respuesta';
- const run=async(op,data={})=>{B(true);N('');try{const r=await call(op,data);S(read());if(r.error)N(r.error);else if(r.http===404)N('Ruta no instalada en el motor local. No se usa una ruta alternativa.');else if(r.http===409)N('Turno pendiente: no se reejecutará automáticamente.');else if(r.http>=400)N('Operación no autorizada o disponible: HTTP '+r.http);else if(op==='turn'&&r.body?.status==='completed')H(h=>[...h,{role:'Tríade',text:r.body.response}]);else if(op==='new'&&r.conversation)H([]);else if(op==='logout')H([]);return r}finally{B(false)}};
+ const run=async(op,data={})=>{B(true);N('');try{const r=await call(op,data);S(read());if(r.error)N(r.error);else if(r.http===404)N('Ruta no instalada en el motor local. No se usa una ruta alternativa.');else if(r.http===409)N('Turno pendiente: no se reejecutará automáticamente.');else if(r.http>=400)N('Operación no autorizada o disponible: HTTP '+r.http);else if(op==='turn'&&r.body?.status==='completed')H(h=>[...h,{role:'Tríade',text:r.body.response}]);else if(op==='new'&&r.conversation)H([]);else if(op==='logout'){H([]);D({})}else if(['neurons','resources','runtime','conversations','history'].includes(op))D(old=>({...old,[op]:r.body}));return r}finally{B(false)}};
  const tiles=[['RAM disponible',s.ram==null?'—':s.ram+' MiB'],['Batería',s.battery==null?'—':s.battery+'%'],['Temp. batería',s.temp==null?'—':s.temp+' °C'],['Disco libre',s.disk==null?'—':s.disk+' GiB']];
  return <main><header><Logo/><div><h1>TRÍADE</h1><small>AGENCIA DIGITAL WATABOO · ANDROID</small><p>{s.model||'Android'} · Android {s.android||'—'}</p></div></header>
- <nav>{['Inicio','Conversar','Permisos','Bodega','Actualizar'].map(x=><button key={x} className={tab===x?'active':''} onClick={()=>T(x)}>{x}</button>)}</nav>
+ {tab==='Inicio'?<div className="dashboard"><h2>Ω TRÍADE</h2><p>Android Native · Agencia Digital Wataboo</p><div className="modules">{modules.map(([name,glyph,desc])=><button key={name} className="module" onClick={()=>{T(name);N('')}}><Glyph type={glyph}/><strong>{name}</strong><small>{desc}</small></button>)}</div></div>:<div className="subhead"><button onClick={()=>{T('Inicio');N('')}}>‹ Inicio</button><h2 className="sectiontitle">{tab}</h2><button onClick={()=>T('Conversar')}>{s.logged?'Sesión activa':'Conversar'}</button></div>}
  {note&&<div className="notice" role="status">{note}</div>}
- {tab==='Inicio'&&<><section><h2>Supervisor local</h2><div className="row"><strong className={s.running?'ok':'muted'}>{s.running?'Activo':'Detenido'}</strong><button className="primary" onClick={()=>action(s.running?'stop':'start')}>{s.running?'Detener':'Activar supervisor'}</button></div><div className="row">API Tríade <span>{s.running&&s.checks?.timestamp?health(s.checks.api):'Sin observación activa'}</span></div><div className="row">Ollama <span>{s.running&&s.checks?.timestamp?health(s.checks.ollama):'Sin observación activa'}</span></div><small>Consulta cada 30 s. Sin arranque de modelos ni reinicios automáticos.</small></section><div className="grid">{tiles.map(([k,v])=><div key={k} className="tile"><h3>{k}</h3><div className="value">{v}</div></div>)}</div><section><h2>Arquitectura</h2><p>Central · Hipotálamo · Bodega · Cristal · Safety · Verificación</p><small>El estado individual de las neuronas requiere un endpoint certificado. No se simula actividad.</small></section></>}
- {tab==='Conversar'&&<section><h2>Conversación local autenticada</h2>{!s.logged?<><label>Usuario<input autoComplete="off" value={user} onChange={e=>U(e.target.value)}/></label><label>Contraseña<input type="password" autoComplete="off" value={pass} onChange={e=>P(e.target.value)}/></label><button className="primary" disabled={busy||!user||!pass} onClick={()=>{run('login',{username:user,password:pass});P('')}}>Iniciar sesión</button></>:<><div className="row"><button disabled={busy} onClick={()=>run('new')}>Nueva conversación</button><button disabled={busy} onClick={()=>run('logout')}>Cerrar sesión</button></div>{history.map((h,i)=><div key={i} className={'msg '+(h.role==='Tú'?'user':'')}><small>{h.role}</small><div>{h.text}</div></div>)}{s.pending&&<p className="warn">Turno sin confirmar. No se repite. Requiere reconciliación en el motor.</p>}<textarea maxLength={2000} placeholder="Escribe a Tríade" value={msg} onChange={e=>M(e.target.value)}/><button className="primary" disabled={busy||!s.conversation||s.pending||!msg.trim()} onClick={()=>{const text=msg;H(h=>[...h,{role:'Tú',text}]);M('');run('turn',{text})}}>Enviar</button></>} {busy&&<p>Operación en curso…</p>}<p>Solo 127.0.0.1:8010. Se requiere motor instalado y ruta conversacional certificada.</p></section>}
- {tab==='Permisos'&&<section><h2>Compuerta humana</h2><div className="row"><span>Notificaciones · {s.notifications?'Permitidas':'No permitidas'}</span><button onClick={()=>action('notifications')}>Solicitar</button></div><div className="row"><span>Batería · {s.batteryExempt?'Sin optimización':'Gestionada por Android'}</span><button onClick={()=>action('battery')}>Ajustes</button></div><div className="row"><span>Motor Termux</span><button onClick={()=>action('termuxSettings')}>Permisos de Termux</button><button onClick={()=>action('termux')}>Abrir Termux</button></div><div className="row"><span>Permisos de Tríade</span><button onClick={()=>action('appSettings')}>Ajustes</button></div><small>No se solicita root, acceso global a archivos ni ejecución arbitraria en Termux.</small></section>}
+ {(tab==='Inicio'||tab==='Supervisor')&&<><section><h2>Supervisor local</h2><div className="row"><strong className={s.running?'ok':'muted'}>{s.running?'Activo':'Detenido'}</strong><button className="primary" onClick={()=>action(s.running?'stop':'start')}>{s.running?'Detener':'Activar supervisor'}</button></div><div className="row">API Tríade <span>{s.running&&s.checks?.timestamp?health(s.checks.api):'Sin observación activa'}</span></div><div className="row">Ollama <span>{s.running&&s.checks?.timestamp?health(s.checks.ollama):'Sin observación activa'}</span></div><small>Consulta cada 30 s. Sin arranque automático de modelos ni reinicios no autorizados.</small>{tab==='Supervisor'&&<><div className="row"><button onClick={()=>action('termuxInspect')}>Diagnóstico Termux</button><button onClick={()=>action('termuxLaunch')}>Iniciar motor autorizado</button><button disabled={!s.running} onClick={()=>action('keepAwake')}>Mantener CPU 15 min</button></div><p>Wake lock restante: {s.native?.awakeSeconds||0} s. El inicio requiere un lanzador aprobado en Termux.</p><button disabled={busy||!s.logged} onClick={()=>run('runtime')}>Consultar estado del motor</button>{data.runtime&&<pre className="data">{JSON.stringify(data.runtime,null,2)}</pre>}</>}</section><div className="grid">{tiles.map(([k,v])=><div key={k} className="tile"><h3>{k}</h3><div className="value">{v}</div></div>)}</div><section><h2>Arquitectura</h2><p>Central · Hipotálamo · Bodega · Cristal · Safety · Verificación</p><small>El estado individual de las neuronas requiere un endpoint certificado. No se simula actividad.</small></section></>}
+ {tab==='Conversar'&&<section><h2>Conversación local autenticada</h2>{s.sessionPhase==='checking'?<p>Validando sesión guardada…</p>:!s.logged?<>{s.sessionNotice&&<p>{s.sessionNotice}</p>}{s.sessionPhase==='offline'&&<div className="row"><button onClick={()=>action('sessionRestore')}>Revalidar sesión</button><button onClick={()=>{action('sessionForget');D({});H([])}}>Olvidar sesión local</button></div>}<label>Usuario<input autoComplete="off" value={user} onChange={e=>U(e.target.value)}/></label><label>Contraseña<input type="password" autoComplete="off" value={pass} onChange={e=>P(e.target.value)}/></label><button className="primary" disabled={busy||!user||!pass} onClick={()=>{run('login',{username:user,password:pass});P('')}}>Iniciar sesión</button></>:<><div className="row"><button disabled={busy||s.pending} onClick={()=>run('new')}>Nueva conversación</button><button disabled={busy||!s.conversation} onClick={()=>run('history')}>Consultar historial</button><button disabled={busy} onClick={()=>run('logout')}>Cerrar sesión</button></div>{data.history&&<details><summary>Historial recuperado del motor</summary><pre className="data">{JSON.stringify(data.history,null,2)}</pre></details>}{history.map((h,i)=><div key={i} className={'msg '+(h.role==='Tú'?'user':'')}><small>{h.role}</small><div>{h.text}</div></div>)}{s.pending&&<p className="warn">Turno sin confirmar. No se repite. Requiere reconciliación en el motor.</p>}<textarea maxLength={2000} placeholder="Escribe a Tríade" value={msg} onChange={e=>M(e.target.value)}/><button className="primary" disabled={busy||!s.conversation||s.pending||!msg.trim()} onClick={()=>{const text=msg;H(h=>[...h,{role:'Tú',text}]);M('');run('turn',{text})}}>Enviar</button></>} {busy&&<p>Operación en curso…</p>}<p>Solo 127.0.0.1:8010. Se requiere motor instalado y ruta conversacional certificada.</p></section>}
+ {tab==='Permisos'&&<section><h2>Compuerta humana</h2><div className="row"><span>Notificaciones · {s.notifications?'Permitidas':'No permitidas'}</span><button onClick={()=>action('notifications')}>Solicitar</button></div><div className="row"><span>Batería · {s.batteryExempt?'Sin optimización':'Gestionada por Android'}</span><button onClick={()=>action('battery')}>Ajustes</button></div><div className="row"><span>Motor Termux</span><button onClick={()=>action('termuxSettings')}>Permisos de Termux</button><button onClick={()=>action('termux')}>Abrir Termux</button></div><div className="row"><span>Permisos de Tríade</span><button onClick={()=>action('appSettings')}>Ajustes</button></div><div className="row"><span>Instalar actualización · {s.native?.installer?'Autorizado':'No autorizado'}</span><button onClick={()=>action('installer')}>Ajustes</button></div><div className="row"><span>Puente Termux · {s.native?.termuxPermission?'Permiso concedido':'No concedido'}</span><button onClick={()=>action('termuxPermission')}>Solicitar</button></div><p>El permiso Termux es potente. Tríade limita sus botones a diagnóstico y lanzador local aprobado; actívalo solo si confías en la APK y no habilites otras apps desconocidas. Requiere allow-external-apps en Termux.</p><small>Sin root, accesibilidad, lectura global de archivos, cámara ni micrófono innecesarios.</small></section>}
  {tab==='Actualizar'&&<section><h2>Tríade Update</h2><div className="row"><span>Versión instalada</span><strong>{s.update?.version||'—'}</strong></div><div className="row"><span>Descarga automática</span><button onClick={()=>action('updateToggle')}>{s.update?.auto?'Desactivar':'Activar'}</button></div><div className="notice">{s.update?.status||'Sin comprobación'}{s.update?.busy?' · En curso':''}</div>{s.update?.scheduleWarning&&<p className="warn">{s.update.scheduleWarning}</p>}<div className="row"><button disabled={s.update?.busy} onClick={()=>action('updateCheck')}>Buscar y descargar</button><button className="primary" disabled={!s.update?.ready||s.update?.busy} onClick={()=>action('updateInstall')}>Instalar actualización</button></div><p>Canal firmado de Wataboo. Comprueba cada 6 h si Android permite ejecutar el trabajo; descarga privada, verificación de SHA-256, identidad y versión. Android solicita autorización para instalar.</p></section>}
- {tab==='Bodega'&&<section><h2>Memoria gobernada</h2><p>La base conversacional permanece en el motor local. La aplicación no lee archivos privados de Termux ni promueve artefactos de cuarentena.</p><p>La recuperación del historial y la reconciliación de turnos requieren integración posterior. Los mensajes visibles son de esta sesión.</p></section>}
+ {tab==='Neuronas'&&<section><h2>Neuronas del motor</h2><p>Se consulta el inventario real del backend. No se simula actividad.</p><button disabled={busy||!s.logged} onClick={()=>run('neurons')}>Consultar neuronas</button>{Array.isArray(data.neurons?.neurons)&&<><p>{data.neurons.neurons.length} registros devueltos</p>{data.neurons.neurons.map((n,i)=><div className="sensor" key={i}><strong>{String(n.name||n.neuron_name||n.neuron_id||n.id||'Registro '+(i+1))}</strong><p>{String(n.status||n.state||n.lifecycle_state||'Estado no informado')}</p></div>)}</>}{data.neurons&&<details><summary>Evidencia del backend</summary><pre className="data">{JSON.stringify(data.neurons,null,2)}</pre></details>}</section>}
+ {tab==='Recursos'&&<><div className="grid">{tiles.map(([k,v])=><div key={k} className="tile"><h3>{k}</h3><div className="value">{v}</div></div>)}</div><section><h2>Hardware Android</h2><div className="row">CPU lógica disponible <strong>{s.native?.cores??'—'}</strong></div><div className="row">Arquitectura <strong>{s.native?.abi??'—'}</strong></div><div className="row">Estado térmico Android (0–6) <strong>{s.native?.thermal??'—'}</strong></div><div className="row">Ahorro energético <strong>{s.native?.powerSave?'Activo':'Inactivo / no informado'}</strong></div><div className="row">Red <strong>{s.native?.network??'—'}</strong></div><div className="row">Sensores físicos <button onClick={()=>action('sensorToggle')}>{s.native?.sensorEnabled?'Detener lecturas':'Activar lecturas'}</button></div>{s.native?.sensors?.map(n=><div key={n.type} className="sensor"><strong>{n.name}</strong><p>{n.values?.join(' · ')||'Sin muestra activa'} · {n.type}</p></div>)}<small>Lecturas solo con la aplicación visible, no se almacenan ni se envían.</small></section><section><h2>Recursos del motor</h2><button disabled={busy||!s.logged} onClick={()=>run('resources')}>Consultar gobernador</button>{data.resources&&<pre className="data">{JSON.stringify(data.resources,null,2)}</pre>}</section></>}
+ {tab==='Bodega'&&<section><h2>Memoria gobernada</h2><p>La base conversacional permanece en el motor local. La aplicación no lee archivos privados de Termux ni promueve artefactos de cuarentena.</p><button disabled={busy||!s.logged} onClick={()=>run('conversations')}>Consultar conversaciones</button>{data.conversations&&<pre className="data">{JSON.stringify(data.conversations,null,2)}</pre>}<p>La reconciliación de turnos sigue gobernada por el motor. No se reejecutan turnos automáticamente.</p></section>}
  <footer>Ω · Toda alma cuenta · Tríade / Agencia Digital Wataboo · Experimental, sin certificación de producción.</footer></main>
 }
 createRoot(document.getElementById('root')).render(<App/>);
@@ -452,6 +530,91 @@ public class UpdateProvider extends ContentProvider {
  @Override public Uri insert(Uri u,ContentValues v){throw new SecurityException();}
  @Override public int update(Uri u,ContentValues v,String s,String[] args){throw new SecurityException();}
  @Override public int delete(Uri u,String s,String[] args){throw new SecurityException();}
+}
+EOF
+cat > app/src/main/java/co/wataboo/triade/SessionVault.java <<'EOF'
+package co.wataboo.triade;
+import android.content.Context;
+import android.security.keystore.*;
+import android.util.Base64;
+import java.security.KeyStore;
+import javax.crypto.*;
+import javax.crypto.spec.GCMParameterSpec;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
+
+final class SessionVault {
+ private static final String ALIAS="triade.session.v1";
+ private static javax.crypto.SecretKey key(boolean create)throws Exception{
+  KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+  if(!ks.containsAlias(ALIAS)){
+   if(!create)throw new java.security.KeyStoreException("Session key missing");
+   KeyGenerator gen=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
+   gen.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build());gen.generateKey();
+  }
+  return (javax.crypto.SecretKey)ks.getKey(ALIAS,null);
+ }
+ static void save(Context c,JSONObject value)throws Exception{
+  Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key(true));
+  cipher.updateAAD(c.getPackageName().getBytes(StandardCharsets.UTF_8));
+  String data=Base64.encodeToString(cipher.doFinal(value.toString().getBytes(StandardCharsets.UTF_8)),Base64.NO_WRAP);
+  if(!c.getSharedPreferences("secure_session",0).edit().putString("iv",Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)).putString("ciphertext",data).commit())throw new java.io.IOException("Session write failed");
+ }
+ static JSONObject load(Context c)throws Exception{
+  android.content.SharedPreferences p=c.getSharedPreferences("secure_session",0);String data=p.getString("ciphertext",null);if(data==null)return null;
+  Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,Base64.decode(p.getString("iv",""),Base64.NO_WRAP)));
+  cipher.updateAAD(c.getPackageName().getBytes(StandardCharsets.UTF_8));
+  return new JSONObject(new String(cipher.doFinal(Base64.decode(data,Base64.NO_WRAP)),StandardCharsets.UTF_8));
+ }
+ static void clear(Context c){c.getSharedPreferences("secure_session",0).edit().clear().commit();}
+}
+EOF
+cat > app/src/main/java/co/wataboo/triade/NativeDevice.java <<'EOF'
+package co.wataboo.triade;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.hardware.*;
+import android.net.*;
+import android.os.*;
+import java.util.*;
+import org.json.*;
+
+final class NativeDevice implements SensorEventListener {
+ private final Context c;
+ private final SensorManager sm;
+ private boolean enabled=false,visible=false;
+ private final Map<String,JSONArray> samples=new LinkedHashMap<>();
+ private final int[] types={Sensor.TYPE_ACCELEROMETER,Sensor.TYPE_GYROSCOPE,Sensor.TYPE_LIGHT,Sensor.TYPE_MAGNETIC_FIELD,Sensor.TYPE_PRESSURE,Sensor.TYPE_PROXIMITY};
+ NativeDevice(Context context){c=context.getApplicationContext();sm=c.getSystemService(SensorManager.class);}
+ synchronized void toggle(){enabled=!enabled;refresh();}
+ synchronized void resume(){visible=true;refresh();}
+ synchronized void pause(){visible=false;refresh();}
+ private void refresh(){
+  if(sm==null)return;
+  sm.unregisterListener(this);samples.clear();
+  if(enabled&&visible)for(int t:types){Sensor s=sm.getDefaultSensor(t);if(s!=null)sm.registerListener(this,s,SensorManager.SENSOR_DELAY_NORMAL);}
+ }
+ @Override public synchronized void onSensorChanged(SensorEvent e){
+  if(!enabled||!visible)return;
+  JSONArray a=new JSONArray();try{for(float f:e.values)if(Float.isFinite(f))a.put(Math.round(f*100.0)/100.0);samples.put(e.sensor.getStringType(),a);}catch(Exception ignored){}
+ }
+ @Override public void onAccuracyChanged(Sensor sensor,int accuracy){}
+ synchronized JSONObject snapshot(){
+  JSONObject j=new JSONObject();try{
+   j.put("cores",Runtime.getRuntime().availableProcessors());j.put("abi",Build.SUPPORTED_ABIS[0]);j.put("sdk",Build.VERSION.SDK_INT);j.put("uptimeMin",SystemClock.elapsedRealtime()/60000);
+   PowerManager p=c.getSystemService(PowerManager.class);
+   j.put("powerSave",p.isPowerSaveMode());if(Build.VERSION.SDK_INT>=29)j.put("thermal",p.getCurrentThermalStatus());
+   j.put("awakeSeconds",Math.max(0,(Monitor.awakeUntil-SystemClock.elapsedRealtime())/1000));
+   j.put("termuxPermission",c.checkSelfPermission("com.termux.permission.RUN_COMMAND")==PackageManager.PERMISSION_GRANTED);
+   j.put("installer",c.getPackageManager().canRequestPackageInstalls());
+   ConnectivityManager cm=c.getSystemService(ConnectivityManager.class);NetworkCapabilities n=cm.getNetworkCapabilities(cm.getActiveNetwork());
+   j.put("network",n==null?"Sin red":n.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?"Wi-Fi":n.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)?"Móvil":"Otra red");
+   j.put("internetValidated",n!=null&&n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));
+   JSONArray inventory=new JSONArray();
+   if(sm!=null)for(int t:types){Sensor s=sm.getDefaultSensor(t);if(s!=null){JSONObject item=new JSONObject().put("name",s.getName()).put("type",s.getStringType());JSONArray a=samples.get(s.getStringType());if(a!=null)item.put("values",a);inventory.put(item);}}
+   j.put("sensors",inventory);j.put("sampling",enabled&&visible);j.put("sensorEnabled",enabled);
+  }catch(Exception ignored){}return j;
+ }
 }
 EOF
 echo "Android project generated."
