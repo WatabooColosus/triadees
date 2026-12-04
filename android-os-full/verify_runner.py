@@ -58,7 +58,6 @@ def main() -> int:
     sys.addaudithook(guard)
     try:
         from platform_adapters import PlatformTelemetry, host_platform_adapters
-
         from triade.models.android_native_provider import (
             MODEL,
             MODEL_SHA,
@@ -106,7 +105,12 @@ def main() -> int:
         provider = ObservedProvider(transport)
         # The original migration loader uses a cwd-relative path. Copy only
         # repository schema assets into the disposable workspace, never a DB.
-        source = Path(__file__).resolve().parents[1]
+        source = Path(
+            os.environ.get("TRIADE_FULL_SOURCE", str(Path(__file__).resolve().parents[1]))
+        ).resolve()
+        assert Path(sys.modules["triade.core.runner"].__file__).resolve().is_relative_to(
+            source
+        ), "Runner imported outside certified source"
         migrations = source / "triade/memory/migrations"
         target = root / "triade/memory/migrations"
         shutil.copytree(migrations, target)
@@ -194,6 +198,14 @@ def main() -> int:
         assert transport_calls
         assert platform_calls, "platform adapters not exercised"
         assert not denied, "desktop/network calls attempted"
+        outside = []
+        for name, module in list(sys.modules.items()):
+            if name == "triade" or name.startswith("triade."):
+                filename = getattr(module, "__file__", None)
+                if filename and not Path(filename).resolve().is_relative_to(source):
+                    outside.append(name)
+        report["outside_source_modules"] = outside
+        assert not outside, "unexpected repository fallback"
         report["status"] = "HOST_CONTRACT_PASS"
     except Exception as exc:  # noqa: BLE001 - diagnostic boundary, fail closed
         report["blocker"] = f"{type(exc).__name__}: {exc}"
