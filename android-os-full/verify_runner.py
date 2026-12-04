@@ -28,6 +28,7 @@ def main() -> int:
     denied = []
     calls = []
     transport_calls = []
+    platform_calls = []
     report = {
         "scope": "original_runner_host_contract",
         "status": "BLOCKED",
@@ -43,9 +44,12 @@ def main() -> int:
                 {
                     "event": event,
                     "stack": [
-                        {"file": Path(frame.filename).name, "function": frame.name,
-                         "line": frame.lineno}
-                        for frame in traceback.extract_stack(limit=12)[:-1]
+                        {
+                            "file": Path(frame.filename).name,
+                            "function": frame.name,
+                            "line": frame.lineno,
+                        }
+                        for frame in traceback.extract_stack(limit=32)[:-1]
                     ],
                 }
             )
@@ -53,13 +57,16 @@ def main() -> int:
 
     sys.addaudithook(guard)
     try:
-        from triade.core.runner import TriadeRunner
+        from platform_adapters import PlatformTelemetry, host_platform_adapters
+
         from triade.models.android_native_provider import (
             MODEL,
             MODEL_SHA,
             PROVIDER,
             AndroidNativeProvider,
         )
+
+        from triade.core.runner import TriadeRunner
 
         def transport(system, prompt, limit):
             transport_calls.append(
@@ -113,8 +120,14 @@ def main() -> int:
         runs = root / "quarantine" / "runs"
         cfg = root / "triade.yml"
         cfg.write_text("models:\n  provider: android-native\n", encoding="utf-8")
-        # Only factory is injected. No substitute for any cognitive module.
-        with patch("triade.core.runner.create_model_client", return_value=provider):
+        telemetry = PlatformTelemetry.capture_host()
+        report["platform_profile"] = telemetry.source
+        # Explicit platform adapters and model factory only. No cognitive
+        # module or Safety decision is substituted.
+        with (
+            host_platform_adapters(telemetry, platform_calls),
+            patch("triade.core.runner.create_model_client", return_value=provider),
+        ):
             runner = TriadeRunner(
                 runs_dir=runs,
                 db_path=db,
@@ -179,11 +192,13 @@ def main() -> int:
         assert result["models"]["central"]["ok"], "Central fell back or provider rejected"
         assert result["models"]["central"]["provider"] == PROVIDER
         assert transport_calls
+        assert platform_calls, "platform adapters not exercised"
         assert not denied, "desktop/network calls attempted"
         report["status"] = "HOST_CONTRACT_PASS"
     except Exception as exc:  # noqa: BLE001 - diagnostic boundary, fail closed
         report["blocker"] = f"{type(exc).__name__}: {exc}"
     finally:
+        report["platform_adapter_calls"] = platform_calls
         report["provider_calls"] = calls
         report["synthetic_transport_calls"] = transport_calls
         report["denied_operations"] = denied
