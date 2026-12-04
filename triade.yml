@@ -129,8 +129,8 @@ runtime_budget:
 metabolism:
   enabled: true
   dry_run: false
-  mode: full
-  interval_seconds: 30
+  mode: observe_only
+  interval_seconds: 120
   max_cycles: 0
   jitter_seconds: 2.0
   policy:
