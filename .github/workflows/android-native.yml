@@ -5,7 +5,7 @@ on:
     paths: ['android-native/**', '.github/workflows/android-native.yml']
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: triade-android-signed
   cancel-in-progress: false
@@ -41,6 +41,11 @@ jobs:
           bash bootstrap.sh
           grep -q 'TRIADE_VERSION_CODE' app/build.gradle
           test -f app/src/main/java/co/wataboo/triade/Updates.java
+          grep -q 'android.permission.ACCESS_NETWORK_STATE' app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.RECEIVE_BOOT_COMPLETED' app/src/main/AndroidManifest.xml
+          test -f app/src/main/java/co/wataboo/triade/SessionVault.java
+          test -f app/src/main/java/co/wataboo/triade/NativeDevice.java
+          grep -q 'AndroidKeyStore' app/src/main/java/co/wataboo/triade/SessionVault.java
       - name: Build React
         run: npm install --no-audit --no-fund && npm run build
       - name: Build unsigned APK
@@ -89,10 +94,83 @@ jobs:
           name: triade-android-signed
           path: android-native/dist/
           if-no-files-found: error
+  startup-smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: triade-android-signed
+          path: dist
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Enable emulator acceleration
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 16 startup smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name triade-ci --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd triade-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell input keyevent 82
+          adb install dist/Triade-Android.apk
+          adb logcat -b crash -c
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee launch.txt
+          grep -q 'Status: ok' launch.txt
+          sleep 10
+          adb shell pidof co.wataboo.triade
+          adb shell dumpsys package co.wataboo.triade > package.txt
+          grep -F 'android.permission.ACCESS_NETWORK_STATE: granted=true' package.txt
+          adb shell dumpsys jobscheduler > jobs.txt
+          grep -E 'co\.wataboo\.triade/[^ ]*UpdateJob' jobs.txt
+          adb shell dumpsys activity activities > activities.txt
+          grep -E '(topResumedActivity|mResumedActivity).*co\.wataboo\.triade' activities.txt
+          adb logcat -b crash -d > crash.txt
+          if grep -Fq 'Process: co.wataboo.triade' crash.txt; then cat crash.txt; exit 1; fi
+          echo 'ANDROID_16_STARTUP_SMOKE: PASS'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: triade-android-startup-evidence
+          path: |
+            emulator.log
+            launch.txt
+            package.txt
+            jobs.txt
+            activities.txt
+            crash.txt
+  publish:
+    needs: [build, startup-smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: triade-android-signed
+          path: dist
       - name: Publish signed update
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TRIADE_VERSION_CODE: ${{ github.run_number }}
         run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          HEAD="$(gh api "repos/$GH_REPO/git/ref/heads/android-native-v0.1" --jq '.object.sha')"
+          test "$HEAD" = "$GITHUB_SHA" || { echo "::error::Superseded candidate"; exit 1; }
           CODE=$((100 + TRIADE_VERSION_CODE))
           TAG="android-native-v$CODE"
-          gh release create "$TAG" dist/Triade-Android.apk dist/SHA256SUMS --target "$GITHUB_SHA" --title "Tríade Android · $CODE" --notes "Signed experimental Android channel. Same signing identity required for all subsequent updates. Engine installed separately." --prerelease
+          gh release create "$TAG" dist/Triade-Android.apk dist/SHA256SUMS --target "$GITHUB_SHA" --title "Tríade Android Full Console · $CODE" --notes "Signed experimental Android channel. Android 16 emulator startup smoke passed. Termux engine remains separate; hardware sensors and authenticated integration require device validation." --prerelease
