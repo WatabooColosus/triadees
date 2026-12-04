@@ -4,11 +4,12 @@ The caller owns lifecycle. Android laboratory supplies a JNI transport.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
-from threading import Lock
-from typing import Any, Callable
 import json
 import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from threading import Lock
+from typing import Any
 
 from .model_provider import ModelProvider
 
@@ -122,7 +123,7 @@ class AndroidNativeProvider(ModelProvider):
                 total_duration=time.monotonic_ns()-t0,
                 prompt_eval_count=input_count, eval_count=count,
                 peft_requested=use_active_peft, peft_applied=False)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - foreign JNI boundary, fail closed
             return fail("native transport failure: " + type(exc).__name__)
         finally:
             self._lock.release()
