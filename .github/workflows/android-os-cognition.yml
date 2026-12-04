@@ -1,0 +1,38 @@
+name: Triade OS mobile cognitive contracts
+on:
+  push:
+    branches: [android-os-convergence]
+    paths: ['android-os-cognition/**','android-os-bridge/android_native_provider.py','.github/workflows/android-os-cognition.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Host-only dependency and original-module integrity tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install 'psutil==7.0.0'
+          cp android-os-bridge/android_native_provider.py triade/models/
+          export PYTHONPATH="$PWD:$PWD/android-os-cognition"
+          export PYTHONDONTWRITEBYTECODE=1 TRIADE_RUNTIME_SCOPE=test TRIADE_DISABLE_BACKGROUND=1 TRIADE_POST_RUN_LEARNING=0
+          python -m unittest discover -s android-os-cognition -p 'test_*.py' -v 2>&1 | tee cognitive-contracts.txt
+          git diff --exit-code -- triade/core triade/db triade/hypothalamus triade/memory
+          grep -F 'Ran 6 tests' cognitive-contracts.txt
+          printf 'HOST_CONTRACTS: PASS\nTRANSPORT: SYNTHETIC\nANDROID_RUNTIME: NOT_TESTED\nFULL_RUNNER: NOT_INTEGRATED\nDURABLE_MEMORY: NOT_ENABLED\n' > STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-cognitive-contract-evidence
+          path: |
+            cognitive-contracts.txt
+            STATUS.txt
