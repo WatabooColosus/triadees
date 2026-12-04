@@ -21,7 +21,7 @@ edit(java,[
    switch(action){'''),
     ('  @JavascriptInterface public void call(String id,String op,String raw){\n   if(id.length()>80||raw.length()>10000)return;\n   io.execute(()->{try{','''  @JavascriptInterface public void call(String id,String op,String raw){
    if(id.length()>80||raw.length()>10000)return;
-   if(!java.util.Arrays.asList("localLogin","localRegister","localLogout","localList","localNew","localHistory","localSend","localStatus").contains(op)){reply(id,error("Operación anterior desactivada en perfil interno"));return;}
+   if(!java.util.Arrays.asList("localLogin","localRegister","localLogout","localList","localNew","localHistory","localSend","localStatus","localDiagnostic").contains(op)){reply(id,error("Operación anterior desactivada en perfil interno"));return;}
    io.execute(()->{localBusy=true;try{
     if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(getApplicationContext()));
     String root=new java.io.File(getFilesDir(),"local-profiles-v1").getAbsolutePath();
