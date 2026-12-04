@@ -90,7 +90,6 @@ def main(native_transport=None, native_telemetry=None) -> int:
                         "desktop API dependency unavailable: " + fullname,
                         name=fullname,
                     )
-                return None
 
         sys.meta_path.insert(0, DesktopDependencyGuard())
     sys.addaudithook(guard)
