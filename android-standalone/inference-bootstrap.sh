@@ -46,12 +46,10 @@ set(GGML_CPU_KLEIDIAI OFF CACHE BOOL "" FORCE)
 set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
 set(GGML_VULKAN OFF CACHE BOOL "" FORCE)
 set(GGML_CUDA OFF CACHE BOOL "" FORCE)
-add_subdirectory("\${CMAKE_CURRENT_SOURCE_DIR}/../../../../vendor/llama.cpp" llama-build EXCLUDE_FROM_ALL)
+add_subdirectory(../../../../vendor/llama.cpp llama-build EXCLUDE_FROM_ALL)
 add_library(triade_inference SHARED inference.cpp)
 target_link_libraries(triade_inference PRIVATE llama)
 EOF
-# The CMake variable is literal in the quoted heredoc.
-sed -i 's/\\\${CMAKE_CURRENT_SOURCE_DIR}/\${CMAKE_CURRENT_SOURCE_DIR}/' app/src/main/cpp/CMakeLists.txt
 cat > app/src/main/cpp/inference.cpp <<'EOF'
 #include <jni.h>
 #include "llama.h"
