@@ -1,11 +1,20 @@
 """Identity binding tests use simulated trusted SDK claims, not live Google auth."""
+import hashlib
 import json
 import tempfile
 import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from google_profiles import _db, enroll_verified, list_profiles, unlock
+from google_profiles import (
+    _db,
+    enroll_admin_json,
+    enroll_verified,
+    list_admin_json,
+    list_profiles,
+    unlock,
+    unlock_admin_json,
+)
 from local_profiles import dispatch
 
 
@@ -52,6 +61,32 @@ class GoogleProfileTests(unittest.TestCase):
                 row = con.execute("SELECT password_hash,salt FROM accounts").fetchone()
                 self.assertEqual(len(row["password_hash"]), 32)
                 self.assertNotEqual(row["password_hash"], b"local-secret-a")
+
+    def test_admin_allowlist(self):
+        with tempfile.TemporaryDirectory() as root:
+            allowed = hashlib.sha256(b"admin@example.test").hexdigest()
+            with self.assertRaises(PermissionError):
+                enroll_admin_json(root, "p", "u", "s", "other@example.test",
+                                  "local-secret-123", allowed)
+            with self.assertRaises(PermissionError):
+                enroll_admin_json(root, "p", "u", "s", "admin@example.test",
+                                  "local-secret-123", "")
+            self.assertEqual(list_profiles(root, "p"), [])
+            a = json.loads(enroll_admin_json(
+                root, "p", "u", "s", "Admin@example.test",
+                "local-secret-123", allowed))
+            self.assertEqual(a["identity"], "google_verified")
+            owner = json.loads(list_admin_json(root, "p", allowed))["profiles"][0]["owner"]
+            with self.assertRaises(PermissionError):
+                enroll_admin_json(root, "p", "new-uid", "new-sub", "admin@example.test",
+                                  "local-secret-456", allowed)
+            with self.assertRaises(PermissionError):
+                unlock_admin_json(root, "p", owner, "local-secret-123", "")
+            self.assertEqual(json.loads(unlock_admin_json(
+                root, "p", owner, "local-secret-123", allowed))["identity"],
+                "google_registered_offline")
+            self.assertEqual(json.loads(list_admin_json(root, "p", ""))["profiles"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
