@@ -120,7 +120,7 @@ def host_platform_adapters(telemetry, observed):
         info = os.uname()
         return f"{info.sysname}-{info.release}-{info.machine}"
 
-    def local_edge(_router, task, text):
+    def local_edge(_router, task, text, max_chars=2500):
         observed.append("federation_disabled")
         return False, "embedded_local_only"
 
