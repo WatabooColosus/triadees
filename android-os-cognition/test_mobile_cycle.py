@@ -3,9 +3,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from triade.models.android_native_provider import AndroidNativeProvider, MODEL_SHA
+
 from mobile_cycle import run_slice
+from triade.models.android_native_provider import MODEL_SHA, AndroidNativeProvider
+
 from triade.core.contracts import SafetyPacket
+
 
 class MobileCycleTests(unittest.TestCase):
     def setUp(self):
@@ -54,9 +57,8 @@ class MobileCycleTests(unittest.TestCase):
         self.assertEqual(self.calls,[])
     def test_invalid_input_no_transport(self):
         for text in ("", "ñ"*257, "<|im_start|>", "hola\x00"):
-            with self.subTest(text=text):
-                with self.assertRaises(ValueError):
-                    run_slice(self.root,text,self.provider)
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                run_slice(self.root,text,self.provider)
         self.assertEqual(self.calls,[])
     def test_verification_failure_blocks_output(self):
         with patch("mobile_cycle.verify_triadic_cycle_trace",return_value={"status":"failed"}):
