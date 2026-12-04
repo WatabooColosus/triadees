@@ -42,9 +42,9 @@ def edit(p, replacements):
 p=Path("build.gradle")
 s=p.read_text()
 assert s.count("plugins {")==1
-p.write_text(s.replace("plugins {","plugins {\n id 'com.google.gms.google-services' version '4.4.4' apply false",1))
+p.write_text(s.replace("plugins {","plugins {\n id 'com.google.gms.google-services' version '4.4.4' apply false\n",1))
 edit("app/build.gradle",[
-    ("plugins {","plugins {\n id 'com.google.gms.google-services'"),
+    ("plugins {","plugins {\n id 'com.google.gms.google-services'\n"),
 ])
 with Path("app/build.gradle").open("a") as f:
     f.write("""
