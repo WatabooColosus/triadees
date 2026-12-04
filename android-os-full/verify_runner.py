@@ -1,0 +1,174 @@
+"""Host readiness probe for the ORIGINAL Runner and the Android provider contract.
+
+Uses synthetic transport, never claims JNI or device execution. Runs in a fresh
+directory with no stable memory, network, or subprocesses. Not an OS sandbox.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+
+def main() -> int:
+    root = Path.cwd().resolve()
+    if os.environ.get("TRIADE_RUNTIME_SCOPE") != "test":
+        raise RuntimeError("test scope required")
+    if any(root.iterdir()):
+        raise RuntimeError("empty workspace required")
+    report_path = Path(os.environ["TRIADE_FULL_REPORT"]).resolve()
+    denied = []
+    calls = []
+    transport_calls = []
+    report = {
+        "scope": "original_runner_host_contract",
+        "status": "BLOCKED",
+        "transport": "synthetic",
+        "real_android_inference": False,
+        "stable_memory_promoted": False,
+        "full_android_certified": False,
+    }
+
+    def guard(event, args):
+        if event in {"socket.connect", "socket.getaddrinfo", "subprocess.Popen", "os.system"}:
+            denied.append(event)
+            raise PermissionError("offline host contract")
+
+    sys.addaudithook(guard)
+    try:
+        from triade.core.runner import TriadeRunner
+        from triade.models.android_native_provider import (
+            MODEL,
+            MODEL_SHA,
+            PROVIDER,
+            AndroidNativeProvider,
+        )
+
+        def transport(system, prompt, limit):
+            transport_calls.append(
+                {
+                    "bytes": len((system + prompt).encode("utf-8")),
+                    "max_tokens": limit,
+                }
+            )
+            return json.dumps(
+                {
+                    "status": "PASS",
+                    "model_sha256": MODEL_SHA,
+                    "cpu_threads": 2,
+                    "gpu_layers": 0,
+                    "context": 1024,
+                    "response": "La suma es 12.",
+                    "generated_tokens": 5,
+                    "prompt_tokens": 80,
+                }
+            )
+
+        class ObservedProvider(AndroidNativeProvider):
+            def generate(self, model, prompt, system=None, options=None, **kwargs):
+                result = super().generate(model, prompt, system, options, **kwargs)
+                calls.append(
+                    {
+                        "model": model,
+                        "prompt_bytes": len((system or "").encode("utf-8"))
+                        + len(prompt.encode("utf-8")),
+                        "ok": result.ok,
+                        "error": result.error,
+                        "structured_requested": kwargs.get("response_format") is not None,
+                    }
+                )
+                return result
+
+        provider = ObservedProvider(transport)
+        db = root / "quarantine" / "triade.db"
+        db.parent.mkdir()
+        runs = root / "quarantine" / "runs"
+        cfg = root / "triade.yml"
+        cfg.write_text("models:\n  provider: android-native\n", encoding="utf-8")
+        # Only factory is injected. No substitute for any cognitive module.
+        with patch("triade.core.runner.create_model_client", return_value=provider):
+            runner = TriadeRunner(
+                runs_dir=runs,
+                db_path=db,
+                config_path=cfg,
+                use_ollama=True,
+                hypothalamus_model=MODEL,
+                central_model=MODEL,
+                auto_select_models=False,
+            )
+            assert runner.model_client is provider
+            result = runner.run(
+                "Cuanto es siete mas cinco?",
+                source="test-android-full-runner",
+                semantic_recall_enabled=False,
+                semantic_allow_experimental=False,
+                propose_neurons=False,
+            )
+        report["original_runner_returned"] = True
+        report["runner_status"] = result.get("status")
+        report["safety_status"] = result["safety"]["status"]
+        report["central_model"] = result["models"]["central"]
+        path = Path(result["run_path"]).resolve()
+        assert path.is_relative_to(runs.resolve())
+        required = (
+            "input.json",
+            "signals.json",
+            "memory.json",
+            "crystal.json",
+            "plan.json",
+            "safety.json",
+            "output.json",
+            "report.json",
+            "integrity.json",
+            "triadic_cycle_trace_verification.json",
+            "qualia_state.json",
+            "experimental_neuron_activity.json",
+        )
+        report["artifacts"] = {
+            name: hashlib.sha256((path / name).read_bytes()).hexdigest()
+            for name in required
+        }
+        trace = json.loads(
+            (path / "triadic_cycle_trace_verification.json").read_text()
+        )
+        report["trace"] = trace["status"]
+        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            report["sqlite_integrity"] = conn.execute("PRAGMA quick_check").fetchone()[0]
+            report["database_tables"] = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+                )
+            ]
+            report["run_records"] = conn.execute(
+                "SELECT COUNT(*) FROM runs WHERE run_id=?", (result["run_id"],)
+            ).fetchone()[0]
+        assert report["sqlite_integrity"] == "ok"
+        assert report["run_records"] == 1
+        assert trace["status"] == "verified"
+        assert result["status"] == "ok"
+        assert result["safety"]["status"] == "approved"
+        assert result["models"]["central"]["ok"], "Central fell back or provider rejected"
+        assert result["models"]["central"]["provider"] == PROVIDER
+        assert transport_calls
+        assert not denied, "desktop/network calls attempted"
+        report["status"] = "HOST_CONTRACT_PASS"
+    except Exception as exc:  # noqa: BLE001 - diagnostic boundary, fail closed
+        report["blocker"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        report["provider_calls"] = calls
+        report["synthetic_transport_calls"] = transport_calls
+        report["denied_operations"] = denied
+        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(json.dumps(report, indent=2))
+    return 0 if report["status"] == "HOST_CONTRACT_PASS" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
