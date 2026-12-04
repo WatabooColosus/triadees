@@ -17,54 +17,86 @@ class MobileCycleTests(unittest.TestCase):
         self.root = Path(folder.name)
         self.calls = []
         self.provider = AndroidNativeProvider(self.transport)
+
     def transport(self, system, prompt, limit):
-        self.calls.append((system,prompt,limit))
-        return json.dumps({"status":"PASS","model_sha256":MODEL_SHA,
-            "cpu_threads":2,"gpu_layers":0,"context":1024,
-            "response":"Respuesta de fixture.","generated_tokens":5,"prompt_tokens":70})
+        self.calls.append((system, prompt, limit))
+        return json.dumps(
+            {
+                "status": "PASS",
+                "model_sha256": MODEL_SHA,
+                "cpu_threads": 2,
+                "gpu_layers": 0,
+                "context": 1024,
+                "response": "Respuesta de fixture.",
+                "generated_tokens": 5,
+                "prompt_tokens": 70,
+            }
+        )
+
     def test_original_cycle_and_no_promotion(self):
-        with patch("subprocess.Popen", side_effect=AssertionError("subprocess forbidden")), patch("socket.socket.connect", side_effect=AssertionError("network forbidden")):
-            r = run_slice(self.root,"Analiza el cielo.",self.provider)
-        self.assertEqual(r["status"],"ok",r)
-        self.assertEqual(r["intent"],"analyze")
-        self.assertEqual(r["trace_integrity"],"verified")
+        with (
+            patch(
+                "subprocess.Popen", side_effect=AssertionError("subprocess forbidden")
+            ),
+            patch(
+                "socket.socket.connect", side_effect=AssertionError("network forbidden")
+            ),
+        ):
+            r = run_slice(self.root, "Analiza el cielo.", self.provider)
+        self.assertEqual(r["status"], "ok", r)
+        self.assertEqual(r["intent"], "analyze")
+        self.assertEqual(r["trace_integrity"], "verified")
         self.assertTrue(r["native_generation"])
-        self.assertEqual(len(self.calls),1)
-        self.assertIn("Analiza el cielo.",self.calls[0][1])
-        self.assertIn("No afirmes",self.calls[0][0])
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("Analiza el cielo.", self.calls[0][1])
+        self.assertIn("No afirmes", self.calls[0][0])
         self.assertFalse(r["memory_persisted"])
         self.assertFalse(r["runner_connected"])
-        self.assertIn("hypothalamus_model",r["degraded_components"])
-        self.assertIn("semantic_recall",r["degraded_components"])
-        self.assertEqual(list(self.root.iterdir()),[])
-    def test_safety_warning_not_executed(self):
-        def warn(signals,*args):
-            return SafetyPacket(signals.run_id,"approved_with_warning","high")
-        with patch("mobile_cycle.Safety.review",side_effect=warn):
-            r=run_slice(self.root,"Hola",self.provider)
-        self.assertEqual(r["status"],"blocked")
-        self.assertEqual(self.calls,[])
-    def test_provider_failure_not_fallback(self):
-        r=run_slice(self.root,"Hola",AndroidNativeProvider(lambda *args: '{"status":"BLOCKED"}'))
-        self.assertEqual(r["status"],"blocked")
-        self.assertNotIn("response",r)
-        self.assertEqual(list(self.root.iterdir()),[])
-    def test_identity_truth_without_generation(self):
-        r=run_slice(self.root,"¿Quién eres?",self.provider)
-        self.assertEqual(r["status"],"policy")
-        self.assertFalse(r["native_generation"])
-        self.assertIn("No integra todavía memoria",r["response"])
-        self.assertEqual(self.calls,[])
-    def test_invalid_input_no_transport(self):
-        for text in ("", "ñ"*257, "<|im_start|>", "hola\x00"):
-            with self.subTest(text=text), self.assertRaises(ValueError):
-                run_slice(self.root,text,self.provider)
-        self.assertEqual(self.calls,[])
-    def test_verification_failure_blocks_output(self):
-        with patch("mobile_cycle.verify_triadic_cycle_trace",return_value={"status":"failed"}):
-            r=run_slice(self.root,"Hola",self.provider)
-        self.assertEqual(r["status"],"blocked")
-        self.assertNotIn("response",r)
-        self.assertEqual(len(self.calls),1)
+        self.assertIn("hypothalamus_model", r["degraded_components"])
+        self.assertIn("semantic_recall", r["degraded_components"])
+        self.assertEqual(list(self.root.iterdir()), [])
 
-if __name__=="__main__": unittest.main()
+    def test_safety_warning_not_executed(self):
+        def warn(signals, *args):
+            return SafetyPacket(signals.run_id, "approved_with_warning", "high")
+
+        with patch("mobile_cycle.Safety.review", side_effect=warn):
+            r = run_slice(self.root, "Hola", self.provider)
+        self.assertEqual(r["status"], "blocked")
+        self.assertEqual(self.calls, [])
+
+    def test_provider_failure_not_fallback(self):
+        r = run_slice(
+            self.root,
+            "Hola",
+            AndroidNativeProvider(lambda *args: '{"status":"BLOCKED"}'),
+        )
+        self.assertEqual(r["status"], "blocked")
+        self.assertNotIn("response", r)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_identity_truth_without_generation(self):
+        r = run_slice(self.root, "¿Quién eres?", self.provider)
+        self.assertEqual(r["status"], "policy")
+        self.assertFalse(r["native_generation"])
+        self.assertIn("No integra todavía memoria", r["response"])
+        self.assertEqual(self.calls, [])
+
+    def test_invalid_input_no_transport(self):
+        for text in ("", "ñ" * 257, "<|im_start|>", "hola\x00"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                run_slice(self.root, text, self.provider)
+        self.assertEqual(self.calls, [])
+
+    def test_verification_failure_blocks_output(self):
+        with patch(
+            "mobile_cycle.verify_triadic_cycle_trace", return_value={"status": "failed"}
+        ):
+            r = run_slice(self.root, "Hola", self.provider)
+        self.assertEqual(r["status"], "blocked")
+        self.assertNotIn("response", r)
+        self.assertEqual(len(self.calls), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
