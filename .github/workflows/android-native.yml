@@ -31,6 +31,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+          cache-read-only: false
+          cache-cleanup: on-success
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
@@ -44,7 +46,20 @@ jobs:
       - name: Build unsigned APK
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-          gradle --no-daemon :app:assembleRelease :app:lintRelease
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gradle --no-daemon --max-workers=2 :app:assembleRelease :app:lintRelease > gradle-build.log 2>&1; then
+              cat gradle-build.log
+              exit 0
+            fi
+            tail -n 100 gradle-build.log
+            if ! grep -q 'Received status code 429' gradle-build.log || [ "$attempt" = 3 ]; then
+              exit 1
+            fi
+            echo "::warning::Maven Central rate limit; bounded retry $attempt"
+            sleep "$((attempt * 60))"
+          done
+          exit 1
       - name: Sign and verify
         env:
           KEYSTORE_B64: ${{ secrets.TRIADE_ANDROID_KEYSTORE_B64 }}
