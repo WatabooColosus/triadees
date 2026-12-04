@@ -44,10 +44,6 @@ edit("ui.jsx",[
 edit("app/src/main/java/co/wataboo/triade/standalone/MainActivity.java",[
     ("Agencia Digital Wataboo · Runtime Lab","Agencia Digital Wataboo · Motor interno"),
     ("Instancia experimental independiente. Sin Termux, sin servidor HTTP ni permiso de red. Modelo local incluido. Inferencia directa experimental, todavía no conectada al Runner.","Motor interno sin dependencia de Termux para estas funciones. Modelo local incluido. Inferencia directa experimental, todavía no conectada al Runner. Las notas son locales y no se mezclan con la Bodega anterior."),
-    ('  run("doctor");','  run("doctor");') # replaced below if the generated smoke conditional exists
-] if False else [
-    ("Agencia Digital Wataboo · Runtime Lab","Agencia Digital Wataboo · Motor interno"),
-    ("Instancia experimental independiente. Sin Termux, sin servidor HTTP ni permiso de red. Modelo local incluido. Inferencia directa experimental, todavía no conectada al Runner.","Motor interno sin dependencia de Termux para estas funciones. Modelo local incluido. Inferencia directa experimental, todavía no conectada al Runner. Las notas son locales y no se mezclan con la Bodega anterior."),
     ('  if(getIntent().getBooleanExtra("lab_inference_smoke",false))infer("Complete this sentence: The sky is",16);else run("doctor");','  page.addView(button("Volver a Tríade OS",()->finish()));\n  run("doctor");')
 ])
 PY
