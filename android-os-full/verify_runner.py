@@ -39,7 +39,12 @@ def main() -> int:
     }
 
     def guard(event, args):
-        if event in {"socket.connect", "socket.getaddrinfo", "subprocess.Popen", "os.system"}:
+        if event in {
+            "socket.connect",
+            "socket.getaddrinfo",
+            "subprocess.Popen",
+            "os.system",
+        }:
             denied.append(
                 {
                     "event": event,
@@ -97,7 +102,8 @@ def main() -> int:
                         + len(prompt.encode("utf-8")),
                         "ok": result.ok,
                         "error": result.error,
-                        "structured_requested": kwargs.get("response_format") is not None,
+                        "structured_requested": kwargs.get("response_format")
+                        is not None,
                     }
                 )
                 return result
@@ -106,10 +112,14 @@ def main() -> int:
         # The original migration loader uses a cwd-relative path. Copy only
         # repository schema assets into the disposable workspace, never a DB.
         source = Path(
-            os.environ.get("TRIADE_FULL_SOURCE", str(Path(__file__).resolve().parents[1]))
+            os.environ.get(
+                "TRIADE_FULL_SOURCE", str(Path(__file__).resolve().parents[1])
+            )
         ).resolve()
-        assert Path(sys.modules["triade.core.runner"].__file__).resolve().is_relative_to(
-            source
+        assert (
+            Path(sys.modules["triade.core.runner"].__file__)
+            .resolve()
+            .is_relative_to(source)
         ), "Runner imported outside certified source"
         migrations = source / "triade/memory/migrations"
         target = root / "triade/memory/migrations"
@@ -173,12 +183,14 @@ def main() -> int:
             name: hashlib.sha256((path / name).read_bytes()).hexdigest()
             for name in required
         }
-        trace = json.loads(
-            (path / "triadic_cycle_trace_verification.json").read_text()
-        )
+        trace = json.loads((path / "triadic_cycle_trace_verification.json").read_text())
         report["trace"] = trace["status"]
-        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
-            report["sqlite_integrity"] = conn.execute("PRAGMA quick_check").fetchone()[0]
+        with closing(
+            sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        ) as conn:
+            report["sqlite_integrity"] = conn.execute("PRAGMA quick_check").fetchone()[
+                0
+            ]
             report["database_tables"] = [
                 row[0]
                 for row in conn.execute(
@@ -193,7 +205,9 @@ def main() -> int:
         assert trace["status"] == "verified"
         assert result["status"] == "ok"
         assert result["safety"]["status"] == "approved"
-        assert result["models"]["central"]["ok"], "Central fell back or provider rejected"
+        assert result["models"]["central"]["ok"], (
+            "Central fell back or provider rejected"
+        )
         assert result["models"]["central"]["provider"] == PROVIDER
         assert transport_calls
         assert platform_calls, "platform adapters not exercised"
