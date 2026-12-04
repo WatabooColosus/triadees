@@ -41,6 +41,8 @@ jobs:
       - name: Build isolated laboratory APK
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          free -m
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
           set -euo pipefail
           for attempt in 1 2 3; do
             if gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug > gradle.log 2>&1; then cat gradle.log; break; fi
