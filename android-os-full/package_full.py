@@ -19,9 +19,13 @@ def package(source, target):
     target = Path(target).resolve()
     if target.exists() or target.is_relative_to(source):
         raise ValueError("fresh destination outside repository required")
-    tracked = subprocess.check_output(
-        ["git", "-C", str(source), "ls-files", "-z", "--", "triade"]
-    ).decode("utf-8").split("\0")
+    tracked = (
+        subprocess.check_output(
+            ["git", "-C", str(source), "ls-files", "-z", "--", "triade"]
+        )
+        .decode("utf-8")
+        .split("\0")
+    )
     target.mkdir(parents=True)
     manifest = {}
     for relative in sorted(filter(None, tracked)):
@@ -39,7 +43,10 @@ def package(source, target):
         manifest[relative] = digest(dst)
         assert manifest[relative] == digest(src)
     for relative, dest in (
-        ("android-os-bridge/android_native_provider.py", "triade/models/android_native_provider.py"),
+        (
+            "android-os-bridge/android_native_provider.py",
+            "triade/models/android_native_provider.py",
+        ),
         ("android-os-full/verify_runner.py", "verify_runner.py"),
         ("android-os-full/platform_adapters.py", "platform_adapters.py"),
     ):
