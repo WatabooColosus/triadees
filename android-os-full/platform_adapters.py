@@ -1,7 +1,7 @@
-"""Explicit host-test adapters for the future embedded Android platform.
+"""Scoped platform adapters for isolated host and Android Runner probes.
 
-Only platform discovery and legacy service health are adapted. This is not
-Android telemetry and does not replace cognitive modules or execute tools.
+Only platform discovery and legacy service health are adapted; the original
+cognitive modules, Safety and persistence retain their behavior.
 """
 
 import os
@@ -11,8 +11,6 @@ import struct
 import sys
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-
-import psutil
 
 from triade.federation.edge_router import EdgeRouter
 from triade.hypothalamus.senses import SystemSenses
@@ -43,6 +41,8 @@ class PlatformTelemetry:
 
     @classmethod
     def capture_host(cls):
+        import psutil
+
         memory = psutil.virtual_memory()
         disk = shutil.disk_usage(".")
         return cls(
@@ -88,13 +88,16 @@ class PlatformTelemetry:
 
 @contextmanager
 def host_platform_adapters(telemetry, observed):
-    """Use adapters only in a single isolated host probe process."""
+    """Use adapters only in an isolated certification process."""
     from unittest.mock import patch
 
     if os.environ.get("TRIADE_RUNTIME_SCOPE") != "test":
         raise RuntimeError("host platform adapters require test scope")
-    if telemetry.source != "ci_host_not_android":
-        raise ValueError("host-only adapter")
+    if telemetry.source == "android_java":
+        if not hasattr(sys, "getandroidapilevel"):
+            raise RuntimeError("Android telemetry rejected on non-Android runtime")
+    elif telemetry.source != "ci_host_not_android":
+        raise ValueError("unsupported telemetry source")
 
     def detect(profiler):
         observed.append("hardware_profile")
