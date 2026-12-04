@@ -66,6 +66,25 @@ jobs:
             TRIADE_DISABLE_BACKGROUND=1 TRIADE_POST_RUN_LEARNING=0 \
             TRIADE_FULL_REPORT="$SOURCE/FULL_RUNNER_REPORT.json" \
             python -u "$SOURCE/android-os-full/verify_runner.py" | tee "$SOURCE/FULL_RUNNER_TEST.txt"
+      - name: Execute isolated packaged Full Runner without repository imports
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="$PWD"
+          PRIVATE="$(mktemp -d)"
+          PACKAGE="$PRIVATE/package"
+          python android-os-full/package_full.py "$SOURCE" "$PACKAGE"
+          cp "$PACKAGE/FULL_PACKAGE_MANIFEST.json" "$SOURCE/FULL_PACKAGE_MANIFEST.json"
+          mkdir -p "$PRIVATE"/{work,home,tmp,cache,data}
+          cd "$PRIVATE/work"
+          timeout 240 env -i PATH="$PATH" HOME="$PRIVATE/home" TMPDIR="$PRIVATE/tmp" \
+            XDG_CACHE_HOME="$PRIVATE/cache" XDG_DATA_HOME="$PRIVATE/data" \
+            PYTHONPATH="$PACKAGE" PYTHONDONTWRITEBYTECODE=1 \
+            TRIADE_RUNTIME_SCOPE=test TRIADE_TEST_ROOT="$PRIVATE/tmp" \
+            TRIADE_DISABLE_BACKGROUND=1 TRIADE_POST_RUN_LEARNING=0 \
+            TRIADE_FULL_SOURCE="$PACKAGE" \
+            TRIADE_FULL_REPORT="$SOURCE/FULL_PACKAGE_REPORT.json" \
+            python -u "$PACKAGE/verify_runner.py" | tee "$SOURCE/FULL_PACKAGE_TEST.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -74,3 +93,6 @@ jobs:
             FULL_DEPENDENCIES.json
             FULL_RUNNER_REPORT.json
             FULL_RUNNER_TEST.txt
+            FULL_PACKAGE_MANIFEST.json
+            FULL_PACKAGE_REPORT.json
+            FULL_PACKAGE_TEST.txt
