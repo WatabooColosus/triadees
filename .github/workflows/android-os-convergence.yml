@@ -17,6 +17,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 49878c522b0ff42ea5141ab73dace2f9c6f2dc43
+          path: baseline-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -40,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p baseline dist
-          git show 49878c522b0ff42ea5141ab73dace2f9c6f2dc43:android-native/bootstrap.sh > baseline/bootstrap.sh
+          cp baseline-source/android-native/bootstrap.sh baseline/bootstrap.sh
           (
             cd baseline
             export TRIADE_VERSION_CODE=1
