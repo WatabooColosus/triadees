@@ -1,0 +1,241 @@
+name: Triade OS authenticated native profile Android
+on:
+  push:
+    branches: [android-os-convergence]
+    paths: ['android-os-profiles/**','.github/workflows/android-os-profile-device.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: triade-os-profile-device
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 8deb091fef748cb85b9f66bbc14098d2fd0f169c
+          path: baseline-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d518b08cee3730eea6d0db73f621ca9d8909b400
+          path: observatory-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0e7fc85ea1a189ee8f02e33af2156c81f2605089
+          path: updater-source
+          sparse-checkout: android-os-updater/progress.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Prepare SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Build old console and new OS with same laboratory signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p baseline dist
+          cp baseline-source/android-native/bootstrap.sh baseline/bootstrap.sh
+          (
+            cd baseline
+            export TRIADE_VERSION_CODE=14
+            bash bootstrap.sh
+            npm install --no-audit --no-fund
+            npm run build
+            for attempt in 1 2 3; do
+              if gradle --no-daemon --max-workers=2 :app:assembleDebug > ../baseline-gradle.log 2>&1; then break; fi
+              tail -n 100 ../baseline-gradle.log
+              grep -q '429.*Too Many Requests' ../baseline-gradle.log && test "$attempt" -lt 3 || exit 1
+              sleep "$((attempt*30))"
+            done
+          )
+          cp baseline/app/build/outputs/apk/debug/app-debug.apk dist/baseline.apk
+          (
+            cd android-native
+            export TRIADE_VERSION_CODE=21
+            bash ../android-os-cognition/bootstrap.sh
+            bash "$GITHUB_WORKSPACE/updater-source/android-os-updater/progress.sh"
+            bash ../android-os-profiles/bootstrap.sh
+            (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p 'test_mobile_cycle.py' -v)
+            (cd ../android-standalone && PYTHONPATH=app/src/main/python python3.13 -m unittest -v test_runtime.py)
+            npm install --no-audit --no-fund
+            npm run build
+            printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
+            gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug > ../candidate-gradle.log 2>&1 || { tail -n 100 ../candidate-gradle.log; exit 1; }
+          )
+          cp android-native/app/build/outputs/apk/debug/app-debug.apk dist/candidate.apk
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in baseline candidate; do
+            "$BT/apksigner" verify --print-certs "dist/$apk.apk" > "dist/$apk-cert.txt"
+            "$BT/aapt" dump badging "dist/$apk.apk" > "dist/$apk-badging.txt"
+            grep -F "package: name='co.wataboo.triade'" "dist/$apk-badging.txt"
+          done
+          grep 'certificate SHA-256 digest:' dist/baseline-cert.txt > old-cert.txt
+          grep 'certificate SHA-256 digest:' dist/candidate-cert.txt > new-cert.txt
+          cmp old-cert.txt new-cert.txt
+          grep -F "versionCode='114'" dist/baseline-badging.txt
+          grep -F "versionCode='121'" dist/candidate-badging.txt
+          unzip -l dist/candidate.apk > dist/contents.txt
+          grep -F 'lib/arm64-v8a/libtriade_inference.so' dist/contents.txt
+          grep -F 'lib/x86_64/libtriade_inference.so' dist/contents.txt
+          grep -F 'lib/arm64-v8a/libpython3.13.so' dist/contents.txt
+          unzip -p dist/candidate.apk assets/qwen.gguf | sha256sum | grep -F '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+          (cd dist && sha256sum baseline.apk candidate.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profiles-build-logs
+          path: |
+            baseline-gradle.log
+            candidate-gradle.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profiles-debug-inputs
+          path: dist/
+          if-no-files-found: error
+  upgrade-smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: profiles-debug-inputs
+          path: dist
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Enable emulator acceleration
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Offline account login, JNI chat and restart recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name profiles --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd profiles -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'adb logcat -b crash -d > crash.txt || true; adb logcat -d -s TriadeProfiles:I > profile-log.txt || true; adb exec-out screencap -p > final-screen.png || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell input keyevent 224
+          adb shell wm dismiss-keyguard
+          adb shell input keyevent 82
+          adb shell wm size 1200x1600
+          adb shell wm density 160
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell pm list packages > packages.txt
+          ! grep -Fx 'package:com.termux' packages.txt
+          adb install dist/baseline.apk
+          adb shell "run-as co.wataboo.triade sh -c 'mkdir -p files; echo profile-upgrade > files/profile-canary.txt'"
+          adb install -r dist/candidate.apk
+          adb shell run-as co.wataboo.triade cat files/profile-canary.txt | grep -Fx profile-upgrade
+          adb logcat -c
+          adb shell am start -W -n co.wataboo.triade/.MainActivity
+          cat > ui.py <<'PY'
+          import sys,subprocess,re,time,xml.etree.ElementTree as ET
+          target,op,output=sys.argv[1:4]
+          for _ in range(20):
+              subprocess.run(["adb","shell","uiautomator","dump","/sdcard/profile-ui.xml"],check=True,stdout=subprocess.DEVNULL)
+              subprocess.run(["adb","pull","/sdcard/profile-ui.xml",output],check=True,stdout=subprocess.DEVNULL)
+              nodes=list(ET.parse(output).iter("node"))
+              hits=[n for n in nodes if target in (n.attrib.get("text","")+" "+n.attrib.get("content-desc",""))]
+              if op=="field":
+                  hits=[n for n in hits if n.attrib.get("class")=="android.widget.EditText"]
+              elif op=="tap":
+                  hits=[n for n in hits if n.attrib.get("clickable")=="true"]
+              if hits:
+                  if op in {"tap","field"}:
+                      x1,y1,x2,y2=map(int,re.findall(r"\d+",hits[0].attrib["bounds"]))
+                      if x2<=x1 or y2<=y1: continue
+                      subprocess.run(["adb","shell","input","tap",str((x1+x2)//2),str((y1+y2)//2)],check=True)
+                      if op=="field":
+                          subprocess.run(["adb","shell","input","text",sys.argv[4]],check=True)
+                          subprocess.run(["adb","shell","input","keyevent","4"],check=True)
+                  break
+              time.sleep(2)
+          else:raise SystemExit("missing UI control: "+target)
+          PY
+          python3 ui.py 'Cuenta local' see login.xml
+          ! grep -Fq 'Mapa cognitivo' login.xml
+          python3 ui.py 'Usuario' field user.xml alice
+          python3 ui.py 'Contraseña' field pass.xml lab-only-12345
+          python3 ui.py 'Crear cuenta' tap register.xml
+          python3 ui.py 'Sesión local validada' see authenticated.xml
+          python3 ui.py 'Conversar' tap chat-entry.xml
+          python3 ui.py 'Nuevo chat' tap new-chat.xml
+          python3 ui.py 'Mensaje' field message.xml 'Analiza%sel%scielo%sazul.'
+          python3 ui.py 'Enviar' tap send.xml
+          timeout 300 bash -c 'until adb logcat -d -s TriadeProfiles:I | grep -Eq "LOCAL_CHAT_NATIVE_PASS tokens=[1-9][0-9]* trace=verified"; do sleep 2; done'
+          python3 ui.py 'modelo local' see native-chat.xml
+          adb exec-out screencap -p > native-chat.png
+          adb shell am force-stop co.wataboo.triade
+          adb shell am start -W -n co.wataboo.triade/.MainActivity
+          python3 ui.py 'Cuenta local' see restart-login.xml
+          python3 ui.py 'Usuario' field restart-user.xml alice
+          python3 ui.py 'Contraseña' field restart-pass.xml lab-only-12345
+          python3 ui.py 'Entrar' tap restart-login-button.xml
+          python3 ui.py 'Sesión local validada' see restart-auth.xml
+          python3 ui.py 'Bodega' tap bodega.xml
+          python3 ui.py 'Nueva conversación ·' tap saved-chat.xml
+          python3 ui.py 'Analiza el cielo azul.' see recovered.xml
+          grep -F 'modelo local' recovered.xml
+          adb exec-out screencap -p > recovered.png
+          python3 ui.py 'Cerrar sesión' tap logout.xml
+          python3 ui.py 'Cuenta local' see logout-login.xml
+          python3 ui.py 'Usuario' field bob-user.xml bob
+          python3 ui.py 'Contraseña' field bob-pass.xml lab-only-67890
+          python3 ui.py 'Crear cuenta' tap bob-register.xml
+          python3 ui.py 'Sesión local validada' see bob-auth.xml
+          python3 ui.py 'Bodega' tap bob-bodega.xml
+          python3 ui.py 'No hay conversaciones cargadas' see bob-history.xml
+          ! grep -Fq 'Nueva conversación ·' bob-history.xml
+          adb shell run-as co.wataboo.triade cat files/profile-canary.txt | grep -Fx profile-upgrade
+          printf 'LOGIN_GATE: PASS\nNATIVE_CHAT: PASS\nHISTORY_AFTER_PROCESS_RESTART: PASS\nSECOND_ACCOUNT_ISOLATION: PASS\nTERMUX_FREE: PASS\nFULL_RUNNER: NOT_INTEGRATED\n' | tee STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-device-evidence
+          path: |
+            emulator.log
+            profile-log.txt
+            crash.txt
+            native-chat.png
+            recovered.png
+            final-screen.png
+            login.xml
+            recovered.xml
+            bob-history.xml
+            STATUS.txt
