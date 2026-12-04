@@ -115,6 +115,45 @@ def _linux_thermal() -> dict[str, Any]:
     return {"thermal_status": None, "temperature_celsius": None}
 
 
+def _android_thermal() -> dict[str, Any]:
+    chip = []
+    battery = None
+
+    for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+        try:
+            name = (zone / "type").read_text().strip()
+            temp = float((zone / "temp").read_text()) / 1000
+        except (OSError, ValueError):
+            continue
+
+        if not 0 < temp < 120:
+            continue
+
+        if name == "battery":
+            battery = temp
+        elif name.startswith(("cpu-", "cpuss-", "gpuss-")) or name == "cpu_therm":
+            chip.append(temp)
+
+    peak = max(chip, default=None)
+    status = None
+
+    if peak is not None or battery is not None:
+        status = "ok"
+
+    if (peak or 0) >= 75 or (battery or 0) >= 42:
+        status = "high"
+
+    if (peak or 0) >= 85 or (battery or 0) >= 45:
+        status = "critical"
+
+    return {
+        "thermal_status": status,
+        "temperature_celsius": peak,
+        "battery_temperature_celsius": battery,
+        "thermal_source": "android_sysfs",
+    }
+
+
 def _linux_disk_free() -> tuple[float, float]:
     try:
         usage = shutil.disk_usage(".")
@@ -189,7 +228,9 @@ def _build_resource_probe_uncached() -> dict[str, Any]:
 
     # Thermal
     thermal = (
-        _linux_thermal()
+        _android_thermal()
+        if platform.system().lower() == "android"
+        else _linux_thermal()
         if platform.system().lower() == "linux"
         else {"thermal_status": None, "temperature_celsius": None}
     )
