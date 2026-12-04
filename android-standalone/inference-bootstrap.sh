@@ -30,6 +30,8 @@ cmake_minimum_required(VERSION 3.22.1)
 project(triade_inference LANGUAGES C CXX)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_CXX_STANDARD 17)
+# Optimize native inference even in this debuggable laboratory APK.
+add_compile_options(-O3)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -64,6 +66,7 @@ cat > app/src/main/cpp/inference.cpp <<'EOF'
 static std::mutex gate;
 static std::once_flag backend;
 using Clock=std::chrono::steady_clock;
+static jint ms(Clock::time_point start) {return static_cast<jint>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count());}
 static bool expired(void * data) {return Clock::now() > *static_cast<Clock::time_point*>(data);}
 static void fill(llama_batch_ext * b,const llama_token * tokens,int count,llama_pos offset) {
     llama_batch_ext_clear(b);
@@ -79,7 +82,7 @@ Java_co_wataboo_triade_standalone_NativeInference_generate(
  JNIEnv * env,jclass,jstring jpath,jbyteArray jprompt,jint max_tokens,jintArray stats) {
  try {
     std::lock_guard<std::mutex> lock(gate);
-    if(!jpath||!jprompt||!stats||env->GetArrayLength(stats)<2||max_tokens<1||max_tokens>96)
+    if(!jpath||!jprompt||!stats||env->GetArrayLength(stats)<6||max_tokens<1||max_tokens>96)
         throw std::runtime_error("invalid inference arguments");
     const auto size=env->GetArrayLength(jprompt);
     if(size<1||size>4096)throw std::runtime_error("prompt length limit");
@@ -91,9 +94,12 @@ Java_co_wataboo_triade_standalone_NativeInference_generate(
     if(env->ExceptionCheck())return nullptr;
     if(prompt.find('\0')!=std::string::npos||prompt.find("<|")!=std::string::npos)throw std::runtime_error("invalid prompt control characters");
     std::call_once(backend,[]{llama_backend_init();});
+    auto load_start=Clock::now();
     auto mp=llama_model_default_params();mp.n_gpu_layers=0;
     std::unique_ptr<llama_model,decltype(&llama_model_free)> model(llama_model_load_from_file(path.c_str(),mp),llama_model_free);
     if(!model||llama_model_has_encoder(model.get()))throw std::runtime_error("model load failed");
+    const jint load_ms=ms(load_start);
+    auto setup_start=Clock::now();
     auto vocab=llama_model_get_vocab(model.get());
     const char * tmpl=llama_model_chat_template(model.get(),nullptr);
     if(!tmpl)throw std::runtime_error("chat template unavailable");
@@ -119,6 +125,9 @@ Java_co_wataboo_triade_standalone_NativeInference_generate(
     std::unique_ptr<llama_batch_ext,decltype(&llama_batch_ext_free)> batch(llama_batch_ext_init(ctx.get()),llama_batch_ext_free);
     if(!batch)throw std::runtime_error("batch creation failed");
     fill(batch.get(),tokens.data(),n,0);
+    const jint setup_ms=ms(setup_start);
+    auto generation_start=Clock::now();
+    jint first_token_ms=-1;
     std::string answer;
     int generated=0,pos=n;
     for(int i=0;i<max_tokens;i++){
@@ -129,10 +138,11 @@ Java_co_wataboo_triade_standalone_NativeInference_generate(
         char piece[4096];int len=llama_token_to_piece(vocab,token,piece,sizeof(piece),0,false);
         if(len<0||len>static_cast<int>(sizeof(piece)))throw std::runtime_error("token conversion failed");
         answer.append(piece,len);generated++;
+        if(generated==1)first_token_ms=ms(generation_start);
         fill(batch.get(),&token,1,pos++);
     }
     if(generated<1||answer.empty())throw std::runtime_error("no output tokens");
-    jint values[]={n,generated};env->SetIntArrayRegion(stats,0,2,values);
+    jint values[]={n,generated,load_ms,setup_ms,first_token_ms,ms(generation_start)};env->SetIntArrayRegion(stats,0,6,values);
     jbyteArray out=env->NewByteArray(answer.size());
     if(out)env->SetByteArrayRegion(out,0,answer.size(),reinterpret_cast<const jbyte*>(answer.data()));
     return out;
@@ -182,13 +192,15 @@ final class NativeInference {
   }finally{tmp.delete();}
  }
  static JSONObject run(Context c,String prompt,int max)throws Exception{
+  long preparationStart=android.os.SystemClock.elapsedRealtime();
   File file=model(c);
-  int[] counts=new int[2];long start=android.os.SystemClock.elapsedRealtime();
+  long preparationMs=android.os.SystemClock.elapsedRealtime()-preparationStart;
+  int[] counts=new int[6];long start=android.os.SystemClock.elapsedRealtime();
   byte[] result=generate(file.getAbsolutePath(),prompt.getBytes(StandardCharsets.UTF_8),max,counts);
   if(result==null||counts[1]<1)throw new IOException("No native output");
   String answer=new String(result,StandardCharsets.UTF_8);
   if(answer.trim().isEmpty())throw new IOException("Empty native output");
-  return new JSONObject().put("status","PASS").put("model","Qwen2.5-0.5B-Instruct Q4_K_M").put("response",answer).put("generated_tokens",counts[1]).put("prompt_tokens",counts[0]).put("elapsed_ms",android.os.SystemClock.elapsedRealtime()-start).put("model_sha256",SHA).put("cpu_threads",2).put("gpu_layers",0).put("context",1024).put("cognitive_runner_connected",false);
+  return new JSONObject().put("status","PASS").put("model","Qwen2.5-0.5B-Instruct Q4_K_M").put("response",answer).put("generated_tokens",counts[1]).put("prompt_tokens",counts[0]).put("elapsed_ms",android.os.SystemClock.elapsedRealtime()-start).put("asset_prepare_ms",preparationMs).put("model_load_ms",counts[2]).put("context_setup_ms",counts[3]).put("first_token_ms",counts[4]).put("generation_ms",counts[5]).put("decode_tokens_per_second",counts[1]>1&&counts[5]>counts[4]?(counts[1]-1)*1000.0/(counts[5]-counts[4]):JSONObject.NULL).put("native_optimization","O3_candidate").put("model_sha256",SHA).put("cpu_threads",2).put("gpu_layers",0).put("context",1024).put("cognitive_runner_connected",false);
  }
 }
 EOF
@@ -201,7 +213,7 @@ def once(a,b):
  assert s.count(a)==1,a
  s=s.replace(a,b,1)
 once("applicationId 'co.wataboo.triade.standalone'","applicationId 'co.wataboo.triade.standalone.inference'")
-once("versionName '0.1-runtime-lab'","versionName '0.2-inference-lab'")
+once("versionName '0.1-runtime-lab'","versionName '0.3-performance-lab'")
 once(" compileSdk 35"," compileSdk 35\n ndkVersion '28.2.13676358'\n androidResources { noCompress += ['gguf'] }\n externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }")
 p.write_text(s)
 p=Path("app/src/main/AndroidManifest.xml")
@@ -214,7 +226,7 @@ once('addTile(row2,"Modelos\\nPendiente de inferencia",()->show("No hay modelo n
 once('page.addView(button("Ejecutar",()->{','page.addView(button("Probar modelo local",()->infer("Responde en español: ¿cuánto es 7 más 5?",48)));\n  page.addView(button("Preguntar al modelo local",()->infer(command.getText().toString(),64)));\n  page.addView(button("Ejecutar",()->{')
 once('  run("doctor");\n }','  if(getIntent().getBooleanExtra("lab_inference_smoke",false))infer("Complete this sentence: The sky is",16);else run("doctor");\n }')
 once(' private void run(String cmd){',''' private void infer(String prompt,int max){
-  if(active){show("Operación en curso");return;}
+  if(active){return;}
   if(prompt.trim().isEmpty()||prompt.length()>2048){show("Escribe una pregunta de hasta 2048 caracteres.");return;}
   ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();getSystemService(ActivityManager.class).getMemoryInfo(m);
   PowerManager power=getSystemService(PowerManager.class);
@@ -223,8 +235,8 @@ once(' private void run(String cmd){',''' private void infer(String prompt,int m
   Context ctx=getApplicationContext();
   worker.execute(()->{String result;try{
    JSONObject out=NativeInference.run(ctx,prompt,max);
-   result="Inferencia directa, no validada por el Runner de Tríade.\\\\n"+out.toString(2);
-   android.util.Log.i("TriadeRuntime","NATIVE_INFERENCE_PASS tokens="+out.getInt("generated_tokens")+" elapsed_ms="+out.getLong("elapsed_ms"));
+   result=out.getString("response")+"\\n\\n— Telemetría de inferencia local —\\n"+out.toString(2);
+   android.util.Log.i("TriadeRuntime","NATIVE_INFERENCE_PASS tokens="+out.getInt("generated_tokens")+" elapsed_ms="+out.getLong("elapsed_ms")+" load_ms="+out.getInt("model_load_ms")+" setup_ms="+out.getInt("context_setup_ms")+" first_token_ms="+out.getInt("first_token_ms")+" generation_ms="+out.getInt("generation_ms"));
   }catch(Exception|LinkageError e){result="Inferencia bloqueada: "+e.getClass().getSimpleName()+" "+e.getMessage();android.util.Log.e("TriadeRuntime","Native inference failure",e);}
   final String value=result;runOnUiThread(()->{active=false;show(value);});});
  }
