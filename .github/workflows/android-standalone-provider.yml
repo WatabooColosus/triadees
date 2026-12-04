@@ -1,0 +1,31 @@
+name: Triade Android provider contract laboratory
+on:
+  push:
+    branches: [android-standalone-provider-lab]
+    paths: ['triade/models/android_native_provider.py', 'android-standalone/test_native_provider.py', '.github/workflows/android-standalone-provider.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify native provider contract and original core components
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python -m unittest discover -s android-standalone -p 'test_native_provider.py' -v 2>&1 | tee evidence/provider-tests.txt
+          grep -q 'Ran 6 tests' evidence/provider-tests.txt
+          sha256sum triade/models/android_native_provider.py triade/models/model_provider.py triade/core/crystal.py triade/core/safety.py > evidence/SOURCE.sha256
+          printf 'PROVIDER_CONTRACT: PASS\nTRANSPORT: SYNTHETIC\nJNI_CONNECTION: NOT_TESTED\nFULL_RUNNER: NOT_TESTED\n' > evidence/STATUS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: provider-contract-evidence
+          path: evidence/
