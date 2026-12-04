@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from triade.learning.pipeline import LearningPipeline
 from triade.memory.semantic_continuity import SemanticContinuity
 
 from .contracts import InputPacket
+from .runtime_scope import source_alimenta_aprendizaje
 
 
 class RunLearningService:
@@ -19,10 +19,7 @@ class RunLearningService:
 
     @staticmethod
     def _synthetic_source(source: str) -> bool:
-        clean = str(source or "").strip().lower()
-        return clean.startswith(
-            ("system_pulse", "experimental_light_pulse", "worker", "internal_runtime")
-        )
+        return not source_alimenta_aprendizaje(source)
 
     def semantic_continuity(
         self,
@@ -93,53 +90,30 @@ class RunLearningService:
     ) -> dict[str, Any]:
         from triade.learning.post_run import post_run_learning_enabled
 
-        if post_run_learning_enabled():
-            # El runner ya encoló la **observación** antes de llegar aquí, y
-            # quien decide qué hacer con ella es `CentralLearningPlanner`, en un
-            # worker. Mantener además este volcado inline produciría dos
-            # candidatos distintos por experiencia, volvería a poner trabajo de
-            # aprendizaje en el camino síncrono de la respuesta y —lo peor—
-            # crearía saber sin que Central lo hubiera decidido.
-            return {
-                "enabled": True,
-                "mode": "delegated_to_central_learning_planner",
-                "status": "observed",
-                "source_ref": f"run:{input_packet.run_id}",
-                "policy": "central_is_the_learning_authority",
-            }
+        source_ref = f"run:{input_packet.run_id}"
+
         if self._synthetic_source(input_packet.source):
             return {
                 "enabled": False,
                 "mode": "candidate_only",
                 "status": "skipped",
                 "reason": "synthetic_runtime_activity_is_not_learning",
-                "source_ref": f"run:{input_packet.run_id}",
+                "source_ref": source_ref,
             }
-        context = input_packet.context or {}
-        domain = str(context.get("domain", "")).strip() or str(intent or "general")
-        content = "\n".join(
-            [
-                f"run_id: {input_packet.run_id}",
-                f"source: {input_packet.source}",
-                f"intent: {intent}",
-                f"input: {input_packet.user_input}",
-                f"response: {output.response}",
-                f"verification_status: {report.status}",
-            ]
-        )
-        candidate = LearningPipeline(db_path=self.db_path).ingest(
-            content=content,
-            source_type="conversation",
-            source_ref=f"run:{input_packet.run_id}",
-            title=f"Post-run learning {input_packet.run_id}",
-            domain=domain,
-            risk_level="low",
-        )
+
+        if not post_run_learning_enabled():
+            return {
+                "enabled": False,
+                "mode": "candidate_only",
+                "status": "skipped",
+                "reason": "post_run_learning_disabled",
+                "source_ref": source_ref,
+            }
+
         return {
             "enabled": True,
-            "mode": "candidate_only",
-            "candidate_id": candidate.get("candidate_id"),
-            "status": candidate.get("status"),
-            "source_ref": candidate.get("source_ref"),
-            "policy": "No se evalua, verifica ni consolida sin pasos explicitos posteriores.",
+            "mode": "delegated_to_central_learning_planner",
+            "status": "observed",
+            "source_ref": source_ref,
+            "policy": "central_is_the_learning_authority",
         }

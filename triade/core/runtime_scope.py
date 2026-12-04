@@ -53,6 +53,8 @@ SOURCE_PREFIXES_SIN_APRENDIZAJE: tuple[str, ...] = (
     "determinism-",
     "api-test",
     "neuron_activity",
+    "experimental_light_pulse",
+    "internal_runtime",
 )
 
 

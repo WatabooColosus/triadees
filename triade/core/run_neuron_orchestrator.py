@@ -90,11 +90,20 @@ def orchestrate_run_neurons(
         )
 
     contributions = _extract_contributions(experimental_neuron_activity)
-    learning_candidates = _generate_learning_candidates_from_contributions(
-        contributions,
-        db_path=db_path,
-        run_id=input_packet.run_id,
-    )
+    from .runtime_scope import source_alimenta_aprendizaje
+    from triade.learning.post_run import post_run_learning_enabled
+
+    learning_candidates = []
+
+    if (
+        post_run_learning_enabled()
+        and source_alimenta_aprendizaje(input_packet.source)
+    ):
+        learning_candidates = _generate_learning_candidates_from_contributions(
+            contributions,
+            db_path=db_path,
+            run_id=input_packet.run_id,
+        )
 
     for lc in learning_candidates:
         system_events.append(
