@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import subprocess
+import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,6 +89,7 @@ class SystemSnapshot:
     pending_tasks: int = 0
     recorded_at: str = ""
     sensor_failures: tuple[str, ...] = ()
+    gpu_telemetry_status: str = "unknown"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -106,6 +108,7 @@ class SystemSnapshot:
             "pending_tasks": self.pending_tasks,
             "recorded_at": self.recorded_at,
             "sensor_failures": list(self.sensor_failures),
+            "gpu_telemetry_status": self.gpu_telemetry_status,
         }
 
 
@@ -514,6 +517,13 @@ class SystemSenses:
             pending_tasks=pending,
             recorded_at=utc_now(),
             sensor_failures=tuple(failures),
+            gpu_telemetry_status=(
+                "unavailable"
+                if not shutil.which("nvidia-smi")
+                else "ok"
+                if self._nvidia_cache is not None
+                else "error"
+            ),
         )
 
     def save_snapshot(self, snapshot: SystemSnapshot) -> None:
@@ -551,6 +561,10 @@ class SystemSenses:
         return SENSOR_FAILURE_LOG[-limit:]
 
     def _query_nvidia_smi(self) -> dict[str, Any] | None:
+        if not shutil.which("nvidia-smi"):
+            self._nvidia_cache = None
+            return None
+
         now = time.time()
         if self._nvidia_cache is not None and (now - self._nvidia_cache_ts) < 5.0:
             return self._nvidia_cache
