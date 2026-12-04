@@ -369,7 +369,7 @@ final class Updates {
  static final String REPO="https://github.com/WatabooColosus/triadees/releases/download/";
  static final String API="https://api.github.com/repos/WatabooColosus/triadees/releases?per_page=30";
  static final String ASSET="Triade-Android.apk";
- static final long INTERVAL=6*60*60*1000L, LIMIT=32L*1024*1024;
+ static final long INTERVAL=6*60*60*1000L, LIMIT=768L*1024*1024;
  static final int JOB=9123;
  static final AtomicBoolean busy=new AtomicBoolean();
  static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("updates",0);}
@@ -473,8 +473,12 @@ final class Updates {
     try{verify(c,apk(c),best,hash);status(c,"Actualización "+best+" lista para instalar");return;}catch(Exception ignored){}
    }
    if(!folder(c).isDirectory()&&!folder(c).mkdirs())throw new IOException("No se pudo preparar almacenamiento");
-   status(c,"Descargando versión "+best);
+   long size=asset.getLong("size");
+   if(folder(c).getUsableSpace()<size*2+256L*1024*1024)throw new IOException("Espacio insuficiente para descarga e instalación segura");
+   if(!force&&size>32L*1024*1024){status(c,"Versión "+best+" disponible ("+(size/1048576)+" MiB). Pulsa Buscar y descargar para autorizar.");return;}
+   status(c,"Descargando versión "+best+" ("+(size/1048576)+" MiB)");
    try(FileOutputStream out=new FileOutputStream(tmp)){download(base+ASSET,out,LIMIT);out.getFD().sync();}
+   if(tmp.length()!=size)throw new IOException("Tamaño descargado inconsistente");
    verify(c,tmp,best,hash);
    if(!force&&!prefs(c).getBoolean("auto",true)){status(c,"Actualizaciones automáticas desactivadas");return;}
    Files.move(tmp.toPath(),apk(c).toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
