@@ -151,7 +151,7 @@ jobs:
           python3 - <<'PY'
           import subprocess, re, xml.etree.ElementTree as ET
           nodes=list(ET.parse("home.xml").iter("node"))
-          hits=[n for n in nodes if n.attrib.get("text","")=="Conversar" or n.attrib.get("content-desc","")=="Conversar"]
+          hits=[n for n in nodes if n.attrib.get("class")=="android.widget.Button" and n.attrib.get("clickable")=="true" and (n.attrib.get("text","").split(" ",1)[0]=="Conversar" or n.attrib.get("content-desc","")=="Conversar")]
           assert hits, "Conversation control not rendered"
           for n in hits:
               x1,y1,x2,y2=map(int,re.findall(r"\d+",n.attrib["bounds"]))
