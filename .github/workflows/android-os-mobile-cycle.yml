@@ -204,9 +204,20 @@ jobs:
           test -n "$A"
           test "$A" = "$B"
           adb shell run-as co.wataboo.triade cat files/convergence-canary.txt | grep -Fx triade-upgrade-canary
+          adb shell input keyevent 4
+          sleep 3
+          python3 tap.py 'Conversar' conversation-entry.xml
+          python3 tap.py 'Abrir conversación interna' conversation-route.xml
+          sleep 3
+          adb shell uiautomator dump /sdcard/triade-local-chat.xml
+          adb pull /sdcard/triade-local-chat.xml local-chat.xml
+          grep -F 'Conversación interna' local-chat.xml
+          grep -F 'Enviar al núcleo local' local-chat.xml
+          ! grep -Fq 'Contraseña' local-chat.xml
+          adb exec-out screencap -p > local-chat.png
           adb logcat -b crash -d > crash.txt
           if grep -Fq 'Process: co.wataboo.triade' crash.txt; then cat crash.txt; exit 1; fi
-          printf 'OBSERVATORY_HOME: PASS\nSAME_PACKAGE_UPGRADE: PASS\nDEBUG_SIGNER_MATCH: PASS\nAPP_DATA_CANARY: PASS\nOFFLINE_NATIVE_INFERENCE: PASS\nPYTHON_JAVA_JNI_PROVIDER: PASS\nORIGINAL_MOBILE_CYCLE: PASS\nSQLITE_PROCESS_RECOVERY: PASS\nPRODUCTION_SIGNED_UPGRADE: NOT_TESTED\nCOGNITIVE_RUNNER: NOT_INTEGRATED\n' | tee STATUS.txt
+          printf 'OBSERVATORY_HOME: PASS\nSAME_PACKAGE_UPGRADE: PASS\nDEBUG_SIGNER_MATCH: PASS\nAPP_DATA_CANARY: PASS\nOFFLINE_NATIVE_INFERENCE: PASS\nPYTHON_JAVA_JNI_PROVIDER: PASS\nORIGINAL_MOBILE_CYCLE: PASS\nINTERNAL_CONVERSATION_ENTRY: PASS\nSQLITE_PROCESS_RECOVERY: PASS\nPRODUCTION_SIGNED_UPGRADE: NOT_TESTED\nCOGNITIVE_RUNNER: NOT_INTEGRATED\n' | tee STATUS.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -224,6 +235,10 @@ jobs:
             restart-ui.xml
             runtime.png
             inference.png
+            conversation-entry.xml
+            conversation-route.xml
+            local-chat.xml
+            local-chat.png
             cycle.xml
             cycle.txt
             cycle.png
