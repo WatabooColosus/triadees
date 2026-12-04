@@ -26,6 +26,7 @@ FILES = (
     "triade/memory/__init__.py",
     "triade/memory/hypothalamus_store.py",
     "triade/memory/relational_modulation.py",
+    "triade/memory/migrations/022_relational_modulation.sql",
     "triade/runtime/task_status.py",
     "triade/models/__init__.py",
     "triade/models/model_provider.py",
