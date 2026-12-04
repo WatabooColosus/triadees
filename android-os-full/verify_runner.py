@@ -9,8 +9,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import sys
+import traceback
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
@@ -37,7 +39,16 @@ def main() -> int:
 
     def guard(event, args):
         if event in {"socket.connect", "socket.getaddrinfo", "subprocess.Popen", "os.system"}:
-            denied.append(event)
+            denied.append(
+                {
+                    "event": event,
+                    "stack": [
+                        {"file": Path(frame.filename).name, "function": frame.name,
+                         "line": frame.lineno}
+                        for frame in traceback.extract_stack(limit=12)[:-1]
+                    ],
+                }
+            )
             raise PermissionError("offline host contract")
 
     sys.addaudithook(guard)
@@ -86,6 +97,17 @@ def main() -> int:
                 return result
 
         provider = ObservedProvider(transport)
+        # The original migration loader uses a cwd-relative path. Copy only
+        # repository schema assets into the disposable workspace, never a DB.
+        source = Path(__file__).resolve().parents[1]
+        migrations = source / "triade/memory/migrations"
+        target = root / "triade/memory/migrations"
+        shutil.copytree(migrations, target)
+        report["migration_hashes"] = {
+            str(p.relative_to(target)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(target.rglob("*.sql"))
+        }
+        assert "001_9A_semantic_memory.sql" in report["migration_hashes"]
         db = root / "quarantine" / "triade.db"
         db.parent.mkdir()
         runs = root / "quarantine" / "runs"
