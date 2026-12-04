@@ -63,6 +63,36 @@ def main(native_transport=None, native_telemetry=None) -> int:
             )
             raise PermissionError("offline host contract")
 
+    # Discover actual import dependencies before spending another Android build.
+    if os.environ.get("TRIADE_FULL_NO_API_DEPS") == "1":
+        from importlib.abc import MetaPathFinder
+
+        class DesktopDependencyGuard(MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname.split(".")[0] in {
+                    "pydantic", "pydantic_core", "fastapi", "uvicorn"
+                }:
+                    report.setdefault("blocked_imports", []).append(
+                        {
+                            "module": fullname,
+                            "callers": [
+                                {
+                                    "file": Path(frame.filename).name,
+                                    "function": frame.name,
+                                    "line": frame.lineno,
+                                }
+                                for frame in traceback.extract_stack(limit=24)
+                                if "importlib" not in frame.filename
+                            ],
+                        }
+                    )
+                    raise ModuleNotFoundError(
+                        "desktop API dependency unavailable: " + fullname,
+                        name=fullname,
+                    )
+                return None
+
+        sys.meta_path.insert(0, DesktopDependencyGuard())
     sys.addaudithook(guard)
     try:
         from platform_adapters import PlatformTelemetry, host_platform_adapters
@@ -235,6 +265,7 @@ def main(native_transport=None, native_telemetry=None) -> int:
                     outside.append(name)
         report["outside_source_modules"] = outside
         assert not outside, "unexpected repository fallback"
+        assert not report.get("blocked_imports"), "desktop API imports attempted"
         if device:
             count = int(native_transport.getCalls()) - native_before
             report["native_calls"] = count
