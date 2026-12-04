@@ -1,0 +1,76 @@
+name: Triade OS original Full Runner readiness
+on:
+  push:
+    branches: [android-os-convergence]
+    paths: ['android-os-full/**','.github/workflows/android-os-full-readiness.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-runner-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install canonical runtime dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Inventory actual Runner imports missing in Android package
+        run: |
+          python - <<'PY'
+          import ast, json, runpy
+          from pathlib import Path
+          source = Path("triade/core/runner.py")
+          tree = ast.parse(source.read_text())
+          package = runpy.run_path("android-os-cognition/package_mobile.py")
+          packaged = set(package["FILES"])
+          dependencies = set()
+          for node in tree.body:
+              if isinstance(node, ast.ImportFrom):
+                  module = node.module or ""
+                  if node.level == 1:
+                      module = "triade.core." + module
+                  if module.startswith("triade."):
+                      dependencies.add(module)
+          missing = []
+          for module in sorted(dependencies):
+              path = module.replace(".", "/")
+              if path + ".py" not in packaged and path + "/__init__.py" not in packaged:
+                  missing.append(module)
+          report = {"scope":"direct_static_imports_only","runner":str(source),
+                    "dependencies":sorted(dependencies),"missing_in_mobile_subset":missing,
+                    "full_android_execution_certified":False}
+          Path("FULL_DEPENDENCIES.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - name: Execute unmodified original Runner with synthetic native transport
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp android-os-bridge/android_native_provider.py triade/models/
+          SOURCE="$PWD"
+          WORK="$(mktemp -d)"
+          PRIVATE="$(mktemp -d)"
+          mkdir -p "$PRIVATE"/{home,tmp,cache,data}
+          cd "$WORK"
+          timeout 240 env -i PATH="$PATH" HOME="$PRIVATE/home" TMPDIR="$PRIVATE/tmp" \
+            XDG_CACHE_HOME="$PRIVATE/cache" XDG_DATA_HOME="$PRIVATE/data" \
+            PYTHONPATH="$SOURCE" PYTHONDONTWRITEBYTECODE=1 \
+            TRIADE_RUNTIME_SCOPE=test TRIADE_TEST_ROOT="$PRIVATE/tmp" \
+            TRIADE_DISABLE_BACKGROUND=1 TRIADE_POST_RUN_LEARNING=0 \
+            TRIADE_FULL_REPORT="$SOURCE/FULL_RUNNER_REPORT.json" \
+            python -u "$SOURCE/android-os-full/verify_runner.py" | tee "$SOURCE/FULL_RUNNER_TEST.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-runner-readiness-evidence
+          path: |
+            FULL_DEPENDENCIES.json
+            FULL_RUNNER_REPORT.json
+            FULL_RUNNER_TEST.txt
