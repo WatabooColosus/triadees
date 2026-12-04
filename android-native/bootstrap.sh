@@ -208,7 +208,7 @@ public class MainActivity extends Activity {
       reply(id,new JSONObject().put("http",r.getInt("http")).put("conversation",!cid.isEmpty()));return;
      case "turn":
       if(token.isEmpty()||cid.isEmpty()||pending)throw new IllegalStateException("Sesión o conversación no disponible; no se reintenta un turno pendiente");
-      String text=input.getString("text");if(text.isBlank()||text.length()>2000)throw new IllegalArgumentException("Mensaje de 1 a 2000 caracteres");
+      String text=input.getString("text");if(text.trim().isEmpty()||text.length()>2000)throw new IllegalArgumentException("Mensaje de 1 a 2000 caracteres");
       pending=true;
       r=LocalApi.request(8010,"/api/conversations/"+cid+"/turns","POST",new JSONObject().put("request_id",UUID.randomUUID().toString()).put("text",text),token,240000);
       if(r.getInt("http")==200&&"completed".equals(r.getJSONObject("body").optString("status")))pending=false;
@@ -304,7 +304,7 @@ final class Updates {
   if(a.isEmpty()||!a.equals(b))throw new SecurityException("Firma distinta de la instalada");
  }
  static boolean trusted(URL u){
-  String h=u.getHost();return "https".equals(u.getProtocol())&&u.getUserInfo()==null&&(u.getPort()==-1||u.getPort()==443)&&Set.of("github.com","api.github.com","release-assets.githubusercontent.com","objects.githubusercontent.com").contains(h);
+  String h=u.getHost();return "https".equals(u.getProtocol())&&u.getUserInfo()==null&&(u.getPort()==-1||u.getPort()==443)&&Arrays.asList("github.com","api.github.com","release-assets.githubusercontent.com","objects.githubusercontent.com").contains(h);
  }
  static void download(String raw,OutputStream out,long limit) throws Exception{
   URL url=new URL(raw);
