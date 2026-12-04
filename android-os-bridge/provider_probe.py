@@ -1,6 +1,8 @@
 """On-device bridge acceptance probe; no conversation or cognitive writes."""
 import json
-from triade.models.android_native_provider import AndroidNativeProvider, MODEL
+
+from triade.models.android_native_provider import MODEL, AndroidNativeProvider
+
 
 def probe(transport):
     calls_before = int(transport.getCalls())
@@ -24,6 +26,6 @@ def probe(transport):
             "generated_tokens":result.eval_count,"prompt_tokens":result.prompt_eval_count,
             "native_calls":1,"response":result.text,"runner_connected":False,
             "memory_written":False,"scope":"provider transport only"},ensure_ascii=False)
-    except Exception as exc:
+    except (AssertionError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
         return json.dumps({"status":"BLOCKED","error":type(exc).__name__+": "+str(exc),
             "native_calls":int(transport.getCalls())-calls_before},ensure_ascii=False)
