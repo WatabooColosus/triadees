@@ -8,6 +8,7 @@ This module does not itself verify Google tokens or make network requests.
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from contextlib import closing
@@ -160,3 +161,48 @@ def list_json(root, project):
 
 def unlock_json(root, project, owner, offline_password):
     return json.dumps(unlock(root, project, owner, offline_password), ensure_ascii=False)
+
+
+def _admin_allowed(email, expected_hash):
+    """A missing/invalid allowlist fails closed; Google verification is separate."""
+    if not isinstance(expected_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_hash):
+        raise PermissionError("Administrador no configurado")
+    actual = hashlib.sha256(email.strip().casefold().encode("utf-8")).hexdigest()
+    if not hmac.compare_digest(actual, expected_hash):
+        raise PermissionError("Cuenta no autorizada para Tríade")
+
+
+def enroll_admin_json(root, project, uid, sub, email, offline_password, expected_hash):
+    _admin_allowed(email, expected_hash)
+    with closing(_db(root)) as con:
+        previous = con.execute(
+            "SELECT firebase_uid,google_sub FROM verified_google_identities WHERE project=?",
+            (project,),
+        ).fetchall()
+        # No first-user-wins fallback, no silent replacement of a pinned identity.
+        if previous and any(
+            row["firebase_uid"] != uid or row["google_sub"] != sub for row in previous
+        ):
+            raise PermissionError("Identidad administradora distinta; migración requerida")
+    return enroll_json(root, project, uid, sub, email, offline_password)
+
+
+def list_admin_json(root, project, expected_hash):
+    profiles = []
+    for item in list_profiles(root, project):
+        try:
+            _admin_allowed(item["email"], expected_hash)
+        except PermissionError:
+            continue
+        profiles.append(item)
+    return json.dumps({"profiles": profiles}, ensure_ascii=False)
+
+
+def unlock_admin_json(root, project, owner, offline_password, expected_hash):
+    matching = [
+        item for item in list_profiles(root, project) if item["owner"] == owner
+    ]
+    if len(matching) != 1:
+        raise PermissionError("Cuenta administradora no registrada")
+    _admin_allowed(matching[0]["email"], expected_hash)
+    return unlock_json(root, project, owner, offline_password)
