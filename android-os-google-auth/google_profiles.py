@@ -14,7 +14,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from local_profiles import _check_password, _connect, _password, _SESSIONS
+from local_profiles import _SESSIONS, _check_password, _connect, _password
 
 
 def _db(root):
