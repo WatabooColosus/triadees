@@ -88,7 +88,7 @@ jobs:
           with zipfile.ZipFile(apks[0]) as apk:
               with apk.open("assets/nomic.gguf") as stream:
                   sha = hashlib.file_digest(stream, "sha256").hexdigest()
-              assert sha == "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7"
+              assert sha == "b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22"
               assert any(n.startswith("lib/arm64-v8a/") and n.endswith("libtriade_inference.so") for n in apk.namelist())
           print("INTEGRATED_NOMIC_PACKAGING: PASS")
           print("DEVICE_INFERENCE: NOT_TESTED")

@@ -4,10 +4,10 @@ set -euo pipefail
 cp ../android-os-profiles/local_profiles.py app/src/main/python/
 # Embedded Nomic diagnostic; no additional app, no runtime download.
 MODEL=app/src/main/assets/nomic.gguf
-SHA=3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7
+SHA=b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22
 if [ ! -f "$MODEL" ] || ! printf '%s  %s\n' "$SHA" "$MODEL" | sha256sum -c -; then
   curl --fail --location --retry 3 --max-time 600 \
-    https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf \
+    https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe-GGUF/resolve/main/nomic-embed-text-v2-moe.Q4_K_M.gguf \
     -o "$MODEL.part"
   printf '%s  %s\n' "$SHA" "$MODEL.part" | sha256sum -c -
   mv "$MODEL.part" "$MODEL"
