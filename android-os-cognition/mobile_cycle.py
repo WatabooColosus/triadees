@@ -93,7 +93,8 @@ class MobileCentral(Central):
             "Soy Tríade Ω, prototipo cognitivo local de Agencia Digital Wataboo. "
             "Este perfil analiza señales por reglas, prepara un plan y puede consultar "
             "un modelo local. El perfil con cuenta puede recuperar turnos recientes "
-            "de su propio historial. No integra todavía memoria semántica ni herramientas."
+            "de su propio historial. Admite contexto semántico opcional de preguntas "
+            "indexadas; no dispone de herramientas externas."
         )
 
 

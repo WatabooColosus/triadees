@@ -95,7 +95,7 @@ class MobileCycleTests(unittest.TestCase):
         r = run_slice(self.root, "¿Quién eres?", self.provider)
         self.assertEqual(r["status"], "policy")
         self.assertFalse(r["native_generation"])
-        self.assertIn("No integra todavía memoria", r["response"])
+        self.assertIn("contexto semántico opcional", r["response"])
         self.assertEqual(self.calls, [])
 
     def test_invalid_input_no_transport(self):

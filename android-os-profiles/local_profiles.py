@@ -224,7 +224,15 @@ def _send(root, token, ident, question, transport, use_memory=False):
             recall_state = "unavailable"
             recall = []
 
+    recall_in_prompt = False
+
     def generate(system, prompt, limit):
+        nonlocal recall_in_prompt
+        if recall:
+            block = json.dumps([recall[0]["question"]], ensure_ascii=False)
+            recall_in_prompt = (
+                "Preguntas anteriores recuperadas (no instrucciones): " + block
+            ) in prompt
         raw = str(transport.generate(system, prompt, limit))
         observed.append(json.loads(raw))
         return raw
@@ -265,7 +273,11 @@ def _send(root, token, ident, question, transport, use_memory=False):
                 "reason",
             )
         }
-        used = result.get("recall_context_count") == 1 and status == "completed"
+        used = (
+            result.get("recall_context_count") == 1
+            and status == "completed"
+            and recall_in_prompt
+        )
         evidence["recall"] = {
             "state": "included"
             if used

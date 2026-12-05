@@ -81,12 +81,21 @@ public final class NomicInstrumentation extends Instrumentation {
    if(hits.length()!=2||!"battery".equals(hits.getJSONObject(0).getString("turn"))||
       !cid.equals(hits.getJSONObject(0).getString("conversation")))
     throw new IllegalStateException("Native semantic ranking or source failed");
+   String destination=new JSONObject(profiles.callAttr("dispatch",root,token,"localNew","{}",transport).toString()).getString("id");
+   JSONObject request=new JSONObject().put("id",destination).put("text","La batería del dispositivo se descarga al usar la pantalla.").put("use_memory",true);
+   JSONObject generated=new JSONObject(profiles.callAttr("dispatch",root,token,"localSend",request.toString(),transport).toString());
+   JSONObject evidence=generated.getJSONObject("last");
+   JSONObject memory=evidence.getJSONObject("recall");
+   if(!"completed".equals(generated.getString("status"))||!"verified".equals(evidence.getString("trace_integrity"))||
+      evidence.getInt("generated_tokens")<1||!"included".equals(memory.getString("state"))||
+      memory.getJSONArray("sources").length()!=1||!"battery".equals(memory.getJSONArray("sources").getJSONObject(0).getString("turn")))
+    throw new IllegalStateException("Native Central recall evidence missing");
    JSONObject removed=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic","{\"command\":\"memory.clear\"}",transport).toString());
    JSONObject history=new JSONObject(profiles.callAttr("dispatch",root,token,"localHistory",new JSONObject().put("id",cid).toString(),transport).toString());
    if(removed.getInt("deleted")!=2||history.getJSONArray("turns").length()!=2)
     throw new IllegalStateException("Index deletion altered conversation");
    profiles.callAttr("dispatch",root,token,"localLogout","{}",transport);
-   result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\nBODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified\n");
+   result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\nBODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified\nCENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified\n");
    finish(Activity.RESULT_OK,result);
   } catch(Exception|LinkageError e) {
    Log.e("TriadeNomicCI","Nomic instrumentation blocked",e);
