@@ -119,14 +119,7 @@ mod tests {
             Route::Busy
         );
         assert_eq!(
-            route(
-                Role::Central,
-                Inventory::default(),
-                ram,
-                true,
-                false,
-                true
-            ),
+            route(Role::Central, Inventory::default(), ram, true, false, true),
             Route::MissingBackend
         );
         assert_eq!(

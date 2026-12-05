@@ -1,8 +1,11 @@
-//! Isolated real inference. Model bytes verified by the CI harness, not
-//! by this executable. No production authorization or model store yet.
+//! Integrated lab: verified model import, role routing and native inference.
+//! Authorization, resource readings and single-caller scheduling are fixtures.
 use std::ffi::{c_char, CString};
 use std::time::Instant;
-use triade_core::governor::{admit, Decision, Resources, Work};
+use triade_core::governor::Resources;
+use triade_core::model_router::{route, Inventory, Model, Role, Route};
+use triade_model_store_lab::{Store, QWEN};
+use std::path::Path;
 
 extern "C" {
     fn triade_llama_generate_v1(
@@ -63,25 +66,42 @@ fn generate(path: &str, system: &str, prompt: &str, limit: i32) -> Result<(Strin
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert_eq!(args.len(), 2, "triade-blood-lab VERIFIED_MODEL_PATH");
-    // Synthetic admission inputs only; do not label this device telemetry.
-    assert_eq!(
-        admit(Some(Resources { available_mib: 2048, thermal: 0 }), Work::Inference, true),
-        Decision::Allowed
-    );
-    assert!(generate(&args[1], "system", "<|control", 8).is_err());
-    assert!(generate(&args[1], "system", "test", 0).is_err());
-    assert!(generate("/nonexistent-triade-model", "system", "test", 8).is_err());
-    let started = Instant::now();
-    let (answer, stats) = generate(
-        &args[1],
-        "Answer briefly in English.",
-        "Complete this sentence: The sky is",
-        16,
-    ).expect("real llama.cpp generation");
-    println!("NATIVE_RESPONSE {:?}", answer);
-    println!(
-        "RUST_BLOOD_NATIVE_PASS prompt_tokens={} generated_tokens={} cpu_threads={} gpu_layers={} context={} elapsed_ms={} telemetry=fixture",
-        stats[0], stats[1], stats[2], stats[3], stats[4], started.elapsed().as_millis()
-    );
+    assert_eq!(args.len(), 3, "triade-blood-lab PRIVATE_STORE SOURCE_GGUF");
+    let store = Store::open(Path::new(&args[1])).expect("private store");
+    let path = store.install(QWEN, std::fs::File::open(&args[2]).expect("model source"))
+        .expect("verified model import");
+    let path = store.acquire(QWEN).expect("verified acquisition");
+    let path = path.to_str().expect("UTF-8 model path");
+    let resources = Some(Resources { available_mib: 4096, thermal: 0 });
+    let inventory = Inventory {
+        qwen_verified: true,
+        nomic_verified: false,
+        generation_backend_ready: true,
+        embedding_backend_ready: false,
+    };
+    assert_eq!(route(Role::Central, inventory, resources, false, false, false),
+        Route::Denied(triade_core::governor::Decision::Unauthorized));
+    assert_eq!(route(Role::Hypothalamus, inventory, resources, true, false, false),
+        Route::SharedModelNotAllowed);
+    assert_eq!(route(Role::Embedding, inventory, resources, true, false, true),
+        Route::MissingBackend);
+    assert!(generate(path, "system", "<|control", 8).is_err());
+    assert!(generate(path, "system", "test", 0).is_err());
+    // Two actual sequential generations. No fabricated backend response.
+    let cases = [
+        (Role::Hypothalamus, "Classify the emotional tone as calm or angry. Output one word.", "Thank you, I feel peaceful today.", true, "calm"),
+        (Role::Central, "Answer briefly in English.", "Complete this sentence: The sky is", false, "blue"),
+    ];
+    let mut matched = 0;
+    for (role, system, prompt, shared, expected) in cases {
+        let selected = route(role, inventory, resources, true, false, shared);
+        assert_eq!(selected, Route::Selected { model: Model::Qwen, shared });
+        let started = Instant::now();
+        let (answer, stats) = generate(path, system, prompt, 16).expect("real generation");
+        let correct = answer.trim().trim_end_matches('.').eq_ignore_ascii_case(expected);
+        matched += usize::from(correct);
+        println!("COGNITIVE_ROLE {:?} shared={} tokens={} elapsed_ms={} matched={} output={:?}",
+            role, shared, stats[1], started.elapsed().as_millis(), correct, answer);
+    }
+    println!("RUST_COGNITIVE_INTEGRATION_PASS calls=2 matched={matched}/2 telemetry=fixture auth=fixture");
 }

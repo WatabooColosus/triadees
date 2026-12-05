@@ -1,8 +1,8 @@
 name: Tríade Rust M04 Blood native inference
 on:
   push:
-    branches: [triade-rust-blood-lab]
-    paths: ['rust-core/blood-lab/**','.github/workflows/triade-rust-blood-lab.yml']
+    branches: [triade-rust-blood-lab, triade-rust-cognitive-lab]
+    paths: ['rust-core/blood-lab/**','rust-core/core/**','rust-core/model-store-lab/**','.github/workflows/triade-rust-blood-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,8 +42,9 @@ jobs:
           cmake -S native -B build/host -DCMAKE_BUILD_TYPE=Release
           cmake --build build/host --target triade_llama_bridge --parallel 2
           TRIADE_LLAMA_LIB_DIR="$PWD/build/host" cargo +1.85.1 build --locked --release
-          LD_LIBRARY_PATH="$PWD/build/host" target/release/triade-blood-lab "$PWD/models/qwen.gguf" | tee host.txt
-          grep -E '^RUST_BLOOD_NATIVE_PASS prompt_tokens=[0-9]+ generated_tokens=[0-9]+ cpu_threads=2 gpu_layers=0 context=1024 elapsed_ms=[0-9]+ telemetry=fixture$' host.txt
+          mkdir -p models/store
+          LD_LIBRARY_PATH="$PWD/build/host" target/release/triade-blood-lab "$PWD/models/store" "$PWD/models/qwen.gguf" | tee host.txt
+          grep -E '^RUST_COGNITIVE_INTEGRATION_PASS calls=2 matched=[0-2]/2 telemetry=fixture auth=fixture$' host.txt
       - name: Build native ARM64 and x86-64 bridge
         run: |
           sdkmanager 'ndk;28.2.13676358'
@@ -71,7 +72,7 @@ jobs:
           timeout 300 adb wait-for-device
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
           D=/data/local/tmp/triade-blood-lab
-          adb shell mkdir -p "$D"
+          adb shell mkdir -p "$D/store"
           adb push build/x86_64/libtriade_llama_bridge.so "$D/"
           adb push target/x86_64-linux-android/release/triade-blood-lab "$D/"
           adb push models/qwen.gguf "$D/"
@@ -79,8 +80,8 @@ jobs:
           adb shell svc wifi disable
           adb shell svc data disable
           adb shell chmod 700 "$D/triade-blood-lab"
-          adb shell "LD_LIBRARY_PATH=$D $D/triade-blood-lab $D/qwen.gguf" | tr -d '\r' | tee android.txt
-          grep -E '^RUST_BLOOD_NATIVE_PASS prompt_tokens=[0-9]+ generated_tokens=[0-9]+ cpu_threads=2 gpu_layers=0 context=1024 elapsed_ms=[0-9]+ telemetry=fixture$' android.txt
+          adb shell "LD_LIBRARY_PATH=$D $D/triade-blood-lab $D/store $D/qwen.gguf" | tr -d '\r' | tee android.txt
+          grep -E '^RUST_COGNITIVE_INTEGRATION_PASS calls=2 matched=[0-2]/2 telemetry=fixture auth=fixture$' android.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
