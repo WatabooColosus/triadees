@@ -1,0 +1,97 @@
+{
+  "baseline": {
+    "documents": {
+      "battery": "La batería del dispositivo se descarga al usar la pantalla.",
+      "plants": "Las plantas necesitan agua y luz solar para crecer.",
+      "music": "La guitarra y el piano son instrumentos musicales."
+    },
+    "queries": [
+      [
+        "¿Por qué se agota la carga de mi tableta?",
+        "battery"
+      ],
+      [
+        "¿Qué requieren los vegetales para desarrollarse?",
+        "plants"
+      ],
+      [
+        "¿Con qué instrumentos puedo interpretar una melodía?",
+        "music"
+      ]
+    ]
+  },
+  "extended": {
+    "documents": {
+      "battery": "La batería del dispositivo se descarga al usar la pantalla.",
+      "plants": "Las plantas necesitan agua y luz solar para crecer.",
+      "music": "La guitarra y el piano son instrumentos musicales.",
+      "thermal": "El procesador reduce su frecuencia al alcanzar temperaturas elevadas.",
+      "backup": "Una copia de seguridad permite restaurar archivos tras una pérdida.",
+      "privacy": "Los datos personales se mantienen en almacenamiento privado de la aplicación.",
+      "network": "El modo avión desactiva inicialmente las comunicaciones inalámbricas.",
+      "memory": "La RAM contiene datos temporales de las aplicaciones en ejecución.",
+      "storage": "El almacenamiento interno conserva archivos incluso después de apagar el equipo.",
+      "search": "Un índice semántico permite localizar textos por significado.",
+      "login": "La autenticación comprueba las credenciales antes de permitir acceso.",
+      "graphics": "Vulkan permite ejecutar operaciones gráficas y de cómputo en dispositivos compatibles."
+    },
+    "queries": [
+      [
+        "¿Por qué se agota la carga de mi tableta?",
+        "battery"
+      ],
+      [
+        "¿Qué requieren los vegetales para desarrollarse?",
+        "plants"
+      ],
+      [
+        "¿Con qué instrumentos puedo interpretar una melodía?",
+        "music"
+      ],
+      [
+        "¿Por qué el chip pierde velocidad cuando se calienta?",
+        "thermal"
+      ],
+      [
+        "¿Cómo recupero mis documentos si se borran por accidente?",
+        "backup"
+      ],
+      [
+        "¿Dónde quedan protegidos mis datos de otras apps?",
+        "privacy"
+      ],
+      [
+        "¿Cómo desconecto las conexiones de radio durante un vuelo?",
+        "network"
+      ],
+      [
+        "¿Qué recurso usan los programas abiertos para trabajar temporalmente?",
+        "memory"
+      ],
+      [
+        "¿Dónde quedan mis documentos al apagar la tableta?",
+        "storage"
+      ],
+      [
+        "¿Cómo encuentro información aunque utilice otras palabras?",
+        "search"
+      ],
+      [
+        "¿Cómo se verifica quién puede entrar a su cuenta?",
+        "login"
+      ],
+      [
+        "¿Qué interfaz de bajo nivel sirve para trabajar con el procesador gráfico?",
+        "graphics"
+      ],
+      [
+        "Mi equipo se pone lento por exceso de calor, ¿qué ocurre?",
+        "thermal"
+      ],
+      [
+        "¿Cómo volver a obtener una versión guardada de un archivo perdido?",
+        "backup"
+      ]
+    ]
+  }
+}

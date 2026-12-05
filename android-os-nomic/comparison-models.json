@@ -1,0 +1,26 @@
+[
+  {
+    "id": "nomic-v1.5",
+    "url": "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf",
+    "sha256": "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
+    "dimension": 768,
+    "query": "search_query: ",
+    "document": "search_document: "
+  },
+  {
+    "id": "nomic-v2",
+    "url": "https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe-GGUF/resolve/main/nomic-embed-text-v2-moe.Q4_K_M.gguf",
+    "sha256": "b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22",
+    "dimension": 768,
+    "query": "search_query: ",
+    "document": "search_document: "
+  },
+  {
+    "id": "e5-small",
+    "url": "https://huggingface.co/janusz-bit/multilingual-e5-small-gguf/resolve/main/multilingual-e5-small-q8_0.gguf",
+    "sha256": "3a98dd889ee152d923991c60df2fad21e39f7441a5ee302a0a050d5137993b60",
+    "dimension": 384,
+    "query": "query: ",
+    "document": "passage: "
+  }
+]

@@ -1,0 +1,73 @@
+name: Spanish embedding model comparison
+on:
+  push:
+    branches: [android-nomic-memory-lab]
+    paths:
+      - 'android-os-nomic/comparison*'
+      - '.github/workflows/android-embedding-comparison.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build pinned CPU engine
+        run: |
+          set -euo pipefail
+          git init -q /tmp/llama
+          git -C /tmp/llama remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C /tmp/llama fetch --depth=1 origin 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          git -C /tmp/llama checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/llama rev-parse HEAD)" = 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          cmake -S /tmp/llama -B /tmp/build -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_COMMON=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_OPENSSL=OFF -DGGML_VULKAN=OFF -DGGML_CUDA=OFF -DGGML_NATIVE=OFF
+          cmake --build /tmp/build --target llama-server -j2
+          tar -czf engine.tar.gz -C /tmp/build bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: comparison-engine
+          path: engine.tar.gz
+  compare:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [nomic-v1.5, nomic-v2, e5-small]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: comparison-engine
+      - name: Download and verify candidate
+        env:
+          CANDIDATE: ${{ matrix.model }}
+        run: |
+          set -euo pipefail
+          tar -xzf engine.tar.gz
+          python - <<'PY'
+          import json, os, subprocess
+          models = json.load(open("android-os-nomic/comparison-models.json"))
+          m = next(m for m in models if m["id"] == os.environ["CANDIDATE"])
+          subprocess.run(["curl", "--fail", "--location", "--retry", "3", "--max-time", "600", m["url"], "-o", "model.gguf"], check=True)
+          subprocess.run(["sha256sum", "-c", "-"], input=m["sha256"] + "  model.gguf\n", text=True, check=True)
+          PY
+      - name: Measure fixed Spanish retrieval corpus
+        env:
+          CANDIDATE: ${{ matrix.model }}
+        run: |
+          export LD_LIBRARY_PATH="$PWD/bin:${LD_LIBRARY_PATH:-}"
+          python android-os-nomic/comparison.py "$CANDIDATE" "$PWD/bin/llama-server" "$PWD/model.gguf"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparison-${{ matrix.model }}
+          path: |
+            comparison-evidence.json
+            comparison-server.log
