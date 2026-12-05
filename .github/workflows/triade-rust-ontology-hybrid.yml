@@ -45,7 +45,8 @@ jobs:
           mkdir -p models/store
           cargo +1.85.1 test --locked --manifest-path ../Cargo.toml --workspace
           LD_LIBRARY_PATH="$PWD/build/host" target/release/triade-blood-lab "$PWD/models/store" "$PWD/models/qwen.gguf" hybrid | tee host.txt
-          grep -E '^HYBRID_BLOOD_PASS symbolic_calls=0 ambiguous_calls=1 outcome=(proposal|abstained|rejected) auto_confirmed=false telemetry=fixture production=false      - name: Build native ARM64 and x86-64 bridge
+          grep -E '^HYBRID_BLOOD_PASS symbolic_calls=0 ambiguous_calls=1 outcome=(proposal|abstained|rejected) auto_confirmed=false telemetry=fixture production=false$' host.txt
+      - name: Build native ARM64 and x86-64 bridge
         run: |
           sdkmanager 'ndk;28.2.13676358'
           rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
@@ -85,7 +86,8 @@ jobs:
           adb shell svc data disable
           adb shell chmod 700 "$D/triade-blood-lab"
           timeout 240 adb shell "LD_LIBRARY_PATH=$D $D/triade-blood-lab $D/store $D/qwen.gguf hybrid" | tr -d '\r' | tee android.txt
-          grep -E '^HYBRID_BLOOD_PASS symbolic_calls=0 ambiguous_calls=1 outcome=(proposal|abstained|rejected) auto_confirmed=false telemetry=fixture production=false      - uses: actions/upload-artifact@v4
+          grep -E '^HYBRID_BLOOD_PASS symbolic_calls=0 ambiguous_calls=1 outcome=(proposal|abstained|rejected) auto_confirmed=false telemetry=fixture production=false$' android.txt
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: rust-blood-native-evidence
