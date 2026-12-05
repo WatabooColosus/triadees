@@ -1,0 +1,96 @@
+name: Integrated Nomic Android preflight
+on:
+  push:
+    branches: [android-integrated-nomic-lab]
+    paths:
+      - 'android-os-profiles/**'
+      - '.github/workflows/android-integrated-nomic.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: d518b08cee3730eea6d0db73f621ca9d8909b400
+          path: observatory-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0e7fc85ea1a189ee8f02e33af2156c81f2605089
+          path: updater-source
+          sparse-checkout: android-os-updater/progress.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Compile integrated app with non-production identity fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          CFG="$(mktemp)"
+          trap 'rm -f "$CFG" "$GITHUB_WORKSPACE/android-native/app/google-services.json"' EXIT
+          python3 - "$CFG" <<'PY'
+          import json, sys
+          data = {
+              "project_info": {"project_number": "123456789000", "project_id": "triadeos-b1df1", "storage_bucket": "compile-fixture.invalid"},
+              "client": [{
+                  "client_info": {"mobilesdk_app_id": "1:123456789000:android:0000000000000000000000", "android_client_info": {"package_name": "co.wataboo.triade"}},
+                  "oauth_client": [
+                      {"client_type": 1, "client_id": "123456789000-compilefixtureandroid.apps.googleusercontent.com", "android_info": {"package_name": "co.wataboo.triade", "certificate_hash": "44570885d15915cdfb5e0ab3202c4b43b76281e9"}},
+                      {"client_type": 3, "client_id": "123456789000-compilefixtureweb.apps.googleusercontent.com"}
+                  ],
+                  "api_key": [{"current_key": "COMPILE_ONLY_NOT_A_REAL_API_KEY"}],
+                  "services": {"appinvite_service": {"other_platform_oauth_client": []}}
+              }],
+              "configuration_version": "1"
+          }
+          with open(sys.argv[1], "w") as out:
+              json.dump(data, out)
+          PY
+          export TRIADE_ADMIN_EMAIL=compile-admin@example.test
+          export TRIADE_VERSION_CODE=20
+          cd android-native
+          bash ../android-os-cognition/bootstrap.sh
+          bash "$GITHUB_WORKSPACE/updater-source/android-os-updater/progress.sh"
+          bash ../android-os-profiles/bootstrap.sh
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
+          TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
+          unset TRIADE_ADMIN_EMAIL
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_profiles.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-google-auth" -p test_google_profiles.py -v)
+          npm install --no-audit --no-fund
+          npm run build
+          gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug
+          python3 - <<'PY'
+          import hashlib, zipfile
+          from pathlib import Path
+          apks = list(Path("app/build/outputs/apk/debug").glob("*.apk"))
+          assert len(apks) == 1
+          with zipfile.ZipFile(apks[0]) as apk:
+              with apk.open("assets/nomic.gguf") as stream:
+                  sha = hashlib.file_digest(stream, "sha256").hexdigest()
+              assert sha == "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7"
+              assert any(n.startswith("lib/arm64-v8a/") and n.endswith("libtriade_inference.so") for n in apk.namelist())
+          print("INTEGRATED_NOMIC_PACKAGING: PASS")
+          print("DEVICE_INFERENCE: NOT_TESTED")
+          print("PRODUCTION_PUBLICATION: NOT_ATTEMPTED")
+          PY
