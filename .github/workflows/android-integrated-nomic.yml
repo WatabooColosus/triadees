@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory]
     paths:
       - 'android-os-profiles/**'
       - 'android-os-cognition/**'
@@ -200,6 +200,7 @@ jobs:
           grep -Fx 'ORIGINAL_QUALIA_OBSERVATION_PASS persisted=5 introspection=verified promotion=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'ORIGINAL_LIFE_OBSERVATION_PASS cycles=2 reflection=2 identity=unchanged runner=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'ORIGINAL_NEURON_FORMATION_PASS candidate=registered assessment=verified activation=false' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'AUTHENTICATED_COGNITION_LAB_PASS persisted=verified revoked=denied' <(tr -d '\r' < instrumentation.txt)
       - uses: actions/upload-artifact@v4
         if: always()
         with:

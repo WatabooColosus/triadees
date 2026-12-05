@@ -49,6 +49,9 @@ def _connect(root):
         CREATE TABLE IF NOT EXISTS semantic_observation(
             owner TEXT PRIMARY KEY REFERENCES accounts(id),
             evidence TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS cognitive_diagnostics(
+            owner TEXT PRIMARY KEY REFERENCES accounts(id),
+            evidence TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS metabolic_diagnostics(
             owner TEXT PRIMARY KEY REFERENCES accounts(id),
             evidence TEXT NOT NULL);
@@ -419,6 +422,30 @@ def _diagnostic(root, command, transport):
             "reopen_recovery": ok,
             "semantic_recall": False,
         }
+    if command == "lab.cognition":
+        if not callable(getattr(transport, "metabolicSensors", None)):
+            return {"status": "BLOCKED", "reason": "native_telemetry_unavailable"}
+        try:
+            from life_observation_probe import certify as life
+            from neuron_formation_probe import certify as formation
+            from qualia_probe import run as qualia
+
+            results = {
+                "qualia": json.loads(qualia(root, transport)),
+                "life": json.loads(life(root)),
+                "formation": json.loads(formation(root)),
+            }
+            return {
+                "status": "PASS"
+                if all(r.get("status") == "PASS" for r in results.values())
+                else "BLOCKED",
+                "scope": "isolated_authenticated_cognition_lab",
+                "results": results,
+                "continuous_runner": False,
+                "production_memory_connected": False,
+            }
+        except Exception as exc:  # noqa: BLE001 - diagnostic must expose failure
+            return {"status": "BLOCKED", "reason": type(exc).__name__}
     if command == "lab.metabolism":
         if not callable(getattr(transport, "metabolicSensors", None)):
             return {"status": "BLOCKED", "reason": "native_telemetry_unavailable"}
@@ -533,6 +560,13 @@ def dispatch(root, token, op, raw, transport=None):
                         )
             else:
                 result = _diagnostic(root, command, transport)
+            if command == "lab.cognition":
+                result["checked_at_ms"] = int(time.time() * 1000)
+                with closing(_connect(root)) as con, con:
+                    con.execute(
+                        "INSERT OR REPLACE INTO cognitive_diagnostics VALUES (?,?)",
+                        (owner, json.dumps(result, ensure_ascii=False)),
+                    )
             if command == "lab.metabolism":
                 result["checked_at_ms"] = int(time.time() * 1000)
                 with closing(_connect(root)) as con, con:
@@ -623,6 +657,10 @@ def dispatch(root, token, op, raw, transport=None):
                         "SELECT evidence FROM nomic_diagnostics WHERE owner=?",
                         (owner,),
                     ).fetchone()
+                    cognition = con.execute(
+                        "SELECT evidence FROM cognitive_diagnostics WHERE owner=?",
+                        (owner,),
+                    ).fetchone()
                     metabolism = con.execute(
                         "SELECT evidence FROM metabolic_diagnostics WHERE owner=?",
                         (owner,),
@@ -632,6 +670,9 @@ def dispatch(root, token, op, raw, transport=None):
                         (owner,),
                     ).fetchone()
                     result = {
+                        "cognitive_diagnostic": (
+                            json.loads(cognition[0]) if cognition else None
+                        ),
                         "metabolic_diagnostic": (
                             json.loads(metabolism[0]) if metabolism else None
                         ),

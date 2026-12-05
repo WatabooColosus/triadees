@@ -112,7 +112,16 @@ public final class NomicInstrumentation extends Instrumentation {
    JSONObject storedMetabolism=new JSONObject(profiles.callAttr("dispatch",root,token,"localStatus","{}",transport).toString()).getJSONObject("metabolic_diagnostic");
    if(!"PASS".equals(metabolism.getString("status"))||metabolism.getJSONArray("stages").length()!=7||metabolism.getInt("verified_receipts")!=2||metabolism.getBoolean("full_life_pulse")||!"PASS".equals(storedMetabolism.getString("status"))||metabolism.getLong("checked_at_ms")!=storedMetabolism.getLong("checked_at_ms"))
     throw new IllegalStateException("Authenticated metabolic diagnostic evidence invalid");
+   JSONObject cognition=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic",new JSONObject().put("command","lab.cognition").toString(),transport).toString());
+   JSONObject storedCognition=new JSONObject(profiles.callAttr("dispatch",root,token,"localStatus","{}",transport).toString()).getJSONObject("cognitive_diagnostic");
+   if(!"PASS".equals(cognition.getString("status"))||!cognition.toString().equals(storedCognition.toString())||cognition.getBoolean("continuous_runner")||cognition.getBoolean("production_memory_connected"))
+    throw new IllegalStateException("Authenticated cognition evidence invalid: "+cognition);
+   JSONObject organs=cognition.getJSONObject("results");
    profiles.callAttr("dispatch",root,token,"localLogout","{}",transport);
+   boolean cognitionDenied=false;
+   try{profiles.callAttr("dispatch",root,token,"localDiagnostic",new JSONObject().put("command","lab.cognition").toString(),transport);}
+   catch(PyException ex){cognitionDenied=ex.toString().contains("PermissionError");}
+   if(!cognitionDenied)throw new IllegalStateException("Revoked session diagnostic not denied");
    result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\nBODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified\nCENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified\n");
    result.putString("stream",result.getString("stream")+"DECLARED_NAME_RECALL_PASS source=verified unindexed=denied\n");
    JSONObject hypo=evidence.getJSONObject("hypothalamus");
@@ -141,18 +150,19 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(governor.getString("status"))||governor.getInt("blocked_cases")!=9||governor.getBoolean("native_sensor_binding"))
     throw new IllegalStateException("Canonical resource governor fixture failed");
    result.putString("stream",result.getString("stream")+"ANDROID_GOVERNOR_POLICY_PASS blocked=9 allowed=1 native_sensor_binding=false\n");
-   JSONObject qualia=new JSONObject(Python.getInstance().getModule("qualia_probe").callAttr("run",context.getCacheDir().getAbsolutePath(),transport).toString());
+   JSONObject qualia=organs.getJSONObject("qualia");
    if(!"PASS".equals(qualia.getString("status"))||qualia.getInt("persisted_components")!=5||qualia.getBoolean("full_qualia_bus")||qualia.getBoolean("learning_ingested")||qualia.getBoolean("stable_promotion")||qualia.getJSONArray("introspection_questions").length()<1)
     throw new IllegalStateException("Qualia observation evidence incomplete");
    result.putString("stream",result.getString("stream")+"ORIGINAL_QUALIA_OBSERVATION_PASS persisted=5 introspection=verified promotion=false\n");
-   JSONObject life=new JSONObject(Python.getInstance().getModule("life_observation_probe").callAttr("certify",context.getCacheDir().getAbsolutePath()).toString());
+   JSONObject life=organs.getJSONObject("life");
    if(!"PASS".equals(life.getString("status"))||life.getInt("cycles")!=2||life.getInt("reflection_checks")!=2||!life.getBoolean("protected_tables_unchanged")||life.getBoolean("continuous_runner")||life.getBoolean("runner_doctor_connected"))
     throw new IllegalStateException("LifePulse observation not certified");
    result.putString("stream",result.getString("stream")+"ORIGINAL_LIFE_OBSERVATION_PASS cycles=2 reflection=2 identity=unchanged runner=false\n");
-   JSONObject formation=new JSONObject(Python.getInstance().getModule("neuron_formation_probe").callAttr("certify",context.getCacheDir().getAbsolutePath()).toString());
+   JSONObject formation=organs.getJSONObject("formation");
    if(!"PASS".equals(formation.getString("status"))||!formation.getBoolean("duplicate_prevented")||formation.getBoolean("activated")||formation.getBoolean("production_memory_modified"))
     throw new IllegalStateException("Neuron formation evidence incomplete");
    result.putString("stream",result.getString("stream")+"ORIGINAL_NEURON_FORMATION_PASS candidate=registered assessment=verified activation=false\n");
+   result.putString("stream",result.getString("stream")+"AUTHENTICATED_COGNITION_LAB_PASS persisted=verified revoked=denied\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);
