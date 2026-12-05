@@ -1,0 +1,90 @@
+name: Tríade Rust M08 semantic ontology
+on:
+  push:
+    branches: [triade-rust-ontology-semantic-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-ontology-semantic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --locked --workspace
+      - run: cargo +1.85.1 build --locked --release --workspace
+      - run: cargo +1.85.1 run --locked --release -p triade-core --bin ontology-probe
+      - run: cargo +1.85.1 run --locked --release -p triade-core --bin creator-probe
+      - run: cargo +1.85.1 run --locked --release -p triade-core --bin trainer-probe
+      - run: cargo +1.85.1 run --locked --release -p triade-core --bin semantic-probe
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'ndk;28.2.13676358'
+      - run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android24-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android24-clang"
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.85.1 build --locked --release --workspace --target "$target"
+          done
+      - name: Execute ontology on Android emulator
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name ontology --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd ontology -memory 2048 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb push target/x86_64-linux-android/release/ontology-probe /data/local/tmp/ontology-probe
+          adb shell chmod 700 /data/local/tmp/ontology-probe
+          adb shell /data/local/tmp/ontology-probe | tr -d '\r' | tee ontology-android.txt
+          grep -Fx 'ONTOLOGY_CORE_PASS proof_steps=3 revoked_unknown=true model_calls=0 synthetic=true production=false' ontology-android.txt
+          adb push target/x86_64-linux-android/release/creator-probe /data/local/tmp/creator-probe
+          adb shell chmod 700 /data/local/tmp/creator-probe
+          adb shell /data/local/tmp/creator-probe | tr -d '\r' | tee creator-android.txt
+          grep -Fx 'CREATOR_ONTOLOGY_PASS proposed=1 duplicate=1 promoted=0 handoff=true model_calls=0 synthetic=true production=false' creator-android.txt
+          adb push target/x86_64-linux-android/release/trainer-probe /data/local/tmp/trainer-probe
+          adb shell chmod 700 /data/local/tmp/trainer-probe
+          adb shell /data/local/tmp/trainer-probe | tr -d '\r' | tee trainer-android.txt
+          grep -Fx 'TRAINER_ONTOLOGY_PASS baseline=1/3 post=3/3 transfer_improved=1 reviewed=1 regressions=0 model_calls=0 synthetic=true production=false' trainer-android.txt
+          adb push target/x86_64-linux-android/release/semantic-probe /data/local/tmp/semantic-probe
+          adb shell chmod 700 /data/local/tmp/semantic-probe
+          adb shell /data/local/tmp/semantic-probe | tr -d '\r' | tee semantic-android.txt
+          grep -Fx 'SEMANTIC_ONTOLOGY_PASS resolved=2 ambiguous=1 fallback=1 model_calls=0 synthetic=true production=false' semantic-android.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: semantic-ontology-android-evidence
+          path: |
+            rust-core/ontology-android.txt
+            rust-core/creator-android.txt
+            rust-core/trainer-android.txt
+            rust-core/semantic-android.txt
+            rust-core/emulator.log

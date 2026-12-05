@@ -166,6 +166,10 @@ impl OntologyStore{
     }
     /// Read-only snapshot: reconstruct graph and assessments from SQLite,
     /// then classify trusted observations. No journal mutation or task dispatch.
+    pub fn interpret(&self,input:&str)->Result<triade_core::semantic::Interpretation>{
+        let (state,_)=replay(&self.conn,&self.scope)?;
+        triade_core::semantic::interpret(&state.matrix,&self.scope,input).map_err(invalid)
+    }
     pub fn qualia_missions(&self, observations:&[(String,Triple)])->Result<Vec<Mission>>{
         if observations.len()>256{return Err(Error::InvalidInput);}
         let (state,_)=replay(&self.conn,&self.scope)?;

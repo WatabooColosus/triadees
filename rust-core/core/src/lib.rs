@@ -16,6 +16,7 @@ pub mod ontology;
 pub mod ontology_qualia;
 pub mod packet;
 pub mod qualia;
+pub mod semantic;
 pub mod task;
 pub mod trainer;
 

@@ -105,6 +105,11 @@ impl Matrix {
         Ok(())
     }
 
+    pub(crate) fn vocabulary(&self, scope: &str) -> Result<Vec<(&str,&str)>, Error> {
+        self.scope(scope)?;
+        Ok(self.concepts.iter().map(|(k,v)|(k.as_str(),v.as_str())).collect())
+    }
+
     pub(crate) fn concept_label(&self, scope: &str, key: &str) -> Result<Option<&str>, Error> {
         self.scope(scope)?;
         Ok(self.concepts.get(key).map(String::as_str))
