@@ -22,7 +22,10 @@ public final class PhysiologyActivity extends Activity{
     private int selected;
     private Button diagnostic,showPresence,hidePresence,minimize;
     private TextView presenceStatus,modelStatus,hardwareStatus,permissionStatus,hardwareAdvice;
-    private Button reviewHardware,reviewTools,launchTool;
+    private Button reviewHardware,reviewTools,launchTool,probeGpu;
+    private TextView gpuStatus;
+    private GpuProbeClient gpuClient;
+    private boolean gpuAdmission;
     private TextView toolsStatus;
     private Spinner toolChoice;
     private boolean toolBusy;
@@ -162,6 +165,10 @@ public final class PhysiologyActivity extends Activity{
         cancelModel=button("cancelModel","Cancelar adquisición",v->ModelProvisioner.cancel());
         hardwareStatus=section("hardwareStatus","INVENTARIO DEL DISPOSITIVO");
         permissionStatus=section("permissionStatus","PERMISOS Y POLÍTICAS ANDROID");
+        gpuStatus=section("gpuStatus","VULKAN · DIAGNÓSTICO AISLADO");
+        gpuStatus.setText("Sin prueba · inferencia GPU no verificada");
+        gpuClient=new GpuProbeClient(this);
+        probeGpu=button("probeGpu","Comprobar cómputo Vulkan",v->beginGpuProbe());
         hardwareAdvice=section("hardwareAdvice","QUALIA · REVISIÓN DE RECURSOS");
         reviewHardware=button("reviewHardware","Evaluar capacidades con Qualia",v->action(PhysiologyService.HARDWARE_REVIEW));
         toolsStatus=section("toolsStatus","QUALIA · HERRAMIENTAS DEL SISTEMA");
@@ -201,6 +208,38 @@ public final class PhysiologyActivity extends Activity{
     private void catalogAction(String action){
         if(usable()&&!PhysiologyService.onboardingPending())
             startService(new Intent(this,PhysiologyService.class).setAction(action).putExtra("catalog",curriculumChoice.getSelectedItemPosition()==0?"geometry-v1":"numbers-v1"));
+    }
+    private void beginGpuProbe(){
+        if(!usable()||gpuAdmission||GpuProbeClient.busy()||PhysiologyService.queryPending()
+            ||PhysiologyService.onboardingPending()||PhysiologyService.diagnosticPending()||ModelProvisioner.busy())return;
+        PhysiologyService.Snapshot snap=PhysiologyService.snapshot();
+        if(snap==null||snap.blood!=0||snap.values[17]!=0){gpuStatus.setText("Bloqueado · Blood o formación activos");return;}
+        final long session=LocalIdentity.session(this),generation=toolGeneration;
+        gpuAdmission=true;gpuStatus.setText("Central · evaluando recursos");
+        new Thread(()->{
+            int decision=-1;
+            try{
+                BloodResources.Sample sample=new BloodResources.Sample(getApplicationContext());
+                if(GpuProbeService.resourceGate(sample)&&LocalIdentity.session(this)==session){
+                    CognitiveBridge b=new CognitiveBridge(getApplicationContext());
+                    decision=b.call(24,true,"",sample.memory+":"+sample.thermal+":"+sample.battery+":"+sample.plugged+":"+(sample.low?1:0));
+                }
+            }catch(Exception ignored){}
+            final int admitted=decision;
+            main.post(()->{
+                gpuAdmission=false;
+                PhysiologyService.Snapshot current=PhysiologyService.snapshot();
+                if(admitted!=1||generation!=toolGeneration||!usable()||!hasWindowFocus()||LocalIdentity.session(this)!=session
+                    ||current==null||current.blood!=0||current.values[17]!=0||PhysiologyService.queryPending()
+                    ||PhysiologyService.onboardingPending()||PhysiologyService.diagnosticPending()||ModelProvisioner.busy()){
+                    gpuStatus.setText("VULKAN_COMPUTE_NOT_RUN · recursos o autorización no verificados");return;
+                }
+                gpuStatus.setText("Ejecutando shader en proceso separado");
+                gpuClient.start(receipt->{
+                    if(LocalIdentity.session(this)==session&&generation==toolGeneration&&!isDestroyed())gpuStatus.setText(receipt);
+                });
+            });
+        },"gpu-admission").start();
     }
     private void reviewSoftware(boolean launch){
         if(!usable()||toolBusy)return;
@@ -299,9 +338,11 @@ public final class PhysiologyActivity extends Activity{
         start.setEnabled(authenticated&&("stopped".equals(state)||"failed".equals(state)));stop.setEnabled(authenticated&&!"stopped".equals(state));
         learn.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.queryPending());cancel.setEnabled(ready&&!PhysiologyService.queryPending());send.setEnabled(ready&&!PhysiologyService.queryPending());allowBlood.setEnabled(ready&&!PhysiologyService.queryPending());diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending()&&!PhysiologyService.queryPending());
         hardwareAdvice.setText(ready?PhysiologyService.hardwareAdvice():"Sin lectura actual");
+        probeGpu.setEnabled(ready&&!gpuAdmission&&!GpuProbeClient.busy()&&!PhysiologyService.queryPending()&&!PhysiologyService.onboardingPending()&&!PhysiologyService.diagnosticPending()&&!ModelProvisioner.busy()&&snap.blood==0&&snap.values[17]==0);
+        if(GpuProbeClient.busy()||gpuAdmission){send.setEnabled(false);learn.setEnabled(false);diagnostic.setEnabled(false);downloadModel.setEnabled(false);importModel.setEnabled(false);}
         reviewTools.setEnabled(ready&&!toolBusy);launchTool.setEnabled(ready&&!toolBusy);
         reviewHardware.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());
-        onboard.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());curriculum.setEnabled(onboard.isEnabled());withdrawCurriculum.setEnabled(onboard.isEnabled());
+        onboard.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());if(GpuProbeClient.busy()||gpuAdmission)onboard.setEnabled(false);curriculum.setEnabled(onboard.isEnabled());withdrawCurriculum.setEnabled(onboard.isEnabled());
         onboardingResult.setText(ready?PhysiologyService.onboardingResult():"Sin lectura actual");
         if(!ready){
             central.setText("Sin lectura actual");hypo.setText("Sin lectura actual");missions.setText("Sin lectura actual");resources.setText("Sin lectura actual");answer.setText(authenticated&&PhysiologyService.queryPending()?"Interpretación en curso":"Sin consulta disponible");route.setText(authenticated&&PhysiologyService.queryPending()?"Blood · interpretación":"Sin lectura actual");runnerResult.setText("Sin lectura actual");return;
@@ -315,7 +356,7 @@ public final class PhysiologyActivity extends Activity{
     }
     private final Runnable refresh=new Runnable(){public void run(){render();main.postDelayed(this,500);}};
     @Override protected void onResume(){super.onResume();nextCapabilityRead=0;main.removeCallbacks(refresh);main.post(refresh);}
-    @Override protected void onPause(){toolGeneration++;main.removeCallbacks(refresh);super.onPause();}
+    @Override protected void onPause(){toolGeneration++;if(gpuClient!=null)gpuClient.cancel();main.removeCallbacks(refresh);super.onPause();}
     void startPulse(){
         if(!LocalIdentity.unlocked(this))return;
         if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
@@ -323,5 +364,5 @@ public final class PhysiologyActivity extends Activity{
         }
         startForegroundService(new Intent(this,PhysiologyService.class));
     }
-    void stopPulse(){if(!LocalIdentity.unlocked(this))return;stopService(new Intent(this,PhysiologyService.class));}
+    void stopPulse(){if(!LocalIdentity.unlocked(this))return;toolGeneration++;if(gpuClient!=null)gpuClient.cancel();stopService(new Intent(this,PhysiologyService.class));}
 }

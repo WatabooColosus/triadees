@@ -23,6 +23,18 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
         }
         return Err(());
     }
+    if op==24{
+        let fields:Vec<_>=input.split(':').collect();
+        let [ram,thermal,battery,plugged,low]=fields.as_slice() else{return Err(());};
+        use triade_core::adaptive::{Sample,Power};
+        let sample=Sample{sampled_at_ms:0,available_mib:ram.parse().map_err(|_|())?,thermal:thermal.parse().map_err(|_|())?,
+            battery_percent:battery.parse().map_err(|_|())?,power:match *plugged{"0"=>Power::Battery,"1"=>Power::External,_=>return Err(())},
+            low_memory:match *low{"0"=>false,"1"=>true,_=>return Err(())}};
+        let slot=CENTRAL.try_lock().map_err(|_|())?;
+        let resident=slot.as_ref().filter(|s|s.root==Path::new(root)).ok_or(())?;
+        if resident.education_budget!=0{return Ok(0);}
+        return Ok(i32::from(resident.central.admit_gpu_probe(g,sample).map_err(|_|())?));
+    }
     if op==21{
         // Read-only advisory path; does not inflate mission request counters.
         let flags=input.parse::<u32>().map_err(|_|())?;
@@ -146,7 +158,7 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
 pub unsafe extern "C" fn triade_cognitive_call(root:*const u8,root_len:usize,op:i32,authorized:i32,
     reference:*const u8,reference_len:usize,input:*const u8,input_len:usize)->i32{
     if authorized!=1{return -1;}
-    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=23).contains(&op){return -2;}
+    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=24).contains(&op){return -2;}
     catch_unwind(AssertUnwindSafe(||{
         let decode=|p:*const u8,n:usize|->Result<String,()>{
             let b=unsafe{std::slice::from_raw_parts(p,n)};

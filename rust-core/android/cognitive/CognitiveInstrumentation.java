@@ -319,6 +319,30 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     result.putString("central","MODEL_INSTALL_PASS corrupt_rejected=true sha_verified=true atomic_publish=true no_partial=true network_tested=false production=false");
                     break;
                 }
+                case "vulkan-isolated":{
+                    PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                    runOnMainSync(a::startPulse);
+                    await(()->visible(a,"central").contains("Neuronas registradas: 2"),"gpu runtime");
+                    eq(b.call(24,false,"","4096:0:80:1:0"),-1);
+                    eq(b.call(24,true,"","256:0:80:1:0"),0);
+                    eq(b.call(24,true,"","4096:3:80:1:0"),0);
+                    eq(b.call(24,true,"","4096:0:10:0:0"),0);
+                    long cycle=PhysiologyService.cycles();
+                    runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("nav:4").performClick());
+                    runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("probeGpu").performClick());
+                    long deadline=android.os.SystemClock.elapsedRealtime()+22000;
+                    while(!visible(a,"gpuStatus").startsWith("VULKAN_COMPUTE_")&&android.os.SystemClock.elapsedRealtime()<deadline)android.os.SystemClock.sleep(100);
+                    String receipt=visible(a,"gpuStatus");
+                    android.util.Log.i("TriadeGPU",receipt);
+                    if(!receipt.startsWith("VULKAN_COMPUTE_PASS stage=verified ")||!receipt.contains(" observed=42")||!receipt.contains(" probe_pid="))throw new IllegalStateException(receipt);
+                    await(()->PhysiologyService.cycles()>cycle,"pulse retained");
+                    eq(CognitiveBridge.residentControl(0),0);
+                    runOnMainSync(a::stopPulse);
+                    await(()->"stopped".equals(PhysiologyService.state()),"gpu stop");
+                    runOnMainSync(a::finish);
+                    result.putString("central","VULKAN_ISOLATED_PASS compute=42 separate_process=true pulse_retained=true inference_tested=false physical_gpu=false production=false");
+                    break;
+                }
                 case "software-tools":{
                     PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
                     runOnMainSync(a::startPulse);

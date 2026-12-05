@@ -523,6 +523,13 @@ impl Central{
         if index>=8{return Err(Error::InvalidInput);}
         Ok(consent&&(self.software_opportunities(g,observed)?&(1<<index))!=0)
     }
+    /// Diagnostic permission only: not authorization for model inference.
+    pub fn admit_gpu_probe(&self,g:Grants<'_>,sample:triade_core::adaptive::Sample)->Result<bool>{
+        use triade_core::adaptive::Power;
+        self.check(g,false)?;
+        Ok(!sample.low_memory&&sample.available_mib>=1024&&sample.thermal<=1
+            &&sample.battery_percent<=100&&(sample.power==Power::External||sample.battery_percent>=30))
+    }
     pub fn hardware_advice(&self,g:Grants<'_>,observation:triade_core::adaptive_qualia::HardwareObservation)->Result<u32>{
         self.check(g,false)?;
         Ok(triade_core::adaptive_qualia::hardware_advice(observation))

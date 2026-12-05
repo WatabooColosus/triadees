@@ -83,6 +83,9 @@ public final class PhysiologyService extends Service{
             if(SHOW_PRESENCE.equals(intent.getAction()))presence.show();else presence.hide();
             return START_NOT_STICKY;
         }
+        // Compute probe does not stop the supervisor; competing heavy effects
+        // are denied while its private process is bound.
+        if(GpuProbeClient.busy()&&intent!=null&&(QUERY.equals(intent.getAction())||DIAGNOSTIC.equals(intent.getAction())||EDUCATE.equals(intent.getAction())||CURRICULUM.equals(intent.getAction())||ONBOARD.equals(intent.getAction())||WITHDRAW_CURRICULUM.equals(intent.getAction())))return START_NOT_STICKY;
         if(intent!=null&&HARDWARE_REVIEW.equals(intent.getAction())){
             final long session=LocalIdentity.session(this);
             if(!active||session==0)return START_NOT_STICKY;
