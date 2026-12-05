@@ -5,6 +5,7 @@ Never expose it through a WebView bridge or accept identity claims from JS.
 A Google/Firebase SDK success is required before calling it in production.
 This module does not itself verify Google tokens or make network requests.
 """
+
 import hashlib
 import hmac
 import json
@@ -60,8 +61,9 @@ def enroll_verified(root, project, uid, sub, email, offline_password):
     phrase. Existing profiles are matched by immutable IDs, never by email.
     The native UI must obtain explicit consent before enrollment/reset.
     """
-    if not all(isinstance(x, str) and 0 < len(x) <= 256
-               for x in (project, uid, sub, email)):
+    if not all(
+        isinstance(x, str) and 0 < len(x) <= 256 for x in (project, uid, sub, email)
+    ):
         raise ValueError("invalid verified identity")
     if "@" not in email:
         raise ValueError("invalid email")
@@ -77,7 +79,11 @@ def enroll_verified(root, project, uid, sub, email, offline_password):
             (project, uid, sub),
         ).fetchall()
         if row:
-            if len(row) != 1 or row[0]["firebase_uid"] != uid or row[0]["google_sub"] != sub:
+            if (
+                len(row) != 1
+                or row[0]["firebase_uid"] != uid
+                or row[0]["google_sub"] != sub
+            ):
                 raise PermissionError("identity collision; no account merge")
             owner = row[0]["owner"]
             con.execute(
@@ -91,7 +97,9 @@ def enroll_verified(root, project, uid, sub, email, offline_password):
         else:
             owner = secrets.token_hex(16)
             # Reserved internal name cannot be created through ordinary local registration.
-            name = "google:" + hashlib.sha256((project + "\0" + sub).encode()).hexdigest()
+            name = (
+                "google:" + hashlib.sha256((project + "\0" + sub).encode()).hexdigest()
+            )
             con.execute(
                 "INSERT INTO accounts(id,name,salt,password_hash) VALUES (?,?,?,?)",
                 (owner, name, salt, digest),
@@ -110,7 +118,8 @@ def list_profiles(root, project):
     with closing(_db(root)) as con:
         rows = con.execute(
             "SELECT owner,email,validated_at FROM verified_google_identities "
-            "WHERE project=? ORDER BY email", (project,),
+            "WHERE project=? ORDER BY email",
+            (project,),
         )
         return [dict(r) for r in rows]
 
@@ -125,24 +134,32 @@ def unlock(root, project, owner, offline_password):
         row = con.execute(
             "SELECT g.email,g.validated_at,a.salt,a.password_hash "
             "FROM verified_google_identities g JOIN accounts a ON g.owner=a.id "
-            "WHERE g.project=? AND g.owner=?", (project, owner),
+            "WHERE g.project=? AND g.owner=?",
+            (project, owner),
         ).fetchone()
         if not row:
             return {"error": "Cuenta no registrada en este dispositivo"}
         rate = con.execute(
-            "SELECT * FROM auth_attempts WHERE name=?", (rate_key,),
+            "SELECT * FROM auth_attempts WHERE name=?",
+            (rate_key,),
         ).fetchone()
         if rate and rate["locked_until"] > now:
             return {"error": "Demasiados intentos; reintenta en 30 segundos"}
         # Require revalidation after 30 days (or if the system clock went backwards).
         if not 0 <= now - row["validated_at"] <= 30 * 86400:
             return {"error": "Se requiere validar nuevamente con Google"}
-        if not hmac.compare_digest(_password(offline_password, row["salt"]),
-                                   row["password_hash"]):
+        if not hmac.compare_digest(
+            _password(offline_password, row["salt"]), row["password_hash"]
+        ):
             failed = (rate["failed"] if rate else 0) + 1
-            con.execute("INSERT OR REPLACE INTO auth_attempts VALUES (?,?,?)",
-                        (rate_key, 0 if failed >= 5 else failed,
-                         now + 30 if failed >= 5 else 0))
+            con.execute(
+                "INSERT OR REPLACE INTO auth_attempts VALUES (?,?,?)",
+                (
+                    rate_key,
+                    0 if failed >= 5 else failed,
+                    now + 30 if failed >= 5 else 0,
+                ),
+            )
             return {"error": "Clave local incorrecta"}
         con.execute("DELETE FROM auth_attempts WHERE name=?", (rate_key,))
         _recover(con, owner)
@@ -152,7 +169,10 @@ def unlock(root, project, owner, offline_password):
 
 
 def enroll_json(root, project, uid, sub, email, offline_password):
-    return json.dumps(enroll_verified(root, project, uid, sub, email, offline_password), ensure_ascii=False)
+    return json.dumps(
+        enroll_verified(root, project, uid, sub, email, offline_password),
+        ensure_ascii=False,
+    )
 
 
 def list_json(root, project):
@@ -183,7 +203,9 @@ def enroll_admin_json(root, project, uid, sub, email, offline_password, expected
         if previous and any(
             row["firebase_uid"] != uid or row["google_sub"] != sub for row in previous
         ):
-            raise PermissionError("Identidad administradora distinta; migración requerida")
+            raise PermissionError(
+                "Identidad administradora distinta; migración requerida"
+            )
     return enroll_json(root, project, uid, sub, email, offline_password)
 
 
@@ -199,9 +221,7 @@ def list_admin_json(root, project, expected_hash):
 
 
 def unlock_admin_json(root, project, owner, offline_password, expected_hash):
-    matching = [
-        item for item in list_profiles(root, project) if item["owner"] == owner
-    ]
+    matching = [item for item in list_profiles(root, project) if item["owner"] == owner]
     if len(matching) != 1:
         raise PermissionError("Cuenta administradora no registrada")
     _admin_allowed(matching[0]["email"], expected_hash)
