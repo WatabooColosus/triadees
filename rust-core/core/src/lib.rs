@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! R1: portable contracts and bounded admission, not the Full runtime.
 
+pub mod adaptive;
 pub mod capability;
 pub mod context;
 pub mod crystal;
