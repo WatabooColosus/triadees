@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab]
     paths:
       - 'android-os-profiles/**'
       - 'android-os-cognition/**'
@@ -89,6 +89,7 @@ jobs:
           from metabolic_continuity import certify
           from metabolic_queue_probe import run
           from resident_mission import certify as certify_mission
+          from mobile_governor import certify as certify_governor
           class Fixture:
               def metabolicSensors(self):
                   return json.dumps({"ram_available_mb": 4096, "thermal": 0})
@@ -97,6 +98,7 @@ jobs:
               mission = json.loads(run(root, Fixture()))
               assert continuity["status"] == mission["status"] == "PASS"
               assert json.loads(certify_mission(root, Fixture()))["status"] == "PASS"
+              assert json.loads(certify_governor())["blocked_cases"] == 9
               assert continuity["continuous_service"] is False
               assert mission["full_worker_loop"] is False
               print("METABOLIC_HOST_CONTRACT_PASS fixture_telemetry=true native_certification=false")
@@ -182,6 +184,7 @@ jobs:
           grep -Fx 'METABOLIC_CONTINUITY_PASS cycles=2 recovery=verified exclusivity=verified' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'METABOLIC_QUEUE_PASS receipt=verified task=completed artifact=verified' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'PERSISTENT_MAINTENANCE_MISSION_PASS idempotency=verified receipt=required artifact=required' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ANDROID_GOVERNOR_POLICY_PASS blocked=9 allowed=1 native_sensor_binding=false' <(tr -d '\r' < instrumentation.txt)
       - uses: actions/upload-artifact@v4
         if: always()
         with:

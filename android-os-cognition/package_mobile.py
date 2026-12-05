@@ -11,6 +11,7 @@ FILES = (
     "triade/core/__init__.py",
     "triade/core/contracts.py",
     "triade/core/config.py",
+    "triade/core/resource_governor.py",
     "triade/metabolism/__init__.py",
     "triade/metabolism/contracts.py",
     "triade/metabolism/coordinator.py",
@@ -129,6 +130,7 @@ def package(source, target):
         ("android-os-cognition/metabolic_continuity.py", "metabolic_continuity.py"),
         ("android-os-cognition/metabolic_queue_probe.py", "metabolic_queue_probe.py"),
         ("android-os-cognition/resident_mission.py", "resident_mission.py"),
+        ("android-os-cognition/mobile_governor.py", "mobile_governor.py"),
     ):
         dst = target / destination
         shutil.copy2(source / relative, dst)

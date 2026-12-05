@@ -137,6 +137,10 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(mission.getString("status"))||!mission.getBoolean("idempotent")||!mission.getBoolean("missing_receipt_denied")||!mission.getBoolean("missing_artifact_denied")||mission.getBoolean("full_worker_loop"))
     throw new IllegalStateException("Persistent maintenance mission not certified");
    result.putString("stream",result.getString("stream")+"PERSISTENT_MAINTENANCE_MISSION_PASS idempotency=verified receipt=required artifact=required\n");
+   JSONObject governor=new JSONObject(Python.getInstance().getModule("mobile_governor").callAttr("certify").toString());
+   if(!"PASS".equals(governor.getString("status"))||governor.getInt("blocked_cases")!=9||governor.getBoolean("native_sensor_binding"))
+    throw new IllegalStateException("Canonical resource governor fixture failed");
+   result.putString("stream",result.getString("stream")+"ANDROID_GOVERNOR_POLICY_PASS blocked=9 allowed=1 native_sensor_binding=false\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);
