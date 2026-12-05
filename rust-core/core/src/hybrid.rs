@@ -57,8 +57,9 @@ where F:FnOnce(&str,&str,u32)->Result<String,()> {
         backends:BackendEvidence{cpu_inference_verified:admission.cpu_verified,..Default::default()}};
     let plan=planner.plan(admission.now_ms,admission.sample,admission.residency,Some(demand),
         admission.inventory,admission.authorized,false);
-    // One-shot adapter only. No reuse or concurrent residency claim.
-    if plan!= (Plan::Load{model:Model::Qwen,backend:Backend::Cpu}){
+    // Reuse is permitted only when the trusted adapter reports actual idle
+    // residency; the planner still evaluates full conservative memory budget.
+    if !matches!(plan,Plan::Load{model:Model::Qwen,backend:Backend::Cpu}|Plan::Reuse{model:Model::Qwen,backend:Backend::Cpu}){
         return Ok(record(ResultKind::ResourceBlocked(plan),0));
     }
     let a=matrix.concept_label(scope,&candidates[0].subject)?.ok_or(Error::UnknownConcept)?;

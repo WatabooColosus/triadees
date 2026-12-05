@@ -52,6 +52,11 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
             Ok(20)
         }
         6=>{c.revoke_review(g,admin,"rev","lesson:hyp:0","fixture:withdrawal",6).map_err(|_|())?;Ok(0)}
+        8=>{
+            let f=c.cognitive_frame(g,None).map_err(|_|())?;
+            let count=f.history.episodes.iter().filter(|e|e.kind==triade_core::crystal::EpisodeKind::Blood&&matches!(e.outcome,triade_core::crystal::EpisodeOutcome::ProposedInterpretation|triade_core::crystal::EpisodeOutcome::Abstained)).count();
+            if count!=3{return Err(());} Ok(22)
+        }
         7=>{
             let f=c.cognitive_frame(g,None).map_err(|_|())?;
             if !f.adaptation.advice.iter().any(|a|a.action==Action::ReviewKnowledge)||!c.integrity(g).map_err(|_|())?{return Err(());}
@@ -67,7 +72,7 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
 pub unsafe extern "C" fn triade_cognitive_call(root:*const u8,root_len:usize,op:i32,authorized:i32,
     reference:*const u8,reference_len:usize,input:*const u8,input_len:usize)->i32{
     if authorized!=1{return -1;}
-    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=7).contains(&op){return -2;}
+    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=8).contains(&op){return -2;}
     catch_unwind(AssertUnwindSafe(||{
         let decode=|p:*const u8,n:usize|->Result<String,()>{
             let b=unsafe{std::slice::from_raw_parts(p,n)};
@@ -86,8 +91,8 @@ type Generate=unsafe extern "C" fn(*const std::ffi::c_char,*const std::ffi::c_ch
 #[no_mangle]
 pub unsafe extern "C" fn triade_cognitive_blood(root:*const u8,root_len:usize,model:*const u8,model_len:usize,
     reference:*const u8,reference_len:usize,input:*const u8,input_len:usize,now:i64,sampled:i64,ram:i64,
-    thermal:i32,battery:i32,plugged:i32,low:i32,verified:i32,authorized:i32,generate:Generate)->i32{
-    use triade_core::{adaptive::{Power,Sample,Residency},hybrid::Admission,model_router::Inventory};
+    thermal:i32,battery:i32,plugged:i32,low:i32,verified:i32,authorized:i32,resident:i32,generate:Generate)->i32{
+    use triade_core::{adaptive::{Power,Sample,Residency,Backend},hybrid::Admission,model_router::{Inventory,Model}};
     use std::ffi::CString;
     if authorized!=1{return -1;}
     if verified!=1{return -5;}
@@ -98,7 +103,7 @@ pub unsafe extern "C" fn triade_cognitive_blood(root:*const u8,root_len:usize,mo
         let sample=if now>=0&&sampled>=0&&ram>=0&&(0..=6).contains(&thermal)&&(0..=100).contains(&battery)&&(0..=1).contains(&plugged)&&(0..=1).contains(&low){
             Some(Sample{sampled_at_ms:sampled as u64,available_mib:ram as u64,thermal:thermal as u8,battery_percent:battery as u8,power:if plugged==1{Power::External}else{Power::Battery},low_memory:low==1})
         }else{None};
-        let admission=Admission{now_ms:now.max(0) as u64,sample,inventory:Inventory{qwen_verified:true,generation_backend_ready:true,..Default::default()},residency:Residency::Empty,authorized:true,cpu_verified:true};
+        let admission=Admission{now_ms:now.max(0) as u64,sample,inventory:Inventory{qwen_verified:true,generation_backend_ready:true,..Default::default()},residency:match resident{0=>Residency::Empty,1=>Residency::Idle{model:Model::Qwen,backend:Backend::Cpu,idle_since_ms:now.max(0) as u64},_=>Residency::Unknown},authorized:true,cpu_verified:true};
         let g=Grants{scope:"android-cognitive-lab",query:true,learning:false,diagnostic:false};
         let Ok(mut c)=Central::open(Path::new(&root),g.scope,g) else{return -3;};
         let result=c.hybrid_query(g,&reference,&input,&admission,|system,prompt,limit|{

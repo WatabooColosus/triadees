@@ -1,0 +1,120 @@
+name: Tríade Rust M09 resident Blood
+on:
+  push:
+    branches: [triade-rust-resident-blood-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-resident-blood.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  telemetry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --locked --workspace --manifest-path storage-lab/Cargo.toml
+      - name: Retrieve exact engine and model
+        run: |
+          set -euo pipefail
+          mkdir -p blood-lab/vendor/llama.cpp target/cognitive
+          git -C blood-lab/vendor/llama.cpp init -q
+          git -C blood-lab/vendor/llama.cpp fetch --depth=1 https://github.com/ggml-org/llama.cpp.git 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          git -C blood-lab/vendor/llama.cpp checkout --detach FETCH_HEAD
+          test "$(git -C blood-lab/vendor/llama.cpp rev-parse HEAD)" = 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o target/cognitive/qwen.gguf
+          printf '%s  %s\n' 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db target/cognitive/qwen.gguf | sha256sum -c -
+      - name: Build laboratory JNI libraries and APK
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358' 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android24-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android24-clang"
+          export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+          export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+          export AR_aarch64_linux_android="$NDK/llvm-ar"
+          export AR_x86_64_linux_android="$NDK/llvm-ar"
+          mkdir -p target/cognitive/{classes,dex,lib/arm64-v8a,lib/x86_64}
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.85.1 build --locked --release --manifest-path storage-lab/Cargo.toml -p triade-cognitive-jni --target "$target"
+            case "$target" in
+              aarch64-*) abi=arm64-v8a; compiler="$NDK/aarch64-linux-android26-clang";;
+              *) abi=x86_64; compiler="$NDK/x86_64-linux-android26-clang";;
+            esac
+            cmake -S blood-lab/native -B "target/cognitive/build-$abi" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static
+            cmake --build "target/cognitive/build-$abi" --target triade_llama_bridge --parallel 2
+            cp "target/cognitive/build-$abi/libtriade_llama_bridge.so" "target/cognitive/lib/$abi/"
+            "$compiler" -shared -fPIC -O2 -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL android/cognitive/bridge.c storage-lab/target/"$target"/release/libtriade_cognitive_jni.a -Ltarget/cognitive/lib/"$abi" -ltriade_llama_bridge -ldl -llog -lm -o target/cognitive/lib/"$abi"/libtriade_cognitive.so
+          done
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          javac --release 8 -cp "$JAR" -d target/cognitive/classes android/cognitive/{CognitiveBridge,CognitiveInstrumentation,BloodResources}.java
+          jar cf target/cognitive/classes.jar -C target/cognitive/classes .
+          "$BT/d8" --lib "$JAR" --min-api 26 --output target/cognitive/dex target/cognitive/classes.jar
+          "$BT/aapt2" link -I "$JAR" --manifest android/cognitive/AndroidManifest.xml -o target/cognitive/unsigned.apk
+          cd target/cognitive
+          zip -j unsigned.apk dex/classes.dex
+          zip -r unsigned.apk lib
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore lab.jks -storepass android -keypass android -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Ephemeral CI Lab' -noprompt
+          "$BT/apksigner" sign --ks lab.jks --ks-pass pass:android --key-pass pass:android --out cognitive-lab.apk aligned.apk
+          "$BT/apksigner" verify cognitive-lab.apk
+      - name: Execute JNI inside Android application process
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name telemetry --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd telemetry -memory 6144 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > target/cognitive/emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb install target/cognitive/cognitive-lab.apk
+          P=co.wataboo.triade.cognitivelab
+          adb shell am instrument -w -r -e phase blood-missing "$P/.CognitiveInstrumentation" | tr -d '\r' | tee target/cognitive/blood-missing.txt
+          grep -F 'COGNITIVE_JNI_PASS phase=blood-missing' target/cognitive/blood-missing.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/cognitive/blood-missing.txt
+          adb shell run-as "$P" mkdir -p files
+          adb shell -T "run-as $P sh -c 'cat > files/qwen.gguf'" < target/cognitive/qwen.gguf
+          adb shell run-as "$P" sha256sum files/qwen.gguf | grep -F 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
+          adb shell svc wifi disable
+          adb shell svc data disable
+          for phase in observe teach retain revoke review; do
+            adb shell am force-stop co.wataboo.triade.cognitivelab
+            adb shell am instrument -w -r -e phase "$phase" co.wataboo.triade.cognitivelab/.CognitiveInstrumentation | tr -d '\r' | tee "target/cognitive/$phase.txt"
+            grep -E "^COGNITIVE_JNI_PASS phase=$phase pid=[0-9]+ private=true production=false$" "target/cognitive/$phase.txt"
+            grep -Fx 'INSTRUMENTATION_CODE: -1' "target/cognitive/$phase.txt"
+          done
+          timeout 240 adb shell am instrument -w -r -e phase blood "$P/.CognitiveInstrumentation" | tr -d '\r' | tee target/cognitive/blood.txt
+          grep -E 'BLOOD_COGNITIVE_PASS symbolic_calls=0 blocked_calls=0 native_calls=1 outcome=(40|41)' target/cognitive/blood.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/cognitive/blood.txt
+          adb shell am force-stop "$P"
+          timeout 360 adb shell am instrument -w -r -e phase resident "$P/.CognitiveInstrumentation" | tr -d '\r' | tee target/cognitive/resident.txt
+          grep -Fx 'BLOOD_RESIDENCY_PASS loads=1 reuses=1 unload_on_missing=true crystal_records=3 production=false' target/cognitive/resident.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/cognitive/resident.txt
+          cat target/cognitive/{observe,teach,retain,revoke,review}.txt > target/cognitive/result.txt
+          test "$(grep '^COGNITIVE_JNI_PASS' target/cognitive/result.txt | sed -E 's/.*pid=([0-9]+).*/\1/' | sort -u | wc -l)" -eq 5
+          echo 'COGNITIVE_ANDROID_JNI_PASS processes=5 learning=true retention=true revocation=true production=false' | tee -a target/cognitive/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resident-blood-evidence
+          path: |
+            rust-core/target/cognitive/*.txt
+            rust-core/target/cognitive/emulator.log
+            rust-core/target/cognitive/cognitive-lab.apk

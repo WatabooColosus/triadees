@@ -42,7 +42,27 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     int observed=b.blood("ambiguous","¿Perro es un animal?",true,false);
                     if(observed!=40&&observed!=41)throw new IllegalStateException("native generation not validated: "+observed);
                     eq(b.blood("ambiguous","¿Perro es un animal?",true,false),-3);
+                    eq(CognitiveBridge.residentControl(0),0);
                     result.putString("blood","BLOOD_COGNITIVE_PASS symbolic_calls=0 blocked_calls=0 native_calls=1 outcome="+observed+" elapsed_ms="+(android.os.SystemClock.elapsedRealtime()-start)+" production=false");
+                    break;
+                case "resident":
+                    eq(CognitiveBridge.residentControl(0),0);
+                    eq(CognitiveBridge.residentControl(2),0);
+                    eq(CognitiveBridge.residentControl(3),0);
+                    try{
+                        int first=b.blood("resident1","¿Perro es un animal?",true,false);
+                        if(first!=40&&first!=41)throw new IllegalStateException("first="+first);
+                        eq(CognitiveBridge.residentControl(0),1);
+                        eq(CognitiveBridge.residentControl(2),1);
+                        int second=b.blood("resident2","¿Perro es un animal?",true,false);
+                        if(second!=40&&second!=41)throw new IllegalStateException("second="+second);
+                        eq(CognitiveBridge.residentControl(2),1);
+                        eq(CognitiveBridge.residentControl(3),1);
+                        eq(b.blood("pressure","¿Perro es un animal?",true,true),31);
+                        eq(CognitiveBridge.residentControl(0),0);
+                        eq(b.call(8,true,"",""),22);
+                        result.putString("blood","BLOOD_RESIDENCY_PASS loads=1 reuses=1 unload_on_missing=true crystal_records=3 production=false");
+                    }finally{CognitiveBridge.residentControl(1);}
                     break;
                 case "revoke":
                     eq(b.call(6,true,"",""),0);

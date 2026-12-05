@@ -13,6 +13,30 @@
 static std::mutex gate;
 static std::once_flag backend;
 using Clock = std::chrono::steady_clock;
+using ModelPtr=std::unique_ptr<llama_model,decltype(&llama_model_free)>;
+static ModelPtr cached(nullptr,llama_model_free);
+static std::string cached_path;
+static Clock::time_point idle_since;
+static int32_t resident_loads=0,resident_reuses=0;
+static void clear_cache(){cached.reset();cached_path.clear();}
+static void expire_cache(){
+    if(cached && Clock::now()-idle_since>=std::chrono::seconds(60))clear_cache();
+}
+// Observed cache state/counters, or explicit unload; never loads a model.
+extern "C" int32_t triade_llama_resident_control_v1(int32_t op) noexcept {
+    try {
+        std::unique_lock<std::mutex> lock(gate,std::try_to_lock);
+        if(!lock.owns_lock())return -2;
+        expire_cache();
+        switch(op){
+            case 0:return cached?1:0;
+            case 1:clear_cache();return 0;
+            case 2:return resident_loads;
+            case 3:return resident_reuses;
+            default:return -1;
+        }
+    }catch(...){return -3;}
+}
 static bool expired(void *data) {
     return Clock::now() > *static_cast<Clock::time_point *>(data);
 }
@@ -26,9 +50,9 @@ static void fill(llama_batch_ext *b, const llama_token *tokens, int count, llama
     llama_batch_ext_set_output_logits(b, count - 1, true);
 }
 
-extern "C" int32_t triade_llama_generate_v1(
+static int32_t generate_impl(
     const char *path, const char *system, const char *prompt,
-    int32_t max_tokens, uint8_t *out, size_t capacity, int32_t *stats) noexcept {
+    int32_t max_tokens, uint8_t *out, size_t capacity, int32_t *stats, bool retain) noexcept {
     try {
         std::unique_lock<std::mutex> lock(gate, std::try_to_lock);
         if (!lock.owns_lock()) return -2;
@@ -39,11 +63,25 @@ extern "C" int32_t triade_llama_generate_v1(
         if (sys.empty() || question.empty() || sys.size() + question.size() > 4096 ||
             sys.find("<|") != std::string::npos || question.find("<|") != std::string::npos)
             return -1;
+        expire_cache();
+        if(cached&&(!retain||cached_path!=path)){clear_cache();return -8;}
         std::call_once(backend, [] { llama_backend_init(); });
         auto mp = llama_model_default_params();
         mp.n_gpu_layers = 0;
-        std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
-            llama_model_load_from_file(path, mp), llama_model_free);
+        // Move ownership out while decoding. On every error the local
+        // RAII owner frees the model; only a successful call can restore it.
+        ModelPtr model(nullptr,llama_model_free);
+        if(cached){
+            model=std::move(cached);cached_path.clear();
+            if(resident_reuses==INT32_MAX)return -8;
+            ++resident_reuses;
+        }else{
+            model.reset(llama_model_load_from_file(path,mp));
+            if(retain&&model){
+                if(resident_loads==INT32_MAX)return -8;
+                ++resident_loads;
+            }
+        }
         if (!model || llama_model_has_encoder(model.get())) return -3;
         auto vocab = llama_model_get_vocab(model.get());
         const char *tmpl = llama_model_chat_template(model.get(), nullptr);
@@ -91,8 +129,18 @@ extern "C" int32_t triade_llama_generate_v1(
         if (generated < 1 || answer.empty()) return -6;
         std::memcpy(out, answer.data(), answer.size());
         stats[0] = n; stats[1] = generated; stats[2] = 2; stats[3] = 0; stats[4] = 1024;
+        // Destroy objects referencing model before making it idle.
+        batch.reset();sampler.reset();ctx.reset();
+        if(retain){cached_path=path;cached=std::move(model);idle_since=Clock::now();}
         return static_cast<int32_t>(answer.size());
     } catch (...) {
         return -7;
     }
+}
+
+extern "C" int32_t triade_llama_generate_v1(const char* p,const char* s,const char* q,int32_t n,uint8_t* o,size_t c,int32_t* st) noexcept {
+    return generate_impl(p,s,q,n,o,c,st,false);
+}
+extern "C" int32_t triade_llama_generate_resident_v1(const char* p,const char* s,const char* q,int32_t n,uint8_t* o,size_t c,int32_t* st) noexcept {
+    return generate_impl(p,s,q,n,o,c,st,true);
 }

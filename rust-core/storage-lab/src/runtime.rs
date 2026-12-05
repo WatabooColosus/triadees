@@ -218,6 +218,20 @@ impl Central{
             let outcome=match state.as_str(){"verified"=>EpisodeOutcome::Verified,"blocked"=>EpisodeOutcome::Blocked,"uncertain"|"intent"=>EpisodeOutcome::Uncertain,_=>return Err(Error::Conflict)};
             episodes.push(Episode{key:format!("diagnostic:{id}"),reference:format!("physiology:{id}"),kind:EpisodeKind::Diagnostic,outcome,topics:vec![kind],mission:None});
         }
+        let mut stmt=self.conn.prepare("SELECT ref,state,outcome FROM blood_calls ORDER BY ref")?;
+        let mut rows=stmt.query([])?;
+        while let Some(r)=rows.next()?{
+            let reference:String=r.get(0)?;let state:String=r.get(1)?;let outcome:Option<String>=r.get(2)?;
+            let outcome=match (state.as_str(),outcome.as_deref()){
+                ("intent"|"uncertain",None)=>EpisodeOutcome::Uncertain,
+                ("finished",Some("proposal"))=>EpisodeOutcome::ProposedInterpretation,
+                ("finished",Some("abstained"))=>EpisodeOutcome::Abstained,
+                ("finished",Some("rejected"))=>EpisodeOutcome::RejectedOutput,
+                ("finished",Some("other"))=>EpisodeOutcome::Unrecorded,
+                _=>return Err(Error::Conflict),
+            };
+            episodes.push(Episode{key:format!("blood:{reference}"),reference,kind:EpisodeKind::Blood,outcome,topics:vec!["qwen".into()],mission:None});
+        }
         let mut stmt=self.conn.prepare("SELECT ref,topic FROM recalled_memory ORDER BY ref")?;
         let mut rows=stmt.query([])?;
         while let Some(r)=rows.next()?{
@@ -413,5 +427,34 @@ mod certification_tests{
         assert_eq!(r.cognitive_frame(g(),None).unwrap().crystal.lived.len(),1);
         assert!(r.cognitive_frame(other,None).is_err());
         assert!(r.integrity(g()).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod blood_recovery_tests{
+    use super::*;
+    use triade_core::{adaptive::{Backend,Power,Residency,Sample},hybrid::Admission,model_router::{Inventory,Model}};
+    #[test]
+    fn uncertain_blood_is_retained_and_never_replayed(){
+        let root=std::env::temp_dir().join(format!("triade-blood-recovery-{}",std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let g=Grants{scope:"lab",query:true,learning:true,diagnostic:false};
+        let mut c=Central::open(&root,"lab",g).unwrap();
+        let t=Triple{subject:"perro".into(),relation:Relation::IsA,object:"animal".into()};
+        c.seed_from_trusted_adapter(g,"seed",&t,"source","review",1).unwrap();
+        let admission=Admission{now_ms:1,sample:Some(Sample{sampled_at_ms:1,available_mib:4096,thermal:0,battery_percent:90,power:Power::External,low_memory:false}),inventory:Inventory{qwen_verified:true,generation_backend_ready:true,..Default::default()},residency:Residency::Empty,authorized:true,cpu_verified:true};
+        let caught=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+            let _=c.hybrid_query(g,"call1","¿Perro es un animal?",&admission,|_,_,_|panic!("interrupt after intent"));
+        }));
+        assert!(caught.is_err());drop(c);
+        let mut c=Central::open(&root,"lab",g).unwrap();
+        assert!(c.hybrid_query(g,"call1","¿Perro es un animal?",&admission,|_,_,_|panic!("must not replay")).is_err());
+        let frame=c.cognitive_frame(g,None).unwrap();
+        assert!(frame.history.episodes.iter().any(|e|e.kind==EpisodeKind::Blood&&e.outcome==EpisodeOutcome::Uncertain));
+        assert!(frame.adaptation.advice.iter().any(|a|a.action==triade_core::adaptive_qualia::Action::ReconcileBlood));
+        let idle=Admission{residency:Residency::Idle{model:Model::Qwen,backend:Backend::Cpu,idle_since_ms:1},..admission};
+        assert_eq!(c.hybrid_query(g,"call2","¿Perro es un animal?",&idle,|_,_,_|Ok("U".into())).unwrap().model_calls,1);
+        assert!(c.cognitive_frame(g,None).unwrap().history.episodes.iter().any(|e|e.kind==EpisodeKind::Blood&&e.outcome==EpisodeOutcome::Abstained));
+        drop(c);std::fs::remove_dir_all(root).unwrap();
     }
 }

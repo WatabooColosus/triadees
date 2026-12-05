@@ -24,9 +24,11 @@ JNIEXPORT jint JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_callN
     return triade_cognitive_call(rb,(size_t)n,op,1,fb,(size_t)r,ib,(size_t)i);
 }
 
+extern int32_t triade_llama_resident_control_v1(int32_t);
+JNIEXPORT jint JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_residentControl(JNIEnv *env,jclass klass,jint op){(void)env;(void)klass;return triade_llama_resident_control_v1(op);}
 typedef int32_t (*generate_fn)(const char*,const char*,const char*,int32_t,uint8_t*,size_t,int32_t*);
-extern int32_t triade_llama_generate_v1(const char*,const char*,const char*,int32_t,uint8_t*,size_t,int32_t*);
-extern int32_t triade_cognitive_blood(const uint8_t*,size_t,const uint8_t*,size_t,const uint8_t*,size_t,const uint8_t*,size_t,int64_t,int64_t,int64_t,int32_t,int32_t,int32_t,int32_t,int32_t,int32_t,generate_fn);
+extern int32_t triade_llama_generate_resident_v1(const char*,const char*,const char*,int32_t,uint8_t*,size_t,int32_t*);
+extern int32_t triade_cognitive_blood(const uint8_t*,size_t,const uint8_t*,size_t,const uint8_t*,size_t,const uint8_t*,size_t,int64_t,int64_t,int64_t,int32_t,int32_t,int32_t,int32_t,int32_t,int32_t,int32_t,generate_fn);
 JNIEXPORT jint JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_bloodNative(
  JNIEnv *env,jclass klass,jbyteArray root,jbyteArray model,jbyteArray ref,jbyteArray input,
  jlong now,jlong sampled,jlong ram,jint thermal,jint battery,jint plugged,jboolean low,jboolean verified,jboolean authorized){
@@ -42,5 +44,8 @@ JNIEXPORT jint JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_blood
  (*env)->GetByteArrayRegion(env,ref,0,r,(jbyte*)fb);
  (*env)->GetByteArrayRegion(env,input,0,i,(jbyte*)ib);
  if((*env)->ExceptionCheck(env))return -2;
- return triade_cognitive_blood(rb,n,mb,m,fb,r,ib,i,now,sampled,ram,thermal,battery,plugged,low,verified,authorized,triade_llama_generate_v1);
+ int32_t resident=triade_llama_resident_control_v1(0);
+ int32_t result=triade_cognitive_blood(rb,n,mb,m,fb,r,ib,i,now,sampled,ram,thermal,battery,plugged,low,verified,authorized,resident,triade_llama_generate_resident_v1);
+ if(result!=40&&result!=41)triade_llama_resident_control_v1(1);
+ return result;
 }

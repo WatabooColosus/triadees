@@ -6,9 +6,9 @@ use crate::{crystal::{IntegratedHistory,EpisodeKind,EpisodeOutcome,ExperiencedOu
 use std::collections::{BTreeMap,BTreeSet};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
-pub enum Action{ReconcileDelivery,ReviewKnowledge,ImproveInterpretation}
+pub enum Action{ReconcileDelivery,ReviewKnowledge,ImproveInterpretation,ReconcileBlood}
 #[derive(Clone,Debug,PartialEq,Eq,PartialOrd,Ord)]
-pub enum Target{Mission(String),Knowledge(Triple),Interpreter}
+pub enum Target{Mission(String),Knowledge(Triple),Interpreter,BloodCall(String)}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Advice{
     pub action:Action,pub target:Target,pub priority:u16,pub evidence_keys:Vec<String>,
@@ -58,6 +58,11 @@ pub fn interpret(history:&IntegratedHistory,graph:&ExperienceOntology)->Option<A
         if e.kind!=EpisodeKind::Delivery||e.outcome!=EpisodeOutcome::Uncertain{return None;}
         add(Action::ReconcileDelivery,Target::Mission(e.mission.clone()?),100,key.clone());
     }
+    for e in &history.episodes{
+        if e.kind==EpisodeKind::Blood&&e.outcome==EpisodeOutcome::Uncertain{
+            add(Action::ReconcileBlood,Target::BloodCall(e.reference.clone()),100,e.key.clone());
+        }
+    }
     let mut deferred=BTreeSet::new();
     for key in &graph.deferred_conversations{
         let e=index.get(key.as_str())?;
@@ -71,7 +76,7 @@ pub fn interpret(history:&IntegratedHistory,graph:&ExperienceOntology)->Option<A
         Advice{action,target,priority,evidence_keys:keys.into_iter().collect()}).collect();
     advice.sort_by(|a,b|b.priority.cmp(&a.priority).then_with(||a.target.cmp(&b.target)));
     let pressure=unsupported.len().min(5) as f64;
-    let pending=advice.iter().filter(|a|a.action==Action::ReconcileDelivery).count().min(5) as f64;
+    let pending=advice.iter().filter(|a|matches!(a.action,Action::ReconcileDelivery|Action::ReconcileBlood)).count().min(5) as f64;
     let review=advice.iter().filter(|a|a.action==Action::ReviewKnowledge).count().min(5) as f64;
     let mut pv14=Pv14::default();
     pv14.set("humildad",0.5+0.05*pressure);

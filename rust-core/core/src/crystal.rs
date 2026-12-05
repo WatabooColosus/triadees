@@ -186,9 +186,9 @@ pub fn fuse_experiences(lived: Vec<LivedQuery>, assessments: &[crate::trainer::R
 /// Provenance-preserving experiential inventory. Recalled pointers are not
 /// independently verified observations, nor are they additional lived events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EpisodeKind { Query, ConversationDeferred, Assessment, NeuronOperation, Delivery, Diagnostic, MemoryReference }
+pub enum EpisodeKind { Query, ConversationDeferred, Assessment, NeuronOperation, Delivery, Diagnostic, Blood, MemoryReference }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EpisodeOutcome { Supported, Refuted, Unknown, Conflict, Budget, Unrecorded, Deferred, Improved, RolledBack, Observed, Registered, Suspended, Resumed, Delivered, Uncertain, Verified, Blocked, RecalledOnly }
+pub enum EpisodeOutcome { Supported, Refuted, Unknown, Conflict, Budget, Unrecorded, Deferred, Improved, RolledBack, Observed, Registered, Suspended, Resumed, Delivered, Uncertain, Verified, Blocked, ProposedInterpretation, Abstained, RejectedOutput, RecalledOnly }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Episode {
     pub key:String,
