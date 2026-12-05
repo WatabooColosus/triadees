@@ -276,6 +276,27 @@ def _diagnostic(root, command, transport):
             "full_runner": False,
             "semantic_recall": False,
         }
+    if command == "lab.storage":
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory(prefix="triade-storage-probe-", dir=root) as tmp:
+            path = Path(tmp) / "probe.sqlite3"
+            with closing(sqlite3.connect(path)) as con, con:
+                con.execute("CREATE VIRTUAL TABLE probe USING fts5(body)")
+                con.execute("INSERT INTO probe VALUES ('memoria de prueba')")
+            with closing(sqlite3.connect(path)) as con:
+                integrity = con.execute("PRAGMA quick_check").fetchone()[0]
+                recovered = con.execute(
+                    "SELECT body FROM probe WHERE probe MATCH 'memoria'"
+                ).fetchone()
+            ok = integrity == "ok" and recovered == ("memoria de prueba",)
+        return {
+            "status": "PASS" if ok else "BLOCKED",
+            "scope": "isolated SQLite and lexical FTS5 probe",
+            "sqlite_integrity": integrity,
+            "reopen_recovery": ok,
+            "semantic_recall": False,
+        }
     if command == "model.test":
         from triade.models.android_native_provider import MODEL, AndroidNativeProvider
 
