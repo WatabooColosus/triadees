@@ -99,8 +99,14 @@ class MobileCentral(Central):
 
 
 def run_slice(
-    root, text, provider, history=None, recall=None, memory_reply=None,
-    *, model_hypothalamus=False,
+    root,
+    text,
+    provider,
+    history=None,
+    recall=None,
+    memory_reply=None,
+    *,
+    model_hypothalamus=False,
 ):
     if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 512:
         raise ValueError("mobile input byte budget")
@@ -175,7 +181,7 @@ def run_slice(
             )
         hypo_evidence = {"ok": False, "provider": "rules"}
         selected_model = "qwen2.5:0.5b"
-        if model_hypothalamus:
+        if model_hypothalamus and not MobileCentral._is_identity_or_capability_question(text):
             from mobile_router import shared_route
 
             routes = shared_route()
@@ -209,10 +215,14 @@ def run_slice(
                 signals.tone = parsed["tone"]
                 signals.notes.append("Hipotálamo modelo: " + parsed["intent"])
                 crystal = Crystal().regulate(signals, memory)
-                plan = MobileCentral(model_client=None).plan(packet, signals, memory, crystal)
+                plan = MobileCentral(model_client=None).plan(
+                    packet, signals, memory, crystal
+                )
                 safety = Safety().review(signals, plan, crystal, memory)
                 if safety.status != "approved" or plan.tools:
-                    return dict(base, status="blocked", reason="model_plan_not_approved")
+                    return dict(
+                        base, status="blocked", reason="model_plan_not_approved"
+                    )
             base["hypothalamus_mode"] = "model_and_rules" if valid else "rules_fallback"
             base["hypothalamus_model_result"] = hypo_evidence
             base["model_routes"] = routes

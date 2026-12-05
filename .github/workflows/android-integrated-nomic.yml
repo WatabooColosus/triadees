@@ -150,6 +150,7 @@ jobs:
           grep -Fx 'ANDROID_SAFE_VIEWPORT_PASS' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'DECLARED_NAME_RECALL_PASS source=verified unindexed=denied' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'SHARED_MODEL_ROUTER_PASS sequential_calls=2' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'AUTHENTICATED_SHARED_CHAT_PASS' <(tr -d '\r' < instrumentation.txt)
       - uses: actions/upload-artifact@v4
         if: always()
         with:

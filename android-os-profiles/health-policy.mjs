@@ -23,6 +23,9 @@ export function healthSummary(device, ledger, now=Date.now()) {
  else if(ledger.last?.status==='interrupted')add('central','Central / Qwen','degraded','Último turno interrumpido; no reejecutado','Abrir conversación','Conversar');
  else if(ledger.last_native?.status==='completed'&&native.trace_integrity==='verified'&&native.generated_tokens>0)add('central','Central / Qwen','ok','Generación previa verificada; no demuestra exactitud factual','Ver modelo','Modelos');
  else add('central','Central / Qwen','unknown','Aún no hay evidencia nativa verificada','Probar modelo','Laboratorio');
+ if(!current||!native.hypothalamus)add('hypothalamus','Hipotálamo / Qwen','unknown','Sin evidencia de inferencia compartida','Probar conversación','Conversar');
+ else if(native.hypothalamus.ok===true&&native.hypothalamus.native_calls===1&&native.model_sha256&&native.model_sha256===native.hypothalamus.model_sha256)add('hypothalamus','Hipotálamo / Qwen','ok','Señales del mismo modelo verificadas; no demuestra exactitud afectiva','Ver neuronas','Neuronas');
+ else add('hypothalamus','Hipotálamo / Qwen','degraded','Reglas de respaldo; señales del modelo no verificadas','Probar conversación','Conversar');
  if(heartbeat)add('supervisor','Continuidad Android','ok','Latido reciente del servicio','Ver permisos','Permisos');
  else if(device.running===true)add('supervisor','Continuidad Android','degraded','Servicio sin latido reciente','Revisar continuidad','Supervisor');
  else add('supervisor','Continuidad Android','degraded','Servicio de vigilancia detenido','Activar continuidad','Supervisor');

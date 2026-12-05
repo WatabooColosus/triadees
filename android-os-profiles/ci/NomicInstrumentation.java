@@ -111,6 +111,10 @@ public final class NomicInstrumentation extends Instrumentation {
    profiles.callAttr("dispatch",root,token,"localLogout","{}",transport);
    result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\nBODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified\nCENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified\n");
    result.putString("stream",result.getString("stream")+"DECLARED_NAME_RECALL_PASS source=verified unindexed=denied\n");
+   JSONObject hypo=evidence.getJSONObject("hypothalamus");
+   if(!hypo.getBoolean("ok")||hypo.getInt("native_calls")!=1||!evidence.getString("model_sha256").equals(hypo.getString("model_sha256")))
+    throw new IllegalStateException("Authenticated chat did not verify both model roles");
+   result.putString("stream",result.getString("stream")+"AUTHENTICATED_SHARED_CHAT_PASS\n");
    JSONObject routing=new JSONObject(Python.getInstance().getModule("mobile_router").callAttr("probe",context.getCacheDir().getAbsolutePath(),transport).toString());
    Log.i("TriadeNomicCI","SHARED_ROUTER_EVIDENCE "+routing.toString());
    if(!"PASS".equals(routing.getString("status"))||routing.getInt("calls")!=2)

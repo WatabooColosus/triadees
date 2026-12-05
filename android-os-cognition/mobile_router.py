@@ -5,15 +5,17 @@ No desktop probes, network, download, or uninstalled model claims.
 """
 
 import json
+from typing import ClassVar
 
 from triade.models.android_native_provider import MODEL, PROVIDER, AndroidNativeProvider
+
 from triade.models.model_router import ModelRouter
 
 EMBEDDING = "nomic-embed-text-v2-moe"
 
 
 class MobileRouter(ModelRouter):
-    DEFAULTS = {**ModelRouter.DEFAULTS, "embedding": [EMBEDDING]}
+    DEFAULTS: ClassVar = {**ModelRouter.DEFAULTS, "embedding": [EMBEDDING]}
 
     def _measured_route(self, role):
         # Desktop routing files have not been certified on Android.

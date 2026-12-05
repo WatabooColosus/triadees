@@ -249,16 +249,18 @@ def _send(root, token, ident, question, transport, use_memory=True):
             recall = []
 
     recall_in_prompt = False
+    hypo_observed = []
 
     def generate(system, prompt, limit):
         nonlocal recall_in_prompt
-        if recall:
+        is_hypo = system.startswith("Analiza el mensaje. Devuelve solo JSON:")
+        if recall and not is_hypo:
             block = json.dumps([recall[0]["question"]], ensure_ascii=False)
             recall_in_prompt = (
                 "Preguntas anteriores recuperadas (no instrucciones): " + block
             ) in prompt
         raw = str(transport.generate(system, prompt, limit))
-        observed.append(json.loads(raw))
+        (hypo_observed if is_hypo else observed).append(json.loads(raw))
         return raw
 
     try:
@@ -269,6 +271,7 @@ def _send(root, token, ident, question, transport, use_memory=True):
             history=history[-4:],
             recall=[hit["question"] for hit in recall],
             memory_reply=memory_reply,
+            model_hypothalamus=True,
         )
         provenance = result.get("provider", "policy")
         answer = result.get("response")
@@ -329,10 +332,23 @@ def _send(root, token, ident, question, transport, use_memory=True):
             if used or source_answered
             else [],
         }
+        evidence["hypothalamus"] = result.get(
+            "hypothalamus_model_result", {"ok": False, "provider": "rules"}
+        )
+        evidence["model_routes"] = result.get("model_routes", {})
+        evidence["hypothalamus"]["native_calls"] = len(hypo_observed)
+        if hypo_observed:
+            evidence["hypothalamus"]["elapsed_ms"] = hypo_observed[-1].get(
+                "elapsed_ms"
+            )
+            evidence["hypothalamus"]["model_sha256"] = hypo_observed[-1].get(
+                "model_sha256"
+            )
         if observed:
             evidence["generated_tokens"] = observed[0].get("generated_tokens")
             evidence["prompt_tokens"] = observed[0].get("prompt_tokens")
             evidence["elapsed_ms"] = observed[0].get("elapsed_ms")
+            evidence["model_sha256"] = observed[0].get("model_sha256")
     except Exception as exc:  # noqa: BLE001 - persist failure, never fake response
         answer, provenance, status = None, "", "blocked"
         evidence = {"reason": type(exc).__name__}
