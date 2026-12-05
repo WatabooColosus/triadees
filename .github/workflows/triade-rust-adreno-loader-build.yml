@@ -1,0 +1,63 @@
+name: Tríade AdrenoTools isolated build
+on:
+  push:
+    branches: [triade-rust-adreno-loader-build-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-adreno-loader-build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cross-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Retrieve pinned upstream and dependency
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          mkdir -p target/adreno-loader/{src,dist}
+          SRC="$PWD/target/adreno-loader/src"
+          git -C "$SRC" init -q
+          git -C "$SRC" fetch --depth=1 https://github.com/bylaws/libadrenotools.git 8fae8ce254dfc1344527e05301e43f37dea2df80
+          git -C "$SRC" checkout --detach FETCH_HEAD
+          test "$(git -C "$SRC" rev-parse HEAD)" = 8fae8ce254dfc1344527e05301e43f37dea2df80
+          test "$(git -C "$SRC" ls-tree HEAD lib/linkernsbypass | awk '{print $3}')" = aa3975893d83ef1bc84c321ec60c65fbf1287887
+          git -C "$SRC" submodule update --init --depth=1
+          test "$(git -C "$SRC/lib/linkernsbypass" rev-parse HEAD)" = aa3975893d83ef1bc84c321ec60c65fbf1287887
+      - name: Compile optional app-local loader libraries
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          SRC="$PWD/target/adreno-loader/src"
+          DIST="$PWD/target/adreno-loader/dist"
+          cmake -S "$SRC" -B target/adreno-loader/build \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
+            -DANDROID_STL=c++_shared -DBUILD_SHARED_LIBS=ON \
+            -DCMAKE_CXX_STANDARD=17 -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384
+          cmake --build target/adreno-loader/build --parallel 2
+          for lib in adrenotools hook_impl main_hook file_redirect_hook gsl_alloc_hook; do
+            test "$(find target/adreno-loader/build -type f -name "lib$lib.so" | wc -l)" = 1
+            cp "$(find target/adreno-loader/build -type f -name "lib$lib.so")" "$DIST/"
+          done
+          cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$DIST/"
+          cp "$SRC/LICENSE" "$DIST/LICENSE-adrenotools"
+          cp "$SRC/lib/linkernsbypass/LICENSE" "$DIST/LICENSE-linkernsbypass"
+          cp "$NDK/NOTICE" "$DIST/NOTICE-android-ndk"
+          python3 android/accelerator/audit_adreno_loader.py "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" "$DIST"
+          (cd "$DIST" && sha256sum *.so > SHA256SUMS.txt)
+          printf '%s\n' 'ADRENO_LOADER_BUILD_PASS runtime=false turnip=false physical_gpu=false production=false' | tee "$DIST/result.txt"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: adreno-loader-crossbuild-only
+          path: rust-core/target/adreno-loader/dist/
+          if-no-files-found: error
