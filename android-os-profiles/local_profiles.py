@@ -209,7 +209,7 @@ def _send(root, token, ident, question, transport, use_memory=False):
                         text = hit["question"]
                         if (
                             hit["conversation"] != ident
-                            and hit["score"] >= 0.60
+                            and (hit["score"] >= 0.60 or hit["exact_phrase"])
                             and "<|" not in text
                             and "\x00" not in text
                             and len(
@@ -285,7 +285,9 @@ def _send(root, token, ident, question, transport, use_memory=False):
             "sources": [
                 {
                     key: hit[key]
-                    for key in ("turn", "conversation", "text_sha256", "score")
+                    for key in (
+                        "turn", "conversation", "text_sha256", "score", "exact_phrase"
+                    )
                 }
                 for hit in recall
             ]

@@ -6,7 +6,9 @@ No generated answers indexed, no implicit retrieval into prompts, no network.
 import hashlib
 import json
 import math
+import re
 import struct
+import unicodedata
 
 MODEL_SHA = "b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22"
 DIM = 768
@@ -80,6 +82,20 @@ def index_batch(con, owner, cid, transport):
     }
 
 
+def _tokens(text):
+    normalized = unicodedata.normalize("NFKD", text.casefold())
+    normalized = "".join(c for c in normalized if not unicodedata.combining(c))
+    return re.findall(r"[^\W_]+", normalized)
+
+
+def exact_phrase(query, document):
+    """Token-boundary match, not substring or proof of factual truth."""
+    q, d = _tokens(query), _tokens(document)
+    if not q or not any(len(word) >= 4 for word in q):
+        return False
+    return any(d[i : i + len(q)] == q for i in range(len(d) - len(q) + 1))
+
+
 def search(con, owner, text, transport):
     query = embed(transport, "query", text)
     rows = con.execute(
@@ -101,14 +117,15 @@ def search(con, owner, text, transport):
                 "title": row["title"],
                 "question": row["question"],
                 "score": score,
+                "exact_phrase": exact_phrase(text, row["question"]),
                 "text_sha256": row["text_sha"],
             }
         )
-    hits.sort(key=lambda hit: (-hit["score"], hit["turn"]))
+    hits.sort(key=lambda hit: (not hit["exact_phrase"], -hit["score"], hit["turn"]))
     return {
         "status": "PASS",
         "hits": hits[:5],
-        "scope": "similarity, not factual verification",
+        "scope": "exact token phrase and semantic similarity, not factual verification",
     }
 
 

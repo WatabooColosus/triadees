@@ -6,7 +6,7 @@ import unittest
 from contextlib import closing
 
 from local_profiles import _connect, dispatch
-from semantic_memory import MODEL_SHA
+from semantic_memory import MODEL_SHA, exact_phrase
 
 
 class Transport:
@@ -36,6 +36,68 @@ class Transport:
 
 
 class SemanticMemoryTests(unittest.TestCase):
+    def test_exact_phrase_boundaries(self):
+        self.assertTrue(exact_phrase("Álvaro", "Me llamo Alvaro, mucho gusto"))
+        self.assertFalse(exact_phrase("varo", "Me llamo Alvaro"))
+        self.assertFalse(exact_phrase("de", "Me llamo Alvaro de Bogotá"))
+        self.assertFalse(exact_phrase("Alvaro Bogotá", "Alvaro vive en Bogotá"))
+
+    def test_low_cosine_exact_phrase_recall(self):
+        class LowCosineTransport(Transport):
+            def nomicVector(self, role, text):
+                vector = [0.0] * 768
+                if role == "query":
+                    vector[0] = 1.0
+                elif "Alvaro" in text:
+                    vector[0] = 0.442
+                    vector[1] = (1 - 0.442**2) ** 0.5
+                else:
+                    vector[0] = 0.55
+                    vector[2] = (1 - 0.55**2) ** 0.5
+                return json.dumps(
+                    {"status": "PASS", "model_sha256": MODEL_SHA, "vector": vector}
+                )
+
+        with tempfile.TemporaryDirectory() as root:
+            transport = LowCosineTransport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            token = op(
+                "", "localRegister", username="fixture", password="test-only-pass"
+            )["token"]
+            source = op(token, "localNew")["id"]
+            with closing(_connect(root)) as con, con:
+                for ident, text in [
+                    ("name", "Me llamo Alvaro mucho gusto"),
+                    ("other", "Me gustan las plantas"),
+                ]:
+                    con.execute(
+                        "INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'completed')",
+                        (ident, source, text),
+                    )
+            op(token, "localDiagnostic", command="memory.index", id=source)
+            hits = op(
+                token, "localDiagnostic", command="memory.search", text="Alvaro"
+            )["hits"]
+            self.assertEqual(hits[0]["turn"], "name")
+            self.assertTrue(hits[0]["exact_phrase"])
+            self.assertAlmostEqual(hits[0]["score"], 0.442, places=3)
+            destination = op(token, "localNew")["id"]
+            result = op(
+                token, "localSend", id=destination, text="Alvaro", use_memory=True
+            )
+            self.assertEqual(result["last"]["recall"]["state"], "included")
+            self.assertIn("Me llamo Alvaro", transport.prompt)
+            unrelated = op(
+                token, "localSend", id=destination, text="Zoología", use_memory=True
+            )
+            self.assertEqual(unrelated["last"]["recall"]["state"], "no_candidate")
+
+
     def test_explicit_index_search_and_isolation(self):
         with tempfile.TemporaryDirectory() as root:
             transport = Transport()
