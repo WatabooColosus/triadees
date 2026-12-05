@@ -7,7 +7,7 @@ import java.util.concurrent.*;
 import org.json.*;
 
 /** User-authorized foreground resource heartbeat. No model generation or sensor recording. */
-final class Monitor extends Service {
+public final class Monitor extends Service {
  static volatile boolean running=false;
  static volatile String snapshot="{}";
  static volatile long awakeUntil=0;
