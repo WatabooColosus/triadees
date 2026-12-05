@@ -1,0 +1,31 @@
+name: H6.4 isolated inference native transport
+on:
+  push:
+    branches: [triade-rust-physical-evidence-h64]
+    paths:
+      - 'rust-core/android/diagnostic/**'
+      - '.github/workflows/triade-h64-native-transport.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Native fixed-case transport fixtures
+        working-directory: rust-core/android/diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror isolated_inference_receipt.cpp isolated_inference_test.cpp -o /tmp/h64-native-test
+          /tmp/h64-native-test
+          g++ -std=c++17 -Wall -Wextra -Werror -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -c isolated_inference_jni.cpp -o /tmp/h64-jni.o
+          javac --release 8 -d /tmp/h64-java IsolatedInferenceBridge.java
