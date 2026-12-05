@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab, android-bodega-segments-lab]
     paths:
       - 'android-os-profiles/**'
       - 'android-os-cognition/**'
@@ -82,6 +82,7 @@ jobs:
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_profiles.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-google-auth" -p test_google_profiles.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_semantic_memory.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_memory_segments.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v)
           # Host fixture only: native telemetry and execution are certified in android-cpu.
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S - <<'PY'
