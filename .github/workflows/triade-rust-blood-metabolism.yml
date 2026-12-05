@@ -1,0 +1,102 @@
+name: Tríade Rust M07 Blood metabolism
+on:
+  push:
+    branches: [triade-rust-blood-metabolism-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-blood-metabolism.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  blood:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --locked --workspace
+      - name: Retrieve exact engine and model
+        run: |
+          set -euo pipefail
+          mkdir -p blood-lab/vendor/llama.cpp target/blood
+          git -C blood-lab/vendor/llama.cpp init -q
+          git -C blood-lab/vendor/llama.cpp fetch --depth=1 https://github.com/ggml-org/llama.cpp.git 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          git -C blood-lab/vendor/llama.cpp checkout --detach FETCH_HEAD
+          test "$(git -C blood-lab/vendor/llama.cpp rev-parse HEAD)" = 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o target/blood/qwen.gguf
+          printf '%s  %s\n' 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db target/blood/qwen.gguf | sha256sum -c -
+      - name: Build Android application and native engines
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358' 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang"
+          mkdir -p target/blood/{classes,dex,lib/arm64-v8a,lib/x86_64}
+          for pair in 'arm64-v8a:aarch64-linux-android' 'x86_64:x86_64-linux-android'; do
+            abi="${pair%%:*}"; target="${pair#*:}"
+            cargo +1.85.1 build --locked --release -p triade-native --target "$target"
+            cmake -S blood-lab/native -B "target/blood/build-$abi" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static
+            cmake --build "target/blood/build-$abi" --target triade_llama_bridge --parallel 2
+            cp "target/$target/release/libtriade_native.so" "target/blood/lib/$abi/"
+            cp "target/blood/build-$abi/libtriade_llama_bridge.so" "target/blood/lib/$abi/"
+          done
+          BT="$ANDROID_HOME/build-tools/35.0.0"; JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          javac --release 8 -cp "$JAR" -d target/blood/classes android/co/wataboo/triade/rustcore/{NativeCore,BloodInstrumentation}.java
+          jar cf target/blood/classes.jar -C target/blood/classes .
+          "$BT/d8" --lib "$JAR" --min-api 26 --output target/blood/dex target/blood/classes.jar
+          "$BT/aapt2" link -I "$JAR" --manifest android/blood/AndroidManifest.xml -o target/blood/unsigned.apk
+          cd target/blood
+          zip -j unsigned.apk dex/classes.dex
+          zip -r unsigned.apk lib
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore lab.jks -storepass android -keypass android -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Ephemeral CI Lab' -noprompt
+          "$BT/apksigner" sign --ks lab.jks --ks-pass pass:android --key-pass pass:android --out blood-lab.apk aligned.apk
+          "$BT/apksigner" verify blood-lab.apk
+      - name: Android offline inference with real telemetry
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name bloodmet --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd bloodmet -memory 6144 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > target/blood/emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb install target/blood/blood-lab.apk
+          P=co.wataboo.triade.rustcore
+          adb shell am instrument -w -r "$P/.BloodInstrumentation" | tr -d '\r' | tee target/blood/denied.txt
+          grep -F 'BLOOD_BLOCKED unauthorized=true calls=0' target/blood/denied.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/blood/denied.txt
+          adb shell am instrument -w -r -e allowBlood true "$P/.BloodInstrumentation" | tr -d '\r' | tee target/blood/missing.txt
+          grep -F 'BLOOD_BLOCKED model_unverified=true calls=0' target/blood/missing.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/blood/missing.txt
+          adb shell run-as "$P" mkdir -p files
+          adb shell -T "run-as $P sh -c 'cat > files/qwen.gguf'" < target/blood/qwen.gguf
+          adb shell run-as "$P" sha256sum files/qwen.gguf | grep -F 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
+          adb shell svc wifi disable
+          adb shell svc data disable
+          timeout 240 adb shell am instrument -w -r -e allowBlood true "$P/.BloodInstrumentation" | tr -d '\r' | tee target/blood/inference.txt
+          grep -F 'BLOOD_METABOLISM_PASS backend=cpu calls=1' target/blood/inference.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/blood/inference.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blood-metabolism-evidence
+          path: |
+            rust-core/target/blood/*.txt
+            rust-core/target/blood/emulator.log
+            rust-core/target/blood/blood-lab.apk

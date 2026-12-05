@@ -13,6 +13,10 @@ public final class NativeCore {
     // 0 allowed, 1 unauthorized, 2 missing, 3 invalid, 4 thermal, 5 memory.
     public static native int evaluateResources(long availableMiB, int thermal, int workload, boolean authorized);
 
+    // One-shot diagnostic; does not execute or grant production permission.
+    public static native int planBloodDiagnostic(long nowMs, long sampledMs, long availableMiB,
+            int thermal, int battery, int plugged, boolean lowMemory, boolean verified, boolean authorized);
+
     public static void main(String[] args) {
         if (contractVersion() != 1 || selfTest() != 1) {
             throw new IllegalStateException("Rust JNI contract failed");

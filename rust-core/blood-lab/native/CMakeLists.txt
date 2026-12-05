@@ -21,3 +21,7 @@ set(GGML_CUDA OFF CACHE BOOL "" FORCE)
 add_subdirectory(../vendor/llama.cpp llama-build EXCLUDE_FROM_ALL)
 add_library(triade_llama_bridge SHARED bridge.cpp)
 target_link_libraries(triade_llama_bridge PRIVATE llama)
+
+if(ANDROID)
+    target_sources(triade_llama_bridge PRIVATE blood_jni.cpp)
+endif()
