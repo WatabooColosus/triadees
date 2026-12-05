@@ -323,6 +323,27 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     result.putString("central","MODEL_INSTALL_PASS corrupt_rejected=true sha_verified=true atomic_publish=true no_partial=true network_tested=false production=false");
                     break;
                 }
+                case "opencl-isolated":{
+                    PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                    runOnMainSync(a::startPulse);
+                    await(()->visible(a,"central").contains("Neuronas registradas: 2"),"opencl runtime");
+                    long cycle=PhysiologyService.cycles();
+                    runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("nav:4").performClick());
+                    runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("probeOpencl").performClick());
+                    await(()->visible(a,"gpuStatus").startsWith("OPENCL_"),"opencl receipt");
+                    String receipt=visible(a,"gpuStatus");
+                    android.util.Log.i("TriadeGPU",receipt);
+                    boolean computed=receipt.startsWith("OPENCL_COMPUTE_PASS device_type=GPU vectors=64 first=42 last=105 ");
+                    boolean absent=receipt.startsWith("OPENCL_NOT_VERIFIED reason=loader_or_symbols")||receipt.startsWith("OPENCL_NOT_VERIFIED reason=platform")||receipt.startsWith("OPENCL_NOT_VERIFIED reason=requested_device_absent");
+                    if((!computed&&!absent)||!receipt.contains(" probe_pid=")||!receipt.contains(" inference=unverified"))throw new IllegalStateException(receipt);
+                    await(()->PhysiologyService.cycles()>cycle,"opencl pulse retained");
+                    eq(CognitiveBridge.residentControl(0),0);
+                    runOnMainSync(a::stopPulse);
+                    await(()->"stopped".equals(PhysiologyService.state()),"opencl stop");
+                    runOnMainSync(a::finish);
+                    result.putString("central","OPENCL_ISOLATED_PASS observation="+(computed?"computed":"unavailable")+" separate_process=true pulse_retained=true inference_tested=false physical_gpu=false production=false");
+                    break;
+                }
                 case "vulkan-isolated":{
                     PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
                     runOnMainSync(a::startPulse);

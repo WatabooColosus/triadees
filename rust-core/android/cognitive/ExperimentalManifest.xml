@@ -17,6 +17,7 @@
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.APP_BROWSER"/></intent>
     </queries>
     <application android:label="Tríade OS Experimental" android:extractNativeLibs="true" android:allowBackup="false" android:usesCleartextTraffic="false" android:debuggable="false">
+        <uses-native-library android:name="libOpenCL.so" android:required="false"/>
         <activity android:name="co.wataboo.triade.cognitivelab.PhysiologyActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>

@@ -8,6 +8,7 @@ import co.wataboo.triade.rustcore.AcceleratorProbe;
 /** One bounded diagnostic in a private, separate process. No model or database. */
 public final class GpuProbeService extends Service {
     private boolean started;
+    private static native String openclProbe();
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable kill=()->android.os.Process.killProcess(android.os.Process.myPid());
     static boolean resourceGate(BloodResources.Sample s){
@@ -16,16 +17,20 @@ public final class GpuProbeService extends Service {
             &&SystemClock.elapsedRealtime()-s.time<=5000;
     }
     private final Messenger messenger=new Messenger(new Handler(Looper.getMainLooper(),msg->{
-        if(msg.sendingUid!=android.os.Process.myUid()||msg.what!=1||msg.replyTo==null||started)return true;
+        if(msg.sendingUid!=android.os.Process.myUid()||(msg.what!=1&&msg.what!=3)||msg.replyTo==null||started)return true;
         started=true;
+        final boolean opencl=msg.what==3;
         Messenger reply=msg.replyTo;
         main.postDelayed(kill,12000);
         new Thread(()->{
             String output;
             try{
                 BloodResources.Sample sample=new BloodResources.Sample(this);
-                output=AcceleratorProbe.observe(this,true,resourceGate(sample)?0:1);
-            }catch(Throwable error){output="VULKAN_COMPUTE_NOT_VERIFIED reason="+error.getClass().getSimpleName();}
+                if(opencl){
+                    if(!resourceGate(sample))output="OPENCL_NOT_VERIFIED reason=resource_gate";
+                    else{System.loadLibrary("triade_opencl_probe");output=openclProbe();}
+                }else output=AcceleratorProbe.observe(this,true,resourceGate(sample)?0:1);
+            }catch(Throwable error){output=(opencl?"OPENCL_":"VULKAN_COMPUTE_")+"NOT_VERIFIED reason="+error.getClass().getSimpleName();}
             final String result=output;
             main.post(()->{
                 main.removeCallbacks(kill);
@@ -37,7 +42,7 @@ public final class GpuProbeService extends Service {
                 // resources remain in the organism, and no retry is automatic.
                 main.postDelayed(kill,1000);
             });
-        },"vulkan-one-shot").start();
+        },"gpu-one-shot").start();
         return true;
     }));
     @Override public IBinder onBind(Intent intent){return messenger.getBinder();}

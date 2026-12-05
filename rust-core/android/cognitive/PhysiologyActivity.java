@@ -22,7 +22,7 @@ public final class PhysiologyActivity extends Activity{
     private int selected;
     private Button diagnostic,showPresence,hidePresence,minimize;
     private TextView presenceStatus,modelStatus,hardwareStatus,permissionStatus,hardwareAdvice;
-    private Button reviewHardware,reviewTools,launchTool,probeGpu;
+    private Button reviewHardware,reviewTools,launchTool,probeGpu,probeOpencl;
     private TextView gpuStatus;
     private GpuProbeClient gpuClient;
     private boolean gpuAdmission;
@@ -165,10 +165,11 @@ public final class PhysiologyActivity extends Activity{
         cancelModel=button("cancelModel","Cancelar adquisición",v->ModelProvisioner.cancel());
         hardwareStatus=section("hardwareStatus","INVENTARIO DEL DISPOSITIVO");
         permissionStatus=section("permissionStatus","PERMISOS Y POLÍTICAS ANDROID");
-        gpuStatus=section("gpuStatus","VULKAN · DIAGNÓSTICO AISLADO");
+        gpuStatus=section("gpuStatus","GPU · DIAGNÓSTICOS AISLADOS");
         gpuStatus.setText("Sin prueba · inferencia GPU no verificada");
         gpuClient=new GpuProbeClient(this);
-        probeGpu=button("probeGpu","Comprobar cómputo Vulkan",v->beginGpuProbe());
+        probeGpu=button("probeGpu","Comprobar cómputo Vulkan",v->beginGpuProbe(false));
+        probeOpencl=button("probeOpencl","Comprobar cómputo OpenCL",v->beginGpuProbe(true));
         hardwareAdvice=section("hardwareAdvice","QUALIA · REVISIÓN DE RECURSOS");
         reviewHardware=button("reviewHardware","Evaluar capacidades con Qualia",v->action(PhysiologyService.HARDWARE_REVIEW));
         toolsStatus=section("toolsStatus","QUALIA · HERRAMIENTAS DEL SISTEMA");
@@ -209,7 +210,7 @@ public final class PhysiologyActivity extends Activity{
         if(usable()&&!PhysiologyService.onboardingPending())
             startService(new Intent(this,PhysiologyService.class).setAction(action).putExtra("catalog",curriculumChoice.getSelectedItemPosition()==0?"geometry-v1":"numbers-v1"));
     }
-    private void beginGpuProbe(){
+    private void beginGpuProbe(boolean opencl){
         if(!usable()||gpuAdmission||GpuProbeClient.busy()||PhysiologyService.queryPending()
             ||PhysiologyService.onboardingPending()||PhysiologyService.diagnosticPending()||ModelProvisioner.busy())return;
         PhysiologyService.Snapshot snap=PhysiologyService.snapshot();
@@ -232,10 +233,10 @@ public final class PhysiologyActivity extends Activity{
                 if(admitted!=1||generation!=toolGeneration||!usable()||!hasWindowFocus()||LocalIdentity.session(this)!=session
                     ||current==null||current.blood!=0||current.values[17]!=0||PhysiologyService.queryPending()
                     ||PhysiologyService.onboardingPending()||PhysiologyService.diagnosticPending()||ModelProvisioner.busy()){
-                    gpuStatus.setText("VULKAN_COMPUTE_NOT_RUN · recursos o autorización no verificados");return;
+                    gpuStatus.setText((opencl?"OPENCL_":"VULKAN_COMPUTE_")+"NOT_RUN · recursos o autorización no verificados");return;
                 }
-                gpuStatus.setText("Ejecutando shader en proceso separado");
-                gpuClient.start(receipt->{
+                gpuStatus.setText("Ejecutando "+(opencl?"OpenCL":"Vulkan")+" en proceso separado");
+                gpuClient.start(opencl,receipt->{
                     if(LocalIdentity.session(this)==session&&generation==toolGeneration&&!isDestroyed())gpuStatus.setText(receipt);
                 });
             });
@@ -342,6 +343,7 @@ public final class PhysiologyActivity extends Activity{
         learn.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.queryPending());cancel.setEnabled(ready&&!PhysiologyService.queryPending());send.setEnabled(ready&&!PhysiologyService.queryPending());allowBlood.setEnabled(ready&&!PhysiologyService.queryPending());diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending()&&!PhysiologyService.queryPending());
         textIfChanged(hardwareAdvice,ready?PhysiologyService.hardwareAdvice():"Sin lectura actual");
         probeGpu.setEnabled(ready&&!gpuAdmission&&!GpuProbeClient.busy()&&!PhysiologyService.queryPending()&&!PhysiologyService.onboardingPending()&&!PhysiologyService.diagnosticPending()&&!ModelProvisioner.busy()&&snap.blood==0&&snap.values[17]==0);
+        probeOpencl.setEnabled(probeGpu.isEnabled());
         if(GpuProbeClient.busy()||gpuAdmission){send.setEnabled(false);learn.setEnabled(false);diagnostic.setEnabled(false);downloadModel.setEnabled(false);importModel.setEnabled(false);}
         reviewTools.setEnabled(ready&&!toolBusy);launchTool.setEnabled(ready&&!toolBusy);
         reviewHardware.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());

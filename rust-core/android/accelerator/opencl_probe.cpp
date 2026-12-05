@@ -55,11 +55,14 @@ static std::string info(Api& a,cl_device_id d,cl_device_info key){
     for(char& c:result)if(c<32||c>126||c=='"')c='_';
     return result;
 }
-static int run(bool cpu_test){
+static void emit(std::string* receipt,const char* value){
+    if(receipt){*receipt=value;}else{std::puts(value);}
+}
+static int run(bool cpu_test,std::string* receipt=nullptr){
     Api a;
-    if(!a.open()){std::puts("OPENCL_NOT_VERIFIED reason=loader_or_symbols");return 2;}
+    if(!a.open()){emit(receipt,"OPENCL_NOT_VERIFIED reason=loader_or_symbols");return 2;}
     cl_uint np=0;
-    if(a.clGetPlatformIDs(0,nullptr,&np)!=CL_SUCCESS||np==0||np>32){std::puts("OPENCL_NOT_VERIFIED reason=platform");return 3;}
+    if(a.clGetPlatformIDs(0,nullptr,&np)!=CL_SUCCESS||np==0||np>32){emit(receipt,"OPENCL_NOT_VERIFIED reason=platform");return 3;}
     std::vector<cl_platform_id> platforms(np);
     if(a.clGetPlatformIDs(np,platforms.data(),nullptr)!=CL_SUCCESS)return 3;
     const cl_device_type requested=cpu_test?CL_DEVICE_TYPE_CPU:CL_DEVICE_TYPE_GPU;
@@ -68,12 +71,12 @@ static int run(bool cpu_test){
         if(a.clGetDeviceIDs(platform,requested,1,&dev,nullptr)==CL_SUCCESS&&dev)break;
         dev=nullptr;
     }
-    if(!dev){std::puts("OPENCL_NOT_VERIFIED reason=requested_device_absent");return 4;}
+    if(!dev){emit(receipt,"OPENCL_NOT_VERIFIED reason=requested_device_absent");return 4;}
     cl_device_type actual=0;cl_bool available=CL_FALSE,compiler=CL_FALSE;
     if(a.clGetDeviceInfo(dev,CL_DEVICE_TYPE,sizeof(actual),&actual,nullptr)!=CL_SUCCESS||
        !(actual&requested)||a.clGetDeviceInfo(dev,CL_DEVICE_AVAILABLE,sizeof(available),&available,nullptr)!=CL_SUCCESS||
        a.clGetDeviceInfo(dev,CL_DEVICE_COMPILER_AVAILABLE,sizeof(compiler),&compiler,nullptr)!=CL_SUCCESS||
-       !available||!compiler){std::puts("OPENCL_NOT_VERIFIED reason=device_capability");return 5;}
+       !available||!compiler){emit(receipt,"OPENCL_NOT_VERIFIED reason=device_capability");return 5;}
     Objects o{a};cl_int err=0;
     o.ctx=a.clCreateContext(nullptr,1,&dev,nullptr,nullptr,&err);
     if(!o.ctx||err!=CL_SUCCESS)return 6;
@@ -93,12 +96,28 @@ static int run(bool cpu_test){
     size_t count=64;
     if(a.clEnqueueNDRangeKernel(o.queue,o.kernel,1,nullptr,&count,nullptr,0,nullptr,nullptr)!=CL_SUCCESS||
        a.clEnqueueReadBuffer(o.queue,o.buffer,CL_TRUE,0,sizeof(values),values,0,nullptr,nullptr)!=CL_SUCCESS)return 9;
-    for(int j=0;j<64;++j)if(values[j]!=42+j){std::puts("OPENCL_NOT_VERIFIED reason=incorrect_compute");return 10;}
-    std::printf("OPENCL_COMPUTE_PASS device_type=%s vectors=64 first=%d last=%d name=\"%s\" vendor=\"%s\" driver=\"%s\" version=\"%s\" inference=false\n",
+    for(int j=0;j<64;++j)if(values[j]!=42+j){emit(receipt,"OPENCL_NOT_VERIFIED reason=incorrect_compute");return 10;}
+    char result[960]={};
+    int size=std::snprintf(result,sizeof(result),"OPENCL_COMPUTE_PASS device_type=%s vectors=64 first=%d last=%d name=\"%s\" vendor=\"%s\" driver=\"%s\" version=\"%s\" inference=false\n",
         cpu_test?"CPU":"GPU",values[0],values[63],info(a,dev,CL_DEVICE_NAME).c_str(),info(a,dev,CL_DEVICE_VENDOR).c_str(),
         info(a,dev,CL_DRIVER_VERSION).c_str(),info(a,dev,CL_DEVICE_VERSION).c_str());
+    if(size<0||size>=int(sizeof(result))){emit(receipt,"OPENCL_NOT_VERIFIED reason=receipt_size");return 11;}
+    emit(receipt,result);
     return 0;
 }
+#ifdef TRIADE_OPENCL_JNI
+#include <jni.h>
+extern "C" JNIEXPORT jstring JNICALL
+Java_co_wataboo_triade_cognitivelab_GpuProbeService_openclProbe(JNIEnv* env,jclass){
+    std::string receipt;
+    try{
+        int code=run(false,&receipt);
+        if(receipt.empty())receipt="OPENCL_NOT_VERIFIED reason=compute_stage code="+std::to_string(code);
+        if(code!=0&&receipt.rfind("OPENCL_COMPUTE_PASS",0)==0)receipt="OPENCL_NOT_VERIFIED reason=invalid_result";
+    }catch(...){receipt="OPENCL_NOT_VERIFIED reason=native_exception";}
+    return env->NewStringUTF(receipt.c_str());
+}
+#else
 int main(int argc,char** argv){
 #ifdef __ANDROID__
     (void)argv;
@@ -109,3 +128,5 @@ int main(int argc,char** argv){
 #endif
     return 1;
 }
+
+#endif
