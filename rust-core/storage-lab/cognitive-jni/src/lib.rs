@@ -94,6 +94,7 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
             if !f.adaptation.advice.iter().any(|a|a.action==Action::ReviewKnowledge)||!c.integrity(g).map_err(|_|())?{return Err(());}
             Ok(21)
         }
+        17=>Ok(i32::from(c.hybrid_eligible(g,input).map_err(|_|())?)),
         13=>{let (_,proposed)=c.educational_counts(g).map_err(|_|())?;i32::try_from(proposed).map_err(|_|())}
         11=>{
             let f=c.cognitive_frame(g,None).map_err(|_|())?;
@@ -110,7 +111,7 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
 pub unsafe extern "C" fn triade_cognitive_call(root:*const u8,root_len:usize,op:i32,authorized:i32,
     reference:*const u8,reference_len:usize,input:*const u8,input_len:usize)->i32{
     if authorized!=1{return -1;}
-    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=16).contains(&op){return -2;}
+    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=17).contains(&op){return -2;}
     catch_unwind(AssertUnwindSafe(||{
         let decode=|p:*const u8,n:usize|->Result<String,()>{
             let b=unsafe{std::slice::from_raw_parts(p,n)};
@@ -143,7 +144,8 @@ pub unsafe extern "C" fn triade_cognitive_blood(root:*const u8,root_len:usize,mo
         }else{None};
         let admission=Admission{now_ms:now.max(0) as u64,sample,inventory:Inventory{qwen_verified:true,generation_backend_ready:true,..Default::default()},residency:match resident{0=>Residency::Empty,1=>Residency::Idle{model:Model::Qwen,backend:Backend::Cpu,idle_since_ms:now.max(0) as u64},_=>Residency::Unknown},authorized:true,cpu_verified:true};
         let g=Grants{scope:"android-cognitive-lab",query:true,learning:false,diagnostic:false};
-        let result=with_central(Path::new(&root),g,false,|c|c.hybrid_query(g,&reference,&input,&admission,|system,prompt,limit|{
+        let ui=reference.starts_with("ui-blood:");
+        let result=with_central(Path::new(&root),g,ui,|c|c.hybrid_query(g,&reference,&input,&admission,|system,prompt,limit|{
             let path=CString::new(model).map_err(|_|())?;
             let sys=CString::new(system).map_err(|_|())?;
             let prompt=CString::new(prompt).map_err(|_|())?;
@@ -156,6 +158,8 @@ pub unsafe extern "C" fn triade_cognitive_blood(root:*const u8,root_len:usize,mo
         match (result.model_calls,result.kind){
             (0,ResultKind::Symbolic{..})=>30,
             (0,ResultKind::ResourceBlocked(_))=>31,
+            (1,ResultKind::NeedsConfirmation{proposal}) if ui=>match proposal.query().relation{
+                Relation::IsA=>43,Relation::InstanceOf=>44,_=>42},
             (1,ResultKind::NeedsConfirmation{..})=>40,
             (1,ResultKind::Deferred)=>41,
             (1,ResultKind::ModelFailed)=>42,

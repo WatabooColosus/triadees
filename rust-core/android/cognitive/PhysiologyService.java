@@ -37,6 +37,10 @@ public final class PhysiologyService extends Service{
     }
     private static volatile Snapshot snapshot;
     private static volatile String queryResult="Sin consulta";
+    private static volatile boolean queryPending;
+    private static volatile String queryRoute="Sin ruta";
+    static boolean queryPending(){return queryPending;}
+    static String queryRoute(){return queryRoute;}
     private static volatile String actionResult="Sin acción";
     static Snapshot snapshot(){return snapshot;}
     static String queryResult(){return queryResult;}
@@ -58,7 +62,7 @@ public final class PhysiologyService extends Service{
             .setContentText("Laboratorio activo · sin inferencia automática")
             .setOngoing(true).addAction(new Notification.Action.Builder(null,"Detener",pi).build()).build();
         startForeground(613,notification);
-        state="starting";failure="";cycles=0;snapshot=null;queryResult="Sin consulta";actionResult="Sin acción";diagnosticPending=false;diagnosticResult="Sin diagnóstico solicitado en esta sesión";
+        state="starting";failure="";cycles=0;snapshot=null;queryResult="Sin consulta";queryRoute="Sin ruta";queryPending=false;actionResult="Sin acción";diagnosticPending=false;diagnosticResult="Sin diagnóstico solicitado en esta sesión";
         thread=new HandlerThread("triade-pulse");thread.start();worker=new Handler(thread.getLooper());
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
@@ -71,7 +75,7 @@ public final class PhysiologyService extends Service{
         }
         if(intent!=null&&DIAGNOSTIC.equals(intent.getAction())){
             if(!active){stopSelf();return START_NOT_STICKY;}
-            if(diagnosticPending)return START_NOT_STICKY;
+            if(diagnosticPending||queryPending)return START_NOT_STICKY;
             diagnosticPending=true;diagnosticResult="Diagnóstico solicitado";
             worker.post(()->{
                 try{
@@ -87,23 +91,56 @@ public final class PhysiologyService extends Service{
             if(!active){stopSelf();return START_NOT_STICKY;}
             final String input=intent.getStringExtra("input");
             if(input==null||input.trim().isEmpty()||input.length()>2048){queryResult="Entrada inválida";return START_NOT_STICKY;}
+            if(queryPending||diagnosticPending)return START_NOT_STICKY;
+            final boolean useBlood=intent.getBooleanExtra("allowBlood",false);
+            final long session=LocalIdentity.session(this);
+            queryPending=true;queryResult="Consultando Central";queryRoute="Ontología";
             worker.post(()->{
-                if(!active||!opened||!LocalIdentity.unlocked(this)){queryResult="Central no disponible";return;}
-                int code=bridge.call(2,true,"ui:"+java.util.UUID.randomUUID(),input);
-                switch(code){
-                    case 10:queryResult="Desconocido";break;
-                    case 11:queryResult="Sustentado en la ontología";break;
-                    case 12:queryResult="Refutado en la ontología";break;
-                    case 13:queryResult="Conflicto";break;
-                    case 14:queryResult="Presupuesto agotado";break;
-                    case 15:queryResult="Interpretación pendiente";break;
-                    default:queryResult="No ejecutado ("+code+")";
-                }
+                boolean handedOff=false;
+                try{
+                    if(!active||!opened||session==0||LocalIdentity.session(this)!=session){queryResult="Central no disponible";return;}
+                    String ref="ui:"+java.util.UUID.randomUUID();
+                    int code=bridge.call(2,true,ref,input);
+                    switch(code){
+                        case 10:queryResult="Desconocido";break;
+                        case 11:queryResult="Sustentado en la ontología";break;
+                        case 12:queryResult="Refutado en la ontología";break;
+                        case 13:queryResult="Conflicto";break;
+                        case 14:queryResult="Presupuesto agotado";break;
+                        case 15:
+                            int eligible=bridge.call(17,true,"",input);
+                            if(eligible!=1){queryRoute="Sin interpretación compatible";queryResult="No puedo interpretar esta consulta con el motor actual.";break;}
+                            if(!useBlood){queryRoute="Ambigüedad";queryResult="Aclara si preguntas por un tipo o una instancia, o autoriza Blood.";break;}
+                            queryRoute="Blood · interpretación";queryResult="Interpretando; todavía no es una respuesta";
+                            // Independent bounded worker: the heartbeat thread remains free.
+                            // The Rust UI route requires the existing resident Central.
+                            new Thread(()->{
+                                try{
+                                    if(!active||LocalIdentity.session(this)!=session)return;
+                                    int answer=bridge.blood("ui-blood:"+ref,input,true,false);
+                                    if(!active||LocalIdentity.session(this)!=session){CognitiveBridge.residentControl(1);return;}
+                                    switch(answer){
+                                        case 43:queryResult="Blood sugiere una relación de tipo. Reformula: ¿... es un tipo de ...?";break;
+                                        case 44:queryResult="Blood sugiere una instancia. Reformula: ¿... es una instancia de ...?";break;
+                                        case 41:queryResult="Blood no pudo interpretar con certeza. Aclara la relación.";break;
+                                        case 31:queryResult="Blood bloqueado por el metabolismo.";break;
+                                        case -5:queryResult="Modelo no disponible o sin verificar. Revisa Recursos.";break;
+                                        case 42:queryResult="Salida neuronal rechazada.";break;
+                                        default:queryResult="Interpretación no verificada ("+answer+")";
+                                    }
+                                }catch(Exception error){if(active&&LocalIdentity.session(this)==session)queryResult="Interpretación no verificada";}
+                                finally{queryPending=false;}
+                            },"triade-interpretation").start();
+                            handedOff=true;break;
+                        default:queryResult="No ejecutado ("+code+")";
+                    }
+                }finally{if(!handedOff)queryPending=false;}
             });
             return START_NOT_STICKY;
         }
         if(intent!=null&&(EDUCATE.equals(intent.getAction())||CANCEL_EDUCATION.equals(intent.getAction()))){
             if(!active){stopSelf();return START_NOT_STICKY;}
+            if(queryPending)return START_NOT_STICKY;
             final int op=EDUCATE.equals(intent.getAction())?12:14;
             worker.post(()->{if(active&&opened&&LocalIdentity.unlocked(this)){int code=bridge.call(op,true,"","");actionResult=code==0?(op==12?"Autorización: 2 pasos":"Autorización cancelada"):"Acción no ejecutada ("+code+")";}});
             return START_NOT_STICKY;

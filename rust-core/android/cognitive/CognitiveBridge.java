@@ -40,9 +40,12 @@ final class CognitiveBridge {
     static native int residentControl(int op);
     private static native int bloodNative(byte[] root,byte[] model,byte[] ref,byte[] input,long now,long sampled,long ram,int thermal,int battery,int plugged,boolean low,boolean verified,boolean authorized);
     synchronized int blood(String reference,String input,boolean authorized,boolean forceMissing) throws Exception{
-        if(!authorized){residentControl(1);return -1;}
+        boolean ui=reference.startsWith("ui-blood:");
+        long session=LocalIdentity.session(context);
+        if(!authorized||(ui&&session==0)){residentControl(1);return -1;}
         File model=new File(context.getFilesDir(),"qwen.gguf");
         if(!BloodResources.verify(model)){residentControl(1);return -5;}
+        if(ui&&LocalIdentity.session(context)!=session){residentControl(1);return -1;}
         BloodResources.Sample sample=new BloodResources.Sample(context);
         return bloodNative(root,model.getAbsolutePath().getBytes(StandardCharsets.UTF_8),reference.getBytes(StandardCharsets.UTF_8),input.getBytes(StandardCharsets.UTF_8),
             android.os.SystemClock.elapsedRealtime(),sample.time,sample.memory,forceMissing?-1:sample.thermal,sample.battery,sample.plugged,sample.low,true,true);

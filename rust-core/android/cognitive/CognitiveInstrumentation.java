@@ -180,6 +180,41 @@ public final class CognitiveInstrumentation extends Instrumentation {
         runOnMainSync(a::finish);
         result.putString("central","PRESENCE_PASS opt_in=true background_pulse=true window_observed=true return_click=true hide_keeps_pulse=true stop_removes=true production=false");
     }
+    private void conversationPhase(CognitiveBridge b,Bundle result)throws Exception{
+        PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        runOnMainSync(a::startPulse);
+        await(()->visible(a,"central").contains("Neuronas registradas: 2"),"conversation runtime");
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("nav:1").performClick());
+        eq(CognitiveBridge.residentControl(2),0);
+        int initial=(int)PhysiologyService.snapshot().values[13];
+        submit(a,"¿Perro es un tipo de animal?",true);
+        await(()->visible(a,"answer").equals("Sustentado en la ontología"),"symbolic");
+        eq(CognitiveBridge.residentControl(2),0);
+        submit(a,"¿Perro es un animal?",false);
+        await(()->visible(a,"answer").startsWith("Aclara si preguntas"),"explicit consent");
+        eq(CognitiveBridge.residentControl(2),0);
+        submit(a,"¿Qué puedo hacer?",true);
+        await(()->visible(a,"answer").startsWith("No puedo interpretar"),"unsupported");
+        eq(CognitiveBridge.residentControl(2),0);
+        submit(a,"¿Perro es un animal?",true);
+        long end=android.os.SystemClock.elapsedRealtime()+150000;
+        while(PhysiologyService.queryPending()&&android.os.SystemClock.elapsedRealtime()<end)android.os.SystemClock.sleep(200);
+        await(()->visible(a,"answer").startsWith("Blood sugiere")||visible(a,"answer").startsWith("Blood no pudo"),"real Blood");
+        await(()->PhysiologyService.snapshot()!=null&&PhysiologyService.snapshot().values[13]==initial+1,"Blood trace");
+        eq(CognitiveBridge.residentControl(2),1);
+        runOnMainSync(a::stopPulse);
+        await(()->"stopped".equals(PhysiologyService.state()),"conversation stop");
+        runOnMainSync(a::finish);
+        result.putString("central","CONVERSATION_PASS symbolic_loads=0 unarmed_loads=0 unsupported_loads=0 ambiguous_loads=1 crystal_delta=1 unverified=true production=false");
+    }
+    private void submit(PhysiologyActivity a,String input,boolean allow){
+        runOnMainSync(()->{
+            ((android.widget.EditText)a.findViewById(android.R.id.content).findViewWithTag("query")).setText(input);
+            ((android.widget.CheckBox)a.findViewById(android.R.id.content).findViewWithTag("allowBlood")).setChecked(allow);
+            if(!a.findViewById(android.R.id.content).findViewWithTag("send").isEnabled())throw new IllegalStateException("submit disabled");
+            a.findViewById(android.R.id.content).findViewWithTag("send").performClick();
+        });
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
@@ -230,6 +265,7 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     result.putString("central","MODEL_INSTALL_PASS corrupt_rejected=true sha_verified=true atomic_publish=true no_partial=true network_tested=false production=false");
                     break;
                 }
+                case "conversation":conversationPhase(b,result);break;
                 case "presence":presencePhase(b,result);break;
                 case "dashboard":dashboardPhase(b,result);break;
                 case "education":educationPhase(b,result);break;

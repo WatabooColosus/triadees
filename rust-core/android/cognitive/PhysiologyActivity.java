@@ -30,6 +30,8 @@ public final class PhysiologyActivity extends Activity{
     private TextView runnerResult;
     private TextView status,central,hypo,resources,missions,answer;
     private EditText query;
+    private CheckBox allowBlood;
+    private TextView route;
     private Button start,stop,learn,cancel,send;
     private static final int BG=0xff101720, PANEL=0xff1d2937, FG=0xffe7eef5, MUTED=0xffa4b7c8, GREEN=0xff73e2b3;
     private int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
@@ -97,16 +99,18 @@ public final class PhysiologyActivity extends Activity{
         diagnostic=button("diagnostic","Ejecutar diagnóstico de Runner",v->action(PhysiologyService.DIAGNOSTIC));
         runnerResult=section("runnerResult","ÚLTIMO DIAGNÓSTICO");
         body=pages[1];central=section("central","CENTRAL · RED NEURONAL");
-        body.addView(text("Consulta ontológica local · sin Blood",16,GREEN));
+        body.addView(text("Conversación cognitiva local",16,GREEN));
         query=new EditText(this);query.setTag("query");query.setTextColor(FG);query.setHintTextColor(MUTED);
         query.setHint("¿Perro es un tipo de animal?");query.setMaxLines(3);query.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2048)});body.addView(query);
+        allowBlood=new CheckBox(this);allowBlood.setTextColor(FG);allowBlood.setText("Permitir interpretación con Blood si es necesaria");allowBlood.setTag("allowBlood");body.addView(allowBlood);
         send=button("send","Consultar Central",v->{
             String input=query.getText().toString();
             if(input.trim().isEmpty()){query.setError("Escribe una consulta");return;}
-            if(!usable())return;
-            startService(new Intent(this,PhysiologyService.class).setAction(PhysiologyService.QUERY).putExtra("input",input));
+            if(!usable()||PhysiologyService.queryPending())return;
+            startService(new Intent(this,PhysiologyService.class).setAction(PhysiologyService.QUERY).putExtra("input",input).putExtra("allowBlood",allowBlood.isChecked()));
+            allowBlood.setChecked(false);
         });
-        answer=section("answer","RESULTADO");
+        answer=section("answer","RESULTADO");route=section("queryRoute","RUTA COGNITIVA");
         body=pages[2];hypo=section("hypo","HIPOTÁLAMO · CRISTAL / ONTOLOGÍA / QUALIA");
         body=pages[4];resources=section("resources","METABOLISMO · BLOOD");
         modelStatus=section("modelStatus","MODELO QWEN · ADQUISICIÓN");
@@ -185,16 +189,16 @@ public final class PhysiologyActivity extends Activity{
         hidePresence.setEnabled(PhysiologyService.presenceVisible());
         minimize.setEnabled(ready);
         start.setEnabled(authenticated&&("stopped".equals(state)||"failed".equals(state)));stop.setEnabled(authenticated&&!"stopped".equals(state));
-        learn.setEnabled(ready&&"running".equals(state));cancel.setEnabled(ready);send.setEnabled(ready);diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending());
+        learn.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.queryPending());cancel.setEnabled(ready&&!PhysiologyService.queryPending());send.setEnabled(ready&&!PhysiologyService.queryPending());allowBlood.setEnabled(ready&&!PhysiologyService.queryPending());diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending()&&!PhysiologyService.queryPending());
         if(!ready){
-            central.setText("Sin lectura actual");hypo.setText("Sin lectura actual");missions.setText("Sin lectura actual");resources.setText("Sin lectura actual");answer.setText("Sin consulta disponible");runnerResult.setText("Sin lectura actual");return;
+            central.setText("Sin lectura actual");hypo.setText("Sin lectura actual");missions.setText("Sin lectura actual");resources.setText("Sin lectura actual");answer.setText(authenticated&&PhysiologyService.queryPending()?"Interpretación en curso":"Sin consulta disponible");route.setText(authenticated&&PhysiologyService.queryPending()?"Blood · interpretación":"Sin lectura actual");runnerResult.setText("Sin lectura actual");return;
         }
         long[] d=snap.values;BloodResources.Sample m=snap.resources;
         central.setText("Neuronas registradas: "+d[1]+" · activas: "+d[2]+"\nSolicitudes procesadas: "+d[16]);
         hypo.setText("Experiencias: "+d[3]+" · recuerdos: "+d[4]+"\nRelaciones experienciales: "+d[5]+"\nNecesidades: "+d[6]+" · recomendaciones: "+d[7]+"\nIncertidumbres: "+d[11]+" · objetivos sin sustento: "+d[14]+"\nPV14 humildad (peso funcional): "+d[15]+"/100");
         missions.setText("Necesidades asignadas: "+d[8]+"\nHipótesis pendientes: "+d[9]+" · lecciones revisadas: "+d[10]+"\nRunner diagnósticos verificados: "+d[12]+"\nPresupuesto educativo: "+d[17]+"\n"+PhysiologyService.actionResult());
         resources.setText("RAM disponible: "+number(m.memory," MiB")+"\nTemperatura Android: "+number(m.thermal," / 6")+"\nBatería: "+number(m.battery,"%")+" · "+(m.plugged==1?"Corriente":m.plugged==0?"Batería":"Desconocido")+"\nBlood: "+(snap.blood==1?"Residente":snap.blood==0?"Sin modelo":"No verificado")+" · registros: "+d[13]);
-        answer.setText(PhysiologyService.queryResult());runnerResult.setText(PhysiologyService.diagnosticResult());
+        answer.setText(PhysiologyService.queryResult());route.setText(PhysiologyService.queryRoute());runnerResult.setText(PhysiologyService.diagnosticResult());
     }
     private final Runnable refresh=new Runnable(){public void run(){render();main.postDelayed(this,500);}};
     @Override protected void onResume(){super.onResume();main.removeCallbacks(refresh);main.post(refresh);}

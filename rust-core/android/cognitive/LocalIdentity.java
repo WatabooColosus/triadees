@@ -9,6 +9,8 @@ import java.util.UUID;
 /** Device-owner session, separate from service lifetime. No stored password. */
 final class LocalIdentity {
     private static volatile long until;
+    // Session stamp distinguishes reauthentication from the prior grant.
+    static long session(Context context){return unlocked(context)?until:0;}
     private static final long TTL=5*60*1000L;
     static boolean configured(Context context){
         KeyguardManager k=context.getSystemService(KeyguardManager.class);

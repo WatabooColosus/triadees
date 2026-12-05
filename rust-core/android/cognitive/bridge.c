@@ -68,7 +68,7 @@ JNIEXPORT jint JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_blood
  if((*env)->ExceptionCheck(env))return -2;
  int32_t resident=triade_llama_resident_control_v1(0);
  int32_t result=triade_cognitive_blood(rb,n,mb,m,fb,r,ib,i,now,sampled,ram,thermal,battery,plugged,low,verified,authorized,resident,triade_llama_generate_resident_v1);
- if(result!=40&&result!=41)triade_llama_resident_control_v1(1);
+ if(result!=40&&result!=41&&result!=43&&result!=44)triade_llama_resident_control_v1(1);
  return result;
 }
 

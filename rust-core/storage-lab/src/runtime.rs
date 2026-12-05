@@ -141,6 +141,15 @@ impl Central{
     }
     /// Explicit, one-shot Blood adapter. No confirmation or promotion.
     /// The caller must verify the model and supply fresh telemetry.
+    /// Read-only eligibility check. A fresh throwaway planner prevents the
+    /// missing-telemetry probe from changing live metabolic state.
+    pub fn hybrid_eligible(&self,g:Grants<'_>,input:&str)->Result<bool>{
+        use triade_core::{adaptive::{Planner,Residency},hybrid::{Admission,ResultKind},model_router::Inventory};
+        self.check(g,false)?;
+        let admission=Admission{now_ms:0,sample:None,inventory:Inventory::default(),residency:Residency::Empty,authorized:true,cpu_verified:false};
+        let result=self.hypothalamus.hybrid_answer(input,&mut Planner::default(),&admission,|_,_,_|Err(()))?;
+        Ok(result.model_calls==0&&matches!(result.kind,ResultKind::ResourceBlocked(_)))
+    }
     pub fn hybrid_query<F>(&mut self,g:Grants<'_>,reference:&str,input:&str,admission:&triade_core::hybrid::Admission,generate:F)->Result<ResultRecord>
     where F:FnOnce(&str,&str,u32)->std::result::Result<String,()>{
         self.check(g,false)?;
