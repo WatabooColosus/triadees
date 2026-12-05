@@ -4,8 +4,8 @@ use triade_core::task::{Execution, Receipt, State};
 
 fn check(line: &str) -> Result<(), &'static str> {
     let mut fields = line.split_whitespace();
-    let state = State::parse(fields.next().ok_or("invalid_input")?)
-        .ok_or("invalid_execution_status")?;
+    let state =
+        State::parse(fields.next().ok_or("invalid_input")?).ok_or("invalid_execution_status")?;
     let bits: Vec<bool> = fields
         .map(|field| match field {
             "0" => Ok(false),
@@ -42,7 +42,14 @@ fn check(line: &str) -> Result<(), &'static str> {
 fn main() -> io::Result<()> {
     for line in io::stdin().lock().lines() {
         let line = line?;
-        println!("{}", if check(&line).is_ok() { "accept" } else { "reject" });
+        println!(
+            "{}",
+            if check(&line).is_ok() {
+                "accept"
+            } else {
+                "reject"
+            }
+        );
     }
     Ok(())
 }

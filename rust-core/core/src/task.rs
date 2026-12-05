@@ -71,7 +71,10 @@ impl State {
     }
 
     pub fn is_in_flight(self) -> bool {
-        matches!(self, Self::Leased | Self::Running | Self::CompletionUncertain)
+        matches!(
+            self,
+            Self::Leased | Self::Running | Self::CompletionUncertain
+        )
     }
 
     pub fn is_execution_result(self) -> bool {
@@ -145,7 +148,11 @@ impl Execution {
             if self.effect_expected && !self.effect_applied {
                 return Err("completed_effect_requires_effect_applied_true");
             }
-            if !self.receipt.as_ref().is_some_and(|receipt| receipt.verified) {
+            if !self
+                .receipt
+                .as_ref()
+                .is_some_and(|receipt| receipt.verified)
+            {
                 return Err("completed_requires_verified_effect_receipt");
             }
             if self.artifact_required && !self.artifact_present {

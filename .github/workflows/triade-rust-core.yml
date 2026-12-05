@@ -110,7 +110,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -m pip install 'pydantic>=2,<3'
+      - run: python -m pip install -r requirements.txt 'pydantic>=2,<3'
       - run: rustup toolchain install 1.85.1 --profile minimal
       - run: cargo +1.85.1 build --locked --manifest-path rust-core/Cargo.toml -p triade-core --bin triade-contract-probe
       - run: PYTHONPATH="$PWD" python rust-core/parity/check_execution.py rust-core/target/debug/triade-contract-probe

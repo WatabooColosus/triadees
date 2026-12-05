@@ -51,3 +51,14 @@ projection with the original Python validators across all states and flag
 combinations. This is structural acceptance parity only: no file hash verifier,
 lease store, serialized full schema, trusted receipt issuance, runtime task
 execution or production admission is implemented by this milestone.
+
+## R3 preliminary lease transitions
+
+The pure Rust state machine rejects double claims, expired owners and stale
+lease generations. Unstarted expired leases can recover until the attempt
+limit; expired running work is quarantined as completion_uncertain. This is
+an intentionally stricter rule than legacy automatic running-task recovery,
+because effects may already exist. Only unstarted cancellation is supported.
+No SQLite persistence, multi-process atomicity, effect reconciliation, or
+production task completion is claimed. Next gate: durable transactional store
+and restart/concurrency tests; do not expose the pure model as a real worker.
