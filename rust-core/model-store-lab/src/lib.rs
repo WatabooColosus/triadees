@@ -122,10 +122,9 @@ impl Store {
         }
         let (partial, mut out) = loop {
             let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-            let path = self.root.join(format!(
-                ".import-{}-{seq}.part",
-                std::process::id()
-            ));
+            let path = self
+                .root
+                .join(format!(".import-{}-{seq}.part", std::process::id()));
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => break (Partial(path), file),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

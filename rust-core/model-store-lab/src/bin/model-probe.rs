@@ -4,7 +4,10 @@ use triade_model_store_lab::{Store, NOMIC, QWEN};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(args.len() >= 4, "model-probe ROOT MODEL import|acquire [SOURCE]");
+    assert!(
+        args.len() >= 4,
+        "model-probe ROOT MODEL import|acquire [SOURCE]"
+    );
     let store = Store::open(Path::new(&args[1])).expect("private lab root");
     let manifest = match args[2].as_str() {
         "qwen" => QWEN,
