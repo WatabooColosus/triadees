@@ -1,0 +1,76 @@
+name: Tríade Rust H2C ARM64 API28 repair
+on:
+  push:
+    branches: [triade-rust-vulkan-arm64-repair-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-vulkan-arm64-repair.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cross-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y glslc spirv-headers libvulkan-dev ninja-build
+          sdkmanager 'ndk;28.2.13676358'
+          mkdir -p target/arm64-bench/{dist,headers}
+          dpkg-query -W glslc spirv-headers libvulkan-dev ninja-build > target/arm64-bench/dist/dependencies.txt
+          # Header-only copies, never link Linux host libraries into Android.
+          cp -a /usr/include/spirv target/arm64-bench/headers/
+          cp -a /usr/include/vulkan target/arm64-bench/headers/
+          if [ -d /usr/include/vk_video ]; then cp -a /usr/include/vk_video target/arm64-bench/headers/; fi
+      - name: Retrieve pinned engine
+        run: |
+          set -euo pipefail
+          mkdir -p blood-lab/vendor/llama.cpp
+          git -C blood-lab/vendor/llama.cpp init -q
+          git -C blood-lab/vendor/llama.cpp fetch --depth=1 https://github.com/ggml-org/llama.cpp.git 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          git -C blood-lab/vendor/llama.cpp checkout --detach FETCH_HEAD
+          test "$(git -C blood-lab/vendor/llama.cpp rev-parse HEAD)" = 8b8de44c287ae2390adbb7a6d7e251f514602c43
+      - name: Compile Android ARM64 standalone Vulkan benchmark
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          PREFIX="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          SPIRV_CONFIG=$(dpkg -L spirv-headers | grep -E '/(SPIRV-HeadersConfig|spirv-headers-config)\.cmake$' | head -n 1)
+          test -n "$SPIRV_CONFIG"
+          test -f "$PREFIX/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so"
+          "$PREFIX/bin/llvm-readelf" -Ws "$PREFIX/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so" > target/arm64-bench/dist/vulkan-api28-symbols.txt
+          grep -E 'vkGetPhysicalDeviceFeatures2(@|$)' target/arm64-bench/dist/vulkan-api28-symbols.txt
+          cmake -G Ninja -S blood-lab/native -B target/arm64-bench/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static \
+            -DTRIADE_VULKAN_BENCH=ON -DTRIADE_ANDROID_BENCH_ONLY=ON \
+            -DVulkan_LIBRARY="$PREFIX/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so" \
+            -DVulkan_INCLUDE_DIR="$PWD/target/arm64-bench/headers" \
+            -DVulkan_GLSLC_EXECUTABLE="$(command -v glslc)" \
+            -DSPIRV-Headers_DIR="$(dirname "$SPIRV_CONFIG")" \
+            -DGGML_VULKAN_SPIRV_INCLUDE_DIR="$PWD/target/arm64-bench/headers"
+          cmake --build target/arm64-bench/build --target triade_backend_bench --parallel 2
+          cp target/arm64-bench/build/triade_backend_bench target/arm64-bench/dist/
+          cp target/arm64-bench/build/libtriade_llama_bridge.so target/arm64-bench/dist/
+          cp blood-lab/native/run_android_benchmark.sh target/arm64-bench/dist/
+          cp ../docs/TRIADE_RUST_M09_VULKAN_ARM64.md target/arm64-bench/dist/README.md
+          cp blood-lab/vendor/llama.cpp/LICENSE target/arm64-bench/dist/LLAMA-LICENSE
+          cp blood-lab/vendor/llama.cpp/ggml/LICENSE target/arm64-bench/dist/GGML-LICENSE 2>/dev/null || true
+          python3 blood-lab/native/audit_android_benchmark.py "$PREFIX/bin/llvm-readelf" target/arm64-bench/dist
+          (cd target/arm64-bench/dist && sha256sum triade_backend_bench libtriade_llama_bridge.so run_android_benchmark.sh > SHA256SUMS.txt)
+          printf '%s\n' 'ARM64_VULKAN_BUILD_PASS android_runtime=false physical_gpu=false production=false' | tee target/arm64-bench/dist/build-result.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: triade-arm64-vulkan-api28-crossbuilt
+          path: rust-core/target/arm64-bench/dist/
+          if-no-files-found: error

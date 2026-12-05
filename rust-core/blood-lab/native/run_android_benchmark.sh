@@ -5,6 +5,9 @@ cd "$(dirname "$0")"
 test "$#" -eq 1 || { echo "Usage: sh run_android_benchmark.sh /absolute/path/model.gguf"; exit 2; }
 case "$1" in /*) MODEL="$1";; *) exit 2;; esac
 test "$(uname -m)" = aarch64 || { echo "ARM64 required"; exit 2; }
+API="$(getprop ro.build.version.sdk)"
+case "$API" in ''|*[!0-9]*) echo "Unknown Android API"; exit 2;; esac
+test "$API" -ge 28 || { echo "Android API 28 or newer required"; exit 2; }
 command -v sha256sum >/dev/null
 command -v timeout >/dev/null
 sha256sum -c SHA256SUMS.txt
