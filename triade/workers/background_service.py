@@ -13,6 +13,7 @@ from .contracts import WorkerRunConfig
 from .state_store import WorkerStateStore
 from .task_queue import WorkerTaskQueue
 
+
 def _worker_loop_class():
     # Status and queue inspection do not execute effects. Load the canonical
     # engine only for operations that actually need it.
