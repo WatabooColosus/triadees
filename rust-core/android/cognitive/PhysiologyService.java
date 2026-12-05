@@ -23,6 +23,8 @@ public final class PhysiologyService extends Service{
     private static volatile String onboardingResult="Sin hipótesis enviada";
     static boolean onboardingPending(){return onboardingPending;}
     static String onboardingResult(){return onboardingResult;}
+    private static volatile long curriculumCompletion;
+    static long curriculumCompletion(){return curriculumCompletion;}
     static final String DIAGNOSTIC="co.wataboo.triade.cognitivelab.DIAGNOSTIC";
     private static volatile boolean diagnosticPending;
     private static volatile String diagnosticResult="Sin diagnóstico solicitado en esta sesión";
@@ -125,9 +127,10 @@ public final class PhysiologyService extends Service{
                 try{
                     if(!active||!opened||LocalIdentity.session(this)!=session){onboardingResult="No autorizado";return;}
                     int code=bridge.call(withdraw?20:19,true,"",id);
-                    if(withdraw){onboardingResult=code==0?"Primera relación retirada · las deducciones se recalculan":"Retirada no confirmada · código "+code;return;}
-                    onboardingResult=code==1?"Currículo evaluado · 1/4 → 4/4 · transferencia 1 · 2 relaciones revisadas":"Sin mejora nueva verificada · código "+code;
-                }finally{onboardingPending=false;}
+                    if(withdraw){onboardingResult=(code==0?"Primera relación retirada · las deducciones se recalculan":"Retirada no confirmada · código "+code)+" · "+id;return;}
+                    onboardingResult=(code==1?"Currículo evaluado · 1/4 → 4/4 · transferencia 1 · 2 relaciones revisadas":"Sin mejora nueva verificada · código "+code)+" · "+id;
+                    android.util.Log.i("TriadeCurriculum","id="+id+" code="+code+" result="+onboardingResult);
+                }finally{onboardingPending=false;curriculumCompletion++;}
             });
             return START_NOT_STICKY;
         }

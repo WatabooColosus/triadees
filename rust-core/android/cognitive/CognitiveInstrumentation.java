@@ -257,8 +257,12 @@ public final class CognitiveInstrumentation extends Instrumentation {
         runOnMainSync(a::startPulse);
         await(()->"running".equals(PhysiologyService.state())&&PhysiologyService.snapshot()!=null,"curriculum reopen");
         eq(b.call(2,true,"curriculum:retained","¿cuadrado es una clase de cuadrilatero?"),11);
+        final long beforeNumbers=PhysiologyService.curriculumCompletion();
         runOnMainSync(()->getTargetContext().startService(new android.content.Intent(getTargetContext(),PhysiologyService.class).setAction(PhysiologyService.CURRICULUM).putExtra("catalog","numbers-v1")));
-        await(()->!PhysiologyService.onboardingPending()&&visible(a,"onboardingResult").startsWith("Currículo evaluado"),"numbers assessment");
+        await(()->PhysiologyService.curriculumCompletion()>beforeNumbers,"numbers command completion");
+        String numbers=PhysiologyService.onboardingResult();
+        if(!numbers.startsWith("Currículo evaluado")||!numbers.endsWith("numbers-v1"))throw new IllegalStateException("numbers receipt: "+numbers);
+        await(()->visible(a,"onboardingResult").equals(numbers),"numbers UI receipt");
         eq(b.call(2,true,"numbers:transfer","¿entero es un tipo de real?"),11);
         runOnMainSync(()->getTargetContext().startService(new android.content.Intent(getTargetContext(),PhysiologyService.class).setAction(PhysiologyService.WITHDRAW_CURRICULUM).putExtra("catalog","numbers-v1")));
         await(()->visible(a,"onboardingResult").startsWith("Primera relación retirada"),"withdrawal");
