@@ -1,0 +1,13 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {healthSummary} from './health-policy.mjs';
+const now=1700000000000;
+const device={localAuthenticated:true,ram:2618,native:{thermal:0},running:true,checks:{timestamp:now-1000,scope:'resource_heartbeat_only'}};
+const ledger={checked_at_ms:now,sqlite:'ok',foreign_keys_ok:true,last:{status:'completed'},last_native:{status:'completed',evidence:JSON.stringify({trace_integrity:'verified',generated_tokens:32})},runner_connected:false,semantic_recall:false};
+const item=(r,id)=>r.checks.find(c=>c.id===id);
+test('healthy mobile slice is not Full',()=>{const r=healthSummary(device,ledger,now);assert.equal(r.level,'degraded');assert.equal(item(r,'central').level,'ok');assert.equal(item(r,'runner').level,'degraded');assert.equal(item(r,'nomic').level,'degraded')});
+test('SQLite error outranks incomplete modules',()=>{const r=healthSummary(device,{...ledger,sqlite:'malformed'},now);assert.equal(r.level,'blocked');assert.equal(item(r,'sqlite').level,'blocked')});
+test('resource limit reports actual cause',()=>{const r=healthSummary({...device,ram:1200,native:{thermal:3}},ledger,now);assert.equal(r.level,'blocked');assert.match(item(r,'resources').reason,/1536/);assert.match(item(r,'resources').reason,/térmico/)});
+test('latest blocked turn not masked by earlier success',()=>{const r=healthSummary(device,{...ledger,last:{status:'blocked',evidence:'{"reason":"verification_failed"}'}},now);assert.equal(r.level,'blocked');assert.match(item(r,'central').reason,/verification_failed/)});
+test('missing and stale evidence not green',()=>{const r=healthSummary({...device,checks:{...device.checks,timestamp:now-100000}},{...ledger,checked_at_ms:now-121000},now);assert.equal(item(r,'sqlite').level,'unknown');assert.equal(item(r,'central').level,'unknown');assert.equal(item(r,'supervisor').level,'degraded')});
+test('unauthenticated and missing resource readings',()=>{const r=healthSummary({},null,now);assert.equal(r.level,'blocked');assert.equal(item(r,'identity').level,'blocked');assert.equal(item(r,'resources').level,'unknown')});
