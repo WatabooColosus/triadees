@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from triade.core.ollama_blood import check_ollama_blood
 from triade.runtime.live_heartbeat import LiveHeartbeat
@@ -12,6 +12,9 @@ from triade.runtime.live_heartbeat import LiveHeartbeat
 from .contracts import WorkerRunConfig
 from .state_store import WorkerStateStore
 from .task_queue import WorkerTaskQueue
+
+if TYPE_CHECKING:
+    from .worker_loop import WorkerLoop
 
 
 def _slow_full_task_limit() -> int:
@@ -160,3 +163,12 @@ class WorkerBackgroundService:
         }
         payload["ollama_blood"] = check_ollama_blood()
         return payload
+
+
+def __getattr__(name: str):
+    if name == "WorkerLoop":
+        from .worker_loop import WorkerLoop
+
+        globals()[name] = WorkerLoop
+        return WorkerLoop
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

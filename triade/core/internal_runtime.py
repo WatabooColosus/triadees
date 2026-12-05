@@ -741,3 +741,12 @@ def _first_event_message(events: Any) -> str | None:
         return None
     first = events[0] if isinstance(events[0], dict) else {}
     return str(first.get("message") or "") or None
+
+
+def __getattr__(name: str):
+    if name == "InternalRuntimeSupervisor":
+        from triade.services.supervisor import InternalRuntimeSupervisor
+
+        globals()[name] = InternalRuntimeSupervisor
+        return InternalRuntimeSupervisor
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
