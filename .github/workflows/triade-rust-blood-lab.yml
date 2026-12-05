@@ -1,7 +1,7 @@
 name: Tríade Rust M04 Blood native inference
 on:
   push:
-    branches: [triade-rust-blood-lab, triade-rust-cognitive-lab, triade-rust-context-lab, triade-rust-packet-lab, triade-rust-crystal-lab, triade-rust-pv14-lab]
+    branches: [triade-rust-blood-lab, triade-rust-cognitive-lab, triade-rust-context-lab, triade-rust-packet-lab, triade-rust-crystal-lab, triade-rust-pv14-lab, triade-rust-teaching-lab]
     paths: ['rust-core/blood-lab/**','rust-core/core/**','rust-core/model-store-lab/**','.github/workflows/triade-rust-blood-lab.yml']
   workflow_dispatch:
 permissions:
@@ -9,7 +9,7 @@ permissions:
 jobs:
   native:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 65
     defaults:
       run:
         working-directory: rust-core/blood-lab
@@ -48,6 +48,14 @@ jobs:
           grep -E '^RUST_CRYSTAL_APPLIED q=[0-9.]+ depth=[0-9.]+ limit=32 requested=48 risk=fixture memory=absent$' host.txt
           grep -Fx 'RUST_PACKET_BOUND_PASS version=1 kind=signal scope=fixture' host.txt
           grep -E '^RUST_CONTEXT_HANDOFF_PASS calls=2 tone=(Calm|Concerned|Angry|Neutral|Unknown) echo=(true|false) mentions_blue=(true|false) telemetry=fixture auth=fixture$' host.txt
+          mkdir -p models/education
+          for phase in pre post verify; do
+            LD_LIBRARY_PATH="$PWD/build/host" target/release/triade-blood-lab "$PWD/models/store" "$PWD/models/qwen.gguf" "$phase" "$PWD/models/education" | tee -a teaching-host.txt
+          done
+          grep -Fx 'TEACHING_BASELINE_SAVED calls=5' teaching-host.txt
+          grep -Fx 'TEACHING_POST_SAVED calls=5' teaching-host.txt
+          grep -E '^TEACHING_PERSISTED_PASS calls=10 baseline=[0-9]+ post=[0-9]+ decision=(ImprovedExperimental|Neutral|DegradedRollback|RegressionRollback) weights_changed=false production=false$' teaching-host.txt
+          test -s models/education/report.txt
       - name: Build native ARM64 and x86-64 bridge
         run: |
           sdkmanager 'ndk;28.2.13676358'
@@ -88,6 +96,15 @@ jobs:
           grep -E '^RUST_CRYSTAL_APPLIED q=[0-9.]+ depth=[0-9.]+ limit=32 requested=48 risk=fixture memory=absent$' android.txt
           grep -Fx 'RUST_PACKET_BOUND_PASS version=1 kind=signal scope=fixture' android.txt
           grep -E '^RUST_CONTEXT_HANDOFF_PASS calls=2 tone=(Calm|Concerned|Angry|Neutral|Unknown) echo=(true|false) mentions_blue=(true|false) telemetry=fixture auth=fixture$' android.txt
+          adb shell mkdir -p "$D/education"
+          for phase in pre post verify; do
+            adb shell "LD_LIBRARY_PATH=$D $D/triade-blood-lab $D/store $D/qwen.gguf $phase $D/education" | tr -d '\r' | tee -a teaching-android.txt
+          done
+          grep -Fx 'TEACHING_BASELINE_SAVED calls=5' teaching-android.txt
+          grep -Fx 'TEACHING_POST_SAVED calls=5' teaching-android.txt
+          grep -E '^TEACHING_PERSISTED_PASS calls=10 baseline=[0-9]+ post=[0-9]+ decision=(ImprovedExperimental|Neutral|DegradedRollback|RegressionRollback) weights_changed=false production=false$' teaching-android.txt
+          adb pull "$D/education" education-android
+          test -s education-android/report.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -96,3 +113,7 @@ jobs:
             rust-core/blood-lab/host.txt
             rust-core/blood-lab/android.txt
             rust-core/blood-lab/emulator.log
+            rust-core/blood-lab/teaching-host.txt
+            rust-core/blood-lab/teaching-android.txt
+            rust-core/blood-lab/models/education/
+            rust-core/blood-lab/education-android/

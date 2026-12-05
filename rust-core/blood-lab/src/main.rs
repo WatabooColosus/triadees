@@ -10,6 +10,7 @@ use triade_core::governor::Resources;
 use triade_core::model_router::{route, Inventory, Model, Role, Route};
 use triade_model_store_lab::{Store, QWEN};
 use std::path::Path;
+mod teaching;
 
 extern "C" {
     fn triade_llama_generate_v1(
@@ -70,7 +71,7 @@ fn generate(path: &str, system: &str, prompt: &str, limit: i32) -> Result<(Strin
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert_eq!(args.len(), 3, "triade-blood-lab PRIVATE_STORE SOURCE_GGUF");
+    assert!(args.len() == 3 || args.len() == 5, "triade-blood-lab PRIVATE_STORE SOURCE_GGUF [PHASE EVIDENCE_DIR]");
     let store = Store::open(Path::new(&args[1])).expect("private store");
     store.install(QWEN, std::fs::File::open(&args[2]).expect("model source"))
         .expect("verified model import");
@@ -83,6 +84,12 @@ fn main() {
         generation_backend_ready: true,
         embedding_backend_ready: false,
     };
+    if args.len() == 5 {
+        assert_eq!(route(Role::Trainer, inventory, resources, true, false, true),
+            Route::Selected { model: Model::Qwen, shared: true });
+        teaching::run(path, &args[3], Path::new(&args[4]));
+        return;
+    }
     assert_eq!(route(Role::Central, inventory, resources, false, false, false),
         Route::Denied(triade_core::governor::Decision::Unauthorized));
     assert_eq!(route(Role::Hypothalamus, inventory, resources, true, false, false),
