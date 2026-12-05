@@ -3,6 +3,7 @@
 import json
 import math
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -40,8 +41,7 @@ def evaluate(model, group):
         start = time.monotonic()
         q = vector(model["query"] + query, model["dimension"])
         scores = {
-            key: math.fsum(a * b for a, b in zip(q, v))
-            for key, v in docs.items()
+            key: math.fsum(a * b for a, b in zip(q, v)) for key, v in docs.items()
         }
         ranking = sorted(scores, key=lambda key: (-scores[key], key))
         rank = ranking.index(target) + 1
@@ -63,8 +63,6 @@ def evaluate(model, group):
 
 
 def main():
-    import sys
-
     model = next(m for m in MODELS if m["id"] == sys.argv[1])
     executable, weights = sys.argv[2:4]
     evidence = {"model": model, "scope": "host CPU only", "status": "BLOCKED"}
@@ -72,9 +70,22 @@ def main():
     with log_path.open("w") as log:
         server = subprocess.Popen(
             [
-                executable, "-m", weights, "--embeddings", "--pooling", "mean",
-                "--host", "127.0.0.1", "--port", "18761", "-ngl", "0",
-                "-t", "2", "-c", "1024",
+                executable,
+                "-m",
+                weights,
+                "--embeddings",
+                "--pooling",
+                "mean",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "18761",
+                "-ngl",
+                "0",
+                "-t",
+                "2",
+                "-c",
+                "1024",
             ],
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -95,7 +106,7 @@ def main():
                 name: evaluate(model, group) for name, group in CORPUS.items()
             }
             evidence["status"] = "MEASURED"
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
             evidence["error"] = str(exc)
         finally:
             server.terminate()
