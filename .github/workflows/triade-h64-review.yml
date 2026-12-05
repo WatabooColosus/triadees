@@ -19,6 +19,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python -m pip install ruff
+      - run: ruff check rust-core/blood-lab/native/*physical_evidence.py && ruff format --check --diff rust-core/blood-lab/native/*physical_evidence.py
       - working-directory: rust-core/blood-lab/native
         run: |
           python -m unittest -v test_review_physical_evidence

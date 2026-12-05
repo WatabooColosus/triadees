@@ -20,9 +20,20 @@ MODES = {"cpu": 0, "safe-all": -1, "safe-12": 12}
 MODEL_HASH = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
 ENGINE_REV = "8b8de44c287ae2390adbb7a6d7e251f514602c43"
 FIELDS = {
-    "schema", "mode", "model_sha256", "engine_revision", "suite_revision",
-    "context_tokens", "api", "abi", "device_model", "build_id",
-    "environment", "route_approved", "benchmark_sha256", "started_utc",
+    "schema",
+    "mode",
+    "model_sha256",
+    "engine_revision",
+    "suite_revision",
+    "context_tokens",
+    "api",
+    "abi",
+    "device_model",
+    "build_id",
+    "environment",
+    "route_approved",
+    "benchmark_sha256",
+    "started_utc",
 }
 RECEIPT = re.compile(
     r"BENCH mode=(cpu|safe-all|safe-12) valid=([01]) "
@@ -80,8 +91,11 @@ def review(root):
         raise ValueError("metadata contract mismatch")
     status = get("status.txt").strip()
     if status not in {
-        "COLLECTION_COMPLETE_UNREVIEWED", "TRIAL_FAILED",
-        "OPERATOR_STOPPED", "INTERRUPTED", "INCOMPLETE",
+        "COLLECTION_COMPLETE_UNREVIEWED",
+        "TRIAL_FAILED",
+        "OPERATOR_STOPPED",
+        "INTERRUPTED",
+        "INCOMPLETE",
     }:
         raise ValueError("unknown collection status")
     lines = get("trials.tsv").splitlines()
@@ -105,12 +119,19 @@ def review(root):
         get(prefix + ".started", 128)
         stdout = get(prefix + ".txt")
         log = get(prefix + ".log", 2 * 1024 * 1024)
-        row = {"case": case, "repetition": rep, "exit_code": rc,
-               "correct": False, "offload_observed": False}
+        row = {
+            "case": case,
+            "repetition": rep,
+            "exit_code": rc,
+            "correct": False,
+            "offload_observed": False,
+        }
         match = RECEIPT.fullmatch(stdout.strip())
-        outputs = re.findall(r"^BENCH_OUTPUT_HEX=([0-9a-f]+)$", log, re.M)
+        outputs = re.findall(r"^BENCH_OUTPUT_HEX=([0-9a-f]+)$", log, re.MULTILINE)
         if match and len(outputs) == 1 and len(outputs[0]) <= 4096:
-            answer = bytes.fromhex(outputs[0]).decode("utf-8").lower().strip(" \r\n\t")
+            answer = (
+                bytes.fromhex(outputs[0]).decode("utf-8").lower().strip(" \r\n\t")
+            )
             answer = answer.rstrip(". \r\n\t")
             actual_mode, valid, prompt, generated, elapsed, rss, requested = match.groups()
             prompt, generated, elapsed, rss, requested = map(
@@ -119,12 +140,14 @@ def review(root):
             layer_pairs = re.findall(r"offloaded (\d+)/(\d+) layers to GPU", log)
             buffers = re.findall(
                 r"Vulkan\d+ model buffer size =\s*([0-9.]+)\s*MiB",
-                log, re.IGNORECASE,
+                log,
+                re.IGNORECASE,
             )
-            gpu = bool(layer_pairs) and all(
-                0 < int(n) <= int(total) for n, total in layer_pairs
-            ) and bool(buffers) and all(
-                math.isfinite(float(v)) and float(v) > 0 for v in buffers
+            gpu = (
+                bool(layer_pairs)
+                and all(0 < int(n) <= int(total) for n, total in layer_pairs)
+                and bool(buffers)
+                and all(math.isfinite(float(v)) and float(v) > 0 for v in buffers)
             )
             cpu = not buffers and all(int(n) == 0 for n, _ in layer_pairs)
             row.update(
@@ -132,17 +155,23 @@ def review(root):
                 peak_rss_kib=rss,
                 offload_observed=gpu,
                 correct=(
-                    rc == 0 and valid == "1" and actual_mode == mode
-                    and requested == MODES[mode] and answer in EXPECTED[case]
-                    and 1 <= prompt <= 1024 and 1 <= generated <= 16
-                    and 1 <= elapsed <= 180000 and 1 <= rss <= 65536 * 1024
+                    rc == 0
+                    and valid == "1"
+                    and actual_mode == mode
+                    and requested == MODES[mode]
+                    and answer in EXPECTED[case]
+                    and 1 <= prompt <= 1024
+                    and 1 <= generated <= 16
+                    and 1 <= elapsed <= 180000
+                    and 1 <= rss <= 65536 * 1024
                     and (cpu if mode == "cpu" else gpu)
                 ),
             )
         trials.append(row)
     complete = (
         status == "COLLECTION_COMPLETE_UNREVIEWED"
-        and len(trials) == 12 and all(t["correct"] for t in trials)
+        and len(trials) == 12
+        and all(t["correct"] for t in trials)
     )
     if status == "COLLECTION_COMPLETE_UNREVIEWED" and (
         len(trials) != 12 or any(t["exit_code"] for t in trials)
@@ -158,7 +187,9 @@ def review(root):
         "physical_attested": False,
         "route_approved": False,
         "journal_import_allowed": False,
-        "median_ms": statistics.median(t["elapsed_ms"] for t in trials) if complete else None,
+        "median_ms": statistics.median(t["elapsed_ms"] for t in trials)
+        if complete
+        else None,
         "peak_rss_kib": max(t["peak_rss_kib"] for t in trials) if complete else None,
         "trials": trials,
         "source_sha256": digests,

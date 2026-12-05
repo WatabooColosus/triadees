@@ -18,25 +18,48 @@ class ReviewTests(unittest.TestCase):
 
     def fixture(self, mode="cpu"):
         gpu = mode != "cpu"
-        self.write("metadata.txt", "\n".join([
-            "schema=h64-raw-v1", f"mode={mode}", f"model_sha256={MODEL_HASH}",
-            f"engine_revision={ENGINE_REV}", "suite_revision=four-v2",
-            "context_tokens=1024", "api=35", "abi=aarch64", "device_model=FIXTURE",
-            "build_id=FIXTURE", "environment=operator-reported-unverified",
-            "route_approved=false", "benchmark_sha256=" + "a" * 64,
-            "started_utc=2026-12-05T00:00:00Z",
-        ]) + "\n")
+        self.write(
+            "metadata.txt",
+            "\n".join(
+                [
+                    "schema=h64-raw-v1",
+                    f"mode={mode}",
+                    f"model_sha256={MODEL_HASH}",
+                    f"engine_revision={ENGINE_REV}",
+                    "suite_revision=four-v2",
+                    "context_tokens=1024",
+                    "api=35",
+                    "abi=aarch64",
+                    "device_model=FIXTURE",
+                    "build_id=FIXTURE",
+                    "environment=operator-reported-unverified",
+                    "route_approved=false",
+                    "benchmark_sha256=" + "a" * 64,
+                    "started_utc=2026-12-05T00:00:00Z",
+                ]
+            )
+            + "\n",
+        )
         lines = ["case\trepetition\texit_code"]
         for case, answer in zip(CASES, ("blue", "4", "a", "cálido")):
             for rep in range(3):
                 prefix = f"{case}-{rep}"
                 lines.append(f"{case}\t{rep}\t0")
                 self.write(prefix + ".started", "2026-12-05T00:00:00Z\n")
-                self.write(prefix + ".txt",
-                           f"BENCH mode={mode} valid=1 prompt_tokens=12 generated_tokens=1 "
-                           f"elapsed_ms=600 peak_rss_kib=512000 requested_gpu_layers={-1 if gpu else 0}\n")
-                self.write(prefix + ".log", f"BENCH_OUTPUT_HEX={answer.encode().hex()}\n" +
-                           ("offloaded 12/20 layers to GPU\nVulkan0 model buffer size = 12.0 MiB\n" if gpu else ""))
+                self.write(
+                    prefix + ".txt",
+                    f"BENCH mode={mode} valid=1 prompt_tokens=12 generated_tokens=1 "
+                    f"elapsed_ms=600 peak_rss_kib=512000 requested_gpu_layers={-1 if gpu else 0}\n",
+                )
+                self.write(
+                    prefix + ".log",
+                    f"BENCH_OUTPUT_HEX={answer.encode().hex()}\n"
+                    + (
+                        "offloaded 12/20 layers to GPU\nVulkan0 model buffer size = 12.0 MiB\n"
+                        if gpu
+                        else ""
+                    ),
+                )
         self.write("trials.tsv", "\n".join(lines) + "\n")
         self.write("status.txt", "COLLECTION_COMPLETE_UNREVIEWED\n")
 
