@@ -179,11 +179,11 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     ('    if("localLogout".equals(op)&&output.optBoolean("ok")){localToken="";localUser="";}', '''    if("localOffline".equals(op)&&output.has("user")){
      try{rememberAdmin();}catch(Exception e){reply("notice",error("Sesión válida; no se pudo guardar la continuidad."));}
     }
-    if("localLogout".equals(op)&&output.optBoolean("ok")){AdminSessionVault.clear(this);Monitor.setRequested(MainActivity.this,false);stopService(new Intent(MainActivity.this,Monitor.class));localToken="";localUser="";}'''),
+    if("localLogout".equals(op)&&output.optBoolean("ok")){AdminSessionVault.clear(MainActivity.this);Monitor.setRequested(MainActivity.this,false);stopService(new Intent(MainActivity.this,Monitor.class));localToken="";localUser="";}'''),
     ('    }else{\n     result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();', '''    }else{
      if("localLogout".equals(op)){
       com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("revoke_admin_json",root,localToken);
-      AdminSessionVault.clear(this);
+      AdminSessionVault.clear(MainActivity.this);
      }
      result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();'''),
 ])
