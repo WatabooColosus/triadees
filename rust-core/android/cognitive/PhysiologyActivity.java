@@ -21,7 +21,8 @@ public final class PhysiologyActivity extends Activity{
     private ScrollView scroll;
     private int selected;
     private Button diagnostic,showPresence,hidePresence,minimize;
-    private TextView presenceStatus,modelStatus;
+    private TextView presenceStatus,modelStatus,hardwareStatus,permissionStatus;
+    private long nextCapabilityRead;
     private LinearLayout authPanel,organism;
     private TextView identityStatus;
     private Button unlockButton,lockButton;
@@ -125,7 +126,16 @@ public final class PhysiologyActivity extends Activity{
             startActivityForResult(pick,106);
         });
         cancelModel=button("cancelModel","Cancelar adquisición",v->ModelProvisioner.cancel());
-        body.addView(text("Las mediciones corresponden al dispositivo. El laboratorio no concede permisos adicionales.",13,MUTED));
+        hardwareStatus=section("hardwareStatus","INVENTARIO DEL DISPOSITIVO");
+        permissionStatus=section("permissionStatus","PERMISOS Y POLÍTICAS ANDROID");
+        button("batterySettings","Administrar batería en Android",v->openSettings(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,false));
+        button("appSettings","Permisos de la aplicación",v->openSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true));
+        button("notificationSettings","Notificaciones",v->{
+            if(!LocalIdentity.unlocked(this))return;
+            try{startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));}
+            catch(RuntimeException e){openSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true);}
+        });
+        body.addView(text("La exención de batería no garantiza supervivencia del proceso. Vulkan declarado no demuestra ejecución de inferencia GPU.",13,MUTED));
         setContentView(root);
         showPage(state==null?0:Math.max(0,Math.min(pages.length-1,state.getInt("page",0))));render();
     }
@@ -137,6 +147,14 @@ public final class PhysiologyActivity extends Activity{
             render();
         }
         if(request==106&&result==RESULT_OK&&data!=null&&usable())ModelProvisioner.importUri(this,data.getData());
+    }
+    private void openSettings(String action,boolean packageUri){
+        if(!LocalIdentity.unlocked(this))return;
+        try{
+            Intent target=new Intent(action);
+            if(packageUri)target.setData(android.net.Uri.parse("package:"+getPackageName()));
+            startActivity(target);
+        }catch(RuntimeException error){android.widget.Toast.makeText(this,"Ajuste no disponible",android.widget.Toast.LENGTH_SHORT).show();}
     }
     private void requestCredential(){
         if(credentialPending)return;
@@ -151,7 +169,7 @@ public final class PhysiologyActivity extends Activity{
         try{startActivityForResult(challenge,107);}catch(RuntimeException e){credentialPending=false;}
     }
     private void showPage(int page){
-        selected=page;
+        selected=page;nextCapabilityRead=0;
         for(int k=0;k<pages.length;k++){
             pages[k].setVisibility(k==page?View.VISIBLE:View.GONE);
             tabs[k].setSelected(k==page);
@@ -169,6 +187,11 @@ public final class PhysiologyActivity extends Activity{
     private String number(long n,String suffix){return n<0?"Desconocido":n+suffix;}
     private void render(){
         boolean authenticated=LocalIdentity.unlocked(this);
+        if(authenticated&&selected==4&&SystemClock.elapsedRealtime()>=nextCapabilityRead){
+            nextCapabilityRead=SystemClock.elapsedRealtime()+5000;
+            try{DeviceCapabilities cap=new DeviceCapabilities(this);hardwareStatus.setText(cap.hardware());permissionStatus.setText(cap.permissions());}
+            catch(RuntimeException e){hardwareStatus.setText("Inventario no verificado");permissionStatus.setText("Permisos no verificados");}
+        }
         organism.setVisibility(authenticated?View.VISIBLE:View.GONE);
         unlockButton.setVisibility(authenticated?View.GONE:View.VISIBLE);
         lockButton.setVisibility(authenticated?View.VISIBLE:View.GONE);
@@ -201,7 +224,7 @@ public final class PhysiologyActivity extends Activity{
         answer.setText(PhysiologyService.queryResult());route.setText(PhysiologyService.queryRoute());runnerResult.setText(PhysiologyService.diagnosticResult());
     }
     private final Runnable refresh=new Runnable(){public void run(){render();main.postDelayed(this,500);}};
-    @Override protected void onResume(){super.onResume();main.removeCallbacks(refresh);main.post(refresh);}
+    @Override protected void onResume(){super.onResume();nextCapabilityRead=0;main.removeCallbacks(refresh);main.post(refresh);}
     @Override protected void onPause(){main.removeCallbacks(refresh);super.onPause();}
     void startPulse(){
         if(!LocalIdentity.unlocked(this))return;

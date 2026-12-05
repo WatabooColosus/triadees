@@ -265,6 +265,24 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     result.putString("central","MODEL_INSTALL_PASS corrupt_rejected=true sha_verified=true atomic_publish=true no_partial=true network_tested=false production=false");
                     break;
                 }
+                case "device-capabilities":{
+                    {
+                        DeviceCapabilities cap=new DeviceCapabilities(getTargetContext());
+                        if(cap.sdk<26||cap.cores<1||cap.abis.isEmpty()||cap.totalRamMiB<=0||cap.availableStorageMiB<0||!cap.secure||!cap.networkPermission)
+                            throw new IllegalStateException("invalid inventory");
+                        if(cap.networkValidated)throw new IllegalStateException("offline test unexpectedly online");
+                        if(!cap.hardware().contains("GPU/NPU no certificados"))throw new IllegalStateException("backend claim");
+                        PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("nav:4").performClick());
+                        await(()->visible(a,"hardwareStatus").contains("ABI:")&&visible(a,"permissionStatus").contains("Red validada por Android: No"),"inventory UI");
+                        runOnMainSync(a::finish);
+                        java.io.File model=new java.io.File(getTargetContext().getFilesDir(),"qwen.gguf");
+                        if(!BloodResources.verify(model))throw new IllegalStateException("model not retained");
+                        if(b.call(2,true,"compat:"+java.util.UUID.randomUUID(),"¿Perro es un tipo de animal?")!=11)throw new IllegalStateException("knowledge not retained");
+                        result.putString("central","DEVICE_CAPABILITIES_PASS actual_inventory=true offline=true gpu_claim=false retained_model=true retained_knowledge=true production=false");
+                    }
+                    break;
+                }
                 case "conversation":conversationPhase(b,result);break;
                 case "presence":presencePhase(b,result);break;
                 case "dashboard":dashboardPhase(b,result);break;
