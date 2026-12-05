@@ -139,6 +139,17 @@ def _history(con, ident):
     return [dict(row) for row in reversed(rows)]
 
 
+def _title(question):
+    """Deterministic short title; no additional model call or invented topic."""
+    value = re.sub(r"\s+", " ", question).strip()
+    value = re.sub(r"^[¿¡]+|[?!.,:;]+$", "", value).strip()
+    words = value.split()[:7]
+    title = " ".join(words)
+    if len(title) > 64:
+        title = title[:61].rstrip() + "…"
+    return title or "Conversación"
+
+
 def _send(root, token, ident, question, transport):
     owner = _owner(root, token)
     if (
@@ -159,6 +170,13 @@ def _send(root, token, ident, question, transport):
             for row in _history(con, ident)
             if row["status"] == "completed" and row["answer"]
         ]
+        if not con.execute(
+            "SELECT 1 FROM turns WHERE conversation=? LIMIT 1", (ident,)
+        ).fetchone():
+            con.execute(
+                "UPDATE conversations SET title=? WHERE id=? AND owner=? AND title=?",
+                (_title(question), ident, owner, "Nueva conversación"),
+            )
         turn = secrets.token_hex(16)
         con.execute(
             "INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'pending')",
