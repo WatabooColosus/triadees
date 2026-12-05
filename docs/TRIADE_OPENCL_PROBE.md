@@ -15,3 +15,11 @@ Cumulative candidate 47579740157 passed including separate Vulkan shader
 process and software tools, artifact 15958396703. Model inference remains
 CPU in candidate. Multi-case regression 47580654218 pending.
 V129 unchanged.
+
+## H2D.1 compilation incident
+Run 47580852883 failed in host compilation (GCC changes-meaning for
+function pointer members and misleading-indentation in cleanup).
+Qualify decltype against the global C API, brace cleanup branches,
+and mark argv unused only in Android build. Retain -Werror, all
+64 expected results and CPU-only negative test. No deployment or
+additional engine. Revalidation pending.

@@ -10,7 +10,7 @@
 
 struct Api {
     void* lib=nullptr;
-#define FN(n) decltype(&n) n=nullptr
+#define FN(n) decltype(&::n) n=nullptr
     FN(clGetPlatformIDs); FN(clGetDeviceIDs); FN(clGetDeviceInfo);
     FN(clCreateContext); FN(clCreateCommandQueue); FN(clCreateProgramWithSource);
     FN(clBuildProgram); FN(clCreateKernel); FN(clCreateBuffer);
@@ -40,9 +40,13 @@ struct Api {
 struct Objects {
     Api& a; cl_context ctx=nullptr;cl_command_queue queue=nullptr;
     cl_program program=nullptr;cl_kernel kernel=nullptr;cl_mem buffer=nullptr;
-    ~Objects(){if(buffer)a.clReleaseMemObject(buffer);if(kernel)a.clReleaseKernel(kernel);
-        if(program)a.clReleaseProgram(program);if(queue)a.clReleaseCommandQueue(queue);
-        if(ctx)a.clReleaseContext(ctx);}
+    ~Objects(){
+        if(buffer){a.clReleaseMemObject(buffer);}
+        if(kernel){a.clReleaseKernel(kernel);}
+        if(program){a.clReleaseProgram(program);}
+        if(queue){a.clReleaseCommandQueue(queue);}
+        if(ctx){a.clReleaseContext(ctx);}
+    }
 };
 static std::string info(Api& a,cl_device_id d,cl_device_info key){
     char s[256]={};size_t n=0;
@@ -96,6 +100,9 @@ static int run(bool cpu_test){
     return 0;
 }
 int main(int argc,char** argv){
+#ifdef __ANDROID__
+    (void)argv;
+#endif
     if(argc==1)return run(false);
 #ifndef __ANDROID__
     if(argc==2&&std::strcmp(argv[1],"--cpu-test")==0)return run(true);
