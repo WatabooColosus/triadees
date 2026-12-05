@@ -14,7 +14,7 @@ export function healthSummary(device, ledger, now=Date.now()) {
  const ram=device.ram, thermal=device.native?.thermal;
  if((Number.isFinite(ram)&&ram<1536)||(Number.isFinite(thermal)&&thermal>=3))add('resources','Recursos','blocked',(ram<1536?'RAM libre inferior a 1536 MiB. ':'')+(thermal>=3?'Estado térmico severo o superior.':''),'Liberar memoria o dejar enfriar','Recursos');
  else if(!Number.isFinite(ram)||!Number.isFinite(thermal)||thermal<0)add('resources','Recursos','unknown','Faltan mediciones de RAM o temperatura del sistema','Consultar recursos','Recursos');
- else if(device.native?.powerSave===true)add('resources','Recursos','degraded','Ahorro de energía activo','Revisar batería','Permisos');
+ else if(device.native?.powerSave===true)add('resources','Recursos','degraded','Ahorro de energía activo','Ver consumo y energía','Recursos');
  else add('resources','Recursos','ok','RAM y estado térmico dentro del límite preventivo','Ver mediciones','Recursos');
  let ev={};try{ev=JSON.parse(ledger?.last?.evidence||'{}')}catch{}
  let native={};try{native=JSON.parse(ledger?.last_native?.evidence||'{}')}catch{}
@@ -25,11 +25,25 @@ export function healthSummary(device, ledger, now=Date.now()) {
  else add('central','Central / Qwen','unknown','Aún no hay evidencia nativa verificada','Probar modelo','Laboratorio');
  if(heartbeat)add('supervisor','Continuidad Android','ok','Latido reciente del servicio','Ver permisos','Permisos');
  else if(device.running===true)add('supervisor','Continuidad Android','degraded','Servicio sin latido reciente','Revisar continuidad','Supervisor');
- else add('supervisor','Continuidad Android','degraded','Servicio de vigilancia detenido','Activar continuidad','Permisos');
+ else add('supervisor','Continuidad Android','degraded','Servicio de vigilancia detenido','Activar continuidad','Supervisor');
  if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner original no conectado en este perfil','Consultar misiones','Misiones');
  else add('runner','Runner Full','unknown','Conexión informada; falta certificación integral','Consultar misiones','Misiones');
  if(ledger?.semantic_recall!==true)add('nomic','Nomic / memoria semántica','degraded','Embeddings nativos no integrados','Ver modelos','Modelos');
  else add('nomic','Nomic / memoria semántica','unknown','Integración informada; falta evidencia de recuperación','Ver laboratorio','Laboratorio');
  const level=checks.some(c=>c.level==='blocked')?'blocked':checks.some(c=>c.level==='degraded')?'degraded':checks.some(c=>c.level==='unknown')?'unknown':'ok';
  return {level,checks,issues:checks.filter(c=>c.level!=='ok'),heartbeat,label:{blocked:'Bloqueo',degraded:'Degradado',unknown:'Sin verificar',ok:'Operativo'}[level]};
+}
+
+// Only explicitly denied, implemented permissions are actionable; unknown is not denied.
+export function pendingAndroidPermissions(device, ledger) {
+ const pending=[], unknown=[];
+ const add=(id,label,reason,action,granted)=>{
+  if(granted===false)pending.push({id,label,reason,action});
+  else if(granted!==true)unknown.push(label);
+ };
+ add('overlay','Mostrar sobre otras apps','Permite el acceso flotante de Tríade.','residentPermission',device.overlayGranted);
+ add('notifications','Notificaciones','Permite ver avisos y el estado del servicio.','notifications',device.notifications);
+ add('battery','Batería sin restricciones','Reduce las limitaciones de Android en segundo plano.','battery',device.batteryExempt);
+ if(ledger?.hardware?.backgroundRestricted===true)pending.push({id:'background',label:'Actividad en segundo plano',reason:'Android informa una restricción adicional. Revisa los ajustes de Tríade.',action:'appSettings'});
+ return {pending,unknown};
 }
