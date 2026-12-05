@@ -1,0 +1,72 @@
+name: Promote certified resident cognition 127 to experimental update channel
+on:
+  push:
+    branches: [android-native-v0.1]
+    paths: ['.github/workflows/android-recall-promote-127.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: triade-android-signed
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Validate certified source and exact artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          RUN=47537853654
+          gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
+          jq -e '.head_sha=="52a3ddfc2188bdec71b769deb1ca0cec6966ff9b" and .conclusion=="success" and .head_branch=="android-native-v0.1"' run.json >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/15940103671" | jq -e '.expired==false and .name=="triade-recall-candidate-127-signed" and .digest=="sha256:4c560c2c979a0a8a1a2cbcc42ea5e31719e0861bc94a2857f7d9adedf480ed3e" and .workflow_run.id==47537853654' >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/15940297504" | jq -e '.expired==false and .name=="triade-recall-candidate-127-evidence" and .digest=="sha256:456c011d4339629866e72c7a4cc7ee8e5e9e0c98a88880e39c21317d5d2b0a30" and .workflow_run.id==47537853654' >/dev/null
+          gh run download "$RUN" --repo "$GH_REPO" --name triade-recall-candidate-127-signed --dir dist
+          gh run download "$RUN" --repo "$GH_REPO" --name triade-recall-candidate-127-evidence --dir evidence
+          for gate in PERMANENT_SIGNER_MATCH SAME_PACKAGE_UPGRADE_126 INSTALL_IDENTITY_PRESERVED UNREGISTERED_OFFLINE_GATE UPDATER_1GIB_LIMIT; do grep -Fx "$gate: PASS" evidence/STATUS.txt; done
+          grep -Fx 'EXTERNAL_STANDALONE_BYPASS: DENIED' evidence/STATUS.txt
+          grep -Fx 'UNREGISTERED_RESIDENT_SERVICE: DENIED' evidence/STATUS.txt
+          grep -Fx 'GOOGLE_LIVE_SIGN_IN: NOT_TESTED' evidence/STATUS.txt
+          grep -Fx 'PRODUCTION_PUBLICATION: NOT_ATTEMPTED' evidence/STATUS.txt
+          test "$(cat dist/CORE_SOURCE_SHA)" = 'fd9ee273a1c1a4c6f15dffd16799b2b20c0d224c'
+          grep -Ex '[0-9a-f]{64}  Triade-Android.apk' dist/SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+          test "$(stat -c %s dist/Triade-Android.apk)" -le "$((1024*1024*1024))"
+          sdkmanager 'build-tools;35.0.0'
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk > signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb' signature.txt
+          "$BT/aapt" dump badging dist/Triade-Android.apk > badging.txt
+          grep -F "package: name='co.wataboo.triade' versionCode='127'" badging.txt
+          unzip -p dist/Triade-Android.apk assets/nomic.gguf | sha256sum | grep -F 'b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22'
+          gh api "repos/$GH_REPO/actions/runs/47535658843" | jq -e '.conclusion=="success" and .head_sha=="fd9ee273a1c1a4c6f15dffd16799b2b20c0d224c"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47535658817" | jq -e '.conclusion=="success" and .head_sha=="fd9ee273a1c1a4c6f15dffd16799b2b20c0d224c"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47535658947" | jq -e '.conclusion=="success" and .head_sha=="fd9ee273a1c1a4c6f15dffd16799b2b20c0d224c"' >/dev/null
+          echo EXACT_CERTIFIED_CANDIDATE_VERIFIED
+      - name: Publish explicitly authorized experimental update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          HEAD="$(gh api "repos/$GH_REPO/git/ref/heads/android-native-v0.1" --jq '.object.sha')"
+          test "$HEAD" = "$GITHUB_SHA" || { echo "::error::Superseded promotion"; exit 1; }
+          # Never overwrite a release, or downgrade a newer published update.
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | .tag_name' > tags.txt
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          codes=[int(m.group(1)) for line in Path("tags.txt").read_text().splitlines() if (m:=re.fullmatch(r"android-native-v(\d+)",line))]
+          assert max(codes,default=0)==126, "Expected latest published baseline 126"
+          PY
+          gh release create android-native-v127 dist/Triade-Android.apk dist/SHA256SUMS --repo "$GH_REPO" --target 52a3ddfc2188bdec71b769deb1ca0cec6966ff9b --title "Tríade OS 127 · Metabolismo y cognición residente" --notes "Actualización experimental firmada del run 47537853654. Actualización desde V126 e identidad de instalación verificadas. Incluye recuperación de nombre declarado, consulta de Bodega por defecto, router compartido Central/Hipotálamo, gobernador nativo, metabolismo y mantenimiento residentes, Qualia con evidencia persistente, Pulso Vital en observación, Laboratorio cognitivo autenticado, Creadora y Formadora en laboratorio, y evidencias de Supervisor/Misiones. Certificaciones del código exacto: Android 47535658843, Runtime Truth 47535658817 y Tríade Tests 47535658947. No incluye Runner Full continuo, formación neuronal productiva, aprendizaje autónomo consolidado, descarga independiente de modelos ni inferencia GPU/NPU certificada. Pendientes: actualización autenticada en tablet física, historial personal, restauración Keystore y Google real. No desinstalar ni borrar datos." --prerelease
+          gh release view android-native-v127 --repo "$GH_REPO" --json tagName,isPrerelease,isDraft,assets --jq '{tagName,isPrerelease,isDraft,assets:[.assets[].name]}'
+          echo EXPERIMENTAL_UPDATE_127_PUBLISHED
