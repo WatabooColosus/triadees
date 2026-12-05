@@ -59,9 +59,7 @@ def observe(db, mission):
         run_id=exp.run_id, state=state, experiences=experiences
     )
     meaning = MeaningEngine().score(experience=exp, state=state)
-    fragmentation = FragmentationDetector().detect(
-        experiences=experiences, state=state
-    )
+    fragmentation = FragmentationDetector().detect(experiences=experiences, state=state)
     assert reopened.doctor()["status"] == "ok"
     assert all(count == 1 for count in reopened.counts(exp.run_id).values())
     assert experiences[0]["evidence_refs"] == [ref]

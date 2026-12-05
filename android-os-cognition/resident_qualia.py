@@ -7,12 +7,12 @@ import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from metabolic_continuity import tick
 from mobile_governor import admission
 from qualia_probe import observe
-from resident_mission import SCOPE, _evidence
+from resident_mission import SCOPE, _evidence, execute
 
 from triade.db import sqlite3
-from triade.qualia.store import QualiaStore
 
 MAX_RECORDS = 128
 
@@ -95,17 +95,37 @@ def process(directory, mission, reading):
                 (digest,),
             ).fetchone()
             ok = con.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+            counts = [
+                con.execute(
+                    f"SELECT count(*) FROM {table} WHERE run_id=?", (task_id,)
+                ).fetchone()[0]
+                for table in (
+                    "qualia_experiences",
+                    "qualia_signals",
+                    "qualia_central_packets",
+                    "qualia_storage_packets",
+                    "qualia_states",
+                )
+            ]
+            experience = con.execute(
+                "SELECT evidence_refs_json FROM qualia_experiences WHERE run_id=?",
+                (task_id,),
+            ).fetchone()
+            promoted = con.execute(
+                "SELECT count(*) FROM qualia_storage_packets WHERE run_id=? "
+                "AND promotion_status!='candidate'",
+                (task_id,),
+            ).fetchone()[0]
         if not stored or not ok:
             return {"status": "BLOCKED", "reason": "observation_invalid"}
         report = json.loads(stored[0])
-        store = QualiaStore(target)
-        counts = store.counts(task_id)
         if (
             report.get("status") != "PASS"
             or report.get("evidence_ref") != "sha256:" + digest
-            or not all(n == 1 for n in counts.values())
-            or store.list_experiences(task_id)[0]["evidence_refs"]
-            != ["sha256:" + digest]
+            or counts != [1, 1, 1, 1, 1]
+            or experience is None
+            or json.loads(experience[0]) != ["sha256:" + digest]
+            or promoted != 0
         ):
             return {"status": "BLOCKED", "reason": "observation_evidence_invalid"}
         return {
@@ -126,3 +146,53 @@ def process_json(directory, mission, reading):
     return json.dumps(
         process(directory, json.loads(str(mission)), json.loads(str(reading)))
     )
+
+
+def certify(cache, transport):
+    reading = {
+        "ramMiB": 3072,
+        "diskGiB": 10,
+        "thermal": 0,
+        "batteryPercent": 80,
+        "charging": False,
+        "cpuCount": 8,
+        "lowMemory": False,
+        "powerSave": False,
+    }
+    with TemporaryDirectory(prefix="resident-qualia-", dir=cache) as folder:
+        root = Path(folder)
+        cycle = tick(root, transport)
+        assert cycle["status"] == "PASS", cycle
+        mission = execute(root, cycle["cycle_id"])
+        assert mission["status"] == "PASS", mission
+        mission["cycle_id"] = cycle["cycle_id"]
+        denied = process(root, mission, {**reading, "thermal": 3})
+        assert denied["status"] == "BLOCKED"
+        assert not (root / "qualia-observations").exists()
+        altered = {**mission, "artifact_sha256": "0" * 64}
+        assert process(root, altered, reading)["status"] == "BLOCKED"
+        first = process(root, mission, reading)
+        assert first["status"] == "PASS" and not first["reused"], first
+        second = process(root, mission, reading)
+        assert second["status"] == "PASS" and second["reused"], second
+        assert first["evidence_ref"] == second["evidence_ref"]
+        target = root / "qualia-observations" / (mission["task_id"] + ".sqlite3")
+        assert len(list(target.parent.glob("*.sqlite3"))) == 1
+        with sqlite3.connect(target) as con:
+            con.execute(
+                "UPDATE qualia_storage_packets SET promotion_status='stable'"
+            )
+        assert process(root, mission, reading)["status"] == "BLOCKED"
+        artifact = root / "mission-artifacts" / (mission["task_id"] + ".json")
+        artifact.unlink()
+        assert process(root, mission, reading)["status"] == "BLOCKED"
+        return json.dumps(
+            {
+                "status": "PASS",
+                "duplicate_prevented": True,
+                "resource_denied": True,
+                "altered_evidence_denied": True,
+                "missing_artifact_denied": True,
+                "promotion_denied": True,
+            }
+        )

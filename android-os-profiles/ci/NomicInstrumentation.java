@@ -163,6 +163,10 @@ public final class NomicInstrumentation extends Instrumentation {
     throw new IllegalStateException("Neuron formation evidence incomplete");
    result.putString("stream",result.getString("stream")+"ORIGINAL_NEURON_FORMATION_PASS candidate=registered assessment=verified activation=false\n");
    result.putString("stream",result.getString("stream")+"AUTHENTICATED_COGNITION_LAB_PASS persisted=verified revoked=denied\n");
+   JSONObject residentQualia=new JSONObject(Python.getInstance().getModule("resident_qualia").callAttr("certify",context.getCacheDir().getAbsolutePath(),transport).toString());
+   if(!"PASS".equals(residentQualia.getString("status"))||!residentQualia.getBoolean("duplicate_prevented")||!residentQualia.getBoolean("resource_denied")||!residentQualia.getBoolean("altered_evidence_denied")||!residentQualia.getBoolean("missing_artifact_denied")||!residentQualia.getBoolean("promotion_denied"))
+    throw new IllegalStateException("Resident Qualia recovery and rejection evidence incomplete");
+   result.putString("stream",result.getString("stream")+"RESIDENT_QUALIA_RECOVERY_PASS duplicate=denied tamper=denied missing=denied promotion=denied\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);

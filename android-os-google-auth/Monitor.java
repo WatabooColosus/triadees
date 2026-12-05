@@ -125,6 +125,7 @@ public final class Monitor extends Service {
     governor=governorDecision(j);
     if(!"PASS".equals(governor.optString("status"))){
      mission=new JSONObject().put("status","BLOCKED").put("reason","governor:"+governor.optString("reason")).put("observed_at_ms",System.currentTimeMillis());
+     qualia=new JSONObject().put("status","BLOCKED").put("reason","governor_denied");
     }else if("PASS".equals(metabolic.optString("status"))&&elapsed-lastMissionAttempt>=300000L){
      lastMissionAttempt=elapsed;
      mission=maintenanceMission(j,metabolic.getInt("cycle_id"));
