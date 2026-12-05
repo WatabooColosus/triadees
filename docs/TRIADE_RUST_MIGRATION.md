@@ -42,3 +42,12 @@ tests. No arbitrary generated native code execution; future extension
 sandboxes must be explicitly designed and verified. The UI and Android
 permission adapters remain separate from the portable core. Rust alone
 does not grant GPU/NPU access or remove OS background limits.
+
+## R2 initial execution truth projection
+
+Port the exact persisted task-state vocabulary and the acceptance conditions of
+EffectReceipt and ExecutionResult. Differential CI compares the Rust boolean
+projection with the original Python validators across all states and flag
+combinations. This is structural acceptance parity only: no file hash verifier,
+lease store, serialized full schema, trusted receipt issuance, runtime task
+execution or production admission is implemented by this milestone.

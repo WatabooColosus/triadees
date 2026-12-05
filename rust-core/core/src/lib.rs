@@ -2,6 +2,7 @@
 //! R1: portable contracts and bounded admission, not the Full runtime.
 
 pub mod governor;
+pub mod task;
 
 pub const CONTRACT_VERSION: i32 = 1;
 
