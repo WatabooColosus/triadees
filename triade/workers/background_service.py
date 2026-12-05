@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from triade.core.ollama_blood import check_ollama_blood
 from triade.runtime.live_heartbeat import LiveHeartbeat
@@ -12,9 +12,6 @@ from triade.runtime.live_heartbeat import LiveHeartbeat
 from .contracts import WorkerRunConfig
 from .state_store import WorkerStateStore
 from .task_queue import WorkerTaskQueue
-
-if TYPE_CHECKING:
-    from .worker_loop import WorkerLoop
 
 
 def _slow_full_task_limit() -> int:
@@ -44,9 +41,7 @@ class WorkerBackgroundService:
     def run_once(
         self, *, dry_run: bool = False, task_timeout: float = 30.0
     ) -> dict[str, Any]:
-        from .worker_loop import WorkerLoop
-
-        loop = WorkerLoop(
+        loop = _worker_loop_class()(
             db_path=self.db_path,
             runs_dir=self.runs_dir,
             lock_file=self.lock_file,
@@ -85,9 +80,7 @@ class WorkerBackgroundService:
         dry_run: bool = False,
         task_timeout: float = 30.0,
     ) -> dict[str, Any]:
-        from .worker_loop import WorkerLoop
-
-        loop = WorkerLoop(
+        loop = _worker_loop_class()(
             db_path=self.db_path,
             runs_dir=self.runs_dir,
             lock_file=self.lock_file,
@@ -112,9 +105,7 @@ class WorkerBackgroundService:
         return loop.run(config)
 
     def stop(self) -> dict[str, Any]:
-        from .worker_loop import WorkerLoop
-
-        return WorkerLoop(
+        return _worker_loop_class()(
             db_path=self.db_path,
             runs_dir=self.runs_dir,
             lock_file=self.lock_file,
@@ -165,10 +156,18 @@ class WorkerBackgroundService:
         return payload
 
 
-def __getattr__(name: str):
-    if name == "WorkerLoop":
+def _worker_loop_class():
+    # Preserve lazy import isolation and explicit caller/test overrides.
+    cls = globals().get("WorkerLoop")
+    if cls is None:
         from .worker_loop import WorkerLoop
 
-        globals()[name] = WorkerLoop
-        return WorkerLoop
+        cls = WorkerLoop
+        globals()["WorkerLoop"] = cls
+    return cls
+
+
+def __getattr__(name: str):
+    if name == "WorkerLoop":
+        return _worker_loop_class()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
