@@ -2,6 +2,38 @@
 set -euo pipefail
 # Run after android-os-cognition/bootstrap.sh; no change to previous release.
 cp ../android-os-profiles/local_profiles.py app/src/main/python/
+# Embedded Nomic diagnostic; no additional app, no runtime download.
+MODEL=app/src/main/assets/nomic.gguf
+SHA=3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7
+if [ ! -f "$MODEL" ] || ! printf '%s  %s\n' "$SHA" "$MODEL" | sha256sum -c -; then
+  curl --fail --location --retry 3 --max-time 600 \
+    https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf \
+    -o "$MODEL.part"
+  printf '%s  %s\n' "$SHA" "$MODEL.part" | sha256sum -c -
+  mv "$MODEL.part" "$MODEL"
+fi
+cp app/src/main/assets/QWEN-LICENSE.txt app/src/main/assets/NOMIC-LICENSE.txt
+cat ../android-os-profiles/nomic_jni.cpp >> app/src/main/cpp/inference.cpp
+cp ../android-os-profiles/NomicProbe.java app/src/main/java/co/wataboo/triade/standalone/
+python3 - <<'PY'
+from pathlib import Path
+
+def replace(path, old, new):
+    p = Path(path)
+    s = p.read_text()
+    assert s.count(old) == 1, (path, old)
+    p.write_text(s.replace(old, new, 1))
+
+root = "app/src/main/java/co/wataboo/triade/standalone/"
+replace(root + "NativeInference.java",
+        " private static native byte[] generate(",
+        " static native float[] embedNomic(String path,byte[] text);\n private static native byte[] generate(")
+replace(root + "ProviderTransport.java",
+        " public synchronized int getCalls()",
+        " public synchronized String nomicProbe() throws Exception { return NomicProbe.run(context).toString(); }\n public synchronized int getCalls()")
+PY
+# Bound build memory, not device memory. Keep the existing app ID and signing flow.
+printf '\norg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=768m\norg.gradle.workers.max=2\n' >> gradle.properties
 python3 - <<'PY'
 from pathlib import Path
 def edit(path,pairs):

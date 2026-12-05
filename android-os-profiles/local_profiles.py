@@ -297,6 +297,13 @@ def _diagnostic(root, command, transport):
             "reopen_recovery": ok,
             "semantic_recall": False,
         }
+    if command == "lab.nomic":
+        if transport is None:
+            return {"status": "BLOCKED", "reason": "native_transport_unavailable"}
+        result = json.loads(str(transport.nomicProbe()))
+        if result.get("status") not in {"PASS", "BLOCKED"}:
+            raise ValueError("Invalid native Nomic diagnostic")
+        return result
     if command == "model.test":
         from triade.models.android_native_provider import MODEL, AndroidNativeProvider
 
