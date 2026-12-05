@@ -1,0 +1,19 @@
+name: Tríade OS health status contracts
+on:
+  push:
+    branches: [android-os-convergence]
+    paths: ['android-os-profiles/**','.github/workflows/android-os-health.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  health-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test android-os-profiles/health-policy.test.mjs
