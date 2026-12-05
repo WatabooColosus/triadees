@@ -15,6 +15,7 @@ public final class Monitor extends Service {
  private ResidentOverlay overlay;
  private static volatile boolean authorizedInProcess=false;
  private JSONObject metabolic=new JSONObject();
+ private JSONObject governor=new JSONObject();
  private long lastMetabolicAttempt=-60000L;
  static boolean requested(Context c){return c.getSharedPreferences("local_supervisor",0).getBoolean("enabled",false);}
  static void setRequested(Context c,boolean enabled){
@@ -41,6 +42,16 @@ public final class Monitor extends Service {
   }
   try{result.put("observed_at_ms",System.currentTimeMillis()).put("source","foreground_supervisor").put("scope","observe_only");}catch(JSONException ignored){}
   return result;
+ }
+ private JSONObject governorDecision(JSONObject reading)throws JSONException{
+  try{
+   if(!authorizedInProcess||!requested(this)||!com.chaquo.python.Python.isStarted())
+    return new JSONObject().put("status","PAUSED").put("reason","authorization_unavailable");
+   String result=com.chaquo.python.Python.getInstance().getModule("mobile_governor").callAttr("admission_json",reading.toString()).toString();
+   return new JSONObject(result).put("source","android_native_sensors").put("observed_at_ms",System.currentTimeMillis());
+  }catch(Exception|LinkageError e){
+   return new JSONObject().put("status","BLOCKED").put("reason",e.getClass().getSimpleName());
+  }
  }
  static synchronized JSONArray recent(Context c){try{return new JSONArray(c.getSharedPreferences("local_supervisor",0).getString("history","[]"));}catch(Exception e){return new JSONArray();}}
  static synchronized void record(Context c,JSONObject item){try{JSONArray old=recent(c),next=new JSONArray();for(int i=Math.max(0,old.length()-47);i<old.length();i++)next.put(old.getJSONObject(i));next.put(item);c.getSharedPreferences("local_supervisor",0).edit().putString("history",next.toString()).apply();}catch(Exception ignored){}}
@@ -69,16 +80,27 @@ public final class Monitor extends Service {
    j.put("powerSave",p.isPowerSaveMode());int t=Build.VERSION.SDK_INT>=29?p.getCurrentThermalStatus():-1;j.put("thermal",t);
    j.put("admission",m.lowMemory||m.availMem<1536L*1048576||t>=3?"blocked":"resource_limits_ok");
    j.put("scope","resource_heartbeat_only");
+   Intent battery=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+   int level=battery==null?-1:battery.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);
+   int scale=battery==null?-1:battery.getIntExtra(BatteryManager.EXTRA_SCALE,-1);
+   int plugged=battery==null?-1:battery.getIntExtra(BatteryManager.EXTRA_PLUGGED,-1);
+   j.put("batteryPercent",level>=0&&scale>0?100.0*level/scale:-1);
+   j.put("charging",plugged<0?JSONObject.NULL:plugged>0);
+   j.put("diskGiB",getFilesDir().getUsableSpace()/1073741824.0);
+   j.put("cpuCount",Runtime.getRuntime().availableProcessors());
    long elapsed=SystemClock.elapsedRealtime();
    if(!authorizedInProcess){
     metabolic=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");
+    governor=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");
    }else if(elapsed-lastMetabolicAttempt>=60000L){
     lastMetabolicAttempt=elapsed;
     metabolic=metabolicTick();
+    governor=governorDecision(j);
    }
    if(!requested(this)||!running||Thread.currentThread().isInterrupted())return;
-   if(!authorizedInProcess)metabolic=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");
+   if(!authorizedInProcess){metabolic=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");governor=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");}
    j.put("metabolic",metabolic);
+   j.put("governor",governor);
    snapshot=j.toString();record(this,j);
    n.notify(11,notification("RAM libre "+j.optLong("ramMiB")+" MiB · "+(j.optString("admission").equals("blocked")?"Límite preventivo":"Vigilancia activa")));
   }catch(Exception e){android.util.Log.w("TriadeSupervisor","Resource heartbeat failed");}},0,30,TimeUnit.SECONDS);

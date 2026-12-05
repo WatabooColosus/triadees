@@ -60,6 +60,13 @@ public final class ResidentMetabolismInstrumentation {
    });
    int first=await("PASS",0,30000).getInt("cycle_id");
    int second=await("PASS",first,105000).getInt("cycle_id");
+   JSONObject nativeDecision=new JSONObject(Monitor.snapshot).getJSONObject("governor");
+   if(!"android_native_sensors".equals(nativeDecision.optString("source"))||
+      !"bounded_maintenance_only".equals(nativeDecision.optString("scope"))||
+      !("PASS".equals(nativeDecision.optString("status"))||"BLOCKED".equals(nativeDecision.optString("status")))||
+      nativeDecision.getBoolean("model_generation_allowed"))
+    throw new IllegalStateException("Native governor decision missing");
+   android.util.Log.i("TriadeNomicCI","NATIVE_GOVERNOR_DECISION "+nativeDecision.toString());
    stop(test,activity);
    if(Monitor.requested(context))throw new IllegalStateException("Stop did not revoke request");
    test.runOnMainSync(()->{

@@ -39,9 +39,9 @@ def admission(reading):
             },
             "power": {"battery_percent": battery, "ac_connected": charging},
             "thermal": {
-                "thermal_status": "critical" if thermal >= 4 else (
-                    "high" if thermal == 3 else "normal"
-                )
+                "thermal_status": "critical"
+                if thermal >= 4
+                else ("high" if thermal == 3 else "normal")
             },
         },
         {"status": "unavailable", "can_reason": False, "can_embed": False},
@@ -68,6 +68,10 @@ def admission(reading):
         "model_generation_allowed": False,
         "full_worker_loop": False,
     }
+
+
+def admission_json(raw):
+    return json.dumps(admission(json.loads(str(raw))))
 
 
 def certify():
