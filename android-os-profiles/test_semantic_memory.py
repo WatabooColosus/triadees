@@ -435,10 +435,6 @@ class SemanticMemoryTests(unittest.TestCase):
                 self.assertNotIn(
                     "other-secret", [hit["turn"] for hit in result["hits"]]
                 )
-                con.execute(
-                    "INSERT INTO memory_excluded VALUES (?)", ("scale-0519",)
-                )
+                con.execute("INSERT INTO memory_excluded VALUES (?)", ("scale-0519",))
                 result = search(con, owner, "Faro singular", transport)
-                self.assertNotIn(
-                    "scale-0519", [hit["turn"] for hit in result["hits"]]
-                )
+                self.assertNotIn("scale-0519", [hit["turn"] for hit in result["hits"]])

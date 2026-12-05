@@ -193,9 +193,7 @@ def search(con, owner, text, transport):
         )
         # Keep only the best five while streaming the SQLite cursor.
         # This preserves exact ranking and bounds Python result memory.
-        hits.sort(
-            key=lambda hit: (not hit["exact_phrase"], -hit["score"], hit["turn"])
-        )
+        hits.sort(key=lambda hit: (not hit["exact_phrase"], -hit["score"], hit["turn"]))
         del hits[5:]
     return {
         "status": "PASS",
