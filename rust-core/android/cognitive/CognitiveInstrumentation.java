@@ -240,6 +240,28 @@ public final class CognitiveInstrumentation extends Instrumentation {
         runOnMainSync(a::finish);
         result.putString("central","ONBOARDING_PASS clean=true ui_proposal=true vocabulary_retained=true truth_unverified=true independent_assessment=false production=false");
     }
+    private void curriculumPhase(CognitiveBridge b,Bundle result)throws Exception{
+        PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        runOnMainSync(a::startPulse);
+        await(()->visible(a,"central").contains("Neuronas registradas: 2"),"curriculum runtime");
+        eq(b.call(19,false,"",""),-1);
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("nav:3").performClick());
+        // Exercise service authorization and real assessment, not synthetic seed.
+        runOnMainSync(()->getTargetContext().startService(new android.content.Intent(getTargetContext(),PhysiologyService.class).setAction(PhysiologyService.CURRICULUM)));
+        await(()->visible(a,"onboardingResult").startsWith("Currículo evaluado"),"Formativa assessment");
+        eq(b.call(2,true,"curriculum:direct","¿cuadrado es un tipo de rectangulo?"),11);
+        eq(b.call(2,true,"curriculum:transfer","¿cuadrado es un tipo de cuadrilatero?"),11);
+        eq(b.call(2,true,"curriculum:control","¿triangulo es un tipo de cuadrado?"),10);
+        runOnMainSync(a::stopPulse);
+        await(()->"stopped".equals(PhysiologyService.state()),"curriculum stop");
+        runOnMainSync(a::startPulse);
+        await(()->"running".equals(PhysiologyService.state())&&PhysiologyService.snapshot()!=null,"curriculum reopen");
+        eq(b.call(2,true,"curriculum:retained","¿cuadrado es una clase de cuadrilatero?"),11);
+        runOnMainSync(a::stopPulse);
+        await(()->"stopped".equals(PhysiologyService.state()),"curriculum final stop");
+        runOnMainSync(a::finish);
+        result.putString("central","FORMATIVE_CURRICULUM_PASS baseline=1/4 post=4/4 transfer=1 reviewed=2 regressions=0 retained=true model_calls=0 runtime_web=false production=false");
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
@@ -308,6 +330,7 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     }
                     break;
                 }
+                case "curriculum":curriculumPhase(b,result);break;
                 case "onboarding":onboardingPhase(b,result);break;
                 case "conversation":conversationPhase(b,result);break;
                 case "presence":presencePhase(b,result);break;

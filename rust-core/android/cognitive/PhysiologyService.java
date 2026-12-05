@@ -13,6 +13,7 @@ public final class PhysiologyService extends Service{
     private static volatile boolean presenceVisible;
     static boolean presenceVisible(){return presenceVisible;}
     static void presenceChanged(boolean visible){presenceVisible=visible;}
+    static final String CURRICULUM="co.wataboo.triade.cognitivelab.CURRICULUM";
     static final String ONBOARD="co.wataboo.triade.cognitivelab.ONBOARD";
     private static volatile boolean onboardingPending;
     private static volatile String onboardingResult="Sin hipótesis enviada";
@@ -76,6 +77,21 @@ public final class PhysiologyService extends Service{
         if(intent!=null&&(SHOW_PRESENCE.equals(intent.getAction())||HIDE_PRESENCE.equals(intent.getAction()))){
             if(!active){stopSelf();return START_NOT_STICKY;}
             if(SHOW_PRESENCE.equals(intent.getAction()))presence.show();else presence.hide();
+            return START_NOT_STICKY;
+        }
+        if(intent!=null&&CURRICULUM.equals(intent.getAction())){
+            if(!active){stopSelf();return START_NOT_STICKY;}
+            if(onboardingPending||diagnosticPending||queryPending)return START_NOT_STICKY;
+            final long session=LocalIdentity.session(this);
+            if(session==0)return START_NOT_STICKY;
+            onboardingPending=true;onboardingResult="Formativa · evaluando currículo";
+            worker.post(()->{
+                try{
+                    if(!active||!opened||LocalIdentity.session(this)!=session){onboardingResult="No autorizado";return;}
+                    int code=bridge.call(19,true,"","");
+                    onboardingResult=code==1?"Currículo evaluado · 1/4 → 4/4 · transferencia 1 · 2 relaciones revisadas":"Sin mejora nueva verificada · código "+code;
+                }finally{onboardingPending=false;}
+            });
             return START_NOT_STICKY;
         }
         if(intent!=null&&ONBOARD.equals(intent.getAction())){

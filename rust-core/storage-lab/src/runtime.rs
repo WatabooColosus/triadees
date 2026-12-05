@@ -370,6 +370,52 @@ impl Central{
     /// Source is a trusted adapter reference, not proof. No model call.
     /// Explicit user-supplied taxonomy proposal, NOT a trusted assessment.
     /// Allows a clean installation to acquire vocabulary without asserting truth.
+    /// Versioned, externally sourced curriculum, distinct from user hypotheses.
+    /// Fixed trusted adapter; cannot be supplied or rewritten by Blood.
+    /// Source map: docs/TRIADE_RUST_M09_FORMATIVE_CURRICULUM.md.
+    pub fn teach_geometry_v1(&mut self,g:Grants<'_>)->Result<String>{
+        self.check(g,true)?;
+        neuron_registry::require(&self.conn,"creator","creator",Effect::ProposeLearning)?;
+        neuron_registry::require(&self.conn,"trainer","trainer",Effect::WriteExperimentalMemory)?;
+        let run="catalog:geometry-v1";
+        let source="openstax:contemporary-math:10.4";
+        let duplicate:i64=self.conn.query_row("SELECT count(*) FROM lessons WHERE run=?1",[run],|row|row.get(0))?;
+        let count:i64=self.conn.query_row("SELECT count(*) FROM lessons",[],|row|row.get(0))?;
+        let messages:i64=self.conn.query_row("SELECT count(*) FROM neural_messages",[],|row|row.get(0))?;
+        if duplicate!=0||count>=128||messages>254{return Err(Error::Conflict);}
+        let time=self.hypothalamus.last_event_time()?.checked_add(1).ok_or(Error::Overflow)?.max(1);
+        let assessed_at=time.checked_add(1).ok_or(Error::Overflow)?;
+        let t=|a:&str,b:&str|Triple{subject:a.into(),relation:Relation::IsA,object:b.into()};
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("INSERT INTO neural_messages VALUES(?1,'learning_need','cuadrado','is-a','rectangulo',?2,'delivering')",params![run,source])?;
+        tx.execute("INSERT INTO lessons(run,subject,relation,object,state) VALUES(?1,'cuadrado','is-a','rectangulo','intent')",[run])?;
+        tx.commit()?;
+        let raw="C\tcuadrado\tcuadrado\nC\trectangulo\trectangulo\nC\tcuadrilatero\tcuadrilatero\nC\ttriangulo\ttriangulo\nH\tcuadrado\tis-a\trectangulo\tsupports\nH\trectangulo\tis-a\tcuadrilatero\tsupports";
+        let receipt=self.hypothalamus.propose(run,source,time,raw)?;
+        if !receipt.starts_with("proposed=2:concepts=")||!receipt.ends_with(":duplicates=0"){return Err(Error::Conflict);}
+        let handoff=self.hypothalamus.pending_handoff(run)?.ok_or(Error::Conflict)?;
+        use triade_core::packet::{Binding,Organ};
+        use triade_core::trainer::Expected;
+        handoff.validate(&Binding{scope:&self.scope,run_id:run,producer:Organ::Creator,receiver:Organ::Trainer,now_ms:time as u64}).map_err(|_|Error::InvalidInput)?;
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("UPDATE lessons SET state='proposed',receipt=?1 WHERE run=?2 AND state='intent'",params![receipt,run])?!=1{return Err(Error::Conflict);}
+        if tx.execute("UPDATE neural_messages SET state='delivered' WHERE run=?1 AND kind='learning_need' AND state='delivering'",[run])?!=1{return Err(Error::Conflict);}
+        tx.execute("INSERT INTO neural_messages VALUES(?1,'competency_proposal','cuadrado','is-a','rectangulo',?2,'pending')",params![run,handoff.packet_id])?;
+        tx.commit()?;
+        // Evidence from a different publisher than the proposal. The
+        // transfer relation is NOT included among the taught edges.
+        let evidence=[
+            IndependentEvidence{claim_id:format!("{run}:hyp:4"),triple:t("cuadrado","rectangulo"),polarity:Polarity::Supports,reference:"mathworld:Quadrilateral:inclusive".into()},
+            IndependentEvidence{claim_id:format!("{run}:hyp:5"),triple:t("rectangulo","cuadrilatero"),polarity:Polarity::Supports,reference:"mathworld:Rectangle:definition".into()}
+        ];
+        let cases=[
+            Case{id:"direct1".into(),query:t("cuadrado","rectangulo"),expected:Expected::Supported},
+            Case{id:"direct2".into(),query:t("rectangulo","cuadrilatero"),expected:Expected::Supported},
+            Case{id:"transfer".into(),query:t("cuadrado","cuadrilatero"),expected:Expected::Supported},
+            Case{id:"control".into(),query:t("triangulo","cuadrado"),expected:Expected::Unknown}
+        ];
+        self.assess_from_trusted_adapter(g,run,assessed_at,&evidence,&cases)
+    }
     pub fn onboard_hypothesis(&mut self,g:Grants<'_>,run:&str,subject:&str,object:&str,source:&str)->Result<()>{
         self.check(g,true)?;
         neuron_registry::require(&self.conn,"creator","creator",Effect::ProposeLearning)?;
@@ -493,6 +539,21 @@ mod certification_tests{
         }
     }
     impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    #[test]
+    fn sourced_curriculum_improves_from_clean_and_retains_transfer(){
+        let root=Temp::new();let mut r=Central::open(&root.0,"lab",g()).unwrap();
+        let denied=Grants{scope:"lab",query:true,learning:false,diagnostic:false};
+        assert!(r.teach_geometry_v1(denied).is_err());
+        let receipt=r.teach_geometry_v1(g()).unwrap();
+        assert!(receipt.starts_with("ImprovedExperimental:1/4/4:transfer=1/2:reviewed=2:regressions=0:model_calls=0"),"{receipt}");
+        assert!(r.teach_geometry_v1(g()).is_err());
+        assert_eq!(r.lesson_state(g(),"catalog:geometry-v1").unwrap().as_deref(),Some("reviewed"));
+        assert!(matches!(r.query(g(),"transfer1","¿cuadrado es un tipo de cuadrilatero?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Supported(_),..}));
+        drop(r);
+        let mut r=Central::open(&root.0,"lab",g()).unwrap();
+        assert!(matches!(r.query(g(),"transfer2","¿cuadrado es una clase de cuadrilatero?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Supported(_),..}));
+        assert!(r.integrity(g()).unwrap());
+    }
     #[test]
     fn clean_onboarding_retains_vocabulary_not_truth(){
         let root=Temp::new();let mut r=Central::open(&root.0,"lab",g()).unwrap();
