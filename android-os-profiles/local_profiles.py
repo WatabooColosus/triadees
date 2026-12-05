@@ -189,6 +189,55 @@ def _title(question):
     return title or "Conversación"
 
 
+def _history_overview(con, owner, current_turn):
+    # All eligible conversations are counted; the bounded response shows examples,
+    # never claims to be a complete semantic summary of all answers.
+    where = (
+        " FROM turns t JOIN conversations c ON c.id=t.conversation "
+        "WHERE c.owner=? AND t.status='completed' AND t.id<>? "
+        "AND NOT EXISTS (SELECT 1 FROM memory_excluded e WHERE e.turn=t.id)"
+    )
+    args = (owner, current_turn)
+    counts = con.execute(
+        "SELECT count(*),count(DISTINCT c.id)" + where, args
+    ).fetchone()
+    if not counts[0]:
+        return "No hay mensajes anteriores autorizados para resumir.", []
+    rows = con.execute(
+        "SELECT t.id,t.question,c.id AS cid" + where + " ORDER BY t.rowid DESC LIMIT 12",
+        args,
+    )
+    import semantic_memory
+
+    answer = f"Historial autorizado: {counts[0]} mensajes en {counts[1]} chats. "
+    answer += "Ejemplos recientes (no es un resumen completo):"
+    sources = []
+    for row in rows:
+        text = row["question"]
+        if "<|" in text or "\x00" in text:
+            continue
+        if any(hit["conversation"] == row["cid"] for hit in sources):
+            continue
+        excerpt = text[:42].replace("\n", " ").strip()
+        addition = " • " + excerpt + ("…" if len(text) > 42 else "")
+        if len((answer + addition).encode("utf-8")) > 320:
+            continue
+        answer += addition
+        sources.append(
+            {
+                "turn": row["id"],
+                "conversation": row["cid"],
+                "question": text,
+                "text_sha256": semantic_memory.digest(text),
+                "score": None,
+                "exact_phrase": False,
+            }
+        )
+        if len(sources) == 3:
+            break
+    return answer, sources
+
+
 def _send(root, token, ident, question, transport, use_memory=True):
     owner = _owner(root, token)
     if (
@@ -229,7 +278,27 @@ def _send(root, token, ident, question, transport, use_memory=True):
     recall_state = "not_requested"
     memory_reply = None
     name_query = semantic_memory.is_name_query(question)
-    if name_query:
+    overview_query = " ".join(semantic_memory._tokens(question)) in {
+        "dame un resumen completo de todo lo que hemos hablado",
+        "resume todo lo que hemos hablado",
+        "dame un resumen de todo lo que hemos hablado",
+        "que hemos hablado en todas las conversaciones",
+        "resumen de todas mis conversaciones",
+    }
+    if overview_query:
+        memory_reply = "No consulté Bodega porque la memoria está desactivada."
+        if use_memory is True:
+            try:
+                with closing(_connect(root)) as con:
+                    if semantic_memory.auto_status(con, owner)["enabled"]:
+                        memory_reply, recall = _history_overview(con, owner, turn)
+                        recall_state = "history_overview"
+                    else:
+                        recall_state = "index_paused"
+            except Exception:  # noqa: BLE001 - no unverified history
+                memory_reply = "No pude consultar el historial autorizado."
+                recall_state = "unavailable"
+    elif name_query:
         memory_reply = "No puedo confirmar tu nombre con la información disponible."
         if use_memory is not True:
             memory_reply = (
@@ -339,12 +408,27 @@ def _send(root, token, ident, question, transport, use_memory=True):
             result.get("memory_lookup_response") is True
             and status == "completed"
             and len(recall) == 1
+            and not overview_query
+        )
+        overview_answered = (
+            overview_query
+            and recall_state == "history_overview"
+            and result.get("memory_lookup_response") is True
+            and status == "completed"
         )
         evidence["recall"] = {
-            "state": "source_answered"
-            if source_answered
-            else ("included" if used else ("not_included" if recall else recall_state)),
-            "method": "declared_name" if name_query else "hybrid",
+            "state": "history_overview"
+            if overview_answered
+            else (
+                "source_answered"
+                if source_answered
+                else (
+                    "included" if used else ("not_included" if recall else recall_state)
+                )
+            ),
+            "method": "history_overview"
+            if overview_query
+            else ("declared_name" if name_query else "hybrid"),
             "sources": [
                 {
                     key: hit[key]
@@ -358,7 +442,7 @@ def _send(root, token, ident, question, transport, use_memory=True):
                 }
                 for hit in recall
             ]
-            if used or source_answered
+            if used or source_answered or overview_answered
             else [],
         }
         evidence["hypothalamus"] = result.get(

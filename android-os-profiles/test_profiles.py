@@ -87,6 +87,41 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(op(token, "localHistory", id=empty)["turns"], [])
             self.assertEqual(len(op(token, "localList")["conversations"]), 2)
 
+    def test_history_overview_uses_authorized_previous_chats(self):
+        with tempfile.TemporaryDirectory() as root:
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            transport = Transport()
+            token = op(
+                "", "localRegister", username="overview", password="test-only-pass"
+            )["token"]
+            for text, allowed in (
+                ("Aprender bateria", True),
+                ("Explorar el espacio", True),
+                ("Clave ficticia privada", False),
+            ):
+                cid = op(token, "localNew")["id"]
+                op(token, "localSend", id=cid, text=text, use_memory=allowed)
+            cid = op(token, "localNew")["id"]
+            result = op(
+                token,
+                "localSend",
+                id=cid,
+                text="Dame un resumen completo de todo lo que hemos hablado",
+            )
+            self.assertEqual(result["status"], "completed", result)
+            answer = result["turns"][-1]["answer"]
+            self.assertIn("2 mensajes en 2 chats", answer)
+            self.assertIn("Aprender bateria", answer)
+            self.assertIn("Explorar el espacio", answer)
+            self.assertNotIn("Clave ficticia privada", answer)
+            self.assertEqual(result["last"]["recall"]["state"], "history_overview")
+            self.assertEqual(len(result["last"]["recall"]["sources"]), 2)
+
     def test_failed_generation_is_not_template(self):
         with tempfile.TemporaryDirectory() as root:
 
