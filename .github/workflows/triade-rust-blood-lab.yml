@@ -1,7 +1,7 @@
 name: Tríade Rust M04 Blood native inference
 on:
   push:
-    branches: [triade-rust-blood-lab, triade-rust-cognitive-lab, triade-rust-context-lab, triade-rust-packet-lab, triade-rust-crystal-lab, triade-rust-pv14-lab, triade-rust-teaching-lab, triade-rust-competency-lab]
+    branches: [triade-rust-blood-lab, triade-rust-cognitive-lab, triade-rust-context-lab, triade-rust-packet-lab, triade-rust-crystal-lab, triade-rust-pv14-lab, triade-rust-teaching-lab, triade-rust-competency-lab, triade-rust-qualia-education-lab]
     paths: ['rust-core/blood-lab/**','rust-core/core/**','rust-core/model-store-lab/**','rust-core/storage-lab/**','.github/workflows/triade-rust-blood-lab.yml']
   workflow_dispatch:
 permissions:
@@ -62,6 +62,8 @@ jobs:
           "$A" models/education/archive.sqlite3 import models/education | tee archive-host-import.txt
           "$A" models/education/archive.sqlite3 verify | tee archive-host-verify.txt
           diff archive-host-import.txt archive-host-verify.txt
+          "$A" models/education/archive.sqlite3 feedback | tee qualia-host.txt
+          grep -E '^QUALIA_FEEDBACK_PASS need=(Observe|Research|ReviewRegression) proposal=(true|false) learned=false production=false$' qualia-host.txt
           grep -E '^EDUCATION_ARCHIVE_PASS baseline=[0-9]+ post=[0-9]+ decision=[A-Za-z]+ runs=5 cases=5 production=false$' archive-host-verify.txt
       - name: Build native ARM64 and x86-64 bridge
         run: |
@@ -122,6 +124,8 @@ jobs:
           adb shell "$D/education-archive" "$D/education/archive.sqlite3" import "$D/education" | tr -d '\r' | tee archive-android-import.txt
           adb shell "$D/education-archive" "$D/education/archive.sqlite3" verify | tr -d '\r' | tee archive-android-verify.txt
           diff archive-android-import.txt archive-android-verify.txt
+          adb shell "$D/education-archive" "$D/education/archive.sqlite3" feedback | tr -d '\r' | tee qualia-android.txt
+          grep -E '^QUALIA_FEEDBACK_PASS need=(Observe|Research|ReviewRegression) proposal=(true|false) learned=false production=false$' qualia-android.txt
           grep -E '^EDUCATION_ARCHIVE_PASS baseline=[0-9]+ post=[0-9]+ decision=[A-Za-z]+ runs=5 cases=5 production=false$' archive-android-verify.txt
           adb pull "$D/education" education-android
           test -s education-android/report.txt
@@ -134,6 +138,7 @@ jobs:
             rust-core/blood-lab/android.txt
             rust-core/blood-lab/emulator.log
             rust-core/blood-lab/archive-*.txt
+            rust-core/blood-lab/qualia-*.txt
             rust-core/blood-lab/teaching-host.txt
             rust-core/blood-lab/teaching-android.txt
             rust-core/blood-lab/models/education/

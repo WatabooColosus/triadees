@@ -164,6 +164,15 @@ impl Archive {
         Ok(Self::read(&self.conn,owner,session)?.map(|(_,result)|result))
     }
 
+    /// Derive feedback exclusively from a re-scored archived session.
+    /// No packet is committed to the production store or dispatched.
+    pub fn feedback(&self, owner: &str, session: &str) -> Result<Option<triade_core::qualia::Feedback>> {
+        let Some(evaluation) = self.recover(owner, session)? else { return Ok(None); };
+        let evidence = format!("archive:{session}");
+        Ok(Some(triade_core::qualia::education_feedback(owner, session, &evidence, evaluation)
+            .map_err(|_| Error::InvalidInput)?))
+    }
+
     pub fn integrity(&self) -> Result<String> {
         Ok(self.conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?)
     }

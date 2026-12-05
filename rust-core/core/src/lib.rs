@@ -11,6 +11,7 @@ pub mod hypothalamus;
 pub mod lease;
 pub mod model_router;
 pub mod packet;
+pub mod qualia;
 pub mod task;
 
 pub const CONTRACT_VERSION: i32 = 1;

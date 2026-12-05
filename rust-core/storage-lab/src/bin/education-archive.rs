@@ -6,6 +6,15 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     assert!(args.len()==3 || args.len()==4,"education-archive DB import|verify [EVIDENCE_DIR]");
     let mut archive=Archive::open(Path::new(&args[1])).expect("isolated education database");
+    if args[2] == "feedback" {
+        assert_eq!(args.len(),3);
+        let feedback=archive.feedback("lab-fixture","luma-1").unwrap().expect("archived feedback");
+        assert!(archive.feedback("different-owner","luma-1").unwrap().is_none());
+        assert_eq!(archive.integrity().unwrap(),"ok");
+        println!("QUALIA_FEEDBACK_PASS need={:?} proposal={} learned=false production=false",
+            feedback.need,feedback.proposal.is_some());
+        return;
+    }
     let result=match args[2].as_str() {
         "import" => {
             assert_eq!(args.len(),4);
