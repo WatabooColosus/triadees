@@ -7,10 +7,12 @@ use triade_core::{ontology::{Triple,Relation,Polarity,Answer},hybrid::ResultKind
 fn t(a:&str,b:&str)->Triple{Triple{subject:a.into(),relation:Relation::IsA,object:b.into()}}
 fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
     let scope="android-cognitive-lab";
-    let g=Grants{scope,query:true,learning:matches!(op,1|3|4|6),diagnostic:false};
+    let g=Grants{scope,query:true,learning:matches!(op,1|3|4|6),diagnostic:op==9};
     let admin=GovernanceGrant{scope,authorized:true};
-    let mut c=Central::open(Path::new(root),scope,g).map_err(|_|())?;
-    match op{
+    if op==10{return resident_requests(Path::new(root));}
+    // Diagnostic operation is explicitly resident-only; never creates a
+    // temporary Central merely to execute this effect.
+    with_central(Path::new(root),g,op==9,|c|match op{
         1=>{
             c.seed_from_trusted_adapter(g,"seed1",&t("perro","animal"),"fixture:source1","fixture:review1",1).map_err(|_|())?;
             c.seed_from_trusted_adapter(g,"seed2",&t("luna","individuo"),"fixture:source2","fixture:review2",2).map_err(|_|())?;
@@ -62,8 +64,17 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
             if !f.adaptation.advice.iter().any(|a|a.action==Action::ReviewKnowledge)||!c.integrity(g).map_err(|_|())?{return Err(());}
             Ok(21)
         }
+        9=>{
+            let mission=c.diagnostic(g).map_err(|_|())?;
+            i32::try_from(mission).map_err(|_|())
+        }
+        11=>{
+            let f=c.cognitive_frame(g,None).map_err(|_|())?;
+            let count=f.history.episodes.iter().filter(|e|e.kind==triade_core::crystal::EpisodeKind::Diagnostic&&e.outcome==triade_core::crystal::EpisodeOutcome::Verified).count();
+            i32::try_from(count).map_err(|_|())
+        }
         _=>Err(()),
-    }
+    })
 }
 /// Safety: pointers refer to live C-owned arrays of the declared lengths,
 /// valid until return. JNI adapter bounds and copies all Java inputs.
@@ -72,7 +83,7 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
 pub unsafe extern "C" fn triade_cognitive_call(root:*const u8,root_len:usize,op:i32,authorized:i32,
     reference:*const u8,reference_len:usize,input:*const u8,input_len:usize)->i32{
     if authorized!=1{return -1;}
-    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=8).contains(&op){return -2;}
+    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=11).contains(&op){return -2;}
     catch_unwind(AssertUnwindSafe(||{
         let decode=|p:*const u8,n:usize|->Result<String,()>{
             let b=unsafe{std::slice::from_raw_parts(p,n)};
@@ -105,8 +116,7 @@ pub unsafe extern "C" fn triade_cognitive_blood(root:*const u8,root_len:usize,mo
         }else{None};
         let admission=Admission{now_ms:now.max(0) as u64,sample,inventory:Inventory{qwen_verified:true,generation_backend_ready:true,..Default::default()},residency:match resident{0=>Residency::Empty,1=>Residency::Idle{model:Model::Qwen,backend:Backend::Cpu,idle_since_ms:now.max(0) as u64},_=>Residency::Unknown},authorized:true,cpu_verified:true};
         let g=Grants{scope:"android-cognitive-lab",query:true,learning:false,diagnostic:false};
-        let Ok(mut c)=Central::open(Path::new(&root),g.scope,g) else{return -3;};
-        let result=c.hybrid_query(g,&reference,&input,&admission,|system,prompt,limit|{
+        let result=with_central(Path::new(&root),g,false,|c|c.hybrid_query(g,&reference,&input,&admission,|system,prompt,limit|{
             let path=CString::new(model).map_err(|_|())?;
             let sys=CString::new(system).map_err(|_|())?;
             let prompt=CString::new(prompt).map_err(|_|())?;
@@ -114,7 +124,7 @@ pub unsafe extern "C" fn triade_cognitive_blood(root:*const u8,root_len:usize,mo
             let size=unsafe{generate(path.as_ptr(),sys.as_ptr(),prompt.as_ptr(),limit as i32,out.as_mut_ptr(),out.len(),stats.as_mut_ptr())};
             if size<=0||size as usize>out.len()||!(1..=512).contains(&stats[0])||stats[1]<1||stats[1]>limit as i32||stats[2..]!=[2,0,1024]{return Err(());}
             out.truncate(size as usize);String::from_utf8(out).map_err(|_|())
-        });
+        }).map_err(|_|()));
         let Ok(result)=result else{return -3;};
         match (result.model_calls,result.kind){
             (0,ResultKind::Symbolic{..})=>30,
@@ -132,8 +142,27 @@ pub unsafe extern "C" fn triade_cognitive_blood(root:*const u8,root_len:usize,mo
 use std::sync::Mutex;
 use std::path::PathBuf;
 use triade_storage_lab::life::{Ledger,Health};
-use triade_core::{adaptive::{Planner,Plan,Residency,Sample,Power,Backend},model_router::{Inventory,Model}};
-struct Supervisor { root:PathBuf, ledger:Ledger, planner:Planner }
+use triade_core::{adaptive::{Plan,Residency,Sample,Power,Backend},model_router::Model};
+struct ResidentCentral {root:PathBuf,central:Central,requests:i32}
+static CENTRAL:Mutex<Option<ResidentCentral>>=Mutex::new(None);
+fn with_central<T,F:FnOnce(&mut Central)->Result<T,()>>(root:&Path,g:Grants<'_>,resident_only:bool,f:F)->Result<T,()>{
+    // Keep reservation during the operation. A competing JNI call fails
+    // immediately rather than opening another writer or blocking the UI.
+    let mut slot=CENTRAL.try_lock().map_err(|_|())?;
+    if let Some(s)=slot.as_mut(){
+        if s.root!=root{return Err(());}
+        s.requests=s.requests.checked_add(1).ok_or(())?;
+        return f(&mut s.central);
+    }
+    if resident_only{return Err(());}
+    let mut c=Central::open(root,g.scope,g).map_err(|_|())?;
+    f(&mut c)
+}
+fn resident_requests(root:&Path)->Result<i32,()>{
+    let slot=CENTRAL.try_lock().map_err(|_|())?;
+    match slot.as_ref(){Some(s) if s.root==root=>Ok(s.requests),None=>Ok(-1),_=>Err(())}
+}
+struct Supervisor { root:PathBuf, ledger:Ledger }
 static SUPERVISOR:Mutex<Option<Supervisor>>=Mutex::new(None);
 fn pulse(root:&Path,op:i32,now:i64,ram:i64,thermal:i32,battery:i32,plugged:i32,low:i32,resident:i32)->Result<i64,()>{
     let mut slot=SUPERVISOR.lock().map_err(|_|())?;
@@ -142,11 +171,16 @@ fn pulse(root:&Path,op:i32,now:i64,ram:i64,thermal:i32,battery:i32,plugged:i32,l
     match op{
         0=>{
             if slot.is_some(){return Err(());}
+            let mut central_slot=CENTRAL.try_lock().map_err(|_|())?;
+            if central_slot.is_some(){return Err(());}
+            let g=Grants{scope:"android-cognitive-lab",query:true,learning:false,diagnostic:true};
+            let mut central=Central::open(root,g.scope,g).map_err(|_|())?;
+            central.reconcile_diagnostics(g).map_err(|_|())?;
             let mut ledger=Ledger::open(&path).map_err(|_|())?;
             ledger.reconcile_interrupted().map_err(|_|())?;
             let cycle=ledger.tick().map_err(|_|())?;
-            let s=Supervisor{root:root.to_path_buf(),ledger,planner:Planner::default()};
-            *slot=Some(s);
+            *central_slot=Some(ResidentCentral{root:root.to_path_buf(),central,requests:0});
+            *slot=Some(Supervisor{root:root.to_path_buf(),ledger});
             Ok(cycle)
         }
         1=>{
@@ -156,14 +190,22 @@ fn pulse(root:&Path,op:i32,now:i64,ram:i64,thermal:i32,battery:i32,plugged:i32,l
                 Some(Sample{sampled_at_ms:now as u64,available_mib:ram as u64,thermal:thermal as u8,battery_percent:battery as u8,power:if plugged==1{Power::External}else{Power::Battery},low_memory:low==1})
             }else{None};
             let residency=match resident{0=>Residency::Empty,1=>Residency::Idle{model:Model::Qwen,backend:Backend::Cpu,idle_since_ms:now.max(0) as u64},_=>Residency::Unknown};
-            let plan=s.planner.plan(now.max(0) as u64,sample,residency,None,Inventory::default(),true,false);
+            let g=Grants{scope:"android-cognitive-lab",query:true,learning:false,diagnostic:false};
+            // Pulse still advances during a busy synchronous inference. The
+            // observation cannot be applied to the occupied Central yet.
+            let mut central_slot=match CENTRAL.try_lock(){Ok(s)=>s,Err(std::sync::TryLockError::WouldBlock)=>return Ok(2),Err(_)=>return Err(())};
+            let central=central_slot.as_mut().filter(|c|c.root==root).ok_or(())?;
+            let plan=central.central.monitor_resources(g,now.max(0) as u64,sample,residency).map_err(|_|())?;
             // Only Hold permits an idle cache to remain. No model is loaded
             // by this observer, and a busy native engine cannot be cancelled.
             Ok(i64::from(plan!=Plan::Hold))
         }
         2=>{
             let s=slot.as_mut().ok_or(())?;
+            let mut central_slot=CENTRAL.try_lock().map_err(|_|())?;
+            if central_slot.as_ref().is_none_or(|c|c.root!=root){return Err(());}
             s.ledger.stop().map_err(|_|())?;
+            *central_slot=None;
             *slot=None;Ok(0)
         }
         3|4|5=>{

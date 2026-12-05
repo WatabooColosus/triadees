@@ -357,6 +357,18 @@ impl Central{
         self.check(g,false)?;
         Ok(self.conn.query_row("SELECT state FROM lessons WHERE run=?1",[run],|r|r.get(0)).optional()?)
     }
+    /// Service observer and inference use the same process-resident planner.
+    /// No demand means no model may be loaded by the observer.
+    pub fn monitor_resources(&mut self,g:Grants<'_>,now:u64,sample:Option<triade_core::adaptive::Sample>,residency:triade_core::adaptive::Residency)->Result<triade_core::adaptive::Plan>{
+        self.check(g,false)?;
+        Ok(self.planner.plan(now,sample,residency,None,triade_core::model_router::Inventory::default(),true,false))
+    }
+    /// Startup reconciliation is separate from execution. Never dispatch here.
+    pub fn reconcile_diagnostics(&mut self,g:Grants<'_>)->Result<usize>{
+        self.check(g,false)?;
+        if !g.diagnostic{return Err(Error::NotOwner);}
+        self.physiology.recover(&mut self.life,&mut self.queue)
+    }
     pub fn diagnostic(&mut self,g:Grants<'_>)->Result<i64>{
         self.check(g,false)?;
         if !g.diagnostic{return Err(Error::NotOwner);}

@@ -50,7 +50,7 @@ public final class PhysiologyService extends Service{
                 long policy=bridge.pulse(1);
                 long cycle=bridge.pulse(3);
                 if(policy<0||cycle<=cycles)throw new IllegalStateException("pulse");
-                cycles=cycle;state=policy==0?"running":"resource_limited";
+                cycles=cycle;state=policy==0?"running":policy==2?"central_busy":"resource_limited";
                 if(active)worker.postDelayed(this,2000);
             }catch(Throwable e){fail();}
         }
@@ -62,6 +62,12 @@ public final class PhysiologyService extends Service{
             worker.removeCallbacks(tick);
             worker.post(()->{
                 long status=opened?bridge.pulse(2):0;
+                // A synchronous call may still own Central. Never mark
+                // stopped until the native writer is actually released.
+                long deadline=SystemClock.elapsedRealtime()+125000;
+                while(status==-3&&SystemClock.elapsedRealtime()<deadline){
+                    SystemClock.sleep(200);status=bridge.pulse(2);
+                }
                 CognitiveBridge.residentControl(1);
                 state=status==0?"stopped":"failed";
                 thread.quitSafely();

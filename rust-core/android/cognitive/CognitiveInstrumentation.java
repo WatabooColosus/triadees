@@ -24,6 +24,17 @@ public final class CognitiveInstrumentation extends Instrumentation {
         await(()->PhysiologyService.cycles()>=old+3,"heartbeat");
         if(b.pulse(5)!=3)throw new IllegalStateException("not fresh");
         long live=b.pulse(3);
+        eq(b.call(10,true,"",""),0);
+        if(phase.equals("service-clean")){
+            eq(b.call(9,false,"",""),-1);
+            eq(b.call(11,true,"",""),0);
+            if(b.call(9,true,"","")<=0)throw new IllegalStateException("runner diagnostic");
+            eq(b.call(11,true,"",""),1);
+            eq(b.call(10,true,"",""),3);
+        }else{eq(b.call(11,true,"",""),1);}
+        int before=b.call(10,true,"","");
+        eq(b.call(2,true,"service:"+phase,"¿Perro es un tipo de animal?"),11);
+        eq(b.call(10,true,"",""),before+1);
         if(phase.equals("service-interrupt")){
             Bundle marker=new Bundle();
             marker.putString("stream","\nSERVICE_INTERRUPTION_ARMED cycle="+live+" pid="+Process.myPid()+"\n");
@@ -40,6 +51,10 @@ public final class CognitiveInstrumentation extends Instrumentation {
         getTargetContext().stopService(new android.content.Intent(getTargetContext(),PhysiologyService.class));
         await(()->"stopped".equals(PhysiologyService.state()),"stop");
         eq((int)b.pulse(5),1);
+        eq(b.call(10,true,"",""),-1);
+        eq(b.call(9,true,"",""),-3);
+        eq(b.call(11,true,"",""),1);
+        result.putString("central","RESIDENT_CENTRAL_PASS phase="+phase+" runner_verified=1 writer_released=true production=false");
         result.putString("blood","PHYSIOLOGY_SERVICE_PASS phase="+phase+" ticks>=4 clean_stop=true interruptions="+b.pulse(4)+" production=false");
     }
     @Override public void onStart(){
@@ -110,7 +125,7 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     break;
                 default:throw new IllegalArgumentException("phase");
             }
-            result.putString("stream","\n"+result.getString("blood","")+"\nCOGNITIVE_JNI_PASS phase="+phase+" pid="+Process.myPid()+" private=true production=false\n");
+            result.putString("stream","\n"+result.getString("blood","")+"\n"+result.getString("central","")+"\nCOGNITIVE_JNI_PASS phase="+phase+" pid="+Process.myPid()+" private=true production=false\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){
             result.putString("stream","\nCOGNITIVE_JNI_FAIL "+e.getClass().getSimpleName()+": "+e.getMessage()+"\n");

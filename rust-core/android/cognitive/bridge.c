@@ -60,7 +60,7 @@ JNIEXPORT jlong JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_puls
  if((*env)->ExceptionCheck(env))return -2;
  int32_t resident=op==1?triade_llama_resident_control_v1(0):0;
  int64_t result=triade_cognitive_pulse(data,(size_t)len,op,now,ram,thermal,battery,plugged,low,resident);
- if(op==1&&result!=0)triade_llama_resident_control_v1(1);
+ if(op==1&&(result==1||result<0))triade_llama_resident_control_v1(1);
  if(op==2)triade_llama_resident_control_v1(1);
  return result;
 }
