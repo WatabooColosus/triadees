@@ -28,8 +28,14 @@ export function healthSummary(device, ledger, now=Date.now()) {
  else add('supervisor','Continuidad Android','degraded','Servicio de vigilancia detenido','Activar continuidad','Supervisor');
  if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner original no conectado en este perfil','Consultar misiones','Misiones');
  else add('runner','Runner Full','unknown','Conexión informada; falta certificación integral','Consultar misiones','Misiones');
- if(ledger?.semantic_recall!==true)add('nomic','Nomic / memoria semántica','degraded','Embeddings nativos no integrados','Ver modelos','Modelos');
- else add('nomic','Nomic / memoria semántica','unknown','Integración informada; falta evidencia de recuperación','Ver laboratorio','Laboratorio');
+ const nomic=ledger?.nomic_diagnostic;
+ const nomicPass=nomic?.status==='PASS'&&nomic.model_sha256==='b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22'&&nomic.dimension===768&&Array.isArray(nomic.cases)&&nomic.cases.length===14&&nomic.cases.every(c=>c?.pass===true);
+ if(!current)add('nomic','Nomic v2 / inferencia','unknown','Sin consulta reciente del registro','Comprobar','Laboratorio');
+ else if(ledger.nomic_diagnostic_available!==true)add('nomic','Nomic v2 / inferencia','degraded','Diagnóstico nativo no disponible','Revisar laboratorio','Laboratorio');
+ else if(nomicPass)add('nomic','Nomic v2 / inferencia','ok','14/14 consultas sintéticas verificadas en este dispositivo; última prueba registrada','Ver evidencia','Laboratorio');
+ else if(nomic?.status==='BLOCKED')add('nomic','Nomic v2 / inferencia','degraded','Última prueba no aprobada: '+(nomic.reason||'revisar evidencia'),'Repetir prueba','Laboratorio');
+ else add('nomic','Nomic v2 / inferencia','unknown','Diagnóstico nativo integrado; falta prueba local','Ejecutar prueba','Laboratorio');
+ add('semantic','Bodega / memoria semántica',ledger?.semantic_recall===true?'unknown':'degraded',ledger?.semantic_recall===true?'Recuperación informada; falta certificación productiva':'Indexación y recuperación productiva pendientes','Ver Bodega','Bodega');
  const level=checks.some(c=>c.level==='blocked')?'blocked':checks.some(c=>c.level==='degraded')?'degraded':checks.some(c=>c.level==='unknown')?'unknown':'ok';
  return {level,checks,issues:checks.filter(c=>c.level!=='ok'),heartbeat,label:{blocked:'Bloqueo',degraded:'Degradado',unknown:'Sin verificar',ok:'Operativo'}[level]};
 }

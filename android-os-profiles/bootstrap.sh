@@ -30,7 +30,7 @@ replace(root + "NativeInference.java",
         " static native float[] embedNomic(String path,byte[] text);\n private static native byte[] generate(")
 replace(root + "ProviderTransport.java",
         " public synchronized int getCalls()",
-        " public synchronized String nomicProbe() throws Exception { return NomicProbe.run(context).toString(); }\n public synchronized int getCalls()")
+        " public synchronized String nomicProbe() throws Exception { try { return NomicProbe.run(context).toString(); } catch(Exception e) { return new org.json.JSONObject().put(\"status\",\"BLOCKED\").put(\"reason\",e instanceof IllegalStateException?\"resource_or_inference_guard\":e.getClass().getSimpleName()).toString(); } }\n public synchronized int getCalls()")
 PY
 # Bound build memory, not device memory. Keep the existing app ID and signing flow.
 printf '\norg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=768m\norg.gradle.workers.max=2\n' >> gradle.properties
@@ -71,6 +71,7 @@ edit(java,[
     }
     if("localStatus".equals(op)){
      try(android.content.res.AssetFileDescriptor fd=getAssets().openFd("qwen.gguf")){output.put("modelAssetBytes",fd.getLength());}
+     try(android.content.res.AssetFileDescriptor fd=getAssets().openFd("nomic.gguf")){output.put("nomicAssetBytes",fd.getLength());}catch(Exception ignored){}
      output.put("processPssMiB",android.os.Debug.getPss()/1024.0);
      output.put("pythonStarted",com.chaquo.python.Python.isStarted());
     }

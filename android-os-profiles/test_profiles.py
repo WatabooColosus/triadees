@@ -115,5 +115,48 @@ class ProfileTests(unittest.TestCase):
                 dispatch(root, "", "localDiagnostic", '{"command":"lab.storage"}')
 
 
+class NomicEvidenceTests(unittest.TestCase):
+    def test_evidence_is_persisted_and_owner_scoped(self):
+        class NomicTransport:
+            def nomicProbe(self):
+                return json.dumps(
+                    {
+                        "status": "PASS",
+                        "model_sha256": "b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22",
+                        "dimension": 768,
+                        "cases": [{"pass": True} for _ in range(14)],
+                    }
+                )
+
+        with tempfile.TemporaryDirectory() as root:
+            transport = NomicTransport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            a = op("", "localRegister", username="alice", password="passphrase-123")[
+                "token"
+            ]
+            self.assertTrue(op(a, "localStatus")["nomic_diagnostic_available"])
+            self.assertIsNone(op(a, "localStatus")["nomic_diagnostic"])
+            self.assertEqual(
+                op(a, "localDiagnostic", command="lab.nomic")["status"], "PASS"
+            )
+            op(a, "localLogout")
+            b = op("", "localRegister", username="bob", password="passphrase-456")[
+                "token"
+            ]
+            self.assertIsNone(op(b, "localStatus")["nomic_diagnostic"])
+            a = op("", "localLogin", username="alice", password="passphrase-123")[
+                "token"
+            ]
+            status = op(a, "localStatus")
+            self.assertEqual(status["nomic_diagnostic"]["status"], "PASS")
+            self.assertFalse(status["semantic_recall"])
+            self.assertEqual(op(a, "localList")["conversations"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

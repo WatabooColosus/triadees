@@ -17,6 +17,7 @@ from pathlib import Path
 
 _ITERATIONS = 600_000
 _SESSIONS = {}
+_NOMIC_SHA = "b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22"
 
 
 def _connect(root):
@@ -40,6 +41,9 @@ def _connect(root):
             provenance TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '{}',
             created TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE INDEX IF NOT EXISTS idx_turns_conversation ON turns(conversation);
+        CREATE TABLE IF NOT EXISTS nomic_diagnostics(
+            owner TEXT PRIMARY KEY REFERENCES accounts(id),
+            evidence TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS auth_attempts(
             name TEXT PRIMARY KEY, failed INTEGER NOT NULL, locked_until INTEGER NOT NULL);
     """)
@@ -298,7 +302,7 @@ def _diagnostic(root, command, transport):
             "semantic_recall": False,
         }
     if command == "lab.nomic":
-        if transport is None:
+        if not callable(getattr(transport, "nomicProbe", None)):
             return {"status": "BLOCKED", "reason": "native_transport_unavailable"}
         result = json.loads(str(transport.nomicProbe()))
         if result.get("status") not in {"PASS", "BLOCKED"}:
@@ -362,6 +366,26 @@ def dispatch(root, token, op, raw, transport=None):
             result = _send(root, token, args.get("id"), args.get("text"), transport)
         elif op == "localDiagnostic":
             result = _diagnostic(root, args.get("command"), transport)
+            if args.get("command") == "lab.nomic":
+                cases = result.get("cases")
+                valid = (
+                    result.get("model_sha256") == _NOMIC_SHA
+                    and result.get("dimension") == 768
+                    and isinstance(cases, list)
+                    and len(cases) == 14
+                    and all(
+                        isinstance(case, dict) and case.get("pass") is True
+                        for case in cases
+                    )
+                )
+                if result.get("status") == "PASS" and not valid:
+                    result = {"status": "BLOCKED", "reason": "invalid_nomic_evidence"}
+                result["checked_at_ms"] = int(time.time() * 1000)
+                with closing(_connect(root)) as con, con:
+                    con.execute(
+                        "INSERT OR REPLACE INTO nomic_diagnostics VALUES (?,?)",
+                        (owner, json.dumps(result, ensure_ascii=False)),
+                    )
         else:
             with closing(_connect(root)) as con, con:
                 if op == "localList":
@@ -421,7 +445,15 @@ def dispatch(root, token, op, raw, transport=None):
                             (owner,),
                         )
                     }
+                    nomic = con.execute(
+                        "SELECT evidence FROM nomic_diagnostics WHERE owner=?",
+                        (owner,),
+                    ).fetchone()
                     result = {
+                        "nomic_diagnostic_available": callable(
+                            getattr(transport, "nomicProbe", None)
+                        ),
+                        "nomic_diagnostic": json.loads(nomic[0]) if nomic else None,
                         "sqlite": con.execute("PRAGMA quick_check").fetchone()[0],
                         "foreign_keys_ok": con.execute(
                             "PRAGMA foreign_key_check"
