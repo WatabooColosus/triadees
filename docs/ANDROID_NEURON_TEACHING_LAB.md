@@ -26,3 +26,9 @@ validation are unchanged; full WorkerLoop still requires its real dependencies.
 Run the no-API import diagnostic again to test whether the isolated original
 Runner can operate without eagerly importing desktop execution dependencies.
 The original curriculum, applications and resolver tests are also mandatory.
+
+The second import diagnostic located the remaining eager worker dependency in
+`triade.services.supervisor`. Defer the engine import until the full service
+snapshot is requested. No receipt validators are removed or weakened. The
+original education lifecycle test job passed; native teaching and native
+Full Runner remain separate gates.
