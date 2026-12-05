@@ -168,9 +168,16 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
   if(ResidentOverlay.requested(this)&&Monitor.running&&Settings.canDrawOverlays(this)){moveTaskToBack(true);return;}
   super.onBackPressed();
  }'''),
+    ('    j.put("localUser",localUser);','    android.content.pm.PackageManager pm=getPackageManager();JSONObject hardware=new JSONObject();hardware.put("vulkan",pm.hasSystemFeature("android.hardware.vulkan.version"));hardware.put("camera",pm.hasSystemFeature("android.hardware.camera.any"));hardware.put("microphone",pm.hasSystemFeature("android.hardware.microphone"));hardware.put("bluetooth",pm.hasSystemFeature("android.hardware.bluetooth"));hardware.put("usbHost",pm.hasSystemFeature("android.hardware.usb.host"));hardware.put("location",pm.hasSystemFeature("android.hardware.location"));hardware.put("soc",Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE);j.put("hardwareInventory",hardware);\\n    j.put("localUser",localUser);'),
     ('    j.put("localUser",localUser);','    j.put("residentRequested",ResidentOverlay.requested(MainActivity.this));j.put("overlayGranted",Settings.canDrawOverlays(MainActivity.this));j.put("overlayAttached",ResidentOverlay.attached);\n    j.put("localUser",localUser);'),
     ('   if(localToken.isEmpty())return;\n   if(!java.util.Arrays.asList', '''   if("googleSignIn".equals(action)){runOnUiThread(()->beginGoogleLogin());return;}
    if(localToken.isEmpty()&&!java.util.Arrays.asList("updateCheck","updateInstall","installer").contains(action))return;
+   if("androidSettings".equals(action)){
+    settings(new Intent(Settings.ACTION_SETTINGS));return;
+   }
+   if("defaultAppsSettings".equals(action)){
+    settings(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));return;
+   }
    if("residentPermission".equals(action)){
     settings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));return;
    }
