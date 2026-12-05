@@ -1,0 +1,32 @@
+name: Tríade engine evidence policy
+on:
+  push:
+    branches: [triade-rust-engine-evidence-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-engine-evidence.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - name: Core policy tests
+        run: |
+          set -euo pipefail
+          mkdir -p target/engine-evidence
+          cargo +1.85.1 test --manifest-path core/Cargo.toml --offline 2>&1 | tee target/engine-evidence/core.txt
+          grep -E 'test engine_evidence::tests::evidence_gates_and_failure_invalidation .*ok' target/engine-evidence/core.txt
+          grep -E 'test engine_evidence::tests::mismatch_duplicates_and_resources .*ok' target/engine-evidence/core.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-evidence-policy
+          path: rust-core/target/engine-evidence/core.txt
