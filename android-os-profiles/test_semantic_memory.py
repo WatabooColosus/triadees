@@ -97,6 +97,52 @@ class SemanticMemoryTests(unittest.TestCase):
             )
             self.assertEqual(unrelated["last"]["recall"]["state"], "no_candidate")
 
+    def test_name_recall_without_model_or_false_claim(self):
+        with tempfile.TemporaryDirectory() as root:
+            transport = Transport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            token = op(
+                "", "localRegister", username="names", password="test-only-pass"
+            )["token"]
+            source = op(token, "localNew")["id"]
+            destination = op(token, "localNew")["id"]
+            with closing(_connect(root)) as con, con:
+                con.execute(
+                    "INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'completed')",
+                    ("name", source, "Me llamo Valeria mucho gusto"),
+                )
+            query = "Cómo te dije que me llamo"
+            before = op(token, "localSend", id=destination, text=query, use_memory=True)
+            self.assertEqual(before["last"]["recall"]["state"], "no_candidate")
+            self.assertIn("No puedo confirmar", before["turns"][-1]["answer"])
+            op(token, "localDiagnostic", command="memory.index", id=source)
+            disabled = op(token, "localSend", id=destination, text=query)
+            self.assertEqual(disabled["last"]["recall"]["state"], "not_requested")
+            result = op(token, "localSend", id=destination, text=query, use_memory=True)
+            self.assertEqual(result["last"]["recall"]["state"], "source_answered")
+            self.assertEqual(result["last"]["recall"]["sources"][0]["turn"], "name")
+            self.assertEqual(
+                result["turns"][-1]["answer"], "Me dijiste que te llamas Valeria."
+            )
+            self.assertFalse(hasattr(transport, "prompt"))
+            with closing(_connect(root)) as con, con:
+                con.execute(
+                    "INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'completed')",
+                    ("other_name", source, "Mi nombre es Mariana"),
+                )
+            op(token, "localDiagnostic", command="memory.index", id=source)
+            conflict = op(token, "localSend", id=destination, text=query, use_memory=True)
+            self.assertEqual(conflict["last"]["recall"]["state"], "ambiguous")
+            self.assertEqual(conflict["last"]["recall"]["sources"], [])
+            op(token, "localDiagnostic", command="memory.clear")
+            cleared = op(token, "localSend", id=destination, text=query, use_memory=True)
+            self.assertEqual(cleared["last"]["recall"]["state"], "no_candidate")
+
     def test_explicit_index_search_and_isolation(self):
         with tempfile.TemporaryDirectory() as root:
             transport = Transport()

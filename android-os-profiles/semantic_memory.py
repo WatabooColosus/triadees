@@ -96,6 +96,69 @@ def exact_phrase(query, document):
     return any(d[i : i + len(q)] == q for i in range(len(d) - len(q) + 1))
 
 
+def is_name_query(text):
+    return " ".join(_tokens(text)) in {
+        "como te dije que me llamo",
+        "como te dije que me llamaba",
+        "como me llamo",
+        "cual es mi nombre",
+        "recuerdas mi nombre",
+        "sabes como me llamo",
+        "te acuerdas de mi nombre",
+    }
+
+
+def _declared_name(text):
+    # Narrow first-person introduction, not a quotation or question.
+    match = re.fullmatch(
+        r"\s*(?i:me llamo|mi nombre es)\s+"
+        r"([^\W\d_]+(?: [^\W\d_]+){0,2}?)"
+        r"(?:[, .!]*\s+(?i:mucho gusto|un gusto|encantado|encantada))?"
+        r"[.! ]*",
+        text,
+    )
+    if not match:
+        return None
+    name = match.group(1)
+    if not all(word[0].isupper() for word in name.split()):
+        return None
+    if " ".join(_tokens(name)) in {"nadie", "no", "si", "no se", "desconocido"}:
+        return None
+    return name if len(name.encode("utf-8")) <= 80 else None
+
+
+def lookup_declared_name(con, owner):
+    rows = con.execute(
+        "SELECT s.turn,s.text_sha,t.question,c.id FROM semantic_turns s "
+        "JOIN turns t ON t.id=s.turn JOIN conversations c ON c.id=t.conversation "
+        "WHERE s.owner=? AND c.owner=? AND s.model_sha=? AND t.status='completed' "
+        "ORDER BY t.rowid DESC LIMIT ?",
+        (owner, owner, MODEL_SHA, CAP),
+    ).fetchall()
+    found = {}
+    for row in rows:
+        text = row["question"]
+        if digest(text) != row["text_sha"] or "<|" in text or "\x00" in text:
+            continue
+        name = _declared_name(text)
+        if name:
+            found.setdefault(
+                " ".join(_tokens(name)),
+                {
+                    "name": name,
+                    "turn": row["turn"],
+                    "conversation": row["id"],
+                    "question": text,
+                    "text_sha256": row["text_sha"],
+                    "score": None,
+                    "exact_phrase": False,
+                },
+            )
+    if len(found) == 1:
+        return "selected", next(iter(found.values()))
+    return ("ambiguous" if found else "no_candidate"), None
+
+
 def search(con, owner, text, transport):
     query = embed(transport, "query", text)
     rows = con.execute(

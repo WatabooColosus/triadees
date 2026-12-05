@@ -172,6 +172,7 @@ def _send(root, token, ident, question, transport, use_memory=False):
         or "\x00" in question
     ):
         raise ValueError("Mensaje de 1 a 512 bytes UTF-8, sin tokens de control")
+    import semantic_memory
     from mobile_cycle import run_slice
     from triade.models.android_native_provider import AndroidNativeProvider
 
@@ -197,9 +198,29 @@ def _send(root, token, ident, question, transport, use_memory=False):
     observed = []
     recall = []
     recall_state = "not_requested"
-    if use_memory is True:
-        import semantic_memory
-
+    memory_reply = None
+    name_query = semantic_memory.is_name_query(question)
+    if name_query:
+        memory_reply = "No puedo confirmar tu nombre con la información disponible."
+        if use_memory is not True:
+            memory_reply = (
+                "No consulté Bodega. Activa la recuperación para buscar tu nombre."
+            )
+        else:
+            try:
+                with closing(_connect(root)) as con:
+                    recall_state, hit = semantic_memory.lookup_declared_name(con, owner)
+                if hit:
+                    recall = [hit]
+                    memory_reply = "Me dijiste que te llamas " + hit["name"] + "."
+                elif recall_state == "ambiguous":
+                    memory_reply = (
+                        "Encontré declaraciones de nombres diferentes. "
+                        "No puedo confirmar cuál prefieres."
+                    )
+            except Exception:  # noqa: BLE001 - do not infer an identity
+                recall_state = "unavailable"
+    elif use_memory is True:
         try:
             with closing(_connect(root)) as con:
                 if semantic_memory.count(con, owner) == 0:
@@ -247,6 +268,7 @@ def _send(root, token, ident, question, transport, use_memory=False):
             AndroidNativeProvider(generate),
             history=history[-4:],
             recall=[hit["question"] for hit in recall],
+            memory_reply=memory_reply,
         )
         provenance = result.get("provider", "policy")
         answer = result.get("response")
@@ -281,10 +303,16 @@ def _send(root, token, ident, question, transport, use_memory=False):
             and status == "completed"
             and recall_in_prompt
         )
+        source_answered = (
+            result.get("memory_lookup_response") is True
+            and status == "completed"
+            and len(recall) == 1
+        )
         evidence["recall"] = {
-            "state": "included"
-            if used
-            else ("not_included" if recall else recall_state),
+            "state": "source_answered"
+            if source_answered
+            else ("included" if used else ("not_included" if recall else recall_state)),
+            "method": "declared_name" if name_query else "hybrid",
             "sources": [
                 {
                     key: hit[key]
@@ -298,7 +326,7 @@ def _send(root, token, ident, question, transport, use_memory=False):
                 }
                 for hit in recall
             ]
-            if used
+            if used or source_answered
             else [],
         }
         if observed:

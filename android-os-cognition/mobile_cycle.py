@@ -98,7 +98,7 @@ class MobileCentral(Central):
         )
 
 
-def run_slice(root, text, provider, history=None, recall=None):
+def run_slice(root, text, provider, history=None, recall=None, memory_reply=None):
     if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 512:
         raise ValueError("mobile input byte budget")
     if "<|" in text or "\x00" in text:
@@ -154,6 +154,22 @@ def run_slice(root, text, provider, history=None, recall=None):
         }
         if safety.status != "approved" or plan.tools:
             return dict(base, status="blocked", reason="plan_not_approved")
+        if memory_reply is not None:
+            # Explicit ledger lookup, not model inference. Safety still applies.
+            if (
+                not isinstance(memory_reply, str)
+                or len(memory_reply.encode("utf-8")) > 320
+                or "<|" in memory_reply
+                or "\x00" in memory_reply
+            ):
+                return dict(base, status="blocked", reason="invalid_memory_reply")
+            return dict(
+                base,
+                status="policy",
+                response=memory_reply,
+                native_generation=False,
+                memory_lookup_response=True,
+            )
         central = MobileCentral(model_client=provider, central_model="qwen2.5:0.5b")
         output = central.respond(packet, signals, memory, crystal, plan)
         if output.model_provider == "policy":

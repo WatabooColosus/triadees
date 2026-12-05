@@ -94,8 +94,23 @@ public final class NomicInstrumentation extends Instrumentation {
    JSONObject history=new JSONObject(profiles.callAttr("dispatch",root,token,"localHistory",new JSONObject().put("id",cid).toString(),transport).toString());
    if(removed.getInt("deleted")!=2||history.getJSONArray("turns").length()!=2)
     throw new IllegalStateException("Index deletion altered conversation");
+   String nameCid=new JSONObject(profiles.callAttr("dispatch",root,token,"localNew","{}",transport).toString()).getString("id");
+   PyObject nameCon=profiles.callAttr("_connect",root);
+   try {
+    nameCon.callAttr("execute","INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'completed')",new String[]{"name",nameCid,"Me llamo Valeria mucho gusto"});
+    nameCon.callAttr("commit");
+   } finally {nameCon.callAttr("close");}
+   JSONObject nameRequest=new JSONObject().put("id",destination).put("text","Cómo te dije que me llamo").put("use_memory",true);
+   JSONObject noName=new JSONObject(profiles.callAttr("dispatch",root,token,"localSend",nameRequest.toString(),transport).toString());
+   if(!"no_candidate".equals(noName.getJSONObject("last").getJSONObject("recall").getString("state")))throw new IllegalStateException("Unindexed name must not be recalled");
+   profiles.callAttr("dispatch",root,token,"localDiagnostic",new JSONObject().put("command","memory.index").put("id",nameCid).toString(),transport);
+   JSONObject named=new JSONObject(profiles.callAttr("dispatch",root,token,"localSend",nameRequest.toString(),transport).toString());
+   JSONArray turns=named.getJSONArray("turns");
+   JSONObject namedEvidence=named.getJSONObject("last").getJSONObject("recall");
+   if(!"source_answered".equals(namedEvidence.getString("state"))||!"name".equals(namedEvidence.getJSONArray("sources").getJSONObject(0).getString("turn"))||!"Me dijiste que te llamas Valeria.".equals(turns.getJSONObject(turns.length()-1).getString("answer")))throw new IllegalStateException("Grounded name response failed");
    profiles.callAttr("dispatch",root,token,"localLogout","{}",transport);
    result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\nBODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified\nCENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified\n");
+   result.putString("stream",result.getString("stream")+"DECLARED_NAME_RECALL_PASS source=verified unindexed=denied\n");
    SafeViewportInstrumentation.check(this);
    result.putString("stream",result.getString("stream")+"ANDROID_SAFE_VIEWPORT_PASS\n");
    finish(Activity.RESULT_OK,result);
