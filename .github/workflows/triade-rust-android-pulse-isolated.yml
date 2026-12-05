@@ -1,0 +1,130 @@
+name: Tríade Rust M09 isolated pulse gate (no Blood)
+on:
+  push:
+    branches: [triade-rust-android-pulse-repair-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-android-pulse-isolated.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  telemetry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --locked --workspace --manifest-path storage-lab/Cargo.toml
+      - name: Build laboratory JNI libraries and APK
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358' 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          rustup target add --toolchain 1.85.1 x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android24-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android24-clang"
+          export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+          export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+          export AR_aarch64_linux_android="$NDK/llvm-ar"
+          export AR_x86_64_linux_android="$NDK/llvm-ar"
+          mkdir -p target/cognitive/{classes,dex,lib/arm64-v8a,lib/x86_64}
+          for target in x86_64-linux-android; do
+            cargo +1.85.1 build --locked --release --manifest-path storage-lab/Cargo.toml -p triade-cognitive-jni --target "$target"
+            case "$target" in
+              aarch64-*) abi=arm64-v8a; compiler="$NDK/aarch64-linux-android26-clang";;
+              *) abi=x86_64; compiler="$NDK/x86_64-linux-android26-clang";;
+            esac
+            # Deliberately unavailable inference backend; never certify Blood
+            # from this APK. Real Rust Central and JNI remain unchanged.
+            cat > target/cognitive/no-blood.c <<'C'
+          #include <stddef.h>
+          #include <stdint.h>
+          int32_t triade_llama_resident_control_v1(int32_t op) {
+              return (op>=0 && op<=3) ? 0 : -1;
+          }
+          int32_t triade_llama_generate_resident_v1(const char* a,const char* b,const char* c,int32_t d,uint8_t* e,size_t f,int32_t* g) {
+              (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;
+              return -99;
+          }
+          C
+            "$compiler" -shared -fPIC -Wl,-z,max-page-size=16384 target/cognitive/no-blood.c -o "target/cognitive/lib/$abi/libtriade_llama_bridge.so"
+            "$compiler" -shared -fPIC -O2 -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL android/cognitive/bridge.c storage-lab/target/"$target"/release/libtriade_cognitive_jni.a -Ltarget/cognitive/lib/"$abi" -ltriade_llama_bridge -ldl -llog -lm -o target/cognitive/lib/"$abi"/libtriade_cognitive.so
+          done
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          javac --release 8 -cp "$JAR" -d target/cognitive/classes android/cognitive/{CognitiveBridge,CognitiveInstrumentation,BloodResources,PhysiologyActivity,PhysiologyService}.java
+          jar cf target/cognitive/classes.jar -C target/cognitive/classes .
+          "$BT/d8" --lib "$JAR" --min-api 26 --output target/cognitive/dex target/cognitive/classes.jar
+          "$BT/aapt2" link -I "$JAR" --manifest android/cognitive/AndroidManifest.xml -o target/cognitive/unsigned.apk
+          cd target/cognitive
+          zip -j unsigned.apk dex/classes.dex
+          zip -r unsigned.apk lib
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore lab.jks -storepass android -keypass android -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Ephemeral CI Lab' -noprompt
+          "$BT/apksigner" sign --ks lab.jks --ks-pass pass:android --key-pass pass:android --out cognitive-lab.apk aligned.apk
+          "$BT/apksigner" verify cognitive-lab.apk
+      - name: Execute JNI inside Android application process
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name telemetry --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd telemetry -memory 6144 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > target/cognitive/emulator.log 2>&1 &
+          trap 'adb logcat -d -v threadtime > target/cognitive/logcat.txt || true; grep -E "TriadePhysiology|avc: denied|FATAL EXCEPTION|AndroidRuntime" target/cognitive/logcat.txt | tail -100 || true; adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb install target/cognitive/cognitive-lab.apk
+          adb shell svc wifi disable
+          adb shell svc data disable
+          P=co.wataboo.triade.cognitivelab
+          adb shell am instrument -w -r -e phase blood-missing "$P/.CognitiveInstrumentation" | tr -d '\r' | tee target/cognitive/blood-missing.txt
+          grep -F 'COGNITIVE_JNI_PASS phase=blood-missing' target/cognitive/blood-missing.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/cognitive/blood-missing.txt
+          for phase in observe teach retain revoke review; do
+            adb shell am force-stop co.wataboo.triade.cognitivelab
+            adb shell am instrument -w -r -e phase "$phase" co.wataboo.triade.cognitivelab/.CognitiveInstrumentation | tr -d '\r' | tee "target/cognitive/$phase.txt"
+            grep -E "^COGNITIVE_JNI_PASS phase=$phase pid=[0-9]+ private=true production=false$" "target/cognitive/$phase.txt"
+            grep -Fx 'INSTRUMENTATION_CODE: -1' "target/cognitive/$phase.txt"
+          done
+          adb shell pm grant "$P" android.permission.POST_NOTIFICATIONS
+          adb shell am force-stop "$P"
+          timeout 60 adb shell am instrument -w -r -e phase service-clean "$P/.CognitiveInstrumentation" | tr -d '\r' | tee target/cognitive/service-clean.txt
+          grep -Fx 'RESIDENT_CENTRAL_PASS phase=service-clean runner_verified=1 writer_released=true production=false' target/cognitive/service-clean.txt
+          grep -F 'PHYSIOLOGY_SERVICE_PASS phase=service-clean ticks>=4 clean_stop=true interruptions=0 production=false' target/cognitive/service-clean.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/cognitive/service-clean.txt
+          adb shell am force-stop "$P"
+          set +e
+          timeout 60 adb shell am instrument -w -r -e phase service-interrupt "$P/.CognitiveInstrumentation" | tr -d '\r' | tee target/cognitive/service-interrupt.txt
+          set -e
+          grep -F 'SERVICE_INTERRUPTION_ARMED' target/cognitive/service-interrupt.txt
+          adb shell am force-stop "$P"
+          timeout 60 adb shell am instrument -w -r -e phase service-recover "$P/.CognitiveInstrumentation" | tr -d '\r' | tee target/cognitive/service-recover.txt
+          grep -Fx 'RESIDENT_CENTRAL_PASS phase=service-recover runner_verified=1 writer_released=true production=false' target/cognitive/service-recover.txt
+          grep -F 'PHYSIOLOGY_SERVICE_PASS phase=service-recover ticks>=4 clean_stop=true interruptions=1 production=false' target/cognitive/service-recover.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/cognitive/service-recover.txt
+          adb shell am force-stop "$P"
+          timeout 90 adb shell am instrument -w -r -e phase education "$P/.CognitiveInstrumentation" | tr -d '\r' | tee target/cognitive/education.txt
+          grep -Fx 'NEURAL_DISPATCH_PASS unarmed=0 proposed=1 unverified=true retained=true production=false' target/cognitive/education.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/cognitive/education.txt
+          cat target/cognitive/{observe,teach,retain,revoke,review}.txt > target/cognitive/result.txt
+          test "$(grep '^COGNITIVE_JNI_PASS' target/cognitive/result.txt | sed -E 's/.*pid=([0-9]+).*/\1/' | sort -u | wc -l)" -eq 5
+          echo 'ISOLATED_PULSE_GATE_PASS model_backend=unavailable inference_tested=false production=false' | tee -a target/cognitive/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-pulse-diagnostics
+          path: |
+            rust-core/target/cognitive/*.txt
+            rust-core/target/cognitive/emulator.log
