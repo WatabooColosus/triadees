@@ -80,7 +80,7 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
           mkdir -p app/src/androidTest/java/co/wataboo/triade
-          cp ../android-os-profiles/ci/AdminContinuityInstrumentation.java app/src/androidTest/java/co/wataboo/triade/standalone/
+          install -D -m 0644 ../android-os-profiles/ci/AdminContinuityInstrumentation.java app/src/androidTest/java/co/wataboo/triade/AdminContinuityInstrumentation.java
           printf '\nandroid { defaultConfig { testInstrumentationRunner "co.wataboo.triade.AdminContinuityInstrumentation" } }\n' >> app/build.gradle
           gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest
           python3 - <<'PY'
