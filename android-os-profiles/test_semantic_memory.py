@@ -131,6 +131,10 @@ class SemanticMemoryTests(unittest.TestCase):
                 "hits"
             ]
             self.assertEqual(hits[0]["turn"], "a")
+            observation = op(a, "localStatus")["semantic_search_observation"]
+            self.assertEqual(observation["index_count"], 2)
+            self.assertEqual(observation["returned"], 2)
+            self.assertNotIn("query", observation)
             other = op(a, "localNew")["id"]
             without = op(a, "localSend", id=other, text="batería")
             self.assertEqual(without["last"]["recall"]["state"], "not_requested")
@@ -151,6 +155,9 @@ class SemanticMemoryTests(unittest.TestCase):
                 ],
                 [],
             )
+            self.assertEqual(
+                op(b, "localStatus")["semantic_search_observation"]["returned"], 0
+            )
             with self.assertRaises(PermissionError):
                 op(b, "localDiagnostic", command="memory.index", id=cid)
             a = op("", "localLogin", username="alice", password="passphrase-123")[
@@ -160,6 +167,7 @@ class SemanticMemoryTests(unittest.TestCase):
             self.assertEqual(
                 op(a, "localDiagnostic", command="memory.clear")["deleted"], 2
             )
+            self.assertIsNone(op(a, "localStatus")["semantic_search_observation"])
             self.assertEqual(len(op(a, "localHistory", id=cid)["turns"]), 3)
             with self.assertRaises(PermissionError):
                 op("", "localDiagnostic", command="memory.clear")

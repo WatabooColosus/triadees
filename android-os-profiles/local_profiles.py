@@ -46,6 +46,9 @@ def _connect(root):
             turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
             model_sha TEXT NOT NULL, text_sha TEXT NOT NULL, vector BLOB NOT NULL,
             PRIMARY KEY(owner,turn,model_sha));
+        CREATE TABLE IF NOT EXISTS semantic_observation(
+            owner TEXT PRIMARY KEY REFERENCES accounts(id),
+            evidence TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nomic_diagnostics(
             owner TEXT PRIMARY KEY REFERENCES accounts(id),
             evidence TEXT NOT NULL);
@@ -458,6 +461,22 @@ def dispatch(root, token, op, raw, transport=None):
                         result = semantic_memory.search(
                             con, owner, args.get("text"), transport
                         )
+                    if command == "memory.search":
+                        observation = {
+                            "model_sha256": _NOMIC_SHA,
+                            "checked_at_ms": int(time.time() * 1000),
+                            "index_count": semantic_memory.count(con, owner),
+                            "returned": len(result["hits"]),
+                        }
+                        con.execute(
+                            "INSERT OR REPLACE INTO semantic_observation VALUES (?,?)",
+                            (owner, json.dumps(observation)),
+                        )
+                    elif command == "memory.clear" or result.get("added", 0) > 0:
+                        con.execute(
+                            "DELETE FROM semantic_observation WHERE owner=?",
+                            (owner,),
+                        )
             else:
                 result = _diagnostic(root, command, transport)
             if command == "lab.nomic":
@@ -543,7 +562,17 @@ def dispatch(root, token, op, raw, transport=None):
                         "SELECT evidence FROM nomic_diagnostics WHERE owner=?",
                         (owner,),
                     ).fetchone()
+                    observation = con.execute(
+                        "SELECT evidence FROM semantic_observation WHERE owner=?",
+                        (owner,),
+                    ).fetchone()
                     result = {
+                        "semantic_search_available": callable(
+                            getattr(transport, "nomicVector", None)
+                        ),
+                        "semantic_search_observation": (
+                            json.loads(observation[0]) if observation else None
+                        ),
                         "semantic_index_count": con.execute(
                             "SELECT count(*) FROM semantic_turns WHERE owner=? AND model_sha=?",
                             (owner, _NOMIC_SHA),

@@ -35,7 +35,16 @@ export function healthSummary(device, ledger, now=Date.now()) {
  else if(nomicPass)add('nomic','Nomic v2 / inferencia','ok','14/14 consultas sintéticas verificadas en este dispositivo; última prueba registrada','Ver evidencia','Laboratorio');
  else if(nomic?.status==='BLOCKED')add('nomic','Nomic v2 / inferencia','degraded','Última prueba no aprobada: '+(nomic.reason||'revisar evidencia'),'Repetir prueba','Laboratorio');
  else add('nomic','Nomic v2 / inferencia','unknown','Diagnóstico nativo integrado; falta prueba local','Ejecutar prueba','Laboratorio');
- add('semantic','Bodega / memoria semántica',ledger?.semantic_recall===true?'unknown':'degraded',ledger?.semantic_recall===true?'Recuperación informada; falta certificación productiva':'Indexación y recuperación productiva pendientes','Ver Bodega','Bodega');
+ const count=ledger?.semantic_index_count, search=ledger?.semantic_search_observation;
+ const searched=search?.model_sha256==='b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22'&&Number.isFinite(search.checked_at_ms)&&search.checked_at_ms<=now&&search.index_count===count&&Number.isInteger(search.returned)&&search.returned>0&&search.returned<=Math.min(count,5);
+ if(!current)add('semantic','Bodega / memoria semántica','unknown','Sin consulta reciente del índice','Ver Bodega','Bodega');
+ else if(ledger.semantic_search_available!==true)add('semantic','Bodega / memoria semántica','degraded','Búsqueda nativa no disponible','Ver Bodega','Bodega');
+ else if(count===0)add('semantic','Bodega / memoria semántica','unknown','Integrada · sin preguntas indexadas','Indexar preguntas','Bodega');
+ else if(searched)add('semantic','Bodega / memoria semántica','ok',count+' preguntas indexadas · búsqueda ejecutada con resultados; relevancia no certificada','Ver Bodega','Bodega');
+ else add('semantic','Bodega / memoria semántica','unknown','Índice disponible · falta búsqueda con resultados sobre el índice actual','Buscar','Bodega');
+ const recall=native.recall;
+ if(current&&ledger.last_native?.status==='completed'&&native.trace_integrity==='verified'&&recall?.state==='included'&&recall.sources?.length===1)add('recall','Central / memoria recuperada','ok','Última generación nativa incluyó una fuente; no implica exactitud factual','Ver conversación','Conversar');
+ else add('recall','Central / memoria recuperada','unknown','Recuperación opcional integrada · sin evidencia en la última generación nativa','Probar conversación','Conversar');
  const level=checks.some(c=>c.level==='blocked')?'blocked':checks.some(c=>c.level==='degraded')?'degraded':checks.some(c=>c.level==='unknown')?'unknown':'ok';
  return {level,checks,issues:checks.filter(c=>c.level!=='ok'),heartbeat,label:{blocked:'Bloqueo',degraded:'Degradado',unknown:'Sin verificar',ok:'Operativo'}[level]};
 }
