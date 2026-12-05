@@ -6,6 +6,7 @@ pub mod context;
 pub mod governor;
 pub mod lease;
 pub mod model_router;
+pub mod packet;
 pub mod task;
 
 pub const CONTRACT_VERSION: i32 = 1;

@@ -3,6 +3,7 @@
 use std::ffi::{c_char, CString};
 use std::time::Instant;
 use triade_core::context::ContextPacket;
+use triade_core::packet::{Binding, Envelope, Intent, Organ, Payload, VERSION};
 use triade_core::governor::Resources;
 use triade_core::model_router::{route, Inventory, Model, Role, Route};
 use triade_model_store_lab::{Store, QWEN};
@@ -96,7 +97,28 @@ fn main() {
     let (advice, hypo_stats) = generate(path,
         "Classify the emotional tone as calm, concerned, angry, or neutral. Output exactly one word.",
         prompt, 12).expect("real hypothalamus generation");
-    let packet = ContextPacket::from_advice(&advice);
+    let envelope = Envelope {
+        version: VERSION,
+        packet_id: "lab-signal-1".into(),
+        run_id: "lab-run-1".into(),
+        scope: "lab-fixture".into(),
+        producer: Organ::Hypothalamus,
+        created_at_ms: 1,
+        evidence_refs: vec![],
+        payload: Payload::Signal {
+            context: ContextPacket::from_advice(&advice),
+            intent: Intent::Unknown,
+        },
+    };
+    let binding = Binding {
+        scope: "lab-fixture",
+        run_id: "lab-run-1",
+        producer: Organ::Hypothalamus,
+        receiver: Organ::Central,
+        now_ms: 2,
+    };
+    let packet = envelope.central_context(&binding).expect("validated advisory packet");
+    println!("RUST_PACKET_BOUND_PASS version=1 kind=signal scope=fixture");
     let system = packet.central_system();
     println!("HYPOTHALAMUS_OBSERVED tone={:?} tokens={} output={:?}", packet.tone(), hypo_stats[1], advice);
     assert_eq!(route(Role::Central, inventory, resources, true, false, false),
