@@ -39,7 +39,12 @@ def certify(cache):
         db = root / "life.sqlite3"
         AutoIdentityStore(db_path=db)
         with sqlite3.connect(db) as con:
-            protected = ("identity_core", "auto_identity", "neurons", "semantic_documents")
+            protected = (
+                "identity_core",
+                "auto_identity",
+                "neurons",
+                "semantic_documents",
+            )
             before = {
                 table: con.execute(f"SELECT * FROM {table}").fetchall()
                 for table in protected

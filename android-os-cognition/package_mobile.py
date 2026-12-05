@@ -148,8 +148,7 @@ def package(source, target):
     text = replace_once(
         text,
         "        doctor = TriadeRunner(",
-        "        from .runner import TriadeRunner\n\n"
-        "        doctor = TriadeRunner(",
+        "        from .runner import TriadeRunner\n\n        doctor = TriadeRunner(",
     )
     p.write_text(text, encoding="utf-8")
     manifest["triade/core/life_pulse.py"]["packaged_sha256"] = sha(p)
@@ -182,6 +181,7 @@ def package(source, target):
         ("android-os-cognition/mobile_governor.py", "mobile_governor.py"),
         ("android-os-cognition/qualia_probe.py", "qualia_probe.py"),
         ("android-os-cognition/life_observation_probe.py", "life_observation_probe.py"),
+        ("android-os-cognition/neuron_formation_probe.py", "neuron_formation_probe.py"),
     ):
         dst = target / destination
         shutil.copy2(source / relative, dst)

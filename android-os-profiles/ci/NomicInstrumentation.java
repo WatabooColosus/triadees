@@ -149,6 +149,10 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(life.getString("status"))||life.getInt("cycles")!=2||life.getInt("reflection_checks")!=2||!life.getBoolean("protected_tables_unchanged")||life.getBoolean("continuous_runner")||life.getBoolean("runner_doctor_connected"))
     throw new IllegalStateException("LifePulse observation not certified");
    result.putString("stream",result.getString("stream")+"ORIGINAL_LIFE_OBSERVATION_PASS cycles=2 reflection=2 identity=unchanged runner=false\n");
+   JSONObject formation=new JSONObject(Python.getInstance().getModule("neuron_formation_probe").callAttr("certify",context.getCacheDir().getAbsolutePath()).toString());
+   if(!"PASS".equals(formation.getString("status"))||!formation.getBoolean("duplicate_prevented")||formation.getBoolean("activated")||formation.getBoolean("production_memory_modified"))
+    throw new IllegalStateException("Neuron formation evidence incomplete");
+   result.putString("stream",result.getString("stream")+"ORIGINAL_NEURON_FORMATION_PASS candidate=registered assessment=verified activation=false\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);
