@@ -120,6 +120,10 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(routing.getString("status"))||routing.getInt("calls")!=2)
     throw new IllegalStateException("Shared model roles not certified");
    result.putString("stream",result.getString("stream")+"SHARED_MODEL_ROUTER_PASS sequential_calls=2\n");
+   JSONObject metabolism=new JSONObject(Python.getInstance().getModule("metabolic_probe").callAttr("run",context.getCacheDir().getAbsolutePath(),transport).toString());
+   if(!"PASS".equals(metabolism.getString("status"))||metabolism.getJSONArray("stages").length()!=7||metabolism.getInt("verified_receipts")!=2||metabolism.getBoolean("full_life_pulse"))
+    throw new IllegalStateException("Metabolic evidence not certified");
+   result.putString("stream",result.getString("stream")+"ORIGINAL_METABOLISM_PASS "+metabolism.toString()+"\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);

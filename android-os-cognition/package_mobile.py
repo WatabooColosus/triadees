@@ -10,6 +10,20 @@ FILES = (
     "triade/__init__.py",
     "triade/core/__init__.py",
     "triade/core/contracts.py",
+    "triade/core/config.py",
+    "triade/metabolism/__init__.py",
+    "triade/metabolism/contracts.py",
+    "triade/metabolism/coordinator.py",
+    "triade/metabolism/budget.py",
+    "triade/metabolism/health.py",
+    "triade/metabolism/needs.py",
+    "triade/metabolism/policy.py",
+    "triade/metabolism/receipts.py",
+    "triade/metabolism/recovery.py",
+    "triade/metabolism/scheduler.py",
+    "triade/metabolism/signals.py",
+    "triade/memory/migrations/032_metabolic_core.sql",
+    "triade/runtime/live_heartbeat.py",
     "triade/core/central.py",
     "triade/core/hypothalamus.py",
     "triade/core/crystal.py",
@@ -83,6 +97,20 @@ def package(source, target):
         "packaged_sha256": sha(target / "triade/runtime/__init__.py"),
         "profile": "task_status_only",
     }
+    # The original heartbeat writer consumes an actual Android RAM reading.
+    p = target / "triade/runtime/live_heartbeat.py"
+    text = replace_once(
+        p.read_text(), "import psutil  # type: ignore[import-untyped]\n", ""
+    )
+    text = replace_once(
+        text,
+        "def pulse(self) -> dict[str, Any]:",
+        "def pulse(self, ram_available_mb) -> dict[str, Any]:",
+    )
+    text = replace_once(text, "        memory = psutil.virtual_memory()\n", "")
+    text = text.replace("memory.available / 1024 / 1024", "ram_available_mb")
+    p.write_text(text, encoding="utf-8")
+    manifest["triade/runtime/live_heartbeat.py"]["packaged_sha256"] = sha(p)
     for relative, destination in (
         (
             "android-os-bridge/android_native_provider.py",
@@ -91,6 +119,7 @@ def package(source, target):
         ("android-os-cognition/mobile_cycle.py", "mobile_cycle.py"),
         ("android-os-cognition/cycle_probe.py", "cycle_probe.py"),
         ("android-os-cognition/mobile_router.py", "mobile_router.py"),
+        ("android-os-cognition/metabolic_probe.py", "metabolic_probe.py"),
     ):
         dst = target / destination
         shutil.copy2(source / relative, dst)
