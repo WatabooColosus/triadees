@@ -4,6 +4,8 @@
 pub mod capability;
 pub mod context;
 pub mod crystal;
+pub mod education;
+pub mod governance;
 pub mod governor;
 pub mod hypothalamus;
 pub mod lease;

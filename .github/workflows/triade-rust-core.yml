@@ -1,7 +1,7 @@
 name: Tríade Rust R1 portability
 on:
   push:
-    branches: [triade-rust-core, triade-rust-capability-lab, triade-rust-router-lab, triade-rust-cognitive-lab, triade-rust-context-lab, triade-rust-packet-lab, triade-rust-crystal-lab, triade-rust-pv14-lab]
+    branches: [triade-rust-core, triade-rust-capability-lab, triade-rust-router-lab, triade-rust-cognitive-lab, triade-rust-context-lab, triade-rust-packet-lab, triade-rust-crystal-lab, triade-rust-pv14-lab, triade-rust-education-lab]
     paths: ['rust-core/**','docs/TRIADE_RUST_MIGRATION.md','.github/workflows/triade-rust-core.yml']
   workflow_dispatch:
 permissions:
@@ -120,3 +120,6 @@ jobs:
 
       - run: cargo +1.85.1 build --locked --manifest-path rust-core/Cargo.toml -p triade-core --bin triade-hypothalamus-probe
       - run: PYTHONPATH="$PWD" python rust-core/parity/check_hypothalamus.py rust-core/target/debug/triade-hypothalamus-probe
+
+      - run: cargo +1.85.1 build --locked --manifest-path rust-core/Cargo.toml -p triade-core --bin triade-governance-probe
+      - run: PYTHONPATH="$PWD" python rust-core/parity/check_governance.py rust-core/target/debug/triade-governance-probe

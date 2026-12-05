@@ -38,7 +38,8 @@ fn contains_any(text: &str, words: &[&str]) -> bool {
 /// Matches the original no-mood, no-recalled-pattern rules for valid text.
 /// The substring matching is intentionally retained for differential tests.
 pub fn analyze_rules(input: &str) -> Option<RuleSignals> {
-    if input.trim().is_empty() || input.len() > 512 || input.contains('\0') || input.contains("<|") {
+    if input.trim().is_empty() || input.len() > 512 || input.contains('\0') || input.contains("<|")
+    {
         return None;
     }
     let text = input.to_lowercase();
@@ -55,7 +56,10 @@ pub fn analyze_rules(input: &str) -> Option<RuleSignals> {
     } else {
         Risk::Low
     };
-    let intent = if contains_any(&text, &["crea", "crear", "construye", "avanza", "actualiza"]) {
+    let intent = if contains_any(
+        &text,
+        &["crea", "crear", "construye", "avanza", "actualiza"],
+    ) {
         Intent::BuildOrUpdate
     } else if contains_any(&text, &["analiza", "revisa", "audita"]) {
         Intent::Analyze
@@ -92,10 +96,7 @@ impl Pv14 {
         if !value.is_finite() {
             return false;
         }
-        for (names, values) in [
-            (&VIRTUES, &mut self.virtues),
-            (&SINS, &mut self.sins),
-        ] {
+        for (names, values) in [(&VIRTUES, &mut self.virtues), (&SINS, &mut self.sins)] {
             if let Some(index) = names.iter().position(|n| *n == name) {
                 values[index] = value.clamp(0.0, 1.0);
                 return true;
