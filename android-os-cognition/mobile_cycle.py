@@ -98,7 +98,10 @@ class MobileCentral(Central):
         )
 
 
-def run_slice(root, text, provider, history=None, recall=None, memory_reply=None):
+def run_slice(
+    root, text, provider, history=None, recall=None, memory_reply=None,
+    *, model_hypothalamus=False,
+):
     if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 512:
         raise ValueError("mobile input byte budget")
     if "<|" in text or "\x00" in text:
@@ -170,7 +173,50 @@ def run_slice(root, text, provider, history=None, recall=None, memory_reply=None
                 native_generation=False,
                 memory_lookup_response=True,
             )
-        central = MobileCentral(model_client=provider, central_model="qwen2.5:0.5b")
+        hypo_evidence = {"ok": False, "provider": "rules"}
+        selected_model = "qwen2.5:0.5b"
+        if model_hypothalamus:
+            from mobile_router import shared_route
+
+            routes = shared_route()
+            selected_model = routes["central"]["selected_model"]
+            result = provider.generate(
+                selected_model,
+                prompt=packet.user_input,
+                system=(
+                    'Analiza el mensaje. Devuelve solo JSON: {"intent":"analyze",'
+                    '"tone":"neutral"}. Intent: conversation, analyze, memory o '
+                    'build_or_update. Tone: neutral, friendly, serious, concerned.'
+                ),
+                options={"num_predict": 64},
+            )
+            parsed = hypo._parse_model_json(result.text) if result.ok else None
+            valid = (
+                isinstance(parsed, dict)
+                and parsed.get("intent")
+                in {"conversation", "analyze", "memory", "build_or_update"}
+                and parsed.get("tone") in {"neutral", "friendly", "serious", "concerned"}
+            )
+            hypo_evidence = {
+                "ok": valid,
+                "provider": result.provider,
+                "name": selected_model,
+                "error": None if valid else "invalid_or_unavailable_model_signals",
+            }
+            if valid:
+                # Model advice never reduces the original rules' risk or
+                # changes the executable intent. Safety is reviewed again.
+                signals.tone = parsed["tone"]
+                signals.notes.append("Hipotálamo modelo: " + parsed["intent"])
+                crystal = Crystal().regulate(signals, memory)
+                plan = MobileCentral(model_client=None).plan(packet, signals, memory, crystal)
+                safety = Safety().review(signals, plan, crystal, memory)
+                if safety.status != "approved" or plan.tools:
+                    return dict(base, status="blocked", reason="model_plan_not_approved")
+            base["hypothalamus_mode"] = "model_and_rules" if valid else "rules_fallback"
+            base["hypothalamus_model_result"] = hypo_evidence
+            base["model_routes"] = routes
+        central = MobileCentral(model_client=provider, central_model=selected_model)
         output = central.respond(packet, signals, memory, crystal, plan)
         if output.model_provider == "policy":
             return dict(
@@ -183,7 +229,7 @@ def run_slice(root, text, provider, history=None, recall=None, memory_reply=None
         output.memory_diff = {
             "stored": False,
             "central_model_ok": True,
-            "hypothalamus_model_ok": False,
+            "hypothalamus_model_ok": hypo_evidence["ok"],
         }
         report = Verifier().verify(output, safety, crystal, memory)
         trace = build_triadic_cycle_trace(
@@ -194,7 +240,7 @@ def run_slice(root, text, provider, history=None, recall=None, memory_reply=None
             plan=plan.to_dict(),
             safety=safety,
             output=output,
-            hypothalamus_model_result={"ok": False, "provider": "rules"},
+            hypothalamus_model_result=hypo_evidence,
         )
         integrity = verify_triadic_cycle_trace(trace)
         if report.status != "ok" or integrity["status"] != "verified":

@@ -31,6 +31,8 @@ FILES = (
     "triade/runtime/task_status.py",
     "triade/models/__init__.py",
     "triade/models/model_provider.py",
+    "triade/models/model_router.py",
+    "triade/models/hardware_profile.py",
 )
 
 
@@ -88,6 +90,7 @@ def package(source, target):
         ),
         ("android-os-cognition/mobile_cycle.py", "mobile_cycle.py"),
         ("android-os-cognition/cycle_probe.py", "cycle_probe.py"),
+        ("android-os-cognition/mobile_router.py", "mobile_router.py"),
     ):
         dst = target / destination
         shutil.copy2(source / relative, dst)

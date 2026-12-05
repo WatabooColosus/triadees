@@ -56,6 +56,31 @@ class MobileCycleTests(unittest.TestCase):
         self.assertIn("semantic_recall", r["degraded_components"])
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_shared_router_uses_two_sequential_model_roles(self):
+        calls = []
+
+        def shared_transport(system, prompt, limit):
+            calls.append((system, prompt, limit))
+            raw = json.loads(self.transport(system, prompt, limit))
+            if len(calls) == 1:
+                raw["response"] = '{"intent":"analyze","tone":"neutral"}'
+            return json.dumps(raw)
+
+        r = run_slice(
+            self.root,
+            "Analiza el cielo.",
+            AndroidNativeProvider(shared_transport),
+            model_hypothalamus=True,
+        )
+        self.assertEqual(r["status"], "ok", r)
+        self.assertTrue(r["hypothalamus_model_result"]["ok"])
+        self.assertEqual(len(calls), 2)
+        routes = r["model_routes"]
+        self.assertEqual(routes["hypothalamus"]["selected_model"], "qwen2.5:0.5b")
+        self.assertEqual(routes["central"]["selected_model"], "qwen2.5:0.5b")
+        self.assertEqual(routes["embedding"]["selected_model"], "nomic-embed-text-v2-moe")
+        self.assertTrue(routes["coder"]["fallback_used"])
+
     def test_explicit_recall_in_prompt(self):
         r = run_slice(
             self.root,
