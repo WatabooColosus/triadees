@@ -80,9 +80,9 @@ class SemanticMemoryTests(unittest.TestCase):
                         (ident, source, text),
                     )
             op(token, "localDiagnostic", command="memory.index", id=source)
-            hits = op(
-                token, "localDiagnostic", command="memory.search", text="Alvaro"
-            )["hits"]
+            hits = op(token, "localDiagnostic", command="memory.search", text="Alvaro")[
+                "hits"
+            ]
             self.assertEqual(hits[0]["turn"], "name")
             self.assertTrue(hits[0]["exact_phrase"])
             self.assertAlmostEqual(hits[0]["score"], 0.442, places=3)
@@ -96,7 +96,6 @@ class SemanticMemoryTests(unittest.TestCase):
                 token, "localSend", id=destination, text="Zoología", use_memory=True
             )
             self.assertEqual(unrelated["last"]["recall"]["state"], "no_candidate")
-
 
     def test_explicit_index_search_and_isolation(self):
         with tempfile.TemporaryDirectory() as root:

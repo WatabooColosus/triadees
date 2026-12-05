@@ -286,7 +286,11 @@ def _send(root, token, ident, question, transport, use_memory=False):
                 {
                     key: hit[key]
                     for key in (
-                        "turn", "conversation", "text_sha256", "score", "exact_phrase"
+                        "turn",
+                        "conversation",
+                        "text_sha256",
+                        "score",
+                        "exact_phrase",
                     )
                 }
                 for hit in recall
