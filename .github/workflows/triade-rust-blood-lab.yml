@@ -1,0 +1,91 @@
+name: Tríade Rust M04 Blood native inference
+on:
+  push:
+    branches: [triade-rust-blood-lab]
+    paths: ['rust-core/blood-lab/**','.github/workflows/triade-rust-blood-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: rust-core/blood-lab
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Retrieve exact already-certified model and engine
+        run: |
+          set -euo pipefail
+          mkdir -p vendor/llama.cpp models
+          git -C vendor/llama.cpp init -q
+          git -C vendor/llama.cpp fetch --depth=1 https://github.com/ggml-org/llama.cpp.git 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          git -C vendor/llama.cpp checkout --detach FETCH_HEAD
+          test "$(git -C vendor/llama.cpp rev-parse HEAD)" = 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o models/qwen.gguf.part
+          printf '%s  %s\n' 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db models/qwen.gguf.part | sha256sum -c -
+          mv models/qwen.gguf.part models/qwen.gguf
+      - name: Host real inference
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          cmake -S native -B build/host -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/host --target triade_llama_bridge --parallel 2
+          TRIADE_LLAMA_LIB_DIR="$PWD/build/host" cargo +1.85.1 build --locked --release
+          LD_LIBRARY_PATH="$PWD/build/host" target/release/triade-blood-lab "$PWD/models/qwen.gguf" | tee host.txt
+          grep -E '^RUST_BLOOD_NATIVE_PASS prompt_tokens=[0-9]+ generated_tokens=[0-9]+ cpu_threads=2 gpu_layers=0 context=1024 elapsed_ms=[0-9]+ telemetry=fixture$' host.txt
+      - name: Build native ARM64 and x86-64 bridge
+        run: |
+          sdkmanager 'ndk;28.2.13676358'
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang"
+          for pair in 'arm64-v8a:aarch64-linux-android' 'x86_64:x86_64-linux-android'; do
+            abi="${pair%%:*}"; target="${pair#*:}"
+            cmake -S native -B "build/$abi" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static
+            cmake --build "build/$abi" --target triade_llama_bridge --parallel 2
+            TRIADE_LLAMA_LIB_DIR="$PWD/build/$abi" cargo +1.85.1 build --locked --release --target "$target"
+          done
+      - name: Execute real local inference in Android emulator
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name rustblood --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd rustblood -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          D=/data/local/tmp/triade-blood-lab
+          adb shell mkdir -p "$D"
+          adb push build/x86_64/libtriade_llama_bridge.so "$D/"
+          adb push target/x86_64-linux-android/release/triade-blood-lab "$D/"
+          adb push models/qwen.gguf "$D/"
+          adb shell sha256sum "$D/qwen.gguf" | grep -F 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell chmod 700 "$D/triade-blood-lab"
+          adb shell "LD_LIBRARY_PATH=$D $D/triade-blood-lab $D/qwen.gguf" | tr -d '\r' | tee android.txt
+          grep -E '^RUST_BLOOD_NATIVE_PASS prompt_tokens=[0-9]+ generated_tokens=[0-9]+ cpu_threads=2 gpu_layers=0 context=1024 elapsed_ms=[0-9]+ telemetry=fixture$' android.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-blood-native-evidence
+          path: |
+            rust-core/blood-lab/host.txt
+            rust-core/blood-lab/android.txt
+            rust-core/blood-lab/emulator.log
