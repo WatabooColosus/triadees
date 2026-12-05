@@ -10,6 +10,8 @@ public final class NativeCore {
 
     public static native int contractVersion();
     public static native int selfTest();
+    // 0 allowed, 1 unauthorized, 2 missing, 3 invalid, 4 thermal, 5 memory.
+    public static native int evaluateResources(long availableMiB, int thermal, int workload, boolean authorized);
 
     public static void main(String[] args) {
         if (contractVersion() != 1 || selfTest() != 1) {

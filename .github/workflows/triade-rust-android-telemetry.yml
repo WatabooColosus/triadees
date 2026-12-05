@@ -1,0 +1,78 @@
+name: Tríade Rust M07 Android telemetry JNI
+on:
+  push:
+    branches: [triade-rust-android-telemetry-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-android-telemetry.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  telemetry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --locked --workspace
+      - name: Build laboratory JNI libraries and APK
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358' 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android24-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android24-clang"
+          mkdir -p target/telemetry/{classes,dex,lib/arm64-v8a,lib/x86_64}
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.85.1 build --locked --release -p triade-native --target "$target"
+          done
+          cp target/aarch64-linux-android/release/libtriade_native.so target/telemetry/lib/arm64-v8a/
+          cp target/x86_64-linux-android/release/libtriade_native.so target/telemetry/lib/x86_64/
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          javac --release 8 -cp "$JAR" -d target/telemetry/classes android/co/wataboo/triade/rustcore/{NativeCore,HardwareInstrumentation}.java
+          jar cf target/telemetry/classes.jar -C target/telemetry/classes .
+          "$BT/d8" --lib "$JAR" --min-api 26 --output target/telemetry/dex target/telemetry/classes.jar
+          "$BT/aapt2" link -I "$JAR" --manifest android/telemetry/AndroidManifest.xml -o target/telemetry/unsigned.apk
+          cd target/telemetry
+          zip -j unsigned.apk dex/classes.dex
+          zip -r unsigned.apk lib
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore lab.jks -storepass android -keypass android -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Ephemeral CI Lab' -noprompt
+          "$BT/apksigner" sign --ks lab.jks --ks-pass pass:android --key-pass pass:android --out telemetry-lab.apk aligned.apk
+          "$BT/apksigner" verify telemetry-lab.apk
+      - name: Execute JNI inside Android application process
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name telemetry --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd telemetry -memory 3072 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > target/telemetry/emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb install target/telemetry/telemetry-lab.apk
+          adb shell am instrument -w co.wataboo.triade.rustcore/.HardwareInstrumentation | tr -d '\r' | tee target/telemetry/result.txt
+          grep -F 'ANDROID_TELEMETRY_JNI_PASS' target/telemetry/result.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/telemetry/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-telemetry-lab-evidence
+          path: |
+            rust-core/target/telemetry/result.txt
+            rust-core/target/telemetry/emulator.log
+            rust-core/target/telemetry/telemetry-lab.apk
