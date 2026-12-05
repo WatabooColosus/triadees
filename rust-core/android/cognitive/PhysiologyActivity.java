@@ -20,7 +20,8 @@ public final class PhysiologyActivity extends Activity{
     private final Button[] tabs=new Button[5];
     private ScrollView scroll;
     private int selected;
-    private Button diagnostic;
+    private Button diagnostic,showPresence,hidePresence,minimize;
+    private TextView presenceStatus;
     private TextView runnerResult;
     private TextView status,central,hypo,resources,missions,answer;
     private EditText query;
@@ -63,6 +64,19 @@ public final class PhysiologyActivity extends Activity{
         body.addView(text("Organismo local · control de sesión",19,GREEN));
         start=button("start","Activar organismo",v->startPulse());
         stop=button("stop","Detener organismo",v->stopPulse());
+        presenceStatus=section("presenceStatus","PRESENCIA FLOTANTE");
+        showPresence=button("showPresence","Activar indicador flotante",v->{
+            if(!android.provider.Settings.canDrawOverlays(this)){
+                try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:"+getPackageName())));}
+                catch(RuntimeException error){presenceStatus.setText("Permiso no disponible");}
+                return;
+            }
+            action(PhysiologyService.SHOW_PRESENCE);
+        });
+        hidePresence=button("hidePresence","Ocultar indicador",v->action(PhysiologyService.HIDE_PRESENCE));
+        minimize=button("minimize","Minimizar · mantener organismo",v->moveTaskToBack(true));
+        body.addView(text("El indicador requiere permiso de superposición. Tras concederlo, vuelve y actívalo. Mantén pulsado Ω para ocultarlo.",13,MUTED));
         body=pages[3];
         missions=section("missions","CREADORA · FORMATIVA · RUNNER");
         learn=button("learn","Autorizar 2 pasos educativos",v->action(PhysiologyService.EDUCATE));
@@ -109,6 +123,11 @@ public final class PhysiologyActivity extends Activity{
         boolean ready=usable()&&snap!=null;
         status.setText(state+" · "+(ready?"Pulso "+snap.cycle:"Sin lectura actual")+(PhysiologyService.failure().isEmpty()?"":"\n"+PhysiologyService.failure()));
         status.setTextColor(ready&&"running".equals(state)?GREEN:MUTED);
+        boolean overlayAllowed=android.provider.Settings.canDrawOverlays(this);
+        presenceStatus.setText(PhysiologyService.presenceVisible()?"Visible · Ω":overlayAllowed?"Permiso concedido · oculto":"Permiso no concedido");
+        showPresence.setEnabled(ready&&!PhysiologyService.presenceVisible());
+        hidePresence.setEnabled(PhysiologyService.presenceVisible());
+        minimize.setEnabled(ready);
         start.setEnabled("stopped".equals(state)||"failed".equals(state));stop.setEnabled(!"stopped".equals(state));
         learn.setEnabled(ready&&"running".equals(state));cancel.setEnabled(ready);send.setEnabled(ready);diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending());
         if(!ready){

@@ -132,12 +132,61 @@ public final class CognitiveInstrumentation extends Instrumentation {
         runOnMainSync(a::finish);
         result.putString("central","DASHBOARD_PASS real_counts=true query_click=true stale_cleared=true screenshot=true production=false\nNAVIGATION_PASS pages=5 pulse_retained=true runner_click=true");
     }
+    private void presencePhase(CognitiveBridge b,Bundle result)throws Exception{
+        PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        if(!android.provider.Settings.canDrawOverlays(getTargetContext()))throw new IllegalStateException("CI overlay permission not granted");
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("start").performClick());
+        await(()->visible(a,"central").contains("Neuronas registradas: 2"),"presence runtime");
+        if(PhysiologyService.presenceVisible())throw new IllegalStateException("overlay enabled without consent");
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("showPresence").performClick());
+        await(PhysiologyService::presenceVisible,"overlay attached");
+        final long before=PhysiologyService.cycles();
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("minimize").performClick());
+        await(()->PhysiologyService.cycles()>before+1&&PhysiologyService.presenceVisible(),"background pulse");
+        // Inspect the real accessibility window for the small overlay.
+        android.view.accessibility.AccessibilityNodeInfo node=null;
+        long deadline=android.os.SystemClock.elapsedRealtime()+5000;
+        android.accessibilityservice.AccessibilityServiceInfo info=getUiAutomation().getServiceInfo();
+        info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        getUiAutomation().setServiceInfo(info);
+        while(node==null&&android.os.SystemClock.elapsedRealtime()<deadline){
+            for(android.view.accessibility.AccessibilityWindowInfo window:getUiAutomation().getWindows()){
+                android.view.accessibility.AccessibilityNodeInfo root=window.getRoot();
+                if(root==null)continue;
+                for(android.view.accessibility.AccessibilityNodeInfo candidate:root.findAccessibilityNodeInfosByText("Ω")){
+                    if(getTargetContext().getPackageName().contentEquals(candidate.getPackageName())){node=candidate;break;}
+                }
+                if(node!=null)break;
+            }
+            if(node==null)android.os.SystemClock.sleep(100);
+        }
+        if(node==null)throw new IllegalStateException("overlay window not observed");
+        android.graphics.Bitmap shot=getUiAutomation().takeScreenshot();
+        if(shot==null)throw new IllegalStateException("presence screenshot");
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(getTargetContext().getFilesDir(),"presence.png"))){
+            if(!shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out))throw new IllegalStateException("presence screenshot write");
+        }
+        shot.recycle();
+        if(!node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))throw new IllegalStateException("overlay click");
+        await(()->a.hasWindowFocus(),"return from overlay");
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("hidePresence").performClick());
+        await(()->!PhysiologyService.presenceVisible(),"hide");
+        final long hiddenAt=PhysiologyService.cycles();
+        await(()->PhysiologyService.cycles()>hiddenAt,"hidden pulse");
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("showPresence").performClick());
+        await(PhysiologyService::presenceVisible,"show again");
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("stop").performClick());
+        await(()->"stopped".equals(PhysiologyService.state())&&!PhysiologyService.presenceVisible(),"stop removes presence");
+        runOnMainSync(a::finish);
+        result.putString("central","PRESENCE_PASS opt_in=true background_pulse=true window_observed=true return_click=true hide_keeps_pulse=true stop_removes=true production=false");
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
             CognitiveBridge b=new CognitiveBridge(getTargetContext());
             eq(b.call(1,false,"",""),-1);
             switch(phase){
+                case "presence":presencePhase(b,result);break;
                 case "dashboard":dashboardPhase(b,result);break;
                 case "education":educationPhase(b,result);break;
                 case "service-clean":

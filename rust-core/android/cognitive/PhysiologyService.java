@@ -7,6 +7,12 @@ public final class PhysiologyService extends Service{
     private static final String CHANNEL="triade-physiology";
     static final String EDUCATE="co.wataboo.triade.cognitivelab.EDUCATE";
     static final String CANCEL_EDUCATION="co.wataboo.triade.cognitivelab.CANCEL_EDUCATION";
+    static final String SHOW_PRESENCE="co.wataboo.triade.cognitivelab.SHOW_PRESENCE";
+    static final String HIDE_PRESENCE="co.wataboo.triade.cognitivelab.HIDE_PRESENCE";
+    private PresenceWindow presence;
+    private static volatile boolean presenceVisible;
+    static boolean presenceVisible(){return presenceVisible;}
+    static void presenceChanged(boolean visible){presenceVisible=visible;}
     static final String DIAGNOSTIC="co.wataboo.triade.cognitivelab.DIAGNOSTIC";
     private static volatile boolean diagnosticPending;
     private static volatile String diagnosticResult="Sin diagnóstico solicitado en esta sesión";
@@ -43,7 +49,11 @@ public final class PhysiologyService extends Service{
         nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Pulso de Tríade",NotificationManager.IMPORTANCE_LOW));
         Intent stop=new Intent(this,PhysiologyService.class).setAction(STOP);
         PendingIntent pi=PendingIntent.getService(this,1,stop,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        Intent open=new Intent(this,PhysiologyActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent openUi=PendingIntent.getActivity(this,2,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        presence=new PresenceWindow(this);presenceVisible=false;
         Notification notification=new Notification.Builder(this,CHANNEL)
+            .setContentIntent(openUi)
             .setSmallIcon(android.R.drawable.ic_menu_info_details).setContentTitle("Tríade · Pulso vital")
             .setContentText("Laboratorio activo · sin inferencia automática")
             .setOngoing(true).addAction(new Notification.Action.Builder(null,"Detener",pi).build()).build();
@@ -53,6 +63,11 @@ public final class PhysiologyService extends Service{
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent!=null&&STOP.equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
+        if(intent!=null&&(SHOW_PRESENCE.equals(intent.getAction())||HIDE_PRESENCE.equals(intent.getAction()))){
+            if(!active){stopSelf();return START_NOT_STICKY;}
+            if(SHOW_PRESENCE.equals(intent.getAction()))presence.show();else presence.hide();
+            return START_NOT_STICKY;
+        }
         if(intent!=null&&DIAGNOSTIC.equals(intent.getAction())){
             if(!active){stopSelf();return START_NOT_STICKY;}
             if(diagnosticPending)return START_NOT_STICKY;
@@ -128,6 +143,7 @@ public final class PhysiologyService extends Service{
     }
     @Override public void onDestroy(){
         active=false;snapshot=null;state="stopping";
+        if(presence!=null)presence.hide();
         if(worker!=null){
             worker.removeCallbacks(tick);
             worker.post(()->{
