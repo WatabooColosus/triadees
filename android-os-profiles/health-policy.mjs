@@ -32,8 +32,12 @@ export function healthSummary(device, ledger, now=Date.now()) {
  const metabolic=ledger?.metabolic_diagnostic;
  const metabolicStages=['observe','evaluate','propose','authorize','execute','verify','consolidate'];
  const metabolicPass=metabolic?.status==='PASS'&&metabolic.scope==='original_metabolic_coordinator_observe_only'&&Array.isArray(metabolic.stages)&&metabolic.stages.length===7&&metabolicStages.every(x=>metabolic.stages.includes(x))&&metabolic.verified_receipts===2&&metabolic.recovery==='interrupted'&&metabolic.full_life_pulse===false;
- if(!current)add('metabolism','Metabolismo','unknown','Sin lectura reciente del registro','Consultar','Laboratorio');
- else if(metabolicPass)add('metabolism','Metabolismo','unknown','Laboratorio aprobado; servicio metabólico continuo aún no conectado','Ver evidencia','Laboratorio');
+ const resident=device.checks?.metabolic;
+ const residentFresh=heartbeat&&device.localAuthenticated===true&&fresh(resident?.observed_at_ms,150000)&&resident?.source==='foreground_supervisor';
+ if(residentFresh&&resident.status==='PASS'&&resident.scope==='observe_only'&&resident.verified_receipts===2&&Number.isInteger(resident.cycle_id)&&resident.cycle_id>0)add('metabolism','Metabolismo','ok','Ciclo residente observado · '+resident.cycle_id+' · sin Workers ni Pulso Vital','Ver Supervisor','Supervisor');
+ else if(residentFresh&&resident.status==='BLOCKED')add('metabolism','Metabolismo','degraded','Ciclo residente bloqueado: '+(resident.reason||'evidencia incompleta'),'Ver Supervisor','Supervisor');
+ else if(!current)add('metabolism','Metabolismo','unknown','Sin lectura reciente del registro','Consultar','Laboratorio');
+ else if(metabolicPass)add('metabolism','Metabolismo','unknown','Laboratorio aprobado; sin ciclo residente reciente verificado','Ver evidencia','Laboratorio');
  else if(metabolic?.status==='BLOCKED')add('metabolism','Metabolismo','degraded','Prueba no aprobada: '+(metabolic.reason||'revisar evidencia'),'Repetir','Laboratorio');
  else add('metabolism','Metabolismo','unknown','Prueba original pendiente','Ejecutar prueba','Laboratorio');
  if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner original no conectado en este perfil','Consultar misiones','Misiones');

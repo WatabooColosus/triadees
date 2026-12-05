@@ -15,3 +15,14 @@ test('unauthenticated and missing resource readings',()=>{const r=healthSummary(
 test('native Nomic diagnostic separate from productive recall',()=>{const integrated={...ledger,nomic_diagnostic_available:true};assert.equal(item(healthSummary(device,integrated,now),'nomic').level,'unknown');const evidence={status:'PASS',model_sha256:'b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22',dimension:768,cases:Array.from({length:14},()=>({pass:true}))};const verified=healthSummary(device,{...integrated,nomic_diagnostic:evidence},now);assert.equal(item(verified,'nomic').level,'ok');assert.equal(item(verified,'semantic').level,'degraded');assert.equal(verified.level,'degraded');assert.equal(item(healthSummary(device,{...integrated,nomic_diagnostic:{...evidence,cases:[]}},now),'nomic').level,'unknown');assert.equal(item(healthSummary(device,{...integrated,nomic_diagnostic:{status:'BLOCKED',reason:'resource'}},now),'nomic').level,'degraded')});
 
 test('memory observation distinguishes empty, indexed, searched and changed index',()=>{const l={...ledger,semantic_search_available:true,semantic_index_count:0};assert.equal(item(healthSummary(device,l,now),'semantic').level,'unknown');const indexed={...l,semantic_index_count:3};assert.equal(item(healthSummary(device,indexed,now),'semantic').level,'unknown');const search={model_sha256:'b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22',checked_at_ms:now,index_count:3,returned:2};const found={...indexed,semantic_search_observation:search};assert.equal(item(healthSummary(device,found,now),'semantic').level,'ok');assert.equal(item(healthSummary(device,{...found,semantic_index_count:4},now),'semantic').level,'unknown');assert.equal(item(healthSummary(device,{...found,semantic_search_observation:{...search,returned:0}},now),'semantic').level,'unknown');assert.equal(item(healthSummary(device,found,now),'recall').level,'unknown')});
+
+test('resident metabolism requires fresh verified evidence and a running supervisor',()=>{
+ const now=Date.now();
+ const device={localAuthenticated:true,running:true,checks:{scope:'resource_heartbeat_only',timestamp:now,metabolic:{status:'PASS',scope:'observe_only',source:'foreground_supervisor',observed_at_ms:now,verified_receipts:2,cycle_id:3}}};
+ const level=d=>healthSummary(d,null,now).checks.find(x=>x.id==='metabolism').level;
+ assert.equal(level(device),'ok');
+ assert.notEqual(level({...device,running:false}),'ok');
+ assert.notEqual(level({...device,localAuthenticated:false}),'ok');
+ assert.notEqual(level({...device,checks:{...device.checks,metabolic:{...device.checks.metabolic,observed_at_ms:now-151000}}}),'ok');
+ assert.notEqual(level({...device,checks:{...device.checks,metabolic:{...device.checks.metabolic,verified_receipts:0}}}),'ok');
+});

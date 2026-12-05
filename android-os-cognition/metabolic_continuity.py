@@ -71,6 +71,11 @@ def tick(directory, transport):
         }
 
 
+def tick_json(directory, transport):
+    """Java bridge: only the fixed device telemetry directory is used."""
+    return json.dumps(tick(directory, transport))
+
+
 def certify(cache, transport):
     with TemporaryDirectory(prefix="metabolic-continuity-", dir=cache) as directory:
         root = Path(directory)

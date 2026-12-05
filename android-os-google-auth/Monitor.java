@@ -13,8 +13,35 @@ public final class Monitor extends Service {
  static volatile long awakeUntil=0;
  private ScheduledExecutorService executor;
  private ResidentOverlay overlay;
+ private static volatile boolean authorizedInProcess=false;
+ private JSONObject metabolic=new JSONObject();
+ private long lastMetabolicAttempt=-60000L;
  static boolean requested(Context c){return c.getSharedPreferences("local_supervisor",0).getBoolean("enabled",false);}
- static void setRequested(Context c,boolean enabled){c.getSharedPreferences("local_supervisor",0).edit().putBoolean("enabled",enabled).commit();}
+ static void setRequested(Context c,boolean enabled){
+  authorizedInProcess=enabled;
+  c.getSharedPreferences("local_supervisor",0).edit().putBoolean("enabled",enabled).commit();
+ }
+ // Called only by the existing foreground supervisor. No chat, documents,
+ // model inference, network, or personal data is accessible through this path.
+ private JSONObject metabolicTick(){
+  JSONObject result;
+  try{
+   synchronized(com.chaquo.python.Python.class){
+    if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(getApplicationContext()));
+   }
+   if(!authorizedInProcess||!requested(this)||Thread.currentThread().isInterrupted())
+    return new JSONObject().put("status","PAUSED").put("reason","authorization_unavailable");
+   String root=new java.io.File(getFilesDir(),"resident-metabolism-v1").getAbsolutePath();
+   Object transport=new co.wataboo.triade.standalone.ProviderTransport(getApplicationContext());
+   String raw=com.chaquo.python.Python.getInstance().getModule("metabolic_continuity").callAttr("tick_json",root,transport).toString();
+   result=new JSONObject(raw);
+  }catch(Exception|LinkageError e){
+   result=new JSONObject();
+   try{result.put("status","BLOCKED").put("reason",e.getClass().getSimpleName());}catch(JSONException ignored){}
+  }
+  try{result.put("observed_at_ms",System.currentTimeMillis()).put("source","foreground_supervisor").put("scope","observe_only");}catch(JSONException ignored){}
+  return result;
+ }
  static synchronized JSONArray recent(Context c){try{return new JSONArray(c.getSharedPreferences("local_supervisor",0).getString("history","[]"));}catch(Exception e){return new JSONArray();}}
  static synchronized void record(Context c,JSONObject item){try{JSONArray old=recent(c),next=new JSONArray();for(int i=Math.max(0,old.length()-47);i<old.length();i++)next.put(old.getJSONObject(i));next.put(item);c.getSharedPreferences("local_supervisor",0).edit().putString("history",next.toString()).apply();}catch(Exception ignored){}}
  private Notification notification(String detail){
@@ -28,6 +55,7 @@ public final class Monitor extends Service {
   n.createNotificationChannel(new NotificationChannel("triade_monitor","Supervisor Tríade",NotificationManager.IMPORTANCE_LOW));
   startForeground(11,notification("Iniciando observación de recursos"));
   running=true;
+  snapshot="{}";
   overlay=new ResidentOverlay(this);overlay.start();
   executor=Executors.newSingleThreadScheduledExecutor();
   executor.scheduleWithFixedDelay(()->{try{
@@ -41,6 +69,14 @@ public final class Monitor extends Service {
    j.put("powerSave",p.isPowerSaveMode());int t=Build.VERSION.SDK_INT>=29?p.getCurrentThermalStatus():-1;j.put("thermal",t);
    j.put("admission",m.lowMemory||m.availMem<1536L*1048576||t>=3?"blocked":"resource_limits_ok");
    j.put("scope","resource_heartbeat_only");
+   long elapsed=SystemClock.elapsedRealtime();
+   if(!authorizedInProcess){
+    metabolic=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");
+   }else if(elapsed-lastMetabolicAttempt>=60000L){
+    lastMetabolicAttempt=elapsed;
+    metabolic=metabolicTick();
+   }
+   j.put("metabolic",metabolic);
    snapshot=j.toString();record(this,j);
    n.notify(11,notification("RAM libre "+j.optLong("ramMiB")+" MiB · "+(j.optString("admission").equals("blocked")?"Límite preventivo":"Vigilancia activa")));
   }catch(Exception e){android.util.Log.w("TriadeSupervisor","Resource heartbeat failed");}},0,30,TimeUnit.SECONDS);
@@ -49,6 +85,6 @@ public final class Monitor extends Service {
   if((intent!=null&&"STOP".equals(intent.getAction()))||!requested(this)){setRequested(this,false);ResidentOverlay.setRequested(this,false);stopSelf();return START_NOT_STICKY;}
   return START_STICKY;
  }
- @Override public void onDestroy(){running=false;awakeUntil=0;if(overlay!=null)overlay.close();if(executor!=null)executor.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){running=false;authorizedInProcess=false;snapshot="{}";awakeUntil=0;if(overlay!=null)overlay.close();if(executor!=null)executor.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
  @Override public IBinder onBind(Intent intent){return null;}
 }
