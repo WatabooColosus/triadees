@@ -230,3 +230,100 @@ def unlock_admin_json(root, project, owner, offline_password, expected_hash):
         raise PermissionError("Cuenta administradora no registrada")
     _admin_allowed(matching[0]["email"], expected_hash)
     return unlock_json(root, project, owner, offline_password)
+
+
+def _continuity_db(root):
+    con = _db(root)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS admin_continuity(
+            owner TEXT PRIMARY KEY REFERENCES accounts(id),
+            digest TEXT NOT NULL UNIQUE,
+            issued_at INTEGER NOT NULL
+        )
+    """)
+    con.commit()
+    return con
+
+
+def _ticket_digest(ticket):
+    if not isinstance(ticket, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", ticket):
+        raise PermissionError("Credencial de continuidad inválida")
+    return hashlib.sha256(ticket.encode()).hexdigest()
+
+
+def remember_admin_json(root, token, project, expected_hash):
+    """Native only: mint a device-stored opaque credential after authentication."""
+    from local_profiles import _owner
+
+    owner = _owner(root, token)
+    ticket = secrets.token_urlsafe(32)
+    with closing(_continuity_db(root)) as con, con:
+        row = con.execute(
+            "SELECT email,validated_at FROM verified_google_identities "
+            "WHERE owner=? AND project=?",
+            (owner, project),
+        ).fetchone()
+        if row is None:
+            raise PermissionError("Identidad no registrada")
+        _admin_allowed(row["email"], expected_hash)
+        now = int(time.time())
+        if not 0 <= now - row["validated_at"] <= 30 * 86400:
+            raise PermissionError("Revalidación Google requerida")
+        con.execute(
+            "INSERT OR REPLACE INTO admin_continuity VALUES (?,?,?)",
+            (owner, _ticket_digest(ticket), now),
+        )
+    return json.dumps({"ticket": ticket})
+
+
+def resume_admin_json(root, ticket, project, expected_hash):
+    """No password or token from WebView; require native vault possession."""
+    with closing(_continuity_db(root)) as con, con:
+        row = con.execute(
+            "SELECT g.owner,g.email,g.validated_at,c.issued_at "
+            "FROM admin_continuity c JOIN verified_google_identities g ON c.owner=g.owner "
+            "WHERE c.digest=? AND g.project=?",
+            (_ticket_digest(ticket), project),
+        ).fetchone()
+        if row is None:
+            raise PermissionError("Sesión revocada")
+        _admin_allowed(row["email"], expected_hash)
+        now = int(time.time())
+        if not 0 <= now - row["validated_at"] <= 30 * 86400:
+            raise PermissionError("Revalidación Google requerida")
+        if not row["validated_at"] <= row["issued_at"] <= now:
+            raise PermissionError("Cronología de sesión inválida")
+        _recover(con, row["owner"])
+    return json.dumps(_session(root, row["owner"], row["email"]), ensure_ascii=False)
+
+
+def revoke_admin_json(root, token):
+    from local_profiles import _owner
+
+    owner = _owner(root, token)
+    with closing(_continuity_db(root)) as con, con:
+        con.execute("DELETE FROM admin_continuity WHERE owner=?", (owner,))
+    return json.dumps({"ok": True})
+
+
+def revalidate_admin_json(root, project, uid, sub, email, expected_hash):
+    """Fresh online SDK verification: registered administrator does not enroll again."""
+    _admin_allowed(email, expected_hash)
+    with closing(_continuity_db(root)) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute(
+            "SELECT owner FROM verified_google_identities WHERE project=? "
+            "AND firebase_uid=? AND google_sub=?",
+            (project, uid, sub),
+        ).fetchone()
+        if row is None:
+            return json.dumps({"registered": False})
+        con.execute(
+            "UPDATE verified_google_identities SET email=?,validated_at=? WHERE owner=?",
+            (email, int(time.time()), row["owner"]),
+        )
+        con.execute("DELETE FROM admin_continuity WHERE owner=?", (row["owner"],))
+        _recover(con, row["owner"])
+    result = _session(root, row["owner"], email)
+    result["registered"] = True
+    return json.dumps(result, ensure_ascii=False)
