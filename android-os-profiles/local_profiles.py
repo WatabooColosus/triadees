@@ -202,7 +202,9 @@ def _send(root, token, ident, question, transport, use_memory=False):
                 if semantic_memory.count(con, owner) == 0:
                     recall_state = "empty_index"
                 else:
-                    candidates = semantic_memory.search(con, owner, question, transport)["hits"]
+                    candidates = semantic_memory.search(
+                        con, owner, question, transport
+                    )["hits"]
                     for hit in candidates:
                         text = hit["question"]
                         if (
@@ -210,7 +212,10 @@ def _send(root, token, ident, question, transport, use_memory=False):
                             and hit["score"] >= 0.60
                             and "<|" not in text
                             and "\x00" not in text
-                            and len(json.dumps([text], ensure_ascii=False).encode("utf-8")) <= 320
+                            and len(
+                                json.dumps([text], ensure_ascii=False).encode("utf-8")
+                            )
+                            <= 320
                         ):
                             recall = [hit]
                             break
@@ -262,11 +267,18 @@ def _send(root, token, ident, question, transport, use_memory=False):
         }
         used = result.get("recall_context_count") == 1 and status == "completed"
         evidence["recall"] = {
-            "state": "included" if used else ("not_included" if recall else recall_state),
+            "state": "included"
+            if used
+            else ("not_included" if recall else recall_state),
             "sources": [
-                {key: hit[key] for key in ("turn", "conversation", "text_sha256", "score")}
+                {
+                    key: hit[key]
+                    for key in ("turn", "conversation", "text_sha256", "score")
+                }
                 for hit in recall
-            ] if used else [],
+            ]
+            if used
+            else [],
         }
         if observed:
             evidence["generated_tokens"] = observed[0].get("generated_tokens")
@@ -404,7 +416,11 @@ def dispatch(root, token, op, raw, transport=None):
         owner = _owner(root, token)
         if op == "localSend":
             result = _send(
-                root, token, args.get("id"), args.get("text"), transport,
+                root,
+                token,
+                args.get("id"),
+                args.get("text"),
+                transport,
                 use_memory=args.get("use_memory") is True,
             )
         elif op == "localDiagnostic":

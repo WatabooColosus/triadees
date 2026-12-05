@@ -57,7 +57,12 @@ class MobileCycleTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_explicit_recall_in_prompt(self):
-        r = run_slice(self.root, "¿Qué pregunté?", self.provider, recall=["Antes consulté sobre batería."])
+        r = run_slice(
+            self.root,
+            "¿Qué pregunté?",
+            self.provider,
+            recall=["Antes consulté sobre batería."],
+        )
         self.assertEqual(r["status"], "ok", r)
         self.assertEqual(r["recall_context_count"], 1)
         self.assertIn("Antes consulté sobre batería.", self.calls[-1][1])
