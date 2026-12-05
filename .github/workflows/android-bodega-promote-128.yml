@@ -1,0 +1,72 @@
+name: Promote certified automatic Bodega 128 to experimental update channel
+on:
+  push:
+    branches: [android-native-v0.1]
+    paths: ['.github/workflows/android-bodega-promote-128.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: triade-android-signed
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Validate certified source and exact artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          RUN=47542726200
+          gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
+          jq -e '.head_sha=="12049e4a609977c0a9d0cdb3c34b1ba2f2468d9f" and .conclusion=="success" and .head_branch=="android-native-v0.1"' run.json >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/15943305794" | jq -e '.expired==false and .name=="triade-bodega-candidate-128-signed" and .digest=="sha256:ed2d201e829da54c567357db2c18e2ab109105ff567bad937ef5ad044f27b27c" and .workflow_run.id==47542726200' >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/15942957008" | jq -e '.expired==false and .name=="triade-bodega-candidate-128-evidence" and .digest=="sha256:b97b6ab3484af5264b0832ea987bd2465a57477b35c13ad08c054ca3b91c4d49" and .workflow_run.id==47542726200' >/dev/null
+          gh run download "$RUN" --repo "$GH_REPO" --name triade-bodega-candidate-128-signed --dir dist
+          gh run download "$RUN" --repo "$GH_REPO" --name triade-bodega-candidate-128-evidence --dir evidence
+          for gate in PERMANENT_SIGNER_MATCH SAME_PACKAGE_UPGRADE_127 INSTALL_IDENTITY_PRESERVED UNREGISTERED_OFFLINE_GATE UPDATER_1GIB_LIMIT; do grep -Fx "$gate: PASS" evidence/STATUS.txt; done
+          grep -Fx 'EXTERNAL_STANDALONE_BYPASS: DENIED' evidence/STATUS.txt
+          grep -Fx 'UNREGISTERED_RESIDENT_SERVICE: DENIED' evidence/STATUS.txt
+          grep -Fx 'GOOGLE_LIVE_SIGN_IN: NOT_TESTED' evidence/STATUS.txt
+          grep -Fx 'PRODUCTION_PUBLICATION: NOT_ATTEMPTED' evidence/STATUS.txt
+          test "$(cat dist/CORE_SOURCE_SHA)" = '43f14127392a73b67bf24f0ff72c0bc93033dc03'
+          grep -Ex '[0-9a-f]{64}  Triade-Android.apk' dist/SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+          test "$(stat -c %s dist/Triade-Android.apk)" -le "$((1024*1024*1024))"
+          sdkmanager 'build-tools;35.0.0'
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk > signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb' signature.txt
+          "$BT/aapt" dump badging dist/Triade-Android.apk > badging.txt
+          grep -F "package: name='co.wataboo.triade' versionCode='128'" badging.txt
+          unzip -p dist/Triade-Android.apk assets/nomic.gguf | sha256sum | grep -F 'b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22'
+          gh api "repos/$GH_REPO/actions/runs/47542312067" | jq -e '.conclusion=="success" and .head_sha=="43f14127392a73b67bf24f0ff72c0bc93033dc03"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47542312059" | jq -e '.conclusion=="success" and .head_sha=="43f14127392a73b67bf24f0ff72c0bc93033dc03"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47542312027" | jq -e '.conclusion=="success" and .head_sha=="43f14127392a73b67bf24f0ff72c0bc93033dc03"' >/dev/null
+          echo EXACT_CERTIFIED_CANDIDATE_VERIFIED
+      - name: Publish explicitly authorized experimental update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          HEAD="$(gh api "repos/$GH_REPO/git/ref/heads/android-native-v0.1" --jq '.object.sha')"
+          test "$HEAD" = "$GITHUB_SHA" || { echo "::error::Superseded promotion"; exit 1; }
+          # Never overwrite a release, or downgrade a newer published update.
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | .tag_name' > tags.txt
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          codes=[int(m.group(1)) for line in Path("tags.txt").read_text().splitlines() if (m:=re.fullmatch(r"android-native-v(\d+)",line))]
+          assert max(codes,default=0)==127, "Expected latest published baseline 127"
+          PY
+          gh release create android-native-v128 dist/Triade-Android.apk dist/SHA256SUMS --repo "$GH_REPO" --target 12049e4a609977c0a9d0cdb3c34b1ba2f2468d9f --title "Tríade OS 128 · Bodega automática" --notes "Actualización experimental firmada del run 47542726200. Actualización desde V127 e identidad de instalación verificadas en emulador. Bodega indexa automáticamente preguntas completadas autorizadas en primer plano, conserva exclusiones de privacidad y evita que textos largos bloqueen la cola; los textos largos siguen pendientes de segmentación. Incluye rechazo de eco y mejoras cognitivas certificadas. Código exacto: 43f14127392a73b67bf24f0ff72c0bc93033dc03. Certificaciones Android 47542312067, Runtime Truth 47542312059 y Tríade Tests 47542312027. No incluye todavía indexación residente, ampliación a 8192, segmentación, Runner Full ni descarga independiente de modelos. Pendientes: actualización autenticada en tablet física, historial personal, Keystore y Google real. No desinstalar ni borrar datos." --prerelease
+          gh release view android-native-v128 --repo "$GH_REPO" --json tagName,isPrerelease,isDraft,assets --jq '{tagName,isPrerelease,isDraft,assets:[.assets[].name]}'
+          echo EXPERIMENTAL_UPDATE_128_PUBLISHED
