@@ -11,6 +11,7 @@ pub mod governor;
 pub mod hypothalamus;
 pub mod lease;
 pub mod model_router;
+pub mod ontology;
 pub mod packet;
 pub mod qualia;
 pub mod task;
