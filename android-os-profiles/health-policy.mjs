@@ -7,17 +7,18 @@ export function healthSummary(device, ledger, now=Date.now()) {
  const heartbeat=device.running===true&&device.checks?.scope==='resource_heartbeat_only'&&fresh(device.checks.timestamp,90000);
  if(!device.localAuthenticated)add('identity','Identidad','blocked','Sesión local no validada','Iniciar sesión','Inicio');
  else add('identity','Identidad','ok','Sesión local validada; no es revalidación Google en vivo','Consultar acceso','Inicio');
- if(!current)add('sqlite','Bodega local','unknown','Sin diagnóstico reciente de SQLite','Consultar estado','Supervisor');
+ if(ledger?.query_error)add('sqlite','Bodega local','blocked','No fue posible consultar el registro: '+ledger.query_error,'Revisar diagnóstico','Terminal');
+ else if(!current)add('sqlite','Bodega local','unknown','Sin diagnóstico reciente de SQLite','Consultar estado','Supervisor');
  else if(ledger.sqlite!=='ok'||ledger.foreign_keys_ok!==true)add('sqlite','Bodega local','blocked','Integridad SQLite o relaciones no aprobadas','Revisar diagnóstico; no borrar datos','Terminal');
  else add('sqlite','Bodega local','ok','SQLite y relaciones comprobadas','Consultar ledger.status','Terminal');
  const ram=device.ram, thermal=device.native?.thermal;
- if(!Number.isFinite(ram)||!Number.isFinite(thermal)||thermal<0)add('resources','Recursos','unknown','Faltan mediciones de RAM o temperatura del sistema','Consultar recursos','Recursos');
- else if(ram<1536||thermal>=3)add('resources','Recursos','blocked',(ram<1536?'RAM libre inferior a 1536 MiB. ':'')+(thermal>=3?'Estado térmico severo o superior.':''),'Liberar memoria o dejar enfriar','Recursos');
+ if((Number.isFinite(ram)&&ram<1536)||(Number.isFinite(thermal)&&thermal>=3))add('resources','Recursos','blocked',(ram<1536?'RAM libre inferior a 1536 MiB. ':'')+(thermal>=3?'Estado térmico severo o superior.':''),'Liberar memoria o dejar enfriar','Recursos');
+ else if(!Number.isFinite(ram)||!Number.isFinite(thermal)||thermal<0)add('resources','Recursos','unknown','Faltan mediciones de RAM o temperatura del sistema','Consultar recursos','Recursos');
  else if(device.native?.powerSave===true)add('resources','Recursos','degraded','Ahorro de energía activo','Revisar batería','Permisos');
  else add('resources','Recursos','ok','RAM y estado térmico dentro del límite preventivo','Ver mediciones','Recursos');
  let ev={};try{ev=JSON.parse(ledger?.last?.evidence||'{}')}catch{}
  let native={};try{native=JSON.parse(ledger?.last_native?.evidence||'{}')}catch{}
- if(!current)add('central','Central / Qwen','unknown','Sin consulta reciente del registro de inferencia','Consultar evidencia','Supervisor');
+ if(ledger?.query_error||!current)add('central','Central / Qwen','unknown','Sin consulta reciente del registro de inferencia','Consultar evidencia','Supervisor');
  else if(ledger.last?.status==='blocked')add('central','Central / Qwen','blocked','Último turno bloqueado: '+(ev.reason||'causa no informada'),'Probar modelo y revisar traza','Laboratorio');
  else if(ledger.last?.status==='interrupted')add('central','Central / Qwen','degraded','Último turno interrumpido; no reejecutado','Abrir conversación','Conversar');
  else if(ledger.last_native?.status==='completed'&&native.trace_integrity==='verified'&&native.generated_tokens>0)add('central','Central / Qwen','ok','Generación previa verificada; no demuestra exactitud factual','Ver modelo','Modelos');
