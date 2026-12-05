@@ -121,9 +121,9 @@ class SemanticMemoryTests(unittest.TestCase):
             self.assertEqual(before["last"]["recall"]["state"], "no_candidate")
             self.assertIn("No puedo confirmar", before["turns"][-1]["answer"])
             op(token, "localDiagnostic", command="memory.index", id=source)
-            disabled = op(token, "localSend", id=destination, text=query)
+            disabled = op(token, "localSend", id=destination, text=query, use_memory=False)
             self.assertEqual(disabled["last"]["recall"]["state"], "not_requested")
-            result = op(token, "localSend", id=destination, text=query, use_memory=True)
+            result = op(token, "localSend", id=destination, text=query)
             self.assertEqual(result["last"]["recall"]["state"], "source_answered")
             self.assertEqual(result["last"]["recall"]["sources"][0]["turn"], "name")
             self.assertEqual(
@@ -182,7 +182,7 @@ class SemanticMemoryTests(unittest.TestCase):
             self.assertEqual(observation["returned"], 2)
             self.assertNotIn("query", observation)
             other = op(a, "localNew")["id"]
-            without = op(a, "localSend", id=other, text="batería")
+            without = op(a, "localSend", id=other, text="batería", use_memory=False)
             self.assertEqual(without["last"]["recall"]["state"], "not_requested")
             self.assertNotIn("Mi batería se descarga", transport.prompt)
             with_memory = op(

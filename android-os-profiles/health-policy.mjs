@@ -45,7 +45,7 @@ export function healthSummary(device, ledger, now=Date.now()) {
  const recall=native.recall;
  if(current&&ledger.last?.status==='completed'&&ledger.last?.provenance==='policy'&&ev.safety==='approved'&&ev.recall?.state==='source_answered'&&ev.recall.sources?.length===1)add('recall','Central / memoria recuperada','ok','Respuesta por regla con declaración indexada; sin inferencia ni validación de identidad','Ver conversación','Conversar');
  else if(current&&ledger.last_native?.status==='completed'&&native.trace_integrity==='verified'&&recall?.state==='included'&&recall.sources?.length===1)add('recall','Central / memoria recuperada','ok','Última generación nativa incluyó una fuente; no implica exactitud factual','Ver conversación','Conversar');
- else add('recall','Central / memoria recuperada','unknown','Recuperación opcional integrada · sin evidencia en la última generación nativa','Probar conversación','Conversar');
+ else add('recall','Central / memoria recuperada','unknown','Recuperación activa por defecto · sin evidencia en la última generación nativa','Probar conversación','Conversar');
  const level=checks.some(c=>c.level==='blocked')?'blocked':checks.some(c=>c.level==='degraded')?'degraded':checks.some(c=>c.level==='unknown')?'unknown':'ok';
  return {level,checks,issues:checks.filter(c=>c.level!=='ok'),heartbeat,label:{blocked:'Bloqueo',degraded:'Degradado',unknown:'Sin verificar',ok:'Operativo'}[level]};
 }

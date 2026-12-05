@@ -162,7 +162,7 @@ def _title(question):
     return title or "Conversación"
 
 
-def _send(root, token, ident, question, transport, use_memory=False):
+def _send(root, token, ident, question, transport, use_memory=True):
     owner = _owner(root, token)
     if (
         not isinstance(question, str)
@@ -470,7 +470,7 @@ def dispatch(root, token, op, raw, transport=None):
                 args.get("id"),
                 args.get("text"),
                 transport,
-                use_memory=args.get("use_memory") is True,
+                use_memory=args.get("use_memory", True) is True,
             )
         elif op == "localDiagnostic":
             command = args.get("command")
