@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-retrieval-calibration-lab]
     paths:
       - 'android-os-profiles/**'
       - '.github/workflows/android-integrated-nomic.yml'
@@ -83,7 +83,7 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
           mkdir -p app/src/androidTest/java/co/wataboo/triade/standalone
-          cp ../android-os-profiles/ci/NomicInstrumentation.java app/src/androidTest/java/co/wataboo/triade/standalone/
+          cp ../android-os-profiles/ci/NomicInstrumentation.java ../android-os-profiles/ci/RetrievalCalibration.java app/src/androidTest/java/co/wataboo/triade/standalone/
           printf '\nandroid { defaultConfig { testInstrumentationRunner "co.wataboo.triade.standalone.NomicInstrumentation" } }\n' >> app/build.gradle
           gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest
           python3 - <<'PY'
@@ -147,12 +147,15 @@ jobs:
           grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'BODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'CENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -m1 '^RETRIEVAL_CALIBRATION_JSON ' instrumentation.txt | sed 's/^RETRIEVAL_CALIBRATION_JSON //' > retrieval-calibration.json
+          python3 -c 'import json; d=json.load(open("retrieval-calibration.json")); assert len(d["cases"])==10 and len(d["negative"])==3; print("RETRIEVAL_CALIBRATION_RECORDED")'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: integrated-nomic-android-evidence
           path: |
             instrumentation.txt
+            retrieval-calibration.json
             nomic-log.txt
             crash.txt
             emulator.log

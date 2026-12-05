@@ -96,6 +96,8 @@ public final class NomicInstrumentation extends Instrumentation {
     throw new IllegalStateException("Index deletion altered conversation");
    profiles.callAttr("dispatch",root,token,"localLogout","{}",transport);
    result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\nBODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified\nCENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified\n");
+   JSONObject calibration=RetrievalCalibration.run(context);
+   result.putString("stream",result.getString("stream")+"RETRIEVAL_CALIBRATION_JSON "+calibration.toString()+"\n");
    finish(Activity.RESULT_OK,result);
   } catch(Exception|LinkageError e) {
    Log.e("TriadeNomicCI","Nomic instrumentation blocked",e);
