@@ -58,6 +58,8 @@ s=p.read_text()
 a=s.index("function App(){")
 b=s.index("createRoot(document.getElementById('root'))",a)
 s=s[:a]+Path("../android-os-profiles/profile-ui.jsx").read_text()+"\n"+s[b:]
+Path("health.mjs").write_text(Path("../android-os-profiles/health.mjs").read_text())
+s="import {assessHealth} from './health.mjs';\n"+s
 p.write_text(s)
 with Path("app/src/main/assets/style.css").open("a") as f:
     f.write("""
@@ -70,7 +72,7 @@ with Path("app/src/main/assets/style.css").open("a") as f:
 .chat-bubble small{display:block;color:#a8c3d5;margin-bottom:5px}.chat-pending{color:#76d9db;align-self:flex-start}
 .profile-chat textarea{resize:vertical;min-height:74px}.chat-composer{display:flex;align-items:end;gap:8px}.chat-composer textarea{flex:1;min-width:0}
 .profile-list{display:grid;gap:8px}.profile-list button{text-align:left;display:flex;flex-direction:column;gap:5px;padding:14px 16px}.conversation-date{font-size:.8rem;color:#a8c3d5}.perception-grid{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.perception-card{background:#10243a;border:1px solid #34516a;border-radius:15px;padding:15px;min-width:0}.perception-card h3{margin:0 0 8px;color:#72dcd5}.perception-card details{margin-top:12px;color:#b3c7da;overflow-wrap:anywhere}.perception-values{display:flex;gap:6px;margin-top:12px}.perception-values>div{min-width:0;flex:1;background:#091727;padding:8px;border-radius:9px;text-align:center}.perception-values strong,.perception-values small{display:block;overflow-wrap:anywhere}.perception-values strong{font-size:1.15rem;color:#d9fbf6}.metric-detail{color:#9fbcd1;font-size:.85rem}
-.profile-meter{width:100%;accent-color:#45cfc3;height:14px}.module-state{border-left:3px solid #4fa8b2;padding:10px 14px;margin:8px 0;background:#152a40;border-radius:8px}.module-state small{display:block;color:#adc5d7}
+.health-indicator{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;background:#10243a;border:1px solid #36516b;font-size:.85rem}.health-dot{height:10px;width:10px;border-radius:50%;flex-shrink:0;background:currentColor}.health-ok{color:#59dbad}.health-warning,.health-pending{color:#f0bd65}.health-error{color:#ff8589}.health-unknown{color:#a6b9ca}.health-row{display:flex;align-items:flex-start;gap:10px;padding:14px 0;border-bottom:1px solid #30475a}.health-row .health-dot{margin-top:6px}.health-row>div{flex:1;min-width:0}.health-row p{margin:6px 0;font-size:.9rem}.health-row button{flex-shrink:0}.terminal-output{background:#081622;border:1px solid #36516b;padding:12px;min-height:150px;font-family:monospace;overflow-wrap:anywhere}.lab-result{padding:10px 0;border-bottom:1px solid #30475a}.profile-meter{width:100%;accent-color:#45cfc3;height:14px}.module-state{border-left:3px solid #4fa8b2;padding:10px 14px;margin:8px 0;background:#152a40;border-radius:8px}.module-state small{display:block;color:#adc5d7}
 @media(max-width:520px){.chat-bubble{max-width:95%}.chat-composer{flex-wrap:wrap}.chat-composer button{width:100%}}
 """)
 PY
