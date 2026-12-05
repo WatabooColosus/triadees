@@ -69,6 +69,10 @@ fn summarize(b:&Batch,now:u64)->Option<Advice>{
     times.sort_unstable();
     Some(Advice{key:b.key.clone(),median_ms:(times[5]+times[6])/2,peak_rss_mib:peak})
 }
+/// Historical inference batch completeness, not a current route recommendation.
+pub fn inference_batch_complete(batch:&Batch)->bool{
+    valid_key(&batch.key)&&batch.observed_at_ms!=0&&summarize(batch,batch.observed_at_ms).is_some()
+}
 impl EvidenceRegistry{
     /// Retain latest inference batch even when it fails. No partial upgrade
     /// from a compute receipt, no replay of older successful evidence.

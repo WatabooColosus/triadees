@@ -6,9 +6,9 @@ use crate::{crystal::{IntegratedHistory,EpisodeKind,EpisodeOutcome,ExperiencedOu
 use std::collections::{BTreeMap,BTreeSet};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
-pub enum Action{ReconcileDelivery,ReviewKnowledge,ImproveInterpretation,ReconcileBlood}
+pub enum Action{ReconcileDelivery,ReviewKnowledge,ImproveInterpretation,ReconcileBlood,ReviewEngineEvidence}
 #[derive(Clone,Debug,PartialEq,Eq,PartialOrd,Ord)]
-pub enum Target{Mission(String),Knowledge(Triple),Interpreter,BloodCall(String)}
+pub enum Target{Mission(String),Knowledge(Triple),Interpreter,BloodCall(String),EngineReceipt(String)}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Advice{
     pub action:Action,pub target:Target,pub priority:u16,pub evidence_keys:Vec<String>,
@@ -61,6 +61,13 @@ pub fn interpret(history:&IntegratedHistory,graph:&ExperienceOntology)->Option<A
     for e in &history.episodes{
         if e.kind==EpisodeKind::Blood&&e.outcome==EpisodeOutcome::Uncertain{
             add(Action::ReconcileBlood,Target::BloodCall(e.reference.clone()),100,e.key.clone());
+        }
+    }
+    // Historical diagnostic advice only: review the specific evidence
+    // receipt, never infer current driver compatibility from an old event.
+    for e in &history.episodes{
+        if e.kind==EpisodeKind::EngineEvidence&&matches!(e.outcome,EpisodeOutcome::Uncertain|EpisodeOutcome::RejectedOutput|EpisodeOutcome::Blocked){
+            add(Action::ReviewEngineEvidence,Target::EngineReceipt(e.reference.clone()),80,e.key.clone());
         }
     }
     let mut deferred=BTreeSet::new();

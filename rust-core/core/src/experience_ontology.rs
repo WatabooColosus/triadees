@@ -5,7 +5,7 @@ use crate::{crystal::{EpisodeKind,EpisodeOutcome,ExperiencedOutcome,IntegratedHi
 use std::collections::{BTreeMap,BTreeSet};
 
 #[derive(Clone,Debug,PartialEq,Eq,PartialOrd,Ord)]
-pub enum Topic { Concept(String), Neuron(String), Diagnostic(String), Model(String) }
+pub enum Topic { Concept(String), Neuron(String), Diagnostic(String), Model(String), EngineEvidence(String) }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum Association { ObservedTopic(Topic), RecalledTopic(String), Mission(String) }
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -81,6 +81,7 @@ pub fn build(history:&IntegratedHistory,lived:&[LivedQuery],answers:Vec<Answer>,
                 EpisodeKind::NeuronOperation=>Association::ObservedTopic(Topic::Neuron(t.clone())),
                 EpisodeKind::Diagnostic=>Association::ObservedTopic(Topic::Diagnostic(t.clone())),
                 EpisodeKind::Blood=>Association::ObservedTopic(Topic::Model(t.clone())),
+                EpisodeKind::EngineEvidence=>Association::ObservedTopic(Topic::EngineEvidence(t.clone())),
                 _=>Association::ObservedTopic(Topic::Concept(t.clone())),
             };
             if matches!(&association,Association::ObservedTopic(Topic::Concept(_))|Association::RecalledTopic(_))

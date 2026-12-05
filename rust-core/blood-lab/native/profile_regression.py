@@ -16,7 +16,7 @@ profiles = {"cpu": ("cpu", {}), "cpu-no-fa": ("cpu-no-fa", {}),
             "vulkan-safe-12": ("safe-12", safe)}
 # With Flash Attention already disabled, explore which conservative
 # flags are necessary. These are exploratory, not deployment defaults.
-for n in range(0, 3):
+for n in range(3):
     for subset in itertools.combinations(flags, n):
         label = "ablation-" + ("-".join(flags.index(k).__str__() for k in subset) or "none")
         profiles[label] = ("safe-all", dict.fromkeys(subset, "1"))
@@ -47,7 +47,7 @@ for name, (mode, options) in profiles.items():
             with stdout.open("w") as out, stderr.open("w") as err:
                 try:
                     rc = subprocess.run([str(root / "build/triade_backend_bench"),
-                        str(root / "qwen.gguf"), mode, case], stdout=out, stderr=err,
+                        str(root / "qwen.gguf"), mode, case], check=False, stdout=out, stderr=err,
                         env=env, timeout=180).returncode
                 except subprocess.TimeoutExpired:
                     rc = 124
@@ -55,7 +55,7 @@ for name, (mode, options) in profiles.items():
             receipt = stdout.read_text(errors="replace")
             offload = re.search(r"offloaded (\d+)/(\d+) layers to GPU", log)
             layers = int(offload.group(1)) if offload else 0
-            buffer = re.search(r"Vulkan\d+ model buffer size =\s*([0-9.]+)", log, re.I)
+            buffer = re.search(r"Vulkan\d+ model buffer size =\s*([0-9.]+)", log, re.IGNORECASE)
             mib = float(buffer.group(1)) if buffer else 0
             elapsed = re.search(r"\belapsed_ms=(\d+)", receipt)
             rss = re.search(r"\bpeak_rss_kib=(\d+)", receipt)

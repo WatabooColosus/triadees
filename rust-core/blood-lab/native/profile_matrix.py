@@ -31,7 +31,7 @@ for name, (mode, flags) in profiles.items():
         with stdout.open("w") as out, stderr.open("w") as err:
             try:
                 proc = subprocess.run([str(root / "build/triade_backend_bench"), str(root / "qwen.gguf"), mode],
-                    env=env, stdout=out, stderr=err, timeout=180)
+                    check=False, env=env, stdout=out, stderr=err, timeout=180)
                 rc = proc.returncode
             except subprocess.TimeoutExpired:
                 rc = 124
@@ -39,7 +39,7 @@ for name, (mode, flags) in profiles.items():
         receipt = stdout.read_text(errors="replace").strip()
         offload = re.search(r"offloaded (\d+)/(\d+) layers to GPU", log)
         layers = int(offload.group(1)) if offload else 0
-        buffer = re.search(r"Vulkan\d+ model buffer size =\s*([0-9.]+)", log, re.I)
+        buffer = re.search(r"Vulkan\d+ model buffer size =\s*([0-9.]+)", log, re.IGNORECASE)
         buffer_mib = float(buffer.group(1)) if buffer else 0
         time = re.search(r"\belapsed_ms=(\d+)", receipt)
         rss = re.search(r"\bpeak_rss_kib=(\d+)", receipt)

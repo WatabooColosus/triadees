@@ -105,6 +105,32 @@ impl EvidenceJournal{
         tx.commit()?;
         Ok(())
     }
+    /// Historical records retain namespace and source reference. They do
+    /// not certify hardware, change Matrix, or feed an execution queue.
+    pub(crate) fn episodes(&self)->Result<Vec<triade_core::crystal::Episode>>{
+        use triade_core::crystal::{Episode,EpisodeKind,EpisodeOutcome};
+        replay(&self.conn)?;
+        let mut stmt=self.conn.prepare("SELECT seq,ref,payload FROM receipts ORDER BY seq LIMIT 128")?;
+        let mut rows=stmt.query([])?;
+        let mut episodes=Vec::new();
+        while let Some(row)=rows.next()?{
+            let seq:i64=row.get(0)?;
+            let reference:String=row.get(1)?;
+            let payload:String=row.get(2)?;
+            let batch=decode(&payload)?;
+            let engine=match batch.key.engine{Engine::Cpu=>"cpu",Engine::VulkanSystem=>"vulkan-system",Engine::VulkanTurnip=>"vulkan-turnip",Engine::OpenCl=>"opencl",Engine::Npu=>"npu"};
+            let environment=match batch.key.context.environment{Environment::SoftwareLab=>"software-lab",Environment::PhysicalDevice=>"physical-device"};
+            let stage=match batch.stage{Stage::Compute=>"compute",Stage::Inference=>"inference"};
+            let outcome=if batch.trials.iter().any(|t|matches!(t.outcome,Outcome::Crash|Outcome::Timeout)){EpisodeOutcome::Uncertain}
+                else if batch.trials.iter().any(|t|t.outcome==Outcome::Incorrect){EpisodeOutcome::RejectedOutput}
+                else if batch.trials.iter().any(|t|t.outcome==Outcome::Unavailable){EpisodeOutcome::Blocked}
+                else if triade_core::engine_evidence::inference_batch_complete(&batch){EpisodeOutcome::Verified}
+                else{EpisodeOutcome::Observed};
+            episodes.push(Episode{key:format!("engine-evidence:{seq}"),reference,kind:EpisodeKind::EngineEvidence,outcome,
+                topics:vec![engine.into(),environment.into(),stage.into(),batch.key.driver,batch.key.profile,batch.key.context.model_sha256],mission:None});
+        }
+        Ok(episodes)
+    }
     pub(crate) fn snapshot(&self)->Result<EvidenceRegistry>{Ok(replay(&self.conn)?.0)}
     pub(crate) fn count(&self)->Result<i64>{Ok(replay(&self.conn)?.1)}
     pub(crate) fn integrity(&self)->Result<bool>{

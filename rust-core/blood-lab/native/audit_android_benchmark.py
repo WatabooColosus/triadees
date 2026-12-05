@@ -3,6 +3,7 @@ import pathlib
 import re
 import subprocess
 import sys
+
 readelf, directory = sys.argv[1:]
 root = pathlib.Path(directory)
 allowed = {"libtriade_llama_bridge.so", "libvulkan.so", "libc.so", "libm.so",

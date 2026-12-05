@@ -243,6 +243,7 @@ impl Central{
             };
             episodes.push(Episode{key:format!("blood:{reference}"),reference,kind:EpisodeKind::Blood,outcome,topics:vec!["qwen".into()],mission:None});
         }
+        episodes.extend(self.engine_evidence.episodes()?);
         let mut stmt=self.conn.prepare("SELECT ref,topic FROM recalled_memory ORDER BY ref")?;
         let mut rows=stmt.query([])?;
         while let Some(r)=rows.next()?{
@@ -630,6 +631,20 @@ mod certification_tests{
         assert_eq!(advice(&r),Engine::Cpu);
         assert_eq!(r.engine_evidence_count(g()).unwrap(),3);
         assert!(r.integrity(g()).unwrap());
+        let frame=r.cognitive_frame(g(),None).unwrap();
+        let episodes:Vec<_>=frame.history.episodes.iter().filter(|e|e.kind==EpisodeKind::EngineEvidence).collect();
+        assert_eq!(episodes.len(),3);
+        assert!(episodes.iter().any(|e|e.reference=="gpu:1"&&e.outcome==EpisodeOutcome::Verified));
+        assert!(episodes.iter().any(|e|e.reference=="gpu:failure"&&e.outcome==EpisodeOutcome::Uncertain));
+        use triade_core::experience_ontology::{Association,Topic};
+        assert!(frame.experiential_ontology.edges.iter().any(|e|e.evidence_ref=="gpu:failure"&&
+            e.association==Association::ObservedTopic(Topic::EngineEvidence("vulkan-system".into()))));
+        use triade_core::adaptive_qualia::{Action as AdviceAction,Target as AdviceTarget};
+        assert!(frame.adaptation.advice.iter().any(|a|a.action==AdviceAction::ReviewEngineEvidence&&
+            a.target==AdviceTarget::EngineReceipt("gpu:failure".into())));
+        assert!(frame.needs.is_empty());
+        assert_eq!(advice(&r),Engine::Cpu);
+        println!("ENGINE_EXPERIENCE_PASS history=true typed_association=true review=true restart=true synthetic=true production=false");
         println!("ENGINE_EVIDENCE_DURABLE_PASS restart=true failure_retained=true synthetic=true production=false");
     }
 

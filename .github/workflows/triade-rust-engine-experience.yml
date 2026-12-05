@@ -1,0 +1,33 @@
+name: Tríade engine experiential integration
+on:
+  push:
+    branches: [triade-rust-engine-experience-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-engine-experience.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - name: Core and storage regression
+        run: |
+          set -euo pipefail
+          mkdir -p target/evidence-storage
+          cargo +1.85.1 test --manifest-path core/Cargo.toml --offline 2>&1 | tee target/evidence-storage/core.txt
+          cargo +1.85.1 test --locked --workspace --manifest-path storage-lab/Cargo.toml -- --nocapture 2>&1 | tee target/evidence-storage/storage.txt
+          grep -Fx 'ENGINE_EXPERIENCE_PASS history=true typed_association=true review=true restart=true synthetic=true production=false' target/evidence-storage/storage.txt
+          grep -Fx 'ENGINE_EVIDENCE_DURABLE_PASS restart=true failure_retained=true synthetic=true production=false' target/evidence-storage/storage.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-experience
+          path: rust-core/target/evidence-storage/
