@@ -299,6 +299,7 @@ def _diagnostic(root, command, transport):
         return {
             "status": "PASS" if exact else "BLOCKED",
             "transport_ok": result.ok,
+            "reason": result.error if not result.ok else (None if exact else "unexpected_answer"),
             "arithmetic_exact": exact,
             "response": result.text if result.ok else None,
             "generated_tokens": sample.get("generated_tokens"),
@@ -334,6 +335,19 @@ def dispatch(root, token, op, raw, transport=None):
         else:
             with closing(_connect(root)) as con, con:
                 if op == "localList":
+                    # Backfill only automatic default titles for this owner.
+                    untitled = con.execute(
+                        "SELECT c.id,(SELECT t.question FROM turns t "
+                        "WHERE t.conversation=c.id ORDER BY t.rowid LIMIT 1) AS question "
+                        "FROM conversations c WHERE c.owner=? AND c.title=?",
+                        (owner, "Nueva conversación"),
+                    ).fetchall()
+                    for item in untitled:
+                        if item["question"]:
+                            con.execute(
+                                "UPDATE conversations SET title=? WHERE id=? AND owner=?",
+                                (_title(item["question"]), item["id"], owner),
+                            )
                     result = {
                         "conversations": [
                             dict(row)
@@ -362,9 +376,32 @@ def dispatch(root, token, op, raw, transport=None):
                         "ON t.conversation=c.id WHERE c.owner=? ORDER BY t.rowid DESC LIMIT 1",
                         (owner,),
                     ).fetchone()
+                    native = con.execute(
+                        "SELECT t.evidence,t.status,t.provenance,t.created FROM turns t "
+                        "JOIN conversations c ON t.conversation=c.id WHERE c.owner=? "
+                        "AND t.provenance=? AND t.status='completed' "
+                        "ORDER BY t.rowid DESC LIMIT 1",
+                        (owner, "llama.cpp-android-jni"),
+                    ).fetchone()
+                    counts = {
+                        item["status"]: item["n"]
+                        for item in con.execute(
+                            "SELECT t.status,count(*) AS n FROM turns t JOIN conversations c "
+                            "ON t.conversation=c.id WHERE c.owner=? GROUP BY t.status",
+                            (owner,),
+                        )
+                    }
                     result = {
                         "sqlite": con.execute("PRAGMA quick_check").fetchone()[0],
+                        "foreign_keys_ok": con.execute(
+                            "PRAGMA foreign_key_check"
+                        ).fetchone() is None,
                         "last": dict(row) if row else None,
+                        "last_native": dict(native) if native else None,
+                        "turn_counts": counts,
+                        "checked_at_ms": int(time.time() * 1000),
+                        "runner_connected": False,
+                        "semantic_recall": False,
                     }
                 else:
                     raise ValueError("Operación local no permitida")
