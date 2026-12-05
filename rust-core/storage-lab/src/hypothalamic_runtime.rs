@@ -17,6 +17,10 @@ pub struct CognitiveFrame {
 pub(crate) struct HypothalamicRuntime{ontology:OntologyStore}
 impl HypothalamicRuntime{
     pub(crate) fn open(path:&Path,scope:&str)->Result<Self>{Ok(Self{ontology:OntologyStore::open(path,scope)?})}
+    pub(crate) fn hybrid_answer<F>(&self,input:&str,planner:&mut triade_core::adaptive::Planner,admission:&triade_core::hybrid::Admission,generate:F)->Result<ResultRecord>
+    where F:FnOnce(&str,&str,u32)->std::result::Result<String,()>{
+        self.ontology.hybrid_answer(input,planner,admission,generate)
+    }
     pub(crate) fn query(&self,input:&str)->Result<ResultRecord>{
         self.ontology.symbolic_batch(&[input.into()],true)?.pop().ok_or(Error::Conflict)
     }

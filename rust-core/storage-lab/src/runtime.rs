@@ -9,6 +9,7 @@ use triade_core::{adaptive::Planner,hybrid::{ResultRecord,ResultKind},ontology::
     ontology_qualia::{Mission,Target,Action},trainer::{IndependentEvidence,Case}};
 
 const APP_ID:i32=0x5452554e;
+const BLOOD_SCHEMA:&str="CREATE TABLE blood_calls(ref TEXT PRIMARY KEY,state TEXT NOT NULL CHECK(state IN ('intent','finished','uncertain')),outcome TEXT);";
 const EXPERIENCE_SCHEMA:&str="
 CREATE TABLE deferred_conversations(ref TEXT PRIMARY KEY);
 CREATE TABLE recalled_memory(ref TEXT PRIMARY KEY, topic TEXT NOT NULL);
@@ -59,12 +60,13 @@ impl Central{
         let count:i64=tx.query_row("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
         if app==0&&version==0&&count==0{
             tx.pragma_update(None,"application_id",APP_ID)?;
-            tx.pragma_update(None,"user_version",5)?;
+            tx.pragma_update(None,"user_version",6)?;
             tx.execute_batch(SCHEMA)?;
+            tx.execute_batch(BLOOD_SCHEMA)?;
             tx.execute_batch(EXPERIENCE_SCHEMA)?;
             tx.execute_batch(neuron_registry::SCHEMA)?;
             tx.execute("INSERT INTO runtime_meta VALUES(1,?1)",[scope])?;
-        }else if app!=APP_ID||!matches!(version,2|3|4|5){return Err(Error::ForeignDatabase);}
+        }else if app!=APP_ID||!matches!(version,2|3|4|5|6){return Err(Error::ForeignDatabase);}
         let saved:String=tx.query_row("SELECT scope FROM runtime_meta WHERE id=1",[],|r|r.get(0))?;
         if saved!=scope{return Err(Error::NotOwner);}
         if version==2 {
@@ -79,6 +81,11 @@ impl Central{
             tx.execute_batch(EXPERIENCE_SCHEMA)?;
             tx.pragma_update(None,"user_version",5)?;
         }
+        if matches!(version,2|3|4|5){
+            tx.execute_batch(BLOOD_SCHEMA)?;
+            tx.pragma_update(None,"user_version",6)?;
+        }
+        tx.execute("UPDATE blood_calls SET state='uncertain' WHERE state='intent'",[])?;
         // An abandoned cross-database effect is never automatically replayed.
         tx.execute("UPDATE lessons SET state='uncertain' WHERE state IN ('intent','assessment_intent')",[])?;
         tx.execute("UPDATE neural_messages SET state='uncertain' WHERE state='delivering'",[])?;
@@ -131,6 +138,29 @@ impl Central{
     pub fn seed_from_trusted_adapter(&mut self,g:Grants<'_>,key:&str,t:&Triple,source:&str,review:&str,time:i64)->Result<String>{
         self.check(g,true)?;
         self.hypothalamus.seed_from_trusted_adapter(key,t,Polarity::Supports,source,review,time)
+    }
+    /// Explicit, one-shot Blood adapter. No confirmation or promotion.
+    /// The caller must verify the model and supply fresh telemetry.
+    pub fn hybrid_query<F>(&mut self,g:Grants<'_>,reference:&str,input:&str,admission:&triade_core::hybrid::Admission,generate:F)->Result<ResultRecord>
+    where F:FnOnce(&str,&str,u32)->std::result::Result<String,()>{
+        self.check(g,false)?;
+        if !valid(reference)||input.len()>2048||!admission.authorized{return Err(Error::InvalidInput);}
+        let n:i64=self.conn.query_row("SELECT count(*) FROM blood_calls",[],|r|r.get(0))?;
+        let duplicate:i64=self.conn.query_row("SELECT count(*) FROM blood_calls WHERE ref=?1",[reference],|r|r.get(0))?;
+        if n>=128||duplicate!=0{return Err(Error::Conflict);}
+        let conn=&self.conn;
+        let mut began=false;
+        let result=self.hypothalamus.hybrid_answer(input,&mut self.planner,admission,|system,prompt,limit|{
+            conn.execute("INSERT INTO blood_calls VALUES(?1,'intent',NULL)",[reference]).map_err(|_|())?;
+            began=true;
+            generate(system,prompt,limit)
+        })?;
+        if result.model_calls!=u8::from(began){return Err(Error::Conflict);}
+        if began{
+            let outcome=match result.kind{ResultKind::NeedsConfirmation{..}=>"proposal",ResultKind::Deferred=>"abstained",ResultKind::ModelFailed=>"rejected",_=>"other"};
+            if conn.execute("UPDATE blood_calls SET state='finished',outcome=?1 WHERE ref=?2 AND state='intent'",params![outcome,reference])?!=1{return Err(Error::Conflict);}
+        }
+        Ok(result)
     }
     pub fn query(&mut self,g:Grants<'_>,reference:&str,input:&str)->Result<ResultRecord>{
         self.check(g,false)?;
@@ -372,7 +402,7 @@ mod certification_tests{
         drop(r);
         // Construct a schema-v4-shaped fixture from the current lab schema.
         let conn=Connection::open(root.0.join("runtime.sqlite3")).unwrap();
-        conn.execute_batch("DROP TABLE deferred_conversations; DROP TABLE recalled_memory; PRAGMA user_version=4;").unwrap();
+        conn.execute_batch("DROP TABLE deferred_conversations; DROP TABLE recalled_memory; DROP TABLE blood_calls; PRAGMA user_version=4;").unwrap();
         drop(conn);
         let other=Grants{scope:"other",..g()};
         assert!(Central::open(&root.0,"other",other).is_err());

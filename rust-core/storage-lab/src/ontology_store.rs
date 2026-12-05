@@ -172,6 +172,11 @@ impl OntologyStore{
     }
     /// Symbolic-only laboratory batch. No model inventory or telemetry supplied,
     /// so the hybrid path cannot authorize a native call.
+    pub(crate) fn hybrid_answer<F>(&self,input:&str,planner:&mut triade_core::adaptive::Planner,admission:&triade_core::hybrid::Admission,generate:F)->Result<triade_core::hybrid::ResultRecord>
+    where F:FnOnce(&str,&str,u32)->std::result::Result<String,()>{
+        let (state,_)=replay(&self.conn,&self.scope)?;
+        triade_core::hybrid::answer(&state.matrix,&self.scope,input,planner,admission,generate).map_err(invalid)
+    }
     pub fn symbolic_batch(&self, inputs:&[String], authorized:bool)->Result<Vec<triade_core::hybrid::ResultRecord>>{
         use triade_core::{adaptive::{Planner,Residency},hybrid::{answer,Admission},model_router::Inventory};
         if inputs.is_empty()||inputs.len()>64{return Err(Error::InvalidInput);}

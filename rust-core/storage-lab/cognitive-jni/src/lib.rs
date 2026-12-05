@@ -80,3 +80,44 @@ pub unsafe extern "C" fn triade_cognitive_call(root:*const u8,root_len:usize,op:
         dispatch(&root,op,&reference,&input).unwrap_or(-3)
     })).unwrap_or(-4)
 }
+
+type Generate=unsafe extern "C" fn(*const std::ffi::c_char,*const std::ffi::c_char,*const std::ffi::c_char,i32,*mut u8,usize,*mut i32)->i32;
+/// Bounded one-shot laboratory ABI. C owns valid arrays for this call.
+#[no_mangle]
+pub unsafe extern "C" fn triade_cognitive_blood(root:*const u8,root_len:usize,model:*const u8,model_len:usize,
+    reference:*const u8,reference_len:usize,input:*const u8,input_len:usize,now:i64,sampled:i64,ram:i64,
+    thermal:i32,battery:i32,plugged:i32,low:i32,verified:i32,authorized:i32,generate:Generate)->i32{
+    use triade_core::{adaptive::{Power,Sample,Residency},hybrid::Admission,model_router::Inventory};
+    use std::ffi::CString;
+    if authorized!=1{return -1;}
+    if verified!=1{return -5;}
+    if [root,model,reference,input].iter().any(|p|p.is_null())||root_len==0||root_len>1024||model_len==0||model_len>1024||reference_len>96||input_len>2048{return -2;}
+    catch_unwind(AssertUnwindSafe(||{
+        let read=|p,n|std::str::from_utf8(unsafe{std::slice::from_raw_parts(p,n)}).ok().filter(|s|!s.contains('\0')).map(str::to_owned);
+        let (Some(root),Some(model),Some(reference),Some(input))=(read(root,root_len),read(model,model_len),read(reference,reference_len),read(input,input_len)) else{return -2;};
+        let sample=if now>=0&&sampled>=0&&ram>=0&&(0..=6).contains(&thermal)&&(0..=100).contains(&battery)&&(0..=1).contains(&plugged)&&(0..=1).contains(&low){
+            Some(Sample{sampled_at_ms:sampled as u64,available_mib:ram as u64,thermal:thermal as u8,battery_percent:battery as u8,power:if plugged==1{Power::External}else{Power::Battery},low_memory:low==1})
+        }else{None};
+        let admission=Admission{now_ms:now.max(0) as u64,sample,inventory:Inventory{qwen_verified:true,generation_backend_ready:true,..Default::default()},residency:Residency::Empty,authorized:true,cpu_verified:true};
+        let g=Grants{scope:"android-cognitive-lab",query:true,learning:false,diagnostic:false};
+        let Ok(mut c)=Central::open(Path::new(&root),g.scope,g) else{return -3;};
+        let result=c.hybrid_query(g,&reference,&input,&admission,|system,prompt,limit|{
+            let path=CString::new(model).map_err(|_|())?;
+            let sys=CString::new(system).map_err(|_|())?;
+            let prompt=CString::new(prompt).map_err(|_|())?;
+            let mut out=vec![0u8;65536];let mut stats=[0i32;5];
+            let size=unsafe{generate(path.as_ptr(),sys.as_ptr(),prompt.as_ptr(),limit as i32,out.as_mut_ptr(),out.len(),stats.as_mut_ptr())};
+            if size<=0||size as usize>out.len()||!(1..=512).contains(&stats[0])||stats[1]<1||stats[1]>limit as i32||stats[2..]!=[2,0,1024]{return Err(());}
+            out.truncate(size as usize);String::from_utf8(out).map_err(|_|())
+        });
+        let Ok(result)=result else{return -3;};
+        match (result.model_calls,result.kind){
+            (0,ResultKind::Symbolic{..})=>30,
+            (0,ResultKind::ResourceBlocked(_))=>31,
+            (1,ResultKind::NeedsConfirmation{..})=>40,
+            (1,ResultKind::Deferred)=>41,
+            (1,ResultKind::ModelFailed)=>42,
+            _=>-6,
+        }
+    })).unwrap_or(-4)
+}

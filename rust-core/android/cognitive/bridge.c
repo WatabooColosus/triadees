@@ -23,3 +23,24 @@ JNIEXPORT jint JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_callN
     if((*env)->ExceptionCheck(env)) return -2;
     return triade_cognitive_call(rb,(size_t)n,op,1,fb,(size_t)r,ib,(size_t)i);
 }
+
+typedef int32_t (*generate_fn)(const char*,const char*,const char*,int32_t,uint8_t*,size_t,int32_t*);
+extern int32_t triade_llama_generate_v1(const char*,const char*,const char*,int32_t,uint8_t*,size_t,int32_t*);
+extern int32_t triade_cognitive_blood(const uint8_t*,size_t,const uint8_t*,size_t,const uint8_t*,size_t,const uint8_t*,size_t,int64_t,int64_t,int64_t,int32_t,int32_t,int32_t,int32_t,int32_t,int32_t,generate_fn);
+JNIEXPORT jint JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_bloodNative(
+ JNIEnv *env,jclass klass,jbyteArray root,jbyteArray model,jbyteArray ref,jbyteArray input,
+ jlong now,jlong sampled,jlong ram,jint thermal,jint battery,jint plugged,jboolean low,jboolean verified,jboolean authorized){
+ (void)klass;
+ if(authorized!=JNI_TRUE)return -1;
+ if(verified!=JNI_TRUE)return -5;
+ if(!root||!model||!ref||!input)return -2;
+ jsize n=(*env)->GetArrayLength(env,root),m=(*env)->GetArrayLength(env,model),r=(*env)->GetArrayLength(env,ref),i=(*env)->GetArrayLength(env,input);
+ if(n<1||n>1024||m<1||m>1024||r<0||r>96||i<0||i>2048)return -2;
+ uint8_t rb[1024],mb[1024],fb[96],ib[2048];
+ (*env)->GetByteArrayRegion(env,root,0,n,(jbyte*)rb);
+ (*env)->GetByteArrayRegion(env,model,0,m,(jbyte*)mb);
+ (*env)->GetByteArrayRegion(env,ref,0,r,(jbyte*)fb);
+ (*env)->GetByteArrayRegion(env,input,0,i,(jbyte*)ib);
+ if((*env)->ExceptionCheck(env))return -2;
+ return triade_cognitive_blood(rb,n,mb,m,fb,r,ib,i,now,sampled,ram,thermal,battery,plugged,low,verified,authorized,triade_llama_generate_v1);
+}

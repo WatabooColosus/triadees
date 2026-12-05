@@ -31,6 +31,19 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     eq(b.call(2,true,"post","¿Luna es una clase de animal?"),11);
                     eq(b.call(5,true,"",""),20);
                     break;
+                case "blood-missing":
+                    eq(b.blood("missing","¿Perro es un animal?",false,false),-1);
+                    eq(b.blood("missing","¿Perro es un animal?",true,false),-5);
+                    break;
+                case "blood":
+                    eq(b.blood("known","¿Perro es un tipo de animal?",true,false),30);
+                    eq(b.blood("thermal","¿Perro es un animal?",true,true),31);
+                    long start=android.os.SystemClock.elapsedRealtime();
+                    int observed=b.blood("ambiguous","¿Perro es un animal?",true,false);
+                    if(observed!=40&&observed!=41)throw new IllegalStateException("native generation not validated: "+observed);
+                    eq(b.blood("ambiguous","¿Perro es un animal?",true,false),-3);
+                    result.putString("blood","BLOOD_COGNITIVE_PASS symbolic_calls=0 blocked_calls=0 native_calls=1 outcome="+observed+" elapsed_ms="+(android.os.SystemClock.elapsedRealtime()-start)+" production=false");
+                    break;
                 case "revoke":
                     eq(b.call(6,true,"",""),0);
                     break;
@@ -40,7 +53,7 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     break;
                 default:throw new IllegalArgumentException("phase");
             }
-            result.putString("stream","\nCOGNITIVE_JNI_PASS phase="+phase+" pid="+Process.myPid()+" private=true production=false\n");
+            result.putString("stream","\n"+result.getString("blood","")+"\nCOGNITIVE_JNI_PASS phase="+phase+" pid="+Process.myPid()+" private=true production=false\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){
             result.putString("stream","\nCOGNITIVE_JNI_FAIL "+e.getClass().getSimpleName()+": "+e.getMessage()+"\n");
