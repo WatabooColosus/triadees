@@ -30,7 +30,7 @@ jobs:
       - name: Verify and generate isolated lab
         run: bash android-os-nomic/bootstrap-jni.sh
       - name: Compile and lint Android JNI candidate
-        run: gradle -p android-standalone :app:assembleDebug :app:lintDebug --no-daemon
+        run: gradle -p android-standalone :app:assembleDebug :app:lintDebug --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=768m'
       - uses: actions/upload-artifact@v4
         with:
           name: triade-nomic-android-lab-debug
