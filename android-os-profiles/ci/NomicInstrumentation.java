@@ -125,6 +125,10 @@ public final class NomicInstrumentation extends Instrumentation {
     throw new IllegalStateException("Shared model roles not certified");
    result.putString("stream",result.getString("stream")+"SHARED_MODEL_ROUTER_PASS sequential_calls=2\n");
    result.putString("stream",result.getString("stream")+"ORIGINAL_METABOLISM_PASS "+metabolism.toString()+"\n");
+   JSONObject continuity=new JSONObject(Python.getInstance().getModule("metabolic_continuity").callAttr("certify",context.getCacheDir().getAbsolutePath(),transport).toString());
+   if(!"PASS".equals(continuity.getString("status"))||continuity.getInt("cycles")!=2||!continuity.getBoolean("exclusive_lock")||!continuity.getBoolean("interrupted_recovered")||!continuity.getBoolean("heartbeat_persisted")||continuity.getBoolean("continuous_service"))
+    throw new IllegalStateException("Persistent metabolic continuity not certified");
+   result.putString("stream",result.getString("stream")+"METABOLIC_CONTINUITY_PASS cycles=2 recovery=verified exclusivity=verified\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);
