@@ -46,3 +46,10 @@ Siguiente actualización (objetivo V121, no publicada): A01, A02, A03, A04 y gat
 Siguiente bloque: A05, A06 y A07 en laboratorios independientes, sin bloquear reparaciones pequeñas de usuario.
 Convergencia: A08/A09/A11/A13 y A14. Versiones posteriores se asignan al publicar, no por promesa.
 Ninguna misión se aprueba por tiempo transcurrido. Un bloqueo explícito conserva la versión estable.
+
+## Ampliación A03/A11: modo residente Ω (2026-12-04)
+Consentimiento de propietario: tablet experimental personal; activación explícita en la app y concesión de permiso especial por Android. No equivale a acceso root ni a autorización universal sobre otras aplicaciones.
+- Estado CODE: servicio visible, burbuja TYPE_APPLICATION_OVERLAY movible, minimizar con retorno por toque, borde gris/ámbar/rojo según latido y recursos, ocultar en bloqueo y mientras Tríade está visible; controles de apagar y revocar. No lectura de pantalla ni inyección de entradas.
+- Aceptación: instalar actualización firmada desde 120; probar permiso denegado, concedido y revocado; tocar y arrastrar burbuja sobre otra app, volver a conversación previa, minimizar, apagar pantalla, abrir tras bloqueo, rotación y cierre normal, logout, detención desde notificación, parada forzada respetada; medir RAM/consumo sin modelo residente, sin capturas de otras aplicaciones. No verde Full mientras falten capacidades.
+- Inicio después de reinicio: pendiente de evaluar según Android/HyperOS; no evadir restricciones ni relanzar tras parada forzada. Recuperación de sesión válida desde Keystore y SQLite; no registrar otra vez.
+- Rediseño de acceso: primera activación Google separada de desbloqueo de cuenta existente, fecha de validación, actualización antes de login y mensajes claros. Pruebas de UI y de identidad reales pendientes.
