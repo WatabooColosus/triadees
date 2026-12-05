@@ -20,7 +20,7 @@ final class DeviceCapabilities {
     final boolean overlay,notifications,secure,networkPermission,networkValidated;
     final Boolean batteryExempt;
     final boolean vulkanDeclared;
-    final String gles;
+    final String gles,peripherals;
     DeviceCapabilities(Context c){
         sdk=Build.VERSION.SDK_INT;cores=Runtime.getRuntime().availableProcessors();
         abis=android.text.TextUtils.join(", ",Build.SUPPORTED_ABIS);
@@ -49,7 +49,18 @@ final class DeviceCapabilities {
         networkValidated=validated;
         PackageManager pkg=c.getPackageManager();
         vulkanDeclared=pkg.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION);
+        StringBuilder devices=new StringBuilder();
+        String[][] features={{"Cámara",PackageManager.FEATURE_CAMERA_ANY},{"Micrófono",PackageManager.FEATURE_MICROPHONE},
+            {"Bluetooth LE",PackageManager.FEATURE_BLUETOOTH_LE},{"USB host",PackageManager.FEATURE_USB_HOST},
+            {"NFC",PackageManager.FEATURE_NFC},{"GPS",PackageManager.FEATURE_LOCATION_GPS},
+            {"Acelerómetro",PackageManager.FEATURE_SENSOR_ACCELEROMETER},{"Giroscopio",PackageManager.FEATURE_SENSOR_GYROSCOPE},
+            {"Audio de baja latencia",PackageManager.FEATURE_AUDIO_LOW_LATENCY}};
+        for(String[] entry:features)devices.append("\n").append(entry[0]).append(": ").append(yes(pkg.hasSystemFeature(entry[1])));
+        peripherals=devices.toString();
         gles=am==null?"No verificado":am.getDeviceConfigurationInfo().getGlEsVersion();
+    }
+    int observationFlags(){
+        return (vulkanDeclared?1:0)|(overlay?2:0)|(notifications?4:0)|(Boolean.TRUE.equals(batteryExempt)?8:0)|(networkValidated?16:0)|(secure?32:0);
     }
     private static String yes(boolean value){return value?"Sí":"No";}
     private static String size(long mib){return mib<0?"No verificado":mib+" MiB";}

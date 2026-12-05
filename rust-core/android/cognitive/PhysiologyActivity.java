@@ -21,7 +21,8 @@ public final class PhysiologyActivity extends Activity{
     private ScrollView scroll;
     private int selected;
     private Button diagnostic,showPresence,hidePresence,minimize;
-    private TextView presenceStatus,modelStatus,hardwareStatus,permissionStatus;
+    private TextView presenceStatus,modelStatus,hardwareStatus,permissionStatus,hardwareAdvice;
+    private Button reviewHardware;
     private long nextCapabilityRead;
     private LinearLayout authPanel,organism;
     private TextView identityStatus;
@@ -157,6 +158,9 @@ public final class PhysiologyActivity extends Activity{
         cancelModel=button("cancelModel","Cancelar adquisición",v->ModelProvisioner.cancel());
         hardwareStatus=section("hardwareStatus","INVENTARIO DEL DISPOSITIVO");
         permissionStatus=section("permissionStatus","PERMISOS Y POLÍTICAS ANDROID");
+        hardwareAdvice=section("hardwareAdvice","QUALIA · REVISIÓN DE RECURSOS");
+        reviewHardware=button("reviewHardware","Evaluar capacidades con Qualia",v->action(PhysiologyService.HARDWARE_REVIEW));
+        body.addView(text("Detectar un periférico no autoriza leerlo. Cámara, micrófono, Bluetooth, archivos y sensores requieren una misión específica y el consentimiento correspondiente.",13,MUTED));
         button("batterySettings","Administrar batería en Android",v->openSettings(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,false));
         button("appSettings","Permisos de la aplicación",v->openSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true));
         button("notificationSettings","Notificaciones",v->{
@@ -251,6 +255,8 @@ public final class PhysiologyActivity extends Activity{
         minimize.setEnabled(ready);
         start.setEnabled(authenticated&&("stopped".equals(state)||"failed".equals(state)));stop.setEnabled(authenticated&&!"stopped".equals(state));
         learn.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.queryPending());cancel.setEnabled(ready&&!PhysiologyService.queryPending());send.setEnabled(ready&&!PhysiologyService.queryPending());allowBlood.setEnabled(ready&&!PhysiologyService.queryPending());diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending()&&!PhysiologyService.queryPending());
+        hardwareAdvice.setText(ready?PhysiologyService.hardwareAdvice():"Sin lectura actual");
+        reviewHardware.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());
         onboard.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());curriculum.setEnabled(onboard.isEnabled());withdrawCurriculum.setEnabled(onboard.isEnabled());
         onboardingResult.setText(ready?PhysiologyService.onboardingResult():"Sin lectura actual");
         if(!ready){

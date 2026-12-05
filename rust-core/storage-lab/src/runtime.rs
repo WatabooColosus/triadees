@@ -512,6 +512,10 @@ impl Central{
     }
     /// Service observer and inference use the same process-resident planner.
     /// No demand means no model may be loaded by the observer.
+    pub fn hardware_advice(&self,g:Grants<'_>,observation:triade_core::adaptive_qualia::HardwareObservation)->Result<u32>{
+        self.check(g,false)?;
+        Ok(triade_core::adaptive_qualia::hardware_advice(observation))
+    }
     pub fn monitor_resources(&mut self,g:Grants<'_>,now:u64,sample:Option<triade_core::adaptive::Sample>,residency:triade_core::adaptive::Residency)->Result<triade_core::adaptive::Plan>{
         self.check(g,false)?;
         Ok(self.planner.plan(now,sample,residency,None,triade_core::model_router::Inventory::default(),true,false))

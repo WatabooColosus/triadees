@@ -319,6 +319,22 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     result.putString("central","MODEL_INSTALL_PASS corrupt_rejected=true sha_verified=true atomic_publish=true no_partial=true network_tested=false production=false");
                     break;
                 }
+                case "hardware-governance":{
+                    PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                    runOnMainSync(a::startPulse);
+                    await(()->visible(a,"central").contains("Neuronas registradas: 2"),"hardware runtime");
+                    eq(b.call(21,false,"","63"),-1);
+                    eq(b.call(21,true,"","64"),-3);
+                    eq(b.call(21,true,"","33"),31);
+                    runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("nav:4").performClick());
+                    runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("reviewHardware").performClick());
+                    await(()->visible(a,"hardwareAdvice").startsWith("Qualia · recomendaciones observadas"),"hardware advice");
+                    runOnMainSync(a::stopPulse);
+                    await(()->"stopped".equals(PhysiologyService.state()),"hardware stop");
+                    runOnMainSync(a::finish);
+                    result.putString("central","HARDWARE_GOVERNANCE_PASS actual_observations=true advice_only=true no_auto_grant=true production=false");
+                    break;
+                }
                 case "device-capabilities":{
                     {
                         DeviceCapabilities cap=new DeviceCapabilities(getTargetContext());

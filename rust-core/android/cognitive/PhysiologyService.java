@@ -14,6 +14,9 @@ public final class PhysiologyService extends Service{
     static boolean presenceVisible(){return presenceVisible;}
     static void presenceChanged(boolean visible){presenceVisible=visible;}
     static final String WITHDRAW_CURRICULUM="co.wataboo.triade.cognitivelab.WITHDRAW_CURRICULUM";
+    static final String HARDWARE_REVIEW="co.wataboo.triade.cognitivelab.HARDWARE_REVIEW";
+    private static volatile String hardwareAdvice="Sin revisión solicitada";
+    static String hardwareAdvice(){return hardwareAdvice;}
     static final String CURRICULUM="co.wataboo.triade.cognitivelab.CURRICULUM";
     static final String ONBOARD="co.wataboo.triade.cognitivelab.ONBOARD";
     private static volatile boolean onboardingPending;
@@ -69,7 +72,7 @@ public final class PhysiologyService extends Service{
             .setContentText("Laboratorio activo · sin inferencia automática")
             .setOngoing(true).addAction(new Notification.Action.Builder(null,"Detener",pi).build()).build();
         startForeground(613,notification);
-        state="starting";failure="";cycles=0;snapshot=null;queryResult="Sin consulta";queryRoute="Sin ruta";queryPending=false;actionResult="Sin acción";diagnosticPending=false;diagnosticResult="Sin diagnóstico solicitado en esta sesión";onboardingPending=false;onboardingResult="Sin hipótesis enviada";
+        state="starting";hardwareAdvice="Sin revisión solicitada";failure="";cycles=0;snapshot=null;queryResult="Sin consulta";queryRoute="Sin ruta";queryPending=false;actionResult="Sin acción";diagnosticPending=false;diagnosticResult="Sin diagnóstico solicitado en esta sesión";onboardingPending=false;onboardingResult="Sin hipótesis enviada";
         thread=new HandlerThread("triade-pulse");thread.start();worker=new Handler(thread.getLooper());
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
@@ -78,6 +81,31 @@ public final class PhysiologyService extends Service{
         if(intent!=null&&(SHOW_PRESENCE.equals(intent.getAction())||HIDE_PRESENCE.equals(intent.getAction()))){
             if(!active){stopSelf();return START_NOT_STICKY;}
             if(SHOW_PRESENCE.equals(intent.getAction()))presence.show();else presence.hide();
+            return START_NOT_STICKY;
+        }
+        if(intent!=null&&HARDWARE_REVIEW.equals(intent.getAction())){
+            final long session=LocalIdentity.session(this);
+            if(!active||session==0)return START_NOT_STICKY;
+            if(queryPending||diagnosticPending||onboardingPending)return START_NOT_STICKY;
+            onboardingPending=true;hardwareAdvice="Revisando capacidades";
+            worker.post(()->{
+                try{
+                    if(!active||!opened||LocalIdentity.session(this)!=session){hardwareAdvice="No autorizado";return;}
+                    DeviceCapabilities cap=new DeviceCapabilities(this);
+                    int bits=bridge.call(21,true,"",Integer.toString(cap.observationFlags()));
+                    if(bits<0||bits>63){hardwareAdvice="Revisión no verificada";return;}
+                    StringBuilder result=new StringBuilder("Qualia · recomendaciones observadas");
+                    if((bits&1)!=0)result.append("\nVulkan declarado: certificar cómputo e inferencia antes de usarlo.");
+                    if((bits&2)!=0)result.append("\nSuperposición opcional: solicitar solo para presencia.");
+                    if((bits&4)!=0)result.append("\nRevisar notificaciones del Supervisor.");
+                    if((bits&8)!=0)result.append("\nRevisar política de batería; no garantiza continuidad.");
+                    if((bits&16)!=0)result.append("\nPriorizar funcionamiento local sin red.");
+                    if((bits&32)!=0)result.append("\nConfigurar credencial segura.");
+                    if(bits==0)result.append("\nSin necesidades en estas seis observaciones.");
+                    hardwareAdvice=result.toString();
+                }catch(RuntimeException error){hardwareAdvice="Revisión no verificada";}
+                finally{onboardingPending=false;}
+            });
             return START_NOT_STICKY;
         }
         if(intent!=null&&(CURRICULUM.equals(intent.getAction())||WITHDRAW_CURRICULUM.equals(intent.getAction()))){

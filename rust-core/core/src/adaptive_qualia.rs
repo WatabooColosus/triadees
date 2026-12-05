@@ -85,6 +85,36 @@ pub fn interpret(history:&IntegratedHistory,graph:&ExperienceOntology)->Option<A
     Some(Adaptation{advice,resolved_observations,resolved_targets:resolved.len(),unsupported_targets:unsupported.len(),pv14})
 }
 
+/// Hardware advice is a separate, transient observation, not a permission
+/// grant, learned fact, or proof that an inference engine ran.
+#[derive(Clone,Copy,Debug)]
+pub struct HardwareObservation {
+    pub vulkan_declared:bool,pub overlay_granted:bool,pub notifications_granted:bool,
+    pub battery_exempt:bool,pub network_validated:bool,pub secure_device:bool,
+}
+/// Stable bit projection for the Android lab. No automatic execution.
+pub fn hardware_advice(o:HardwareObservation)->u32{
+    let mut advice=0;
+    if o.vulkan_declared{advice|=1;} // request actual compute/inference evidence
+    if !o.overlay_granted{advice|=2;} // optional presence permission
+    if !o.notifications_granted{advice|=4;}
+    if !o.battery_exempt{advice|=8;} // explain policy, never override
+    if !o.network_validated{advice|=16;} // prefer offline
+    if !o.secure_device{advice|=32;} // protect access
+    advice
+}
+
+#[cfg(test)]
+mod hardware_tests{
+    use super::*;
+    #[test]
+    fn declaration_is_only_advice_and_missing_permissions_are_not_grants(){
+        let o=HardwareObservation{vulkan_declared:true,overlay_granted:false,notifications_granted:false,battery_exempt:false,network_validated:false,secure_device:true};
+        assert_eq!(hardware_advice(o),31);
+        assert_eq!(hardware_advice(HardwareObservation{vulkan_declared:false,overlay_granted:true,notifications_granted:true,battery_exempt:true,network_validated:true,secure_device:true}),0);
+    }
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
