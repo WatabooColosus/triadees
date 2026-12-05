@@ -46,13 +46,14 @@ function App(){
   const start=Date.now();const result=await runDiagnostic(c);
   LR(old=>({...old,[c]:{...result,at:Date.now(),duration:Date.now()-start}}));
  };
- const navigate=p=>{T(p);N('');if(p==='Bodega'||p==='Conversar')list();if(p==='Terminal'||p==='Laboratorio')Diag(null);if(['Supervisor','Neuronas','Modelos'].includes(p))refresh()};
+ const navigate=p=>{T(p);N('');if(p==='Bodega'||p==='Conversar')list();if(p==='Terminal'||p==='Laboratorio')Diag(null);};
  const logout=async()=>{const r=await request('localLogout');if(r.ok){H([]);C([]);I('');Q(null);Diag(null);TL([]);LR({});U('');P('');M('');T('Inicio')}};
  const last=status?.last_native||status?.last;
  const health=healthSummary(s,status);
  const heartbeat=s.checks?.scope==='resource_heartbeat_only'&&s.running&&Date.now()-s.checks.timestamp>=0&&Date.now()-s.checks.timestamp<90000;
  let evidence={};try{evidence=JSON.parse(last?.evidence||'{}')}catch{}
  useEffect(()=>{if(s.localAuthenticated&&!busy)refresh()},[s.localAuthenticated,tab]);
+ useEffect(()=>{if(!s.localAuthenticated||busy)return;const timer=setInterval(refresh,60000);return()=>clearInterval(timer)},[s.localAuthenticated,busy]);
  const observed=last?.status==='completed'&&last?.provenance==='llama.cpp-android-jni'&&evidence.trace_integrity==='verified';
  const percent=s.total>0&&s.ram>=0?Math.max(0,Math.min(100,100*(s.total-s.ram)/s.total)):0;
  const thermal=['Normal','Leve','Moderado','Severo','Crítico','Emergencia','Apagado'][s.native?.thermal]||'No informado';
