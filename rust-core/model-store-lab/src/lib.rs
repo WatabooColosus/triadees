@@ -32,6 +32,7 @@ pub enum Error {
     Size,
     Digest,
     NotRegular,
+    Busy,
 }
 
 impl From<io::Error> for Error {
@@ -51,6 +52,16 @@ struct Partial(PathBuf);
 impl Drop for Partial {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+    }
+}
+
+// A private per-model directory lock serializes cooperating processes.
+// A crash can leave the lock behind; fail closed until explicitly reconciled.
+struct ImportLock(PathBuf);
+
+impl Drop for ImportLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
     }
 }
 
@@ -110,11 +121,34 @@ impl Store {
         Ok(target)
     }
 
-    /// Content-addressed publication via atomic no-clobber hard link.
-    /// Existing valid content is reused, never replaced. Corrupt existing
-    /// content fails closed; explicit repair is a separate future operation.
+    /// Content-addressed publication via same-directory atomic rename.
+    /// A per-model lock serializes cooperating writers, not hostile processes.
+    /// Existing valid content is reused; corrupted content fails closed.
     pub fn install<R: Read>(&self, manifest: Manifest, source: R) -> Result<PathBuf> {
         let target = self.target(manifest);
+        match self.acquire(manifest) {
+            Ok(path) => return Ok(path),
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let lock_path = self.root.join(format!(".{}.lock", manifest.sha256));
+        let mut lock = None;
+        for _ in 0..100 {
+            match fs::create_dir(&lock_path) {
+                Ok(()) => {
+                    lock = Some(ImportLock(lock_path.clone()));
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    if let Ok(path) = self.acquire(manifest) {
+                        return Ok(path);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let _lock = lock.ok_or(Error::Busy)?;
         match self.acquire(manifest) {
             Ok(path) => return Ok(path),
             Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => {}
@@ -134,11 +168,14 @@ impl Store {
         stream(source, &mut out, manifest)?;
         out.sync_all()?;
         drop(out);
-        match fs::hard_link(&partial.0, &target) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e.into()),
+        // All cooperating writers hold the lock. Do not rename over an
+        // existing target, including a corrupted file.
+        match self.acquire(manifest) {
+            Ok(path) => return Ok(path),
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
+        fs::rename(&partial.0, &target)?;
         drop(partial);
         #[cfg(unix)]
         File::open(&self.root)?.sync_all()?;

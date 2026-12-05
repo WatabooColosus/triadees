@@ -1,7 +1,7 @@
 name: Tríade Rust R1 portability
 on:
   push:
-    branches: [triade-rust-core, triade-rust-capability-lab, triade-rust-router-lab, triade-rust-cognitive-lab]
+    branches: [triade-rust-core, triade-rust-capability-lab, triade-rust-router-lab, triade-rust-cognitive-lab, triade-rust-context-lab]
     paths: ['rust-core/**','docs/TRIADE_RUST_MIGRATION.md','.github/workflows/triade-rust-core.yml']
   workflow_dispatch:
 permissions:

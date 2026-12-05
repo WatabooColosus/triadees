@@ -2,6 +2,7 @@
 //! R1: portable contracts and bounded admission, not the Full runtime.
 
 pub mod capability;
+pub mod context;
 pub mod governor;
 pub mod lease;
 pub mod model_router;

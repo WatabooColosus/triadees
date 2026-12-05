@@ -2,6 +2,7 @@
 //! Authorization, resource readings and single-caller scheduling are fixtures.
 use std::ffi::{c_char, CString};
 use std::time::Instant;
+use triade_core::context::ContextPacket;
 use triade_core::governor::Resources;
 use triade_core::model_router::{route, Inventory, Model, Role, Route};
 use triade_model_store_lab::{Store, QWEN};
@@ -68,7 +69,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     assert_eq!(args.len(), 3, "triade-blood-lab PRIVATE_STORE SOURCE_GGUF");
     let store = Store::open(Path::new(&args[1])).expect("private store");
-    let path = store.install(QWEN, std::fs::File::open(&args[2]).expect("model source"))
+    store.install(QWEN, std::fs::File::open(&args[2]).expect("model source"))
         .expect("verified model import");
     let path = store.acquire(QWEN).expect("verified acquisition");
     let path = path.to_str().expect("UTF-8 model path");
@@ -87,21 +88,29 @@ fn main() {
         Route::MissingBackend);
     assert!(generate(path, "system", "<|control", 8).is_err());
     assert!(generate(path, "system", "test", 0).is_err());
-    // Two actual sequential generations. No fabricated backend response.
-    let cases = [
-        (Role::Hypothalamus, "Classify the emotional tone as calm or angry. Output one word.", "Thank you, I feel peaceful today.", true, "calm"),
-        (Role::Central, "Answer briefly in English.", "Complete this sentence: The sky is", false, "blue"),
-    ];
-    let mut matched = 0;
-    for (role, system, prompt, shared, expected) in cases {
-        let selected = route(role, inventory, resources, true, false, shared);
-        assert_eq!(selected, Route::Selected { model: Model::Qwen, shared });
-        let started = Instant::now();
-        let (answer, stats) = generate(path, system, prompt, 16).expect("real generation");
-        let correct = answer.trim().trim_end_matches('.').eq_ignore_ascii_case(expected);
-        matched += usize::from(correct);
-        println!("COGNITIVE_ROLE {:?} shared={} tokens={} elapsed_ms={} matched={} output={:?}",
-            role, shared, stats[1], started.elapsed().as_millis(), correct, answer);
-    }
-    println!("RUST_COGNITIVE_INTEGRATION_PASS calls=2 matched={matched}/2 telemetry=fixture auth=fixture");
+    // Same input flows to both organs; the first model output can only
+    // influence one enumerated style field, never the admission decision.
+    let prompt = "I feel peaceful today. Please tell me briefly: what color is the sky on a clear day?";
+    assert_eq!(route(Role::Hypothalamus, inventory, resources, true, false, true),
+        Route::Selected { model: Model::Qwen, shared: true });
+    let (advice, hypo_stats) = generate(path,
+        "Classify the emotional tone as calm, concerned, angry, or neutral. Output exactly one word.",
+        prompt, 12).expect("real hypothalamus generation");
+    let packet = ContextPacket::from_advice(&advice);
+    let system = packet.central_system();
+    println!("HYPOTHALAMUS_OBSERVED tone={:?} tokens={} output={:?}", packet.tone(), hypo_stats[1], advice);
+    assert_eq!(route(Role::Central, inventory, resources, true, false, false),
+        Route::Selected { model: Model::Qwen, shared: false });
+    let started = Instant::now();
+    let (answer, central_stats) = generate(path, &system, prompt, 48)
+        .expect("real central generation");
+    let echo = answer.trim().eq_ignore_ascii_case(prompt.trim());
+    let mentions_blue = answer.split(|c: char| !c.is_alphabetic())
+        .any(|word| word.eq_ignore_ascii_case("blue"));
+    println!("CENTRAL_OBSERVED tokens={} elapsed_ms={} echo={} mentions_blue={} output={:?}",
+        central_stats[1], started.elapsed().as_millis(), echo, mentions_blue, answer);
+    // Integration PASS is about the actual two calls and typed handoff;
+    // answer quality and classification remain separately measured.
+    println!("RUST_CONTEXT_HANDOFF_PASS calls=2 tone={:?} echo={} mentions_blue={} telemetry=fixture auth=fixture",
+        packet.tone(), echo, mentions_blue);
 }
