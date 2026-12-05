@@ -5,12 +5,13 @@ from __future__ import annotations
 import threading
 from datetime import UTC
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from triade.core.contracts import utc_now
 from triade.core.learning_journal import build_learning_journal
 from triade.services.event_bus import build_context_from_events, publish_event
-from triade.services.supervisor import InternalRuntimeSupervisor
+if TYPE_CHECKING:
+    from triade.services.supervisor import InternalRuntimeSupervisor
 
 _SUPERVISOR: InternalRuntimeSupervisor | None = None
 _BACKGROUND_THREAD: threading.Thread | None = None
@@ -31,6 +32,8 @@ def get_internal_runtime_supervisor(
     db_path: str | Path = "triade/memory/triade.db",
     runs_dir: str | Path = "runs/background",
 ) -> InternalRuntimeSupervisor:
+    from triade.services.supervisor import InternalRuntimeSupervisor
+
     global _SUPERVISOR
     with _LOCK:
         if (

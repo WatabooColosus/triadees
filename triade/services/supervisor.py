@@ -23,7 +23,6 @@ from triade.models.hardware_profile import HardwareProfiler
 from triade.models.model_router import ModelRouter
 from triade.models.ollama_client import OllamaClient
 from triade.os import get_triadeos
-from triade.workers.background_service import WorkerBackgroundService
 from triade.workers.mission_planner import MissionPlanner
 from triade.workers.state_store import WorkerStateStore
 
@@ -554,6 +553,8 @@ class InternalRuntimeSupervisor:
         }
 
     def _build_services_snapshot(self) -> dict[str, Any]:
+        from triade.workers.background_service import WorkerBackgroundService
+
         worker_service = WorkerBackgroundService(
             db_path=self.db_path, runs_dir=self.runs_dir
         )
