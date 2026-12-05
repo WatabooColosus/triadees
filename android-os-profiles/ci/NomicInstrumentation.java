@@ -145,6 +145,10 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(qualia.getString("status"))||qualia.getInt("persisted_components")!=5||qualia.getBoolean("full_qualia_bus")||qualia.getBoolean("learning_ingested")||qualia.getBoolean("stable_promotion")||qualia.getJSONArray("introspection_questions").length()<1)
     throw new IllegalStateException("Qualia observation evidence incomplete");
    result.putString("stream",result.getString("stream")+"ORIGINAL_QUALIA_OBSERVATION_PASS persisted=5 introspection=verified promotion=false\n");
+   JSONObject life=new JSONObject(Python.getInstance().getModule("life_observation_probe").callAttr("certify",context.getCacheDir().getAbsolutePath()).toString());
+   if(!"PASS".equals(life.getString("status"))||life.getInt("cycles")!=2||life.getInt("reflection_checks")!=2||!life.getBoolean("protected_tables_unchanged")||life.getBoolean("continuous_runner")||life.getBoolean("runner_doctor_connected"))
+    throw new IllegalStateException("LifePulse observation not certified");
+   result.putString("stream",result.getString("stream")+"ORIGINAL_LIFE_OBSERVATION_PASS cycles=2 reflection=2 identity=unchanged runner=false\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);

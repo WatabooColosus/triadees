@@ -12,6 +12,18 @@ FILES = (
     "triade/core/contracts.py",
     "triade/core/config.py",
     "triade/core/resource_governor.py",
+    "triade/core/life_pulse.py",
+    "triade/core/self_reflection.py",
+    "triade/core/conversation_analyzer.py",
+    "triade/core/neuron_creator.py",
+    "triade/core/neuron_trainer.py",
+    "triade/core/neuron_registry.py",
+    "triade/core/error_bus.py",
+    "triade/memory/auto_identity_store.py",
+    "triade/memory/trust_store.py",
+    "triade/memory/migrations/006_hypothalamus_pv14.sql",
+    "triade/observability/__init__.py",
+    "triade/observability/cycle_trace.py",
     "triade/qualia/__init__.py",
     "triade/qualia/contracts.py",
     "triade/qualia/router.py",
@@ -120,6 +132,27 @@ def package(source, target):
         encoding="utf-8",
     )
     manifest["triade/qualia/__init__.py"]["packaged_sha256"] = sha(p)
+    # Defer the desktop Runner dependency; no stub claims to run it.
+    p = target / "triade/core/life_pulse.py"
+    text = replace_once(
+        p.read_text(),
+        "from .runner import TriadeRunner\n",
+        "",
+    )
+    text = replace_once(
+        text,
+        "                        runner = TriadeRunner(",
+        "                        from .runner import TriadeRunner\n\n"
+        "                        runner = TriadeRunner(",
+    )
+    text = replace_once(
+        text,
+        "        doctor = TriadeRunner(",
+        "        from .runner import TriadeRunner\n\n"
+        "        doctor = TriadeRunner(",
+    )
+    p.write_text(text, encoding="utf-8")
+    manifest["triade/core/life_pulse.py"]["packaged_sha256"] = sha(p)
     # The original heartbeat writer consumes an actual Android RAM reading.
     p = target / "triade/runtime/live_heartbeat.py"
     text = replace_once(
@@ -148,6 +181,7 @@ def package(source, target):
         ("android-os-cognition/resident_mission.py", "resident_mission.py"),
         ("android-os-cognition/mobile_governor.py", "mobile_governor.py"),
         ("android-os-cognition/qualia_probe.py", "qualia_probe.py"),
+        ("android-os-cognition/life_observation_probe.py", "life_observation_probe.py"),
     ):
         dst = target / destination
         shutil.copy2(source / relative, dst)

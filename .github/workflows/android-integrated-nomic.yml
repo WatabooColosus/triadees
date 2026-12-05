@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab]
     paths:
       - 'android-os-profiles/**'
       - 'android-os-cognition/**'
@@ -91,6 +91,7 @@ jobs:
           from resident_mission import certify as certify_mission
           from mobile_governor import certify as certify_governor
           from qualia_probe import run as certify_qualia
+          from life_observation_probe import certify as certify_life
           class Fixture:
               def metabolicSensors(self):
                   return json.dumps({"ram_available_mb": 4096, "thermal": 0})
@@ -101,6 +102,7 @@ jobs:
               assert json.loads(certify_mission(root, Fixture()))["status"] == "PASS"
               assert json.loads(certify_governor())["blocked_cases"] == 9
               assert json.loads(certify_qualia(root, Fixture()))["persisted_components"] == 5
+              assert json.loads(certify_life(root))["protected_tables_unchanged"]
               assert continuity["continuous_service"] is False
               assert mission["full_worker_loop"] is False
               print("METABOLIC_HOST_CONTRACT_PASS fixture_telemetry=true native_certification=false")
@@ -158,7 +160,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          for attempt in 1 2 3; do
+            if sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 10
+          done
           echo no | avdmanager create avd --force --name nomic --package 'system-images;android-36;google_apis;x86_64'
           "$ANDROID_HOME/emulator/emulator" -avd nomic -memory 6144 -partition-size 8192 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           EMU_PID=$!
@@ -190,6 +196,7 @@ jobs:
           grep -Fx 'PERSISTENT_MAINTENANCE_MISSION_PASS idempotency=verified receipt=required artifact=required' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'ANDROID_GOVERNOR_POLICY_PASS blocked=9 allowed=1 native_sensor_binding=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'ORIGINAL_QUALIA_OBSERVATION_PASS persisted=5 introspection=verified promotion=false' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ORIGINAL_LIFE_OBSERVATION_PASS cycles=2 reflection=2 identity=unchanged runner=false' <(tr -d '\r' < instrumentation.txt)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
