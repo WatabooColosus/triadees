@@ -7,11 +7,10 @@ import json
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from triade.db import sqlite3
-from triade.runtime.effect_receipt import EffectReceipt
 
 # El vocabulario vivía aquí, que es donde se escribe. Se movió a
 # `task_status.py` para que los demás módulos puedan importarlo en vez de
@@ -25,6 +24,9 @@ from triade.runtime.task_status import (  # noqa: F401
     TERMINAL_NON_SUCCESS,
     TERMINAL_SUCCESS,
 )
+
+if TYPE_CHECKING:
+    from triade.runtime.effect_receipt import EffectReceipt
 
 MAX_DISPATCH_DEFERRALS = 20
 SQLITE_BUSY_TIMEOUT_SECONDS = 30
@@ -585,6 +587,12 @@ class AutonomousTaskStore:
         mutación ya aplicada y sólo acepta un ``EffectReceipt`` validado por su
         propio contrato, preservando la transición dead_letter -> completed.
         """
+        # Keep the real Pydantic receipt contract at the mutation boundary.
+        # Read-only queue initialization does not require the API dependency.
+        from triade.runtime.effect_receipt import EffectReceipt
+
+        if not isinstance(receipt, EffectReceipt):
+            return False
         if not receipt.verified or receipt.postcondition.get("passed") is not True:
             return False
         now = _iso()
