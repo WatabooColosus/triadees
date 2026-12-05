@@ -32,6 +32,7 @@ cp ../android-os-google-auth/GoogleIdentity.java app/src/main/java/co/wataboo/tr
 cp ../android-os-google-auth/google_profiles.py app/src/main/python/
 cp ../android-os-google-auth/Monitor.java app/src/main/java/co/wataboo/triade/Monitor.java
 cp ../android-os-google-auth/ResidentOverlay.java app/src/main/java/co/wataboo/triade/ResidentOverlay.java
+cp ../android-os-google-auth/HardwareAudit.java app/src/main/java/co/wataboo/triade/HardwareAudit.java
 python3 - <<'PY'
 from pathlib import Path
 def edit(p, replacements):
@@ -203,6 +204,11 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     }'''),
 ])
 edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
+    ('    if("localStatus".equals(op)){', '''    if("localDiagnostic".equals(op)&&"lab.graphics".equals(new JSONObject(raw).optString("command"))){
+     output=HardwareAudit.graphicsProbe();
+    }
+    if("localStatus".equals(op)){
+     try{output.put("hardware",HardwareAudit.snapshot(MainActivity.this));}catch(Exception e){output.put("hardware_error",e.getClass().getSimpleName());}'''),
     ('    if("localLogout".equals(op)&&output.optBoolean("ok")){localToken="";localUser="";}', '''    if("localOffline".equals(op)&&output.has("user")){
      try{rememberAdmin();}catch(Exception e){reply("notice",error("Sesión válida; no se pudo guardar la continuidad."));}
     }
