@@ -60,7 +60,11 @@ export function healthSummary(device, ledger, now=Date.now()) {
  const life=cognition?.results?.life, formation=cognition?.results?.formation;
  const lifeValid=labValid&&life?.status==='PASS'&&life.scope==='original_life_pulse_observation_tick'&&life.cycles===2&&life.reflection_checks===2&&life.protected_tables_unchanged===true&&life.continuous_runner===false;
  const formationValid=labValid&&formation?.status==='PASS'&&formation.scope==='isolated_neuron_specification_and_assessment'&&formation.duplicate_prevented===true&&formation.activated===false;
- add('life','Pulso Vital','unknown',lifeValid?'Laboratorio aprobado; aún sin Pulso Vital residente':'Sin prueba local aprobada del Pulso Vital','Ver laboratorio','Laboratorio');
+ const residentLife=device.checks?.life;
+ const residentLifeValid=qValid&&fresh(residentLife?.observed_at_ms,360000)&&residentLife?.source==='foreground_supervisor'&&residentLife.status==='PASS'&&residentLife.scope==='resident_life_observation_only'&&residentLife.task_id===qualia.task_id&&residentLife.cycle_id===qualia.cycle_id&&residentLife.evidence_ref===qualia.evidence_ref&&residentLife.qualia_experiences===1&&residentLife.reflection_checks===1&&residentLife.observed_conversation_runs===0&&residentLife.protected_tables_unchanged===true&&residentLife.continuous_runner===false&&residentLife.production_memory_connected===false&&residentLife.stable_promotion===false;
+ if(residentLifeValid)add('life','Pulso Vital residente','ok','Tick original de observación vinculado a Qualia; sin Runner continuo ni análisis de conversaciones','Ver misiones','Misiones');
+ else if(heartbeat&&residentLife?.status==='BLOCKED')add('life','Pulso Vital residente','degraded','Observación bloqueada: '+(residentLife.reason||'evidencia incompleta'),'Ver misiones','Misiones');
+ else add('life','Pulso Vital','unknown',lifeValid?'Laboratorio aprobado; sin evidencia residente reciente':'Sin prueba local aprobada del Pulso Vital','Ver laboratorio','Laboratorio');
  add('formation','Creadora y Formadora','unknown',formationValid?'Candidata evaluada en laboratorio; sin activación productiva':'Sin formación local comprobada','Ver laboratorio','Laboratorio');
  if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner original no conectado en este perfil','Consultar misiones','Misiones');
  else add('runner','Runner Full','unknown','Conexión informada; falta certificación integral','Consultar misiones','Misiones');

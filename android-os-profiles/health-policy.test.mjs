@@ -50,3 +50,19 @@ test('resident Qualia requires matching fresh mission and no stable promotion',(
  assert.notEqual(level({...d,checks:{...d.checks,mission:{...mission,status:'BLOCKED'}}}),'ok');
  assert.equal(item(healthSummary(d,ledger,now),'life').level,'unknown');
 });
+
+test('resident LifePulse requires a verified Qualia chain and protected observation',()=>{
+ const mission={status:'PASS',source:'foreground_supervisor',scope:'metabolic_ledger_verification',task_id:'task-example',cycle_id:1,observed_at_ms:now,artifact_sha256:'a'.repeat(64)};
+ const qualia={status:'PASS',source:'foreground_supervisor',scope:'resident_qualia_observation_only',task_id:mission.task_id,cycle_id:1,observed_at_ms:now,evidence_ref:'sha256:'+mission.artifact_sha256,persisted_components:5,learning_ingested:false,full_life_pulse:false};
+ const life={status:'PASS',scope:'resident_life_observation_only',source:'foreground_supervisor',observed_at_ms:now,task_id:mission.task_id,cycle_id:1,evidence_ref:qualia.evidence_ref,qualia_experiences:1,reflection_checks:1,observed_conversation_runs:0,protected_tables_unchanged:true,continuous_runner:false,production_memory_connected:false,stable_promotion:false};
+ const d={...device,checks:{...device.checks,mission,qualia,life}};
+ const level=x=>item(healthSummary(x,ledger,now),'life').level;
+ assert.equal(level(d),'ok');
+ assert.notEqual(level({...d,running:false}),'ok');
+ assert.notEqual(level({...d,localAuthenticated:false}),'ok');
+ for(const patch of [{task_id:'other'},{evidence_ref:'wrong'},{observed_at_ms:now-360001},{continuous_runner:true},{stable_promotion:true},{protected_tables_unchanged:false},{reflection_checks:0}]){
+  assert.notEqual(level({...d,checks:{...d.checks,life:{...life,...patch}}}),'ok');
+ }
+ assert.notEqual(level({...d,checks:{...d.checks,qualia:{...qualia,status:'BLOCKED'}}}),'ok');
+ assert.equal(item(healthSummary(d,ledger,now),'runner').level,'degraded');
+});

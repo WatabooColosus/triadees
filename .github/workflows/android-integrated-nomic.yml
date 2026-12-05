@@ -92,6 +92,7 @@ jobs:
           from mobile_governor import certify as certify_governor
           from qualia_probe import run as certify_qualia
           from resident_qualia import certify as certify_resident_qualia
+          from resident_life import certify as certify_resident_life
           from life_observation_probe import certify as certify_life
           from neuron_formation_probe import certify as certify_formation
           class Fixture:
@@ -105,6 +106,7 @@ jobs:
               assert json.loads(certify_governor())["blocked_cases"] == 9
               assert json.loads(certify_qualia(root, Fixture()))["persisted_components"] == 5
               assert json.loads(certify_resident_qualia(root, Fixture()))["status"] == "PASS"
+              assert json.loads(certify_resident_life(root, Fixture()))["source_unchanged"]
               assert json.loads(certify_life(root))["protected_tables_unchanged"]
               assert json.loads(certify_formation(root))["status"] == "PASS"
               assert continuity["continuous_service"] is False
@@ -203,6 +205,7 @@ jobs:
           grep -Fx 'ANDROID_GOVERNOR_POLICY_PASS blocked=9 allowed=1 native_sensor_binding=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'ORIGINAL_QUALIA_OBSERVATION_PASS persisted=5 introspection=verified promotion=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'RESIDENT_QUALIA_RECOVERY_PASS duplicate=denied tamper=denied missing=denied promotion=denied' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'RESIDENT_LIFE_RECOVERY_PASS duplicate=denied source=unchanged invalid=denied missing=denied' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'ORIGINAL_LIFE_OBSERVATION_PASS cycles=2 reflection=2 identity=unchanged runner=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'ORIGINAL_NEURON_FORMATION_PASS candidate=registered assessment=verified activation=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'AUTHENTICATED_COGNITION_LAB_PASS persisted=verified revoked=denied' <(tr -d '\r' < instrumentation.txt)

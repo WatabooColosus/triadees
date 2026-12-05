@@ -167,6 +167,10 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(residentQualia.getString("status"))||!residentQualia.getBoolean("duplicate_prevented")||!residentQualia.getBoolean("resource_denied")||!residentQualia.getBoolean("altered_evidence_denied")||!residentQualia.getBoolean("missing_artifact_denied")||!residentQualia.getBoolean("promotion_denied"))
     throw new IllegalStateException("Resident Qualia recovery and rejection evidence incomplete");
    result.putString("stream",result.getString("stream")+"RESIDENT_QUALIA_RECOVERY_PASS duplicate=denied tamper=denied missing=denied promotion=denied\n");
+   JSONObject residentLife=new JSONObject(Python.getInstance().getModule("resident_life").callAttr("certify",context.getCacheDir().getAbsolutePath(),transport).toString());
+   if(!"PASS".equals(residentLife.getString("status"))||!residentLife.getBoolean("duplicate_prevented")||!residentLife.getBoolean("source_unchanged")||!residentLife.getBoolean("resource_denied")||!residentLife.getBoolean("invalid_report_denied")||!residentLife.getBoolean("missing_artifact_denied")||residentLife.getBoolean("continuous_runner"))
+    throw new IllegalStateException("Resident LifePulse recovery evidence incomplete");
+   result.putString("stream",result.getString("stream")+"RESIDENT_LIFE_RECOVERY_PASS duplicate=denied source=unchanged invalid=denied missing=denied\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);

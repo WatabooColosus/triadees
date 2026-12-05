@@ -1,12 +1,15 @@
 """Bounded original LifePulse observation over a private Qualia evidence copy."""
 
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from life_observation_probe import MobileObservationPulse
+from metabolic_continuity import tick
+from resident_mission import execute
 from resident_qualia import process as observe_qualia
 
 from triade.db import sqlite3
@@ -46,7 +49,12 @@ def process(directory, mission, reading):
         if target.exists():
             if target.stat().st_size > 16384:
                 return {"status": "BLOCKED", "reason": "report_size"}
-            report = json.loads(target.read_text(encoding="utf-8"))
+            try:
+                report = json.loads(target.read_text(encoding="utf-8"))
+            except (ValueError, UnicodeError):
+                return {"status": "BLOCKED", "reason": "report_invalid"}
+            if not isinstance(report, dict):
+                return {"status": "BLOCKED", "reason": "report_invalid"}
             if (
                 report.get("status") != "PASS"
                 or report.get("scope") != "resident_life_observation_only"
@@ -57,6 +65,11 @@ def process(directory, mission, reading):
                 or report.get("continuous_runner") is not False
                 or report.get("observed_conversation_runs") != 0
                 or report.get("qualia_experiences") != 1
+                or report.get("reflection_checks") != 1
+                or report.get("stable_promotion") is not False
+                or report.get("production_memory_connected") is not False
+                or report.get("runner_doctor_connected") is not False
+                or report.get("qualia_questions") != qualia["introspection_questions"]
             ):
                 return {"status": "BLOCKED", "reason": "report_invalid"}
             return {**report, "reused": True}
@@ -104,6 +117,8 @@ def process(directory, mission, reading):
                 "qualia_experiences": 1,
                 "qualia_questions": qualia["introspection_questions"],
                 "reflection_checks": 1,
+                "reflection_observations": result["reflection"]["observations"],
+                "reflection_scope": "original_analyzer_no_conversation_runs",
                 "observed_conversation_runs": 0,
                 "protected_tables_unchanged": True,
                 "continuous_runner": False,
@@ -124,3 +139,57 @@ def process_json(directory, mission, reading):
     return json.dumps(
         process(directory, json.loads(str(mission)), json.loads(str(reading)))
     )
+
+
+def certify(cache, transport):
+    reading = {
+        "ramMiB": 3072,
+        "diskGiB": 10,
+        "thermal": 0,
+        "batteryPercent": 80,
+        "charging": False,
+        "cpuCount": 8,
+        "lowMemory": False,
+        "powerSave": False,
+    }
+    with TemporaryDirectory(prefix="resident-life-", dir=cache) as folder:
+        root = Path(folder)
+        cycle = tick(root, transport)
+        assert cycle["status"] == "PASS", cycle
+        mission = execute(root, cycle["cycle_id"])
+        assert mission["status"] == "PASS", mission
+        mission["cycle_id"] = cycle["cycle_id"]
+        assert process(root, mission, {**reading, "thermal": 3})["status"] == "BLOCKED"
+        assert not (root / "life-observations").exists()
+        observation = observe_qualia(root, mission, reading)
+        assert observation["status"] == "PASS", observation
+        task_id = mission["task_id"]
+        source = root / "qualia-observations" / (task_id + ".sqlite3")
+        original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+        first = process(root, mission, reading)
+        assert first["status"] == "PASS" and not first["reused"], first
+        second = process(root, mission, reading)
+        assert second == {**first, "reused": True}
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == original_hash
+        target = root / "life-observations" / (task_id + ".json")
+        assert len(list(target.parent.glob("*.json"))) == 1
+        report = json.loads(target.read_text(encoding="utf-8"))
+        target.write_text(
+            json.dumps({**report, "continuous_runner": True}), encoding="utf-8"
+        )
+        assert process(root, mission, reading)["status"] == "BLOCKED"
+        target.write_text(json.dumps(report), encoding="utf-8")
+        artifact = root / "mission-artifacts" / (task_id + ".json")
+        artifact.unlink()
+        assert process(root, mission, reading)["status"] == "BLOCKED"
+        return json.dumps(
+            {
+                "status": "PASS",
+                "duplicate_prevented": True,
+                "source_unchanged": True,
+                "resource_denied": True,
+                "invalid_report_denied": True,
+                "missing_artifact_denied": True,
+                "continuous_runner": False,
+            }
+        )
