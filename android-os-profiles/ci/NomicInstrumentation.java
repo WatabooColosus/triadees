@@ -141,6 +141,10 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(governor.getString("status"))||governor.getInt("blocked_cases")!=9||governor.getBoolean("native_sensor_binding"))
     throw new IllegalStateException("Canonical resource governor fixture failed");
    result.putString("stream",result.getString("stream")+"ANDROID_GOVERNOR_POLICY_PASS blocked=9 allowed=1 native_sensor_binding=false\n");
+   JSONObject qualia=new JSONObject(Python.getInstance().getModule("qualia_probe").callAttr("run",context.getCacheDir().getAbsolutePath(),transport).toString());
+   if(!"PASS".equals(qualia.getString("status"))||qualia.getInt("persisted_components")!=5||qualia.getBoolean("full_qualia_bus")||qualia.getBoolean("learning_ingested")||qualia.getBoolean("stable_promotion")||qualia.getJSONArray("introspection_questions").length()<1)
+    throw new IllegalStateException("Qualia observation evidence incomplete");
+   result.putString("stream",result.getString("stream")+"ORIGINAL_QUALIA_OBSERVATION_PASS persisted=5 introspection=verified promotion=false\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);

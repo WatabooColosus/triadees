@@ -12,6 +12,15 @@ FILES = (
     "triade/core/contracts.py",
     "triade/core/config.py",
     "triade/core/resource_governor.py",
+    "triade/qualia/__init__.py",
+    "triade/qualia/contracts.py",
+    "triade/qualia/router.py",
+    "triade/qualia/state.py",
+    "triade/qualia/store.py",
+    "triade/qualia/introspection.py",
+    "triade/qualia/meaning.py",
+    "triade/qualia/fragmentation.py",
+    "triade/memory/migrations/004_qualia_bus.sql",
     "triade/metabolism/__init__.py",
     "triade/metabolism/contracts.py",
     "triade/metabolism/coordinator.py",
@@ -104,6 +113,13 @@ def package(source, target):
         "packaged_sha256": sha(target / "triade/runtime/__init__.py"),
         "profile": "metabolism_queue_scheduler",
     }
+    # Import the original pure Qualia components without the desktop learning bus.
+    p = target / "triade/qualia/__init__.py"
+    p.write_text(
+        '"""Mobile Qualia components; learning bus not packaged."""\n',
+        encoding="utf-8",
+    )
+    manifest["triade/qualia/__init__.py"]["packaged_sha256"] = sha(p)
     # The original heartbeat writer consumes an actual Android RAM reading.
     p = target / "triade/runtime/live_heartbeat.py"
     text = replace_once(
@@ -131,6 +147,7 @@ def package(source, target):
         ("android-os-cognition/metabolic_queue_probe.py", "metabolic_queue_probe.py"),
         ("android-os-cognition/resident_mission.py", "resident_mission.py"),
         ("android-os-cognition/mobile_governor.py", "mobile_governor.py"),
+        ("android-os-cognition/qualia_probe.py", "qualia_probe.py"),
     ):
         dst = target / destination
         shutil.copy2(source / relative, dst)

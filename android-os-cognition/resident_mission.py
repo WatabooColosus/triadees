@@ -169,9 +169,10 @@ def certify(cache, transport):
             "lowMemory": False,
             "powerSave": False,
         }
-        assert governed_execute(root, cycle_id, {**reading, "thermal": 3})[
-            "status"
-        ] == "BLOCKED"
+        assert (
+            governed_execute(root, cycle_id, {**reading, "thermal": 3})["status"]
+            == "BLOCKED"
+        )
         assert not (root / "mission-artifacts").exists()
         first = governed_execute(root, cycle_id, reading)
         assert first["status"] == "PASS" and not first["reused"], first
