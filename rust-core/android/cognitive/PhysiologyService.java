@@ -16,6 +16,8 @@ public final class PhysiologyService extends Service{
     private boolean opened;
     private static volatile long cycles;
     private static volatile String state="stopped";
+    private static volatile String failure="";
+    static String failure(){return failure;}
     static final class Snapshot{
         final long at,cycle;final long[] values;final BloodResources.Sample resources;final int blood;
         Snapshot(long cycle,long[] values,BloodResources.Sample resources,int blood){
@@ -41,7 +43,7 @@ public final class PhysiologyService extends Service{
             .setContentText("Laboratorio activo · sin inferencia automática")
             .setOngoing(true).addAction(new Notification.Action.Builder(null,"Detener",pi).build()).build();
         startForeground(613,notification);
-        state="starting";cycles=0;snapshot=null;queryResult="Sin consulta";actionResult="Sin acción";
+        state="starting";failure="";cycles=0;snapshot=null;queryResult="Sin consulta";actionResult="Sin acción";
         thread=new HandlerThread("triade-pulse");thread.start();worker=new Handler(thread.getLooper());
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
@@ -79,7 +81,7 @@ public final class PhysiologyService extends Service{
                 long cycle=bridge.pulse(0);
                 if(cycle<=0)throw new IllegalStateException("pulse open "+cycle);
                 opened=true;cycles=cycle;state="running";worker.post(tick);
-            }catch(Throwable failure){fail();}
+            }catch(Throwable error){fail(error);}
         });
         return START_NOT_STICKY;
     }
@@ -95,10 +97,16 @@ public final class PhysiologyService extends Service{
                 snapshot=data!=null&&data.length==18&&data[0]==1?
                     new Snapshot(cycle,data,new BloodResources.Sample(getApplicationContext()),CognitiveBridge.residentControl(0)):null;
                 if(active)worker.postDelayed(this,2000);
-            }catch(Throwable e){fail();}
+            }catch(Throwable e){fail(e);}
         }
     };
-    private void fail(){state="failed";snapshot=null;active=false;CognitiveBridge.residentControl(1);stopSelf();}
+    private void fail(Throwable error){
+        failure=error.getClass().getSimpleName()+": "+error.getMessage();
+        android.util.Log.e("TriadePhysiology","service failure",error);
+        state="failed";snapshot=null;active=false;
+        try{CognitiveBridge.residentControl(1);}catch(Throwable ignored){}
+        stopSelf();
+    }
     @Override public void onDestroy(){
         active=false;snapshot=null;state="stopping";
         if(worker!=null){
@@ -112,7 +120,7 @@ public final class PhysiologyService extends Service{
                     SystemClock.sleep(200);status=bridge.pulse(2);
                 }
                 CognitiveBridge.residentControl(1);
-                state=status==0?"stopped":"failed";
+                state=status==0&&failure.isEmpty()?"stopped":"failed";
                 thread.quitSafely();
             });
         }

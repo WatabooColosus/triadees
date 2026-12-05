@@ -184,11 +184,11 @@ fn pulse(root:&Path,op:i32,now:i64,ram:i64,thermal:i32,battery:i32,plugged:i32,l
             let mut central_slot=CENTRAL.try_lock().map_err(|_|())?;
             if central_slot.is_some(){return Err(());}
             let g=Grants{scope:"android-cognitive-lab",query:true,learning:false,diagnostic:true};
-            let mut central=Central::open(root,g.scope,g).map_err(|_|())?;
-            central.reconcile_diagnostics(g).map_err(|_|())?;
-            let mut ledger=Ledger::open(&path).map_err(|_|())?;
-            ledger.reconcile_interrupted().map_err(|_|())?;
-            let cycle=ledger.tick().map_err(|_|())?;
+            let mut central=match Central::open(root,g.scope,g){Ok(c)=>c,Err(_)=>return Ok(-10)};
+            if central.reconcile_diagnostics(g).is_err(){return Ok(-11);}
+            let mut ledger=match Ledger::open(&path){Ok(l)=>l,Err(_)=>return Ok(-12)};
+            if ledger.reconcile_interrupted().is_err(){return Ok(-13);}
+            let cycle=match ledger.tick(){Ok(c)=>c,Err(_)=>return Ok(-14)};
             *central_slot=Some(ResidentCentral{root:root.to_path_buf(),central,requests:0,education_budget:0});
             *slot=Some(Supervisor{root:root.to_path_buf(),ledger});
             Ok(cycle)

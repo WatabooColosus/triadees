@@ -17,3 +17,7 @@ request on supported Android; start remains user-initiated. Instrumentation
 tests actual widget clicks, counts from retained preceding phases, symbolic
 result, stop clearing stale display and screenshots as CI artifact.
 No physical tablet or visual human review yet. V129 untouched.
+
+M09.6A/B prior Android runs failed at heartbeat; startup errors now retain
+stage-specific native codes and logcat evidence. This is diagnostic hardening,
+not a proven repair of the underlying platform failure.
