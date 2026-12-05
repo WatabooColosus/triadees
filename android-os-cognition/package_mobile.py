@@ -172,6 +172,7 @@ def package(source, target):
             "triade/models/android_native_provider.py",
         ),
         ("android-os-cognition/mobile_cycle.py", "mobile_cycle.py"),
+        ("android-os-cognition/neuron_teaching_probe.py", "neuron_teaching_probe.py"),
         ("android-os-cognition/cycle_probe.py", "cycle_probe.py"),
         ("android-os-cognition/mobile_router.py", "mobile_router.py"),
         ("android-os-cognition/metabolic_probe.py", "metabolic_probe.py"),

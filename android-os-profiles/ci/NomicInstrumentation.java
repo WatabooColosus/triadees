@@ -212,6 +212,11 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(residentLife.getString("status"))||!residentLife.getBoolean("duplicate_prevented")||!residentLife.getBoolean("source_unchanged")||!residentLife.getBoolean("resource_denied")||!residentLife.getBoolean("invalid_report_denied")||!residentLife.getBoolean("missing_artifact_denied")||residentLife.getBoolean("continuous_runner"))
     throw new IllegalStateException("Resident LifePulse recovery evidence incomplete");
    result.putString("stream",result.getString("stream")+"RESIDENT_LIFE_RECOVERY_PASS duplicate=denied source=unchanged invalid=denied missing=denied\n");
+   JSONObject teaching=new JSONObject(Python.getInstance().getModule("neuron_teaching_probe").callAttr("measure",context.getCacheDir().getAbsolutePath(),transport).toString());
+   Log.i("TriadeNomicCI","NEURON_TEACHING_MEASUREMENT "+teaching.toString());
+   if(!"MEASURED".equals(teaching.getString("status"))||teaching.getInt("native_calls")!=8||teaching.getBoolean("production_activated"))
+    throw new IllegalStateException("Native teaching experiment incomplete: "+teaching.toString());
+   result.putString("stream",result.getString("stream")+"NEURON_TEACHING_MEASURED native_calls=8 production=false decision="+teaching.getString("decision")+"\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);

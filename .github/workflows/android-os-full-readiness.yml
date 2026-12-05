@@ -1,7 +1,7 @@
 name: Triade OS original Full Runner readiness
 on:
   push:
-    branches: [android-os-convergence, android-full-functional-lab]
+    branches: [android-os-convergence, android-full-functional-lab, android-neuron-teaching-lab]
     paths: ['android-os-full/**','.github/workflows/android-os-full-readiness.yml']
   workflow_dispatch:
 permissions:
@@ -96,3 +96,59 @@ jobs:
             FULL_PACKAGE_MANIFEST.json
             FULL_PACKAGE_REPORT.json
             FULL_PACKAGE_TEST.txt
+
+  learning-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt pytest
+      - name: Original formation, execution and learning regression contracts
+        env:
+          TRIADE_RUNTIME_SCOPE: test
+          TRIADE_DISABLE_BACKGROUND: '1'
+        run: |
+          python -m pytest -q tests/test_neuron_factory_execution.py tests/test_neuron_factory_evaluation.py tests/test_neuron_autopromoter_gate.py tests/test_triade_neuron_learning_e2e.py tests/test_runner_uses_allowed_neuron_contribution.py --junitxml=formation-contracts.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: formation-contracts
+          path: formation-contracts.xml
+  desktop-api-dependency-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - name: Locate runtime imports of desktop API dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="$PWD"
+          PRIVATE="$(mktemp -d)"
+          python android-os-full/package_full.py "$SOURCE" "$PRIVATE/package"
+          mkdir -p "$PRIVATE"/{work,home,tmp,cache,data}
+          cd "$PRIVATE/work"
+          timeout 240 env -i PATH="$PATH" HOME="$PRIVATE/home" TMPDIR="$PRIVATE/tmp" \
+            XDG_CACHE_HOME="$PRIVATE/cache" XDG_DATA_HOME="$PRIVATE/data" \
+            PYTHONPATH="$PRIVATE/package" PYTHONDONTWRITEBYTECODE=1 \
+            TRIADE_RUNTIME_SCOPE=test TRIADE_TEST_ROOT="$PRIVATE/tmp" \
+            TRIADE_DISABLE_BACKGROUND=1 TRIADE_POST_RUN_LEARNING=0 \
+            TRIADE_FULL_NO_API_DEPS=1 TRIADE_FULL_SOURCE="$PRIVATE/package" \
+            TRIADE_FULL_REPORT="$SOURCE/FULL_NO_API_REPORT.json" \
+            python -u "$PRIVATE/package/verify_runner.py"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-no-api-import-diagnostic
+          path: FULL_NO_API_REPORT.json
