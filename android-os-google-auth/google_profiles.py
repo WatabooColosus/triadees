@@ -180,12 +180,16 @@ def list_json(root, project):
 
 
 def unlock_json(root, project, owner, offline_password):
-    return json.dumps(unlock(root, project, owner, offline_password), ensure_ascii=False)
+    return json.dumps(
+        unlock(root, project, owner, offline_password), ensure_ascii=False
+    )
 
 
 def _admin_allowed(email, expected_hash):
     """A missing/invalid allowlist fails closed; Google verification is separate."""
-    if not isinstance(expected_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_hash):
+    if not isinstance(expected_hash, str) or not re.fullmatch(
+        r"[a-f0-9]{64}", expected_hash
+    ):
         raise PermissionError("Administrador no configurado")
     actual = hashlib.sha256(email.strip().casefold().encode("utf-8")).hexdigest()
     if not hmac.compare_digest(actual, expected_hash):
