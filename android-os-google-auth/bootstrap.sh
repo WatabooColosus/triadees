@@ -31,6 +31,7 @@ mkdir -p app/src/main/java/co/wataboo/triade/auth
 cp ../android-os-google-auth/GoogleIdentity.java app/src/main/java/co/wataboo/triade/auth/
 cp ../android-os-google-auth/google_profiles.py app/src/main/python/
 cp ../android-os-google-auth/Monitor.java app/src/main/java/co/wataboo/triade/Monitor.java
+cp ../android-os-google-auth/ResidentOverlay.java app/src/main/java/co/wataboo/triade/ResidentOverlay.java
 python3 - <<'PY'
 from pathlib import Path
 def edit(p, replacements):
@@ -59,6 +60,9 @@ dependencies {
 """)
 with Path("gradle.properties").open("a") as f:
     f.write("\nandroid.useAndroidX=true\n")
+edit("app/src/main/AndroidManifest.xml",[
+    (' <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>',' <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>'),
+])
 vault=Path("app/src/main/java/co/wataboo/triade/SessionVault.java")
 v=vault.read_text().replace("class SessionVault","class AdminSessionVault").replace("triade.session.v1","triade.admin.continuity.v1").replace('"secure_session"','"secure_admin_continuity"')
 vault.with_name("AdminSessionVault.java").write_text(v)
@@ -92,12 +96,12 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
   localBusy=true;
   io.execute(()->{try{
    JSONObject saved=AdminSessionVault.load(this);
-   if(saved==null)return;
+   if(saved==null){ResidentOverlay.setRequested(this,false);Monitor.setRequested(this,false);stopService(new Intent(this,Monitor.class));return;}
    if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(getApplicationContext()));
    String raw=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("resume_admin_json",profileRoot(),saved.getString("ticket"),googleProject(),adminHash()).toString();
    JSONObject out=new JSONObject(raw);
    if(!closed){localToken=out.getString("token");localUser=out.getString("user");if(Monitor.requested(this))startLocalSupervisor();}
-  }catch(Exception|LinkageError e){AdminSessionVault.clear(this);Monitor.setRequested(this,false);stopService(new Intent(this,Monitor.class));}
+  }catch(Exception|LinkageError e){AdminSessionVault.clear(this);ResidentOverlay.setRequested(this,false);Monitor.setRequested(this,false);stopService(new Intent(this,Monitor.class));}
   finally{localBusy=false;}});
  }
  private void beginGoogleLogin(){
@@ -158,10 +162,26 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     dialog.show();
  }'''),
     ('  stopService(new Intent(this,Monitor.class));\n  try { Updates.schedule', '  restoreAdmin();\n  try { Updates.schedule'),
+    (' @Override protected void onResume(){super.onResume();if(device!=null)device.resume();}', ''' @Override protected void onResume(){super.onResume();ResidentOverlay.appVisible=true;if(device!=null)device.resume();}
+ @Override protected void onStop(){ResidentOverlay.appVisible=false;super.onStop();}
+ @Override public void onBackPressed(){
+  if(ResidentOverlay.requested(this)&&Monitor.running&&Settings.canDrawOverlays(this)){moveTaskToBack(true);return;}
+  super.onBackPressed();
+ }'''),
+    ('    j.put("localUser",localUser);','    j.put("residentRequested",ResidentOverlay.requested(MainActivity.this));j.put("overlayGranted",Settings.canDrawOverlays(MainActivity.this));j.put("overlayAttached",ResidentOverlay.attached);\n    j.put("localUser",localUser);'),
     ('   if(localToken.isEmpty())return;\n   if(!java.util.Arrays.asList', '''   if("googleSignIn".equals(action)){runOnUiThread(()->beginGoogleLogin());return;}
    if(localToken.isEmpty()&&!java.util.Arrays.asList("updateCheck","updateInstall","installer").contains(action))return;
+   if("residentPermission".equals(action)){
+    settings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));return;
+   }
+   if("residentEnable".equals(action)){
+    if(!Settings.canDrawOverlays(MainActivity.this)){reply("notice",error("Autoriza Mostrar sobre otras aplicaciones antes de activar."));return;}
+    ResidentOverlay.setRequested(MainActivity.this,true);startLocalSupervisor();return;
+   }
+   if("residentDisable".equals(action)){ResidentOverlay.setRequested(MainActivity.this,false);return;}
+   if("minimize".equals(action)){runOnUiThread(()->moveTaskToBack(true));return;}
    if("supervisorStart".equals(action)){startLocalSupervisor();return;}
-   if("supervisorStop".equals(action)){Monitor.setRequested(MainActivity.this,false);stopService(new Intent(MainActivity.this,Monitor.class));return;}
+   if("supervisorStop".equals(action)){ResidentOverlay.setRequested(MainActivity.this,false);Monitor.setRequested(MainActivity.this,false);stopService(new Intent(MainActivity.this,Monitor.class));return;}
    if(!java.util.Arrays.asList'''),
     ('"localLogin","localRegister","localLogout","localList","localNew","localHistory","localSend","localStatus","localDiagnostic").contains(op)', '"localGoogleProfiles","localOffline","localLogout","localList","localNew","localHistory","localSend","localStatus","localDiagnostic").contains(op)'),
     ('    String result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();', '''    String result;
@@ -179,7 +199,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     ('    if("localLogout".equals(op)&&output.optBoolean("ok")){localToken="";localUser="";}', '''    if("localOffline".equals(op)&&output.has("user")){
      try{rememberAdmin();}catch(Exception e){reply("notice",error("Sesión válida; no se pudo guardar la continuidad."));}
     }
-    if("localLogout".equals(op)&&output.optBoolean("ok")){AdminSessionVault.clear(MainActivity.this);Monitor.setRequested(MainActivity.this,false);stopService(new Intent(MainActivity.this,Monitor.class));localToken="";localUser="";}'''),
+    if("localLogout".equals(op)&&output.optBoolean("ok")){AdminSessionVault.clear(MainActivity.this);ResidentOverlay.setRequested(MainActivity.this,false);Monitor.setRequested(MainActivity.this,false);stopService(new Intent(MainActivity.this,Monitor.class));localToken="";localUser="";}'''),
     ('    }else{\n     result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();', '''    }else{
      if("localLogout".equals(op)){
       com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("revoke_admin_json",root,localToken);
