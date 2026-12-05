@@ -136,7 +136,7 @@ public final class NomicInstrumentation extends Instrumentation {
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);
-   result.putString("stream",result.getString("stream")+"ANDROID_SAFE_VIEWPORT_PASS\n");
+   result.putString("stream",result.getString("stream")+"ANDROID_SAFE_VIEWPORT_PASS\nRESIDENT_METABOLISM_PASS paused_without_session=verified scheduled_cycles=2 restart=verified stop=verified\n");
    finish(Activity.RESULT_OK,result);
   } catch(Exception|LinkageError e) {
    Log.e("TriadeNomicCI","Nomic instrumentation blocked",e);

@@ -76,6 +76,8 @@ public final class Monitor extends Service {
     lastMetabolicAttempt=elapsed;
     metabolic=metabolicTick();
    }
+   if(!requested(this)||!running||Thread.currentThread().isInterrupted())return;
+   if(!authorizedInProcess)metabolic=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");
    j.put("metabolic",metabolic);
    snapshot=j.toString();record(this,j);
    n.notify(11,notification("RAM libre "+j.optLong("ramMiB")+" MiB · "+(j.optString("admission").equals("blocked")?"Límite preventivo":"Vigilancia activa")));

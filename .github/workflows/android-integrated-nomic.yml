@@ -105,6 +105,8 @@ jobs:
           npm run build
           mkdir -p app/src/androidTest/java/co/wataboo/triade/standalone
           cp ../android-os-profiles/ci/NomicInstrumentation.java ../android-os-profiles/ci/SafeViewportInstrumentation.java app/src/androidTest/java/co/wataboo/triade/standalone/
+          mkdir -p app/src/androidTest/java/co/wataboo/triade
+          cp ../android-os-profiles/ci/ResidentMetabolismInstrumentation.java app/src/androidTest/java/co/wataboo/triade/
           printf '\nandroid { defaultConfig { testInstrumentationRunner "co.wataboo.triade.standalone.NomicInstrumentation" } }\n' >> app/build.gradle
           gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest
           python3 - <<'PY'
@@ -169,6 +171,7 @@ jobs:
           grep -Fx 'BODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'CENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'ANDROID_SAFE_VIEWPORT_PASS' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'RESIDENT_METABOLISM_PASS paused_without_session=verified scheduled_cycles=2 restart=verified stop=verified' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'DECLARED_NAME_RECALL_PASS source=verified unindexed=denied' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'SHARED_MODEL_ROUTER_PASS sequential_calls=2' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'AUTHENTICATED_SHARED_CHAT_PASS' <(tr -d '\r' < instrumentation.txt)

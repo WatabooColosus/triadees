@@ -1,0 +1,74 @@
+package co.wataboo.triade;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.os.SystemClock;
+import java.lang.reflect.Field;
+import org.json.JSONObject;
+
+/** CI-only internal service fixture, on a freshly installed emulator.
+ * This exercises the native foreground lifecycle, not Google login or
+ * the production identity flow. No test hook ships in the main APK.
+ */
+public final class ResidentMetabolismInstrumentation {
+ private static JSONObject await(String status,int after,long timeout)throws Exception{
+  long end=SystemClock.elapsedRealtime()+timeout;
+  while(SystemClock.elapsedRealtime()<end){
+   JSONObject snapshot=new JSONObject(Monitor.snapshot);
+   JSONObject metabolic=snapshot.optJSONObject("metabolic");
+   if(Monitor.running&&metabolic!=null&&status.equals(metabolic.optString("status"))
+     &&(!"PASS".equals(status)||metabolic.optInt("cycle_id")>after)){
+    if("PASS".equals(status)&&(metabolic.optInt("verified_receipts")!=2
+       ||!"foreground_supervisor".equals(metabolic.optString("source"))))
+     throw new IllegalStateException("Unverified resident cycle");
+    return metabolic;
+   }
+   SystemClock.sleep(250);
+  }
+  throw new IllegalStateException("Resident "+status+" not observed: "+Monitor.snapshot);
+ }
+ private static void stop(Instrumentation test,Activity activity)throws Exception{
+  test.runOnMainSync(()->{
+   Monitor.setRequested(activity,false);
+   activity.stopService(new Intent(activity,Monitor.class));
+  });
+  long end=SystemClock.elapsedRealtime()+10000;
+  while(Monitor.running&&SystemClock.elapsedRealtime()<end)SystemClock.sleep(100);
+  if(Monitor.running)throw new IllegalStateException("Supervisor did not stop");
+ }
+ public static void check(Instrumentation test,Activity activity)throws Exception{
+  // Wait for the existing asynchronous restore to finish before the CI fixture.
+  // Reflection is confined to androidTest, not exposed to the app or WebView.
+  Field busy=MainActivity.class.getDeclaredField("localBusy");
+  busy.setAccessible(true);
+  long end=SystemClock.elapsedRealtime()+15000;
+  while(busy.getBoolean(activity)&&SystemClock.elapsedRealtime()<end)SystemClock.sleep(100);
+  if(busy.getBoolean(activity))throw new IllegalStateException("Identity restore did not settle");
+  Context context=activity.getApplicationContext();
+  stop(test,activity);
+  try{
+   // Persisted preference alone (as after process death) is not authorization.
+   context.getSharedPreferences("local_supervisor",0).edit().putBoolean("enabled",true).commit();
+   test.runOnMainSync(()->activity.startForegroundService(new Intent(activity,Monitor.class)));
+   await("PAUSED",0,15000);
+   stop(test,activity);
+   test.runOnMainSync(()->{
+    Monitor.setRequested(activity,true);
+    activity.startForegroundService(new Intent(activity,Monitor.class));
+   });
+   int first=await("PASS",0,30000).getInt("cycle_id");
+   int second=await("PASS",first,105000).getInt("cycle_id");
+   stop(test,activity);
+   if(Monitor.requested(context))throw new IllegalStateException("Stop did not revoke request");
+   test.runOnMainSync(()->{
+    Monitor.setRequested(activity,true);
+    activity.startForegroundService(new Intent(activity,Monitor.class));
+   });
+   int third=await("PASS",second,30000).getInt("cycle_id");
+   if(third<=second)throw new IllegalStateException("Persistent cycle lost");
+  }finally{stop(test,activity);}
+  if(Monitor.running||Monitor.requested(context))throw new IllegalStateException("Supervisor retained authorization");
+ }
+}

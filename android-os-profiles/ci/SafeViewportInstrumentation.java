@@ -42,6 +42,7 @@ final class SafeViewportInstrumentation {
     if(!valid.get())SystemClock.sleep(250);
    }
    if(!valid.get())throw new IllegalStateException("WebView overlaps system insets or layout was not observed");
+   co.wataboo.triade.ResidentMetabolismInstrumentation.check(test,activity);
   }finally{test.runOnMainSync(activity::finish);}
  }
 }
