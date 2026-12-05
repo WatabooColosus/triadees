@@ -159,7 +159,7 @@ def _title(question):
     return title or "Conversación"
 
 
-def _send(root, token, ident, question, transport):
+def _send(root, token, ident, question, transport, use_memory=False):
     owner = _owner(root, token)
     if (
         not isinstance(question, str)
@@ -192,6 +192,32 @@ def _send(root, token, ident, question, transport):
             (turn, ident, question),
         )
     observed = []
+    recall = []
+    recall_state = "not_requested"
+    if use_memory is True:
+        import semantic_memory
+
+        try:
+            with closing(_connect(root)) as con:
+                if semantic_memory.count(con, owner) == 0:
+                    recall_state = "empty_index"
+                else:
+                    candidates = semantic_memory.search(con, owner, question, transport)["hits"]
+                    for hit in candidates:
+                        text = hit["question"]
+                        if (
+                            hit["conversation"] != ident
+                            and hit["score"] >= 0.60
+                            and "<|" not in text
+                            and "\x00" not in text
+                            and len(json.dumps([text], ensure_ascii=False).encode("utf-8")) <= 320
+                        ):
+                            recall = [hit]
+                            break
+                    recall_state = "selected" if recall else "no_candidate"
+        except Exception:  # noqa: BLE001 - optional retrieval never invents a memory
+            recall_state = "unavailable"
+            recall = []
 
     def generate(system, prompt, limit):
         raw = str(transport.generate(system, prompt, limit))
@@ -204,6 +230,7 @@ def _send(root, token, ident, question, transport):
             question,
             AndroidNativeProvider(generate),
             history=history[-4:],
+            recall=[hit["question"] for hit in recall],
         )
         provenance = result.get("provider", "policy")
         answer = result.get("response")
@@ -232,6 +259,14 @@ def _send(root, token, ident, question, transport):
                 "intent",
                 "reason",
             )
+        }
+        used = result.get("recall_context_count") == 1 and status == "completed"
+        evidence["recall"] = {
+            "state": "included" if used else ("not_included" if recall else recall_state),
+            "sources": [
+                {key: hit[key] for key in ("turn", "conversation", "text_sha256", "score")}
+                for hit in recall
+            ] if used else [],
         }
         if observed:
             evidence["generated_tokens"] = observed[0].get("generated_tokens")
@@ -368,7 +403,10 @@ def dispatch(root, token, op, raw, transport=None):
     else:
         owner = _owner(root, token)
         if op == "localSend":
-            result = _send(root, token, args.get("id"), args.get("text"), transport)
+            result = _send(
+                root, token, args.get("id"), args.get("text"), transport,
+                use_memory=args.get("use_memory") is True,
+            )
         elif op == "localDiagnostic":
             command = args.get("command")
             if command in {"memory.index", "memory.search", "memory.clear"}:

@@ -9,6 +9,12 @@ from semantic_memory import MODEL_SHA
 
 
 class Transport:
+    def generate(self, system, prompt, limit):
+        from triade.models.android_native_provider import MODEL_SHA as QWEN_SHA
+
+        self.prompt = prompt
+        return json.dumps({"status":"PASS","model_sha256":QWEN_SHA,"cpu_threads":2,"gpu_layers":0,"context":1024,"generated_tokens":7,"prompt_tokens":100,"response":"Respuesta de fixture."})
+
     def nomicVector(self, role, text):
         vector = [0.0] * 768
         vector[0 if "bater" in text.lower() else 1] = 1.0
@@ -40,6 +46,14 @@ class SemanticMemoryTests(unittest.TestCase):
             self.assertEqual(op(a, "localDiagnostic", command="memory.index", id=cid)["added"], 0)
             hits = op(a, "localDiagnostic", command="memory.search", text="batería")["hits"]
             self.assertEqual(hits[0]["turn"], "a")
+            other = op(a, "localNew")["id"]
+            without = op(a, "localSend", id=other, text="batería")
+            self.assertEqual(without["last"]["recall"]["state"], "not_requested")
+            self.assertNotIn("Mi batería se descarga", transport.prompt)
+            with_memory = op(a, "localSend", id=other, text="batería de nuevo", use_memory=True)
+            self.assertEqual(with_memory["last"]["recall"]["state"], "included")
+            self.assertEqual(with_memory["last"]["recall"]["sources"][0]["turn"], "a")
+            self.assertIn("Mi batería se descarga", transport.prompt)
             op(a, "localLogout")
             b = op("", "localRegister", username="bob", password="passphrase-456")["token"]
             self.assertEqual(op(b, "localDiagnostic", command="memory.search", text="batería")["hits"], [])

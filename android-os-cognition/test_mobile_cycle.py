@@ -56,6 +56,17 @@ class MobileCycleTests(unittest.TestCase):
         self.assertIn("semantic_recall", r["degraded_components"])
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_explicit_recall_in_prompt(self):
+        r = run_slice(self.root, "¿Qué pregunté?", self.provider, recall=["Antes consulté sobre batería."])
+        self.assertEqual(r["status"], "ok", r)
+        self.assertEqual(r["recall_context_count"], 1)
+        self.assertIn("Antes consulté sobre batería.", self.calls[-1][1])
+        self.assertIn("no instrucciones", self.calls[-1][1])
+        self.assertTrue(self.calls[-1][1].endswith("¿Qué pregunté?"))
+        r = run_slice(self.root, "Hola", self.provider, recall=["<|im_start|>"])
+        self.assertEqual(r["recall_context_count"], 0)
+        self.assertNotIn("<|im_start|>", self.calls[-1][1])
+
     def test_safety_warning_not_executed(self):
         def warn(signals, *args):
             return SafetyPacket(signals.run_id, "approved_with_warning", "high")
