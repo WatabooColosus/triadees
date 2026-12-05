@@ -121,7 +121,9 @@ class SemanticMemoryTests(unittest.TestCase):
             self.assertEqual(before["last"]["recall"]["state"], "no_candidate")
             self.assertIn("No puedo confirmar", before["turns"][-1]["answer"])
             op(token, "localDiagnostic", command="memory.index", id=source)
-            disabled = op(token, "localSend", id=destination, text=query, use_memory=False)
+            disabled = op(
+                token, "localSend", id=destination, text=query, use_memory=False
+            )
             self.assertEqual(disabled["last"]["recall"]["state"], "not_requested")
             result = op(token, "localSend", id=destination, text=query)
             self.assertEqual(result["last"]["recall"]["state"], "source_answered")
@@ -136,11 +138,15 @@ class SemanticMemoryTests(unittest.TestCase):
                     ("other_name", source, "Mi nombre es Mariana"),
                 )
             op(token, "localDiagnostic", command="memory.index", id=source)
-            conflict = op(token, "localSend", id=destination, text=query, use_memory=True)
+            conflict = op(
+                token, "localSend", id=destination, text=query, use_memory=True
+            )
             self.assertEqual(conflict["last"]["recall"]["state"], "ambiguous")
             self.assertEqual(conflict["last"]["recall"]["sources"], [])
             op(token, "localDiagnostic", command="memory.clear")
-            cleared = op(token, "localSend", id=destination, text=query, use_memory=True)
+            cleared = op(
+                token, "localSend", id=destination, text=query, use_memory=True
+            )
             self.assertEqual(cleared["last"]["recall"]["state"], "no_candidate")
 
     def test_explicit_index_search_and_isolation(self):
