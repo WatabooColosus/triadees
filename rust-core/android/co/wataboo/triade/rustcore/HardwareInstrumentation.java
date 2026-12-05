@@ -13,8 +13,10 @@ import android.os.PowerManager;
 
 /** Separate laboratory APK. Read-only measurement, no workload execution. */
 public final class HardwareInstrumentation extends Instrumentation {
+    private boolean computeEnabled;
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        computeEnabled = arguments != null && "true".equals(arguments.getString("allowCompute"));
         start();
     }
 
@@ -67,7 +69,12 @@ public final class HardwareInstrumentation extends Instrumentation {
             int actual = NativeCore.evaluateResources(memoryMiB, thermal, 1, false);
             require(actual == 1, "actual workload must remain unauthorized");
             int hypothetical = NativeCore.evaluateResources(memoryMiB, thermal, 1, true);
-            result.putString("stream", "ANDROID_TELEMETRY_JNI_PASS memory_mib=" + memoryMiB
+            // Bounded diagnostic only; low-memory indication independently denies it.
+            int computeGate = NativeCore.evaluateResources(memoryMiB, thermal, 0, computeEnabled && !lowMemory);
+            String accelerator = AcceleratorProbe.observe(context, computeEnabled, computeGate);
+            require(!accelerator.startsWith("VULKAN_COMPUTE_NOT_VERIFIED stage=wrong_result"), "incorrect compute output");
+            require(!accelerator.startsWith("VULKAN_COMPUTE_NOT_VERIFIED stage=wait"), "GPU wait failed");
+            result.putString("stream", accelerator + "\nANDROID_TELEMETRY_JNI_PASS memory_mib=" + memoryMiB
                     + " low_memory=" + lowMemory + " thermal=" + thermal + " battery_percent=" + percent
                     + " battery_status=" + status + " policy_diagnostic=" + hypothetical
                     + " actual_authorization=denied production=false\n");
