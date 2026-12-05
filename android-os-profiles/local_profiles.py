@@ -370,6 +370,24 @@ def _history_overview(con, owner, current_turn):
     return answer, sources
 
 
+def _stale_response(question, answer, history):
+    """Detect repeated substantive answers to different recent questions."""
+    import semantic_memory
+
+    words = semantic_memory._tokens(str(answer))
+    # Very short answers, including numbers and greetings, may legitimately recur.
+    if len(words) < 4:
+        return False
+    current = semantic_memory._tokens(question)
+    for previous in history[-4:]:
+        if (
+            semantic_memory._tokens(previous["question"]) != current
+            and semantic_memory._tokens(previous["answer"]) == words
+        ):
+            return True
+    return False
+
+
 def _send(root, token, ident, question, transport, use_memory=True):
     owner = _owner(root, token)
     if (
@@ -507,18 +525,37 @@ def _send(root, token, ident, question, transport, use_memory=True):
             memory_reply=memory_reply,
             model_hypothalamus=True,
         )
+        retry_reason = None
+        if result.get("status") == "ok" and _stale_response(
+            question, result.get("response"), history
+        ):
+            retry_reason = "stale_context_response"
+        elif result.get("reason") == "response_echo":
+            retry_reason = "response_echo"
+        if retry_reason:
+            # One fresh attempt, no stale assistant history or recalled text.
+            # Re-run Safety and verification; retain only the second attempt's
+            # native observations, and never present a repeated result as success.
+            observed.clear()
+            hypo_observed.clear()
+            recall_in_prompt = False
+            result = run_slice(
+                Path(root) / "scratch",
+                question,
+                AndroidNativeProvider(generate),
+                history=[],
+                recall=[],
+                model_hypothalamus=True,
+            )
+            if result.get("status") == "ok" and _stale_response(
+                question, result.get("response"), history
+            ):
+                result = dict(result, status="blocked", reason="stale_context_response")
         provenance = result.get("provider", "policy")
         answer = result.get("response")
         if result.get("status") == "ok":
             if len(observed) != 1 or result.get("trace_integrity") != "verified":
                 raise RuntimeError("native response not verified")
-            if (
-                history
-                and len(str(answer)) > 40
-                and question.strip() != history[-1]["question"].strip()
-                and str(answer).strip() == str(history[-1]["answer"]).strip()
-            ):
-                raise RuntimeError("respuesta repetida sin evidencia de continuidad")
             status = "completed"
         elif result.get("status") == "policy" and not observed:
             provenance, status = "policy", "completed"
@@ -535,6 +572,13 @@ def _send(root, token, ident, question, transport, use_memory=True):
                 "reason",
             )
         }
+        if retry_reason:
+            evidence["context_retry"] = {
+                "reason": retry_reason,
+                "attempts": 2,
+                "history_removed": True,
+                "accepted": status == "completed",
+            }
         used = (
             result.get("recall_context_count") == 1
             and status == "completed"

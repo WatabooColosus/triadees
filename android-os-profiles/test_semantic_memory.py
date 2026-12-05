@@ -131,6 +131,15 @@ class SemanticMemoryTests(unittest.TestCase):
             self.assertEqual(
                 result["turns"][-1]["answer"], "Me dijiste que te llamas Valeria."
             )
+            for variant in (
+                "Recuerdas como me llamo?",
+                "Yo te dije mi nombre recuérdalo",
+            ):
+                result = op(token, "localSend", id=destination, text=variant)
+                self.assertEqual(result["last"]["recall"]["state"], "source_answered")
+                self.assertEqual(
+                    result["turns"][-1]["answer"], "Me dijiste que te llamas Valeria."
+                )
             self.assertFalse(hasattr(transport, "prompt"))
             with closing(_connect(root)) as con, con:
                 con.execute(

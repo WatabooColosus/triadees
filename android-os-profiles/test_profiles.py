@@ -168,6 +168,41 @@ class ProfileTests(unittest.TestCase):
             "resources_unavailable",
         )
 
+    def test_short_stale_reply_retries_without_previous_context(self):
+        class RepeatingTransport(Transport):
+            def generate(self, system, prompt, limit):
+                raw = json.loads(super().generate(system, prompt, limit))
+                raw["response"] = "La manzana se recordaba de otro color."
+                if "Explica la luna" in prompt and "manzana" not in prompt:
+                    raw["response"] = "La Luna es un satélite natural."
+                return json.dumps(raw)
+
+        with tempfile.TemporaryDirectory() as root:
+            transport = RepeatingTransport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            token = op(
+                "", "localRegister", username="repeat", password="test-only-pass"
+            )["token"]
+            cid = op(token, "localNew")["id"]
+            first = op(token, "localSend", id=cid, text="Describe una manzana")
+            self.assertEqual(first["status"], "completed")
+            second = op(token, "localSend", id=cid, text="Explica la luna")
+            self.assertEqual(second["status"], "completed", second)
+            self.assertEqual(
+                second["turns"][-1]["answer"], "La Luna es un satélite natural."
+            )
+            self.assertTrue(second["last"]["context_retry"]["accepted"])
+            self.assertNotIn("manzana", transport.prompts[-1])
+            third = op(token, "localSend", id=cid, text="Describe un planeta")
+            self.assertEqual(third["status"], "blocked", third)
+            self.assertIsNone(third["turns"][-1]["answer"])
+            self.assertEqual(third["last"]["reason"], "stale_context_response")
+
     def test_failed_generation_is_not_template(self):
         with tempfile.TemporaryDirectory() as root:
 

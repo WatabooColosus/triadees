@@ -106,6 +106,13 @@ def is_name_query(text):
         "como me llamo",
         "cual es mi nombre",
         "recuerdas mi nombre",
+        "recuerdas como me llamo",
+        "recuerdas como me llamaba",
+        "yo te dije mi nombre recuerdalo",
+        "te dije mi nombre recuerdalo",
+        "recuerda mi nombre",
+        "puedes recordar como me llamo",
+        "te acuerdas como me llamo",
         "sabes como me llamo",
         "te acuerdas de mi nombre",
     }
