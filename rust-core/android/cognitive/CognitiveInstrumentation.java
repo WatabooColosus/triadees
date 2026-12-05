@@ -24,12 +24,20 @@ public final class CognitiveInstrumentation extends Instrumentation {
         runOnMainSync(activity::startPulse);
         await(()->PhysiologyService.cycles()>=old+3,"heartbeat");
         if(b.pulse(5)!=3)throw new IllegalStateException("not fresh");
+        android.util.Log.i("TriadePhysiology","first heartbeat verified cycle="+b.pulse(3));
         long live=b.pulse(3);
         eq(b.call(10,true,"",""),0);
         if(phase.equals("service-clean")){
             eq(b.call(9,false,"",""),-1);
             eq(b.call(11,true,"",""),0);
-            if(b.call(9,true,"","")<=0)throw new IllegalStateException("runner diagnostic");
+            int rss=b.call(15,true,"",""), available=b.call(16,true,"","");
+            int mission=b.call(9,true,"","");
+            long deadline=android.os.SystemClock.elapsedRealtime()+3000;
+            while(mission==-7&&android.os.SystemClock.elapsedRealtime()<deadline){
+                android.os.SystemClock.sleep(50);mission=b.call(9,true,"","");
+            }
+            android.util.Log.i("TriadePhysiology","runner result="+mission+" rss_kib="+rss+" available_kib="+available);
+            if(mission<=0)throw new IllegalStateException("runner diagnostic code="+mission+" rss_kib="+rss+" available_kib="+available);
             eq(b.call(11,true,"",""),1);
             eq(b.call(10,true,"",""),3);
         }else{eq(b.call(11,true,"",""),1);}

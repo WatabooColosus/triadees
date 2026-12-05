@@ -46,6 +46,7 @@ pub fn with_platform_observer<T>(observer:impl Fn()->Result<(i64,i64)>+'static,w
     let _reset=Reset(old);
     work()
 }
+pub(crate) fn platform_observer_active()->bool{PLATFORM.with(|p|p.borrow().is_some())}
 fn platform()->Option<Result<(i64,i64)>>{
     PLATFORM.with(|p|p.borrow().as_ref().map(|read|read().and_then(|(now,available)|{
         if now<0||available<=0{Err(Error::InvalidInput)}else{Ok((now,available))}

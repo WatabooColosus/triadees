@@ -431,7 +431,7 @@ impl Central{
         self.check(g,false)?;
         if !g.diagnostic{return Err(Error::NotOwner);}
         self.physiology.recover(&mut self.life,&mut self.queue)?;
-        self.physiology.record_model_block(&mut self.planner)?;
+        self.physiology.record_model_block(&mut Planner::default())?;
         self.physiology.diagnostic(&mut self.life,&mut self.queue,false)
     }
     pub fn integrity(&self,g:Grants<'_>)->Result<bool>{

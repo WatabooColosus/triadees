@@ -19,6 +19,27 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
         }else{resident.education_budget=0;}
         return Ok(0);
     }
+    if op==15||op==16{
+        let reading=triade_storage_lab::life::observe().map_err(|_|())?;
+        return i32::try_from(if op==15{reading.rss_kib}else{reading.available_kib}).map_err(|_|());
+    }
+    if op==9{
+        use triade_storage_lab::{Error,metabolism::ProbeDecision};
+        let mut slot=match CENTRAL.try_lock(){Ok(s)=>s,Err(std::sync::TryLockError::WouldBlock)=>return Ok(-7),Err(_)=>return Err(())};
+        let resident=slot.as_mut().filter(|s|s.root==Path::new(root)).ok_or(())?;
+        resident.requests=resident.requests.checked_add(1).ok_or(())?;
+        return match resident.central.diagnostic(g){
+            Ok(mission)=>i32::try_from(mission).map_err(|_|()),
+            Err(Error::DiagnosticDenied(reason))=>Ok(match reason{
+                ProbeDecision::Disabled=>-20,ProbeDecision::MemoryLimited=>-21,ProbeDecision::RssLimited=>-22,
+                ProbeDecision::HeartbeatUnverified=>-23,ProbeDecision::AuthorizedDiagnostic=>-24}),
+            Err(Error::DiagnosticOverBudget)=>Ok(-25),
+            Err(Error::InvalidInput)=>Ok(-26),
+            Err(Error::Conflict)=>Ok(-27),
+            Err(Error::Sql(_))=>Ok(-28),
+            Err(_)=>Ok(-29),
+        };
+    }
     // Diagnostic operation is explicitly resident-only; never creates a
     // temporary Central merely to execute this effect.
     with_central(Path::new(root),g,op==9,|c|match op{
@@ -73,10 +94,6 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
             if !f.adaptation.advice.iter().any(|a|a.action==Action::ReviewKnowledge)||!c.integrity(g).map_err(|_|())?{return Err(());}
             Ok(21)
         }
-        9=>{
-            let mission=c.diagnostic(g).map_err(|_|())?;
-            i32::try_from(mission).map_err(|_|())
-        }
         13=>{let (_,proposed)=c.educational_counts(g).map_err(|_|())?;i32::try_from(proposed).map_err(|_|())}
         11=>{
             let f=c.cognitive_frame(g,None).map_err(|_|())?;
@@ -93,7 +110,7 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
 pub unsafe extern "C" fn triade_cognitive_call(root:*const u8,root_len:usize,op:i32,authorized:i32,
     reference:*const u8,reference_len:usize,input:*const u8,input_len:usize)->i32{
     if authorized!=1{return -1;}
-    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=14).contains(&op){return -2;}
+    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=16).contains(&op){return -2;}
     catch_unwind(AssertUnwindSafe(||{
         let decode=|p:*const u8,n:usize|->Result<String,()>{
             let b=unsafe{std::slice::from_raw_parts(p,n)};

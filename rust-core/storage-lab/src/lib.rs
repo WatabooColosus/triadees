@@ -53,6 +53,8 @@ pub enum Error {
     Conflict,
     NotOwner,
     WrongResult,
+    DiagnosticDenied(metabolism::ProbeDecision),
+    DiagnosticOverBudget,
     Overflow,
 }
 
