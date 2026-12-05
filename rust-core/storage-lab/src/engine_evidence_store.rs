@@ -124,7 +124,7 @@ impl EvidenceJournal{
             let outcome=if batch.trials.iter().any(|t|matches!(t.outcome,Outcome::Crash|Outcome::Timeout)){EpisodeOutcome::Uncertain}
                 else if batch.trials.iter().any(|t|t.outcome==Outcome::Incorrect){EpisodeOutcome::RejectedOutput}
                 else if batch.trials.iter().any(|t|t.outcome==Outcome::Unavailable){EpisodeOutcome::Blocked}
-                else if triade_core::engine_evidence::inference_batch_complete(&batch){EpisodeOutcome::Verified}
+                else if batch.key.context.environment==Environment::PhysicalDevice && triade_core::engine_evidence::inference_batch_complete(&batch){EpisodeOutcome::Verified}
                 else{EpisodeOutcome::Observed};
             episodes.push(Episode{key:format!("engine-evidence:{seq}"),reference,kind:EpisodeKind::EngineEvidence,outcome,
                 topics:vec![engine.into(),environment.into(),stage.into(),batch.key.driver,batch.key.profile,batch.key.context.model_sha256],mission:None});

@@ -533,6 +533,19 @@ impl Central{
         if !g.diagnostic{return Err(Error::NotOwner);}
         self.engine_evidence.append(reference,batch)
     }
+    /// Laboratory-only typed observations. Never accept an external JSON batch
+    /// as physical evidence; this entrypoint cannot create physical advice.
+    pub fn record_lab_observations(&mut self,g:Grants<'_>,reference:&str,
+        collector:triade_core::engine_observation::LabCollector,observed_at_ms:u64)->Result<()>{
+        self.check(g,false)?;
+        if !g.diagnostic{return Err(Error::NotOwner);}
+        if !reference.starts_with("lab-observation:"){return Err(Error::InvalidInput);}
+        let batch=collector.finish(observed_at_ms).map_err(|_|Error::InvalidInput)?;
+        if batch.key.context.environment!=triade_core::engine_evidence::Environment::SoftwareLab{
+            return Err(Error::InvalidInput);
+        }
+        self.engine_evidence.append(reference,batch)
+    }
     pub fn engine_evidence_count(&self,g:Grants<'_>)->Result<i64>{
         self.check(g,false)?;
         if !g.diagnostic{return Err(Error::NotOwner);}
@@ -594,6 +607,56 @@ mod certification_tests{
         }
     }
     impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+
+    #[test]
+    fn lab_observations_project_without_physical_authority(){
+        use triade_core::engine_evidence::{Context,Engine,Environment,Key,Reject};
+        use triade_core::engine_observation::{LabCollector,Observation,Exit};
+        use triade_core::adaptive::{Sample,Power};
+        use triade_core::experience_ontology::{Association,Topic};
+        use triade_core::adaptive_qualia::{Action as AdviceAction,Target as AdviceTarget};
+        let root=Temp::new();
+        let context=Context{environment:Environment::PhysicalDevice,device:"lab-fixture".into(),
+            engine_revision:"a".repeat(40),model_sha256:"b".repeat(64),suite_revision:"four-v2".into(),
+            workload:"generation".into(),context_tokens:1024};
+        let make=|failed:bool|{
+            let mut collector=LabCollector::new(context.clone(),Engine::VulkanSystem,"fixture".into(),"safe".into());
+            let answers:[&[u8];4]=[b"blue",b"4",b"a","cálido".as_bytes()];
+            for case in 0..4 {
+                for rep in 0..3 {
+                    collector.observe(Observation{case,repetition:rep,
+                        exit:if failed{Exit::Timeout}else{Exit::Completed},
+                        output:answers[case as usize],elapsed_ms:100,peak_rss_kib:512000,
+                        offloaded_layers:4,accelerator_buffer_bytes:1024}).unwrap();
+                    if failed{return collector;}
+                }
+            }
+            collector
+        };
+        let mut r=Central::open(&root.0,"lab",g()).unwrap();
+        assert!(r.record_lab_observations(Grants{diagnostic:false,..g()},"lab-observation:denied",make(false),10).is_err());
+        assert!(r.record_lab_observations(g(),"external:claim",make(false),10).is_err());
+        r.record_lab_observations(g(),"lab-observation:ok",make(false),10).unwrap();
+        r.record_lab_observations(g(),"lab-observation:timeout",make(true),20).unwrap();
+        assert!(r.record_lab_observations(g(),"lab-observation:old",make(false),15).is_err());
+        assert_eq!(r.engine_evidence_count(g()).unwrap(),2);
+        drop(r);
+        let r=Central::open(&root.0,"lab",g()).unwrap();
+        assert!(r.integrity(g()).unwrap());
+        let frame=r.cognitive_frame(g(),None).unwrap();
+        assert!(frame.history.episodes.iter().any(|e|e.reference=="lab-observation:ok"
+            && e.outcome==EpisodeOutcome::Observed));
+        assert!(frame.history.episodes.iter().any(|e|e.reference=="lab-observation:timeout"
+            && e.outcome==EpisodeOutcome::Uncertain));
+        assert!(frame.experiential_ontology.edges.iter().any(|e|e.evidence_ref=="lab-observation:timeout"
+            && e.association==Association::ObservedTopic(Topic::EngineEvidence("vulkan-system".into()))));
+        assert!(frame.adaptation.advice.iter().any(|a|a.action==AdviceAction::ReviewEngineEvidence
+            && a.target==AdviceTarget::EngineReceipt("lab-observation:timeout".into())));
+        let key=Key{context:context.clone(),engine:Engine::VulkanSystem,driver:"fixture".into(),profile:"safe".into()};
+        let sample=Sample{sampled_at_ms:30,available_mib:4096,thermal:0,battery_percent:90,power:Power::External,low_memory:false};
+        assert_eq!(r.engine_advice(g(),&context,&[key],30,sample,false).unwrap(),Err(Reject::NoBaseline));
+        println!("H64_LAB_PROJECTION_PASS restart=true crystal=true ontology=true qualia=true physical=false production=false");
+    }
 
     #[test]
     fn engine_evidence_survives_restart_and_failure(){
