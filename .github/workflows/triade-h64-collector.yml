@@ -1,0 +1,73 @@
+name: H6.4 physical collector fixture checks
+on:
+  push:
+    branches: [triade-rust-physical-evidence-h64]
+    paths:
+      - 'rust-core/blood-lab/native/collect_physical_evidence.sh'
+      - '.github/workflows/triade-h64-collector.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collector-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Syntax and synthetic positive/negative paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_file=rust-core/blood-lab/native/collect_physical_evidence.sh
+          sh -n "$source_file"
+          temp=$(mktemp -d)
+          trap 'rm -rf "$temp"' EXIT
+          mkdir "$temp/bin" "$temp/bundle"
+          cp "$source_file" "$temp/bundle/"
+          cat > "$temp/bin/uname" <<'EOF'
+          #!/bin/sh
+          echo aarch64
+          EOF
+          cat > "$temp/bin/getprop" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            ro.build.version.sdk) echo 35;;
+            *) echo SYNTHETIC_FIXTURE;;
+          esac
+          EOF
+          cat > "$temp/bin/sha256sum" <<'EOF'
+          #!/bin/sh
+          if [ "$1" = -c ]; then
+            if [ "$2" = - ]; then cat >/dev/null; fi
+            exit "${FIXTURE_HASH_RC:-0}"
+          fi
+          printf '%064d  %s\n' 0 "$1"
+          EOF
+          cat > "$temp/bundle/triade_backend_bench" <<'EOF'
+          #!/bin/sh
+          echo 'synthetic stdout'
+          echo 'synthetic stderr' >&2
+          exit "${FIXTURE_BENCH_RC:-0}"
+          EOF
+          chmod +x "$temp/bin/"* "$temp/bundle/triade_backend_bench"
+          export PATH="$temp/bin:$PATH"
+          touch "$temp/model.gguf" "$temp/bundle/SHA256SUMS.txt"
+          script="$temp/bundle/collect_physical_evidence.sh"
+          printf 'RUN\n%.0s' {1..12} | sh "$script" "$temp/model.gguf" cpu "$temp/complete"
+          grep -Fx COLLECTION_COMPLETE_UNREVIEWED "$temp/complete/status.txt"
+          test "$(wc -l < "$temp/complete/trials.tsv")" -eq 13
+          test "$(find "$temp/complete" -name '*.log' | wc -l)" -eq 12
+          grep -Fx route_approved=false "$temp/complete/metadata.txt"
+          if printf 'STOP\n' | sh "$script" "$temp/model.gguf" cpu "$temp/stopped"; then exit 1; fi
+          grep -Fx OPERATOR_STOPPED "$temp/stopped/status.txt"
+          if printf 'RUN\n' | FIXTURE_BENCH_RC=5 sh "$script" "$temp/model.gguf" safe-all "$temp/failed"; then exit 1; fi
+          grep -Fx TRIAL_FAILED "$temp/failed/status.txt"
+          grep -Fx $'color\t0\t5' "$temp/failed/trials.tsv"
+          test -s "$temp/failed/color-0.log"
+          if FIXTURE_HASH_RC=1 sh "$script" "$temp/model.gguf" cpu "$temp/badhash"; then exit 1; fi
+          test ! -e "$temp/badhash"
+          if sh "$script" "$temp/model.gguf" cpu "$temp/complete"; then exit 1; fi
+          grep -Fx COLLECTION_COMPLETE_UNREVIEWED "$temp/complete/status.txt"
+          echo H64_COLLECTOR_FIXTURE_PASS synthetic=true physical=false production=false
