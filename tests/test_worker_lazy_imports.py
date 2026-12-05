@@ -23,7 +23,10 @@ from triade.services.supervisor import InternalRuntimeSupervisor
 from triade.core.context_engine import build_living_context_for_chat
 assert 'triade.workers.worker_loop' not in sys.modules
 assert 'triade.workers.background_service' not in sys.modules
-from triade.workers import WorkerLoop, WorkerBackgroundService
+from triade.workers import WorkerBackgroundService
+assert 'triade.workers.worker_loop' not in sys.modules
+assert 'triade.runtime.effect_receipt' not in sys.modules
+from triade.workers import WorkerLoop
 from triade.workers.worker_loop import WorkerLoop as CanonicalLoop
 from triade.workers.background_service import WorkerBackgroundService as CanonicalService
 assert WorkerLoop is CanonicalLoop

@@ -113,7 +113,7 @@ jobs:
           TRIADE_RUNTIME_SCOPE: test
           TRIADE_DISABLE_BACKGROUND: '1'
         run: |
-          python -m pytest -q tests/test_neuron_factory_execution.py tests/test_neuron_factory_evaluation.py tests/test_neuron_autopromoter_gate.py tests/test_triade_neuron_learning_e2e.py tests/test_runner_uses_allowed_neuron_contribution.py tests/test_neuron_education_cycle.py tests/test_neuron_education_applications.py tests/test_neuron_education_evidence.py tests/test_neuron_education_resolver.py tests/test_worker_lazy_imports.py --junitxml=formation-contracts.xml
+          python -m pytest -q tests/test_neuron_factory_execution.py tests/test_neuron_factory_evaluation.py tests/test_neuron_autopromoter_gate.py tests/test_triade_neuron_learning_e2e.py tests/test_runner_uses_allowed_neuron_contribution.py tests/test_neuron_education_cycle.py tests/test_neuron_education_applications.py tests/test_neuron_education_evidence.py tests/test_neuron_education_resolver.py tests/test_worker_lazy_imports.py tests/test_colab_worker_serial_fallback.py tests/test_background_service_once.py tests/test_effect_receipts.py --junitxml=formation-contracts.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:

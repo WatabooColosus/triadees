@@ -47,7 +47,7 @@ def service(monkeypatch, tmp_path):
 
     monkeypatch.setattr(background, "WorkerStateStore", lambda **kwargs: object())
     monkeypatch.setattr(background, "WorkerTaskQueue", lambda **kwargs: object())
-    monkeypatch.setattr(background, "WorkerLoop", FakeWorkerLoop)
+    monkeypatch.setattr(background, "_worker_loop_class", lambda: FakeWorkerLoop)
     return background.WorkerBackgroundService(
         db_path=tmp_path / "test.sqlite3",
         runs_dir=tmp_path / "runs",

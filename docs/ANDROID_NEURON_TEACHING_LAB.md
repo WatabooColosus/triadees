@@ -37,3 +37,13 @@ The third import diagnostic reached `triade.core.context_engine`; defer the
 worker dependency until a living-context snapshot actually requests it.
 The original Runner and education jobs still passed independently. This is
 import isolation, not a substitute for an operational native worker engine.
+
+## Worker inspection boundary
+
+The fourth diagnostic showed that real living-context construction requests
+WorkerBackgroundService.status(), which previously imported WorkerLoop even
+for status inspection. The canonical engine is now resolved only for run,
+start and stop operations. Existing effect receipt validation is untouched.
+The native context-transfer experiment completed on c5f9c39 with decision
+`improved`, eight actual native calls and no production activation; it is
+not autonomous education or a weight update.
