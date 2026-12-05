@@ -319,6 +319,32 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     result.putString("central","MODEL_INSTALL_PASS corrupt_rejected=true sha_verified=true atomic_publish=true no_partial=true network_tested=false production=false");
                     break;
                 }
+                case "software-tools":{
+                    PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                    runOnMainSync(a::startPulse);
+                    await(()->visible(a,"central").contains("Neuronas registradas: 2"),"software runtime");
+                    eq(b.call(22,false,"","255"),-1);
+                    eq(b.call(22,true,"","256"),-3);
+                    eq(b.call(23,true,"","255:0:0"),0);
+                    eq(b.call(23,true,"","0:0:1"),0);
+                    eq(b.call(23,true,"","255:8:1"),-3);
+                    int mask=SystemTools.observe(getTargetContext());
+                    if((mask&1)==0)throw new IllegalStateException("settings handler missing");
+                    eq(b.call(22,true,"",Integer.toString(mask)),mask);
+                    runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("nav:4").performClick());
+                    runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("reviewTools").performClick());
+                    await(()->visible(a,"toolsStatus").contains("Ajustes Android: Acción visible"),"actual software catalog");
+                    runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("launchTool").performClick());
+                    await(()->!a.hasWindowFocus()&&visible(a,"toolsStatus").startsWith("Apertura solicitada"),"settings launch");
+                    getUiAutomation().injectInputEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_BACK),true);
+                    getUiAutomation().injectInputEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_BACK),true);
+                    await(a::hasWindowFocus,"return from settings");
+                    runOnMainSync(a::stopPulse);
+                    await(()->"stopped".equals(PhysiologyService.state()),"software stop");
+                    runOnMainSync(a::finish);
+                    result.putString("central","SYSTEM_TOOLS_PASS scoped_visibility=true explicit_launch=true settings_open=true no_data_access=true production=false");
+                    break;
+                }
                 case "hardware-governance":{
                     PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
                     runOnMainSync(a::startPulse);

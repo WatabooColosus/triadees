@@ -22,7 +22,11 @@ public final class PhysiologyActivity extends Activity{
     private int selected;
     private Button diagnostic,showPresence,hidePresence,minimize;
     private TextView presenceStatus,modelStatus,hardwareStatus,permissionStatus,hardwareAdvice;
-    private Button reviewHardware;
+    private Button reviewHardware,reviewTools,launchTool;
+    private TextView toolsStatus;
+    private Spinner toolChoice;
+    private boolean toolBusy;
+    private long toolGeneration;
     private long nextCapabilityRead;
     private LinearLayout authPanel,organism;
     private TextView identityStatus;
@@ -160,6 +164,13 @@ public final class PhysiologyActivity extends Activity{
         permissionStatus=section("permissionStatus","PERMISOS Y POLÍTICAS ANDROID");
         hardwareAdvice=section("hardwareAdvice","QUALIA · REVISIÓN DE RECURSOS");
         reviewHardware=button("reviewHardware","Evaluar capacidades con Qualia",v->action(PhysiologyService.HARDWARE_REVIEW));
+        toolsStatus=section("toolsStatus","QUALIA · HERRAMIENTAS DEL SISTEMA");
+        toolsStatus.setText("Sin inventario solicitado");
+        toolChoice=new Spinner(this);toolChoice.setTag("toolChoice");
+        toolChoice.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,SystemTools.LABELS));body.addView(toolChoice);
+        reviewTools=button("reviewTools","Identificar herramientas disponibles",v->reviewSoftware(false));
+        launchTool=button("launchTool","Abrir herramienta seleccionada",v->reviewSoftware(true));
+        body.addView(text("La apertura no autoriza a Tríade a leer datos, modificar ajustes ni enviar información. Documentos abre un selector; el resultado se descarta en este prototipo.",13,MUTED));
         body.addView(text("Detectar un periférico no autoriza leerlo. Cámara, micrófono, Bluetooth, archivos y sensores requieren una misión específica y el consentimiento correspondiente.",13,MUTED));
         button("batterySettings","Administrar batería en Android",v->openSettings(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,false));
         button("appSettings","Permisos de la aplicación",v->openSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true));
@@ -179,6 +190,7 @@ public final class PhysiologyActivity extends Activity{
             if(result==RESULT_OK)LocalIdentity.acceptDeviceCredential(this);
             render();
         }
+        if(request==108){toolsStatus.setText("Selector cerrado · sin datos importados");return;}
         if(request==106&&result==RESULT_OK&&data!=null&&usable())ModelProvisioner.importUri(this,data.getData());
     }
     private EditText knowledgeField(String tag,String hint){
@@ -189,6 +201,37 @@ public final class PhysiologyActivity extends Activity{
     private void catalogAction(String action){
         if(usable()&&!PhysiologyService.onboardingPending())
             startService(new Intent(this,PhysiologyService.class).setAction(action).putExtra("catalog",curriculumChoice.getSelectedItemPosition()==0?"geometry-v1":"numbers-v1"));
+    }
+    private void reviewSoftware(boolean launch){
+        if(!usable()||toolBusy)return;
+        final long session=LocalIdentity.session(this);
+        final long generation=++toolGeneration;
+        final int index=toolChoice.getSelectedItemPosition();
+        toolBusy=true;toolsStatus.setText("Consultando Central y Qualia");
+        new Thread(()->{
+            int result=-1;
+            try{
+                int mask=SystemTools.observe(getApplicationContext());
+                if(LocalIdentity.session(this)==session){
+                    CognitiveBridge b=new CognitiveBridge(getApplicationContext());
+                    result=b.call(launch?23:22,true,"",launch?mask+":"+index+":1":Integer.toString(mask));
+                }
+            }catch(Exception ignored){}
+            final int outcome=result;
+            main.post(()->{
+                toolBusy=false;
+                if(generation!=toolGeneration||!LocalIdentity.unlocked(this)||LocalIdentity.session(this)!=session||isFinishing()||isDestroyed()||!hasWindowFocus()||!usable()){
+                    toolsStatus.setText("Revisión descartada · sesión o interfaz no disponible");return;
+                }
+                if(!launch){toolsStatus.setText(outcome>=0&&outcome<=255?SystemTools.describe(outcome):"Inventario no verificado");return;}
+                if(outcome!=1){toolsStatus.setText("Apertura no autorizada o acción no verificada");return;}
+                try{
+                    if(index==1)startActivityForResult(SystemTools.intent(index),108);
+                    else startActivity(SystemTools.intent(index));
+                    toolsStatus.setText("Apertura solicitada · "+SystemTools.LABELS[index]);
+                }catch(RuntimeException error){toolsStatus.setText("Android no pudo abrir la herramienta");}
+            });
+        },"triade-software-catalog").start();
     }
     private void openSettings(String action,boolean packageUri){
         if(!LocalIdentity.unlocked(this))return;
@@ -256,6 +299,7 @@ public final class PhysiologyActivity extends Activity{
         start.setEnabled(authenticated&&("stopped".equals(state)||"failed".equals(state)));stop.setEnabled(authenticated&&!"stopped".equals(state));
         learn.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.queryPending());cancel.setEnabled(ready&&!PhysiologyService.queryPending());send.setEnabled(ready&&!PhysiologyService.queryPending());allowBlood.setEnabled(ready&&!PhysiologyService.queryPending());diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending()&&!PhysiologyService.queryPending());
         hardwareAdvice.setText(ready?PhysiologyService.hardwareAdvice():"Sin lectura actual");
+        reviewTools.setEnabled(ready&&!toolBusy);launchTool.setEnabled(ready&&!toolBusy);
         reviewHardware.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());
         onboard.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());curriculum.setEnabled(onboard.isEnabled());withdrawCurriculum.setEnabled(onboard.isEnabled());
         onboardingResult.setText(ready?PhysiologyService.onboardingResult():"Sin lectura actual");
@@ -271,7 +315,7 @@ public final class PhysiologyActivity extends Activity{
     }
     private final Runnable refresh=new Runnable(){public void run(){render();main.postDelayed(this,500);}};
     @Override protected void onResume(){super.onResume();nextCapabilityRead=0;main.removeCallbacks(refresh);main.post(refresh);}
-    @Override protected void onPause(){main.removeCallbacks(refresh);super.onPause();}
+    @Override protected void onPause(){toolGeneration++;main.removeCallbacks(refresh);super.onPause();}
     void startPulse(){
         if(!LocalIdentity.unlocked(this))return;
         if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){

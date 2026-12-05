@@ -92,6 +92,13 @@ pub struct HardwareObservation {
     pub vulkan_declared:bool,pub overlay_granted:bool,pub notifications_granted:bool,
     pub battery_exempt:bool,pub network_validated:bool,pub secure_device:bool,
 }
+/// Eight compiled software opportunities. Observed resolvability is
+/// not permission to inspect data, execute a task or grant access.
+pub const SYSTEM_TOOLS_MASK:u32=255;
+pub fn software_opportunities(observed:u32)->Option<u32>{
+    if observed&!SYSTEM_TOOLS_MASK!=0{return None;}
+    Some(observed)
+}
 /// Stable bit projection for the Android lab. No automatic execution.
 pub fn hardware_advice(o:HardwareObservation)->u32{
     let mut advice=0;

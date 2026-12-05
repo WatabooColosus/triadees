@@ -10,6 +10,19 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
     let g=Grants{scope,query:true,learning:matches!(op,1|3|4|6|18|19|20),diagnostic:op==9};
     let admin=GovernanceGrant{scope,authorized:true};
     if op==10{return resident_requests(Path::new(root));}
+    if op==22||op==23{
+        let fields:Vec<_>=input.split(':').collect();
+        let mask=fields.first().ok_or(())?.parse::<u32>().map_err(|_|())?;
+        let slot=CENTRAL.try_lock().map_err(|_|())?;
+        let resident=slot.as_ref().filter(|s|s.root==Path::new(root)).ok_or(())?;
+        if op==22&&fields.len()==1{return i32::try_from(resident.central.software_opportunities(g,mask).map_err(|_|())?).map_err(|_|());}
+        if op==23&&fields.len()==3{
+            let index=fields[1].parse::<u32>().map_err(|_|())?;
+            let consent=match fields[2]{"1"=>true,"0"=>false,_=>return Err(())};
+            return Ok(i32::from(resident.central.admit_tool_launch(g,mask,index,consent).map_err(|_|())?));
+        }
+        return Err(());
+    }
     if op==21{
         // Read-only advisory path; does not inflate mission request counters.
         let flags=input.parse::<u32>().map_err(|_|())?;
@@ -133,7 +146,7 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
 pub unsafe extern "C" fn triade_cognitive_call(root:*const u8,root_len:usize,op:i32,authorized:i32,
     reference:*const u8,reference_len:usize,input:*const u8,input_len:usize)->i32{
     if authorized!=1{return -1;}
-    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=21).contains(&op){return -2;}
+    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=23).contains(&op){return -2;}
     catch_unwind(AssertUnwindSafe(||{
         let decode=|p:*const u8,n:usize|->Result<String,()>{
             let b=unsafe{std::slice::from_raw_parts(p,n)};

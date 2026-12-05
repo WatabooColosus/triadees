@@ -512,6 +512,17 @@ impl Central{
     }
     /// Service observer and inference use the same process-resident planner.
     /// No demand means no model may be loaded by the observer.
+    pub fn software_opportunities(&self,g:Grants<'_>,observed:u32)->Result<u32>{
+        self.check(g,false)?;
+        triade_core::adaptive_qualia::software_opportunities(observed).ok_or(Error::InvalidInput)
+    }
+    /// Only opening a compiled tool in the foreground, after explicit local
+    /// consent. No permission grant or claim that the tool completed work.
+    pub fn admit_tool_launch(&self,g:Grants<'_>,observed:u32,index:u32,consent:bool)->Result<bool>{
+        self.check(g,false)?;
+        if index>=8{return Err(Error::InvalidInput);}
+        Ok(consent&&(self.software_opportunities(g,observed)?&(1<<index))!=0)
+    }
     pub fn hardware_advice(&self,g:Grants<'_>,observation:triade_core::adaptive_qualia::HardwareObservation)->Result<u32>{
         self.check(g,false)?;
         Ok(triade_core::adaptive_qualia::hardware_advice(observation))
@@ -554,6 +565,17 @@ mod certification_tests{
         }
     }
     impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    #[test]
+    fn software_tool_admission_is_scoped_and_explicit(){
+        let root=Temp::new();let r=Central::open(&root.0,"lab",g()).unwrap();
+        assert_eq!(r.software_opportunities(g(),5).unwrap(),5);
+        assert!(r.software_opportunities(g(),256).is_err());
+        assert!(!r.admit_tool_launch(g(),5,0,false).unwrap());
+        assert!(!r.admit_tool_launch(g(),5,1,true).unwrap());
+        assert!(r.admit_tool_launch(g(),5,2,true).unwrap());
+        assert!(r.admit_tool_launch(g(),255,8,true).is_err());
+        assert!(r.admit_tool_launch(Grants{scope:"other",query:true,learning:false,diagnostic:false},255,0,true).is_err());
+    }
     #[test]
     fn catalog_reuses_evaluator_and_withdrawal_changes_current_proof(){
         let root=Temp::new();let mut r=Central::open(&root.0,"lab",g()).unwrap();
