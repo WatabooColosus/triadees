@@ -63,6 +63,13 @@ final class NomicProbe {
   if(Math.abs(norm-1)>0.001)throw new IllegalStateException("Invalid normalized vector");
   return v;
  }
+ static synchronized JSONObject vector(Context c,String role,String text)throws Exception{
+  if(!"document".equals(role)&&!"query".equals(role))throw new IllegalArgumentException("Invalid role");
+  if(text==null||text.trim().isEmpty()||text.getBytes(StandardCharsets.UTF_8).length>512)throw new IllegalArgumentException("Invalid text length");
+  float[] v=embed(c,model(c),"search_"+role+": "+text);
+  JSONArray values=new JSONArray();for(float x:v)values.put((double)x);
+  return new JSONObject().put("status","PASS").put("model_sha256",SHA).put("vector",values);
+ }
  private static double similarity(float[] a,float[] b){
   double s=0;for(int i=0;i<a.length;i++)s+=(double)a[i]*b[i];return s;
  }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Run after android-os-cognition/bootstrap.sh; no change to previous release.
-cp ../android-os-profiles/local_profiles.py app/src/main/python/
+cp ../android-os-profiles/local_profiles.py ../android-os-profiles/semantic_memory.py app/src/main/python/
 # Embedded Nomic diagnostic; no additional app, no runtime download.
 MODEL=app/src/main/assets/nomic.gguf
 SHA=b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22
@@ -30,7 +30,7 @@ replace(root + "NativeInference.java",
         " static native float[] embedNomic(String path,byte[] text);\n private static native byte[] generate(")
 replace(root + "ProviderTransport.java",
         " public synchronized int getCalls()",
-        " public synchronized String nomicProbe() throws Exception { try { return NomicProbe.run(context).toString(); } catch(Exception e) { return new org.json.JSONObject().put(\"status\",\"BLOCKED\").put(\"reason\",e instanceof IllegalStateException?\"resource_or_inference_guard\":e.getClass().getSimpleName()).toString(); } }\n public synchronized int getCalls()")
+        " public synchronized String nomicProbe() throws Exception { try { return NomicProbe.run(context).toString(); } catch(Exception e) { return new org.json.JSONObject().put(\"status\",\"BLOCKED\").put(\"reason\",e instanceof IllegalStateException?\"resource_or_inference_guard\":e.getClass().getSimpleName()).toString(); } }\n public synchronized String nomicVector(String role,String text) throws Exception { return NomicProbe.vector(context,role,text).toString(); }\n public synchronized int getCalls()")
 PY
 # Bound build memory, not device memory. Keep the existing app ID and signing flow.
 printf '\norg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=768m\norg.gradle.workers.max=2\n' >> gradle.properties

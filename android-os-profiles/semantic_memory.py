@@ -1,0 +1,95 @@
+"""Explicit per-account semantic search over user-authored completed turns.
+
+No generated answers indexed, no implicit retrieval into prompts, no network.
+"""
+import hashlib
+import json
+import math
+import struct
+
+MODEL_SHA = "b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22"
+DIM = 768
+CAP = 512
+BATCH = 8
+
+
+def digest(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def unit(values):
+    if not isinstance(values, (tuple, list)) or len(values) != DIM:
+        raise ValueError("invalid vector dimension")
+    vector = tuple(float(x) for x in values)
+    if not all(math.isfinite(x) for x in vector):
+        raise ValueError("nonfinite vector")
+    norm = math.hypot(*vector)
+    if not math.isfinite(norm) or abs(norm - 1) > 0.001:
+        raise ValueError("invalid normalized vector")
+    return vector
+
+
+def embed(transport, role, text):
+    if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 512:
+        raise ValueError("input must contain 1 to 512 UTF-8 bytes")
+    result = json.loads(str(transport.nomicVector(role, text)))
+    if result.get("status") != "PASS" or result.get("model_sha256") != MODEL_SHA:
+        raise ValueError("native embedding not verified")
+    return unit(result.get("vector"))
+
+
+def count(con, owner):
+    return con.execute(
+        "SELECT count(*) FROM semantic_turns WHERE owner=? AND model_sha=?",
+        (owner, MODEL_SHA),
+    ).fetchone()[0]
+
+
+def index_batch(con, owner, cid, transport):
+    if not con.execute(
+        "SELECT 1 FROM conversations WHERE owner=? AND id=?", (owner, cid)
+    ).fetchone():
+        raise PermissionError("conversation unavailable")
+    available = CAP - count(con, owner)
+    rows = con.execute(
+        "SELECT t.id,t.question FROM turns t JOIN conversations c "
+        "ON c.id=t.conversation WHERE c.owner=? AND c.id=? "
+        "AND t.status='completed' AND NOT EXISTS (SELECT 1 FROM semantic_turns s "
+        "WHERE s.owner=c.owner AND s.turn=t.id AND s.model_sha=?) "
+        "ORDER BY t.rowid DESC LIMIT ?",
+        (owner, cid, MODEL_SHA, min(BATCH, available)),
+    ).fetchall()
+    vectors = [
+        (owner, row["id"], MODEL_SHA, digest(row["question"]),
+         struct.pack("<768f", *embed(transport, "document", row["question"])))
+        for row in rows
+    ]
+    con.executemany("INSERT OR IGNORE INTO semantic_turns VALUES (?,?,?,?,?)", vectors)
+    return {"status": "PASS", "added": len(vectors), "total": count(con, owner),
+            "capacity": CAP, "scope": "explicit indexing of user questions only"}
+
+
+def search(con, owner, text, transport):
+    query = embed(transport, "query", text)
+    rows = con.execute(
+        "SELECT s.turn,s.text_sha,s.vector,t.question,c.id,c.title FROM semantic_turns s "
+        "JOIN turns t ON t.id=s.turn JOIN conversations c ON c.id=t.conversation "
+        "WHERE s.owner=? AND c.owner=? AND s.model_sha=? AND t.status='completed' LIMIT ?",
+        (owner, owner, MODEL_SHA, CAP),
+    ).fetchall()
+    hits = []
+    for row in rows:
+        if digest(row["question"]) != row["text_sha"]:
+            continue
+        vector = unit(struct.unpack("<768f", row["vector"]))
+        score = max(-1.0, min(1.0, math.fsum(a*b for a,b in zip(query, vector))))
+        hits.append({"turn": row["turn"], "conversation": row["id"],
+                     "title": row["title"], "question": row["question"],
+                     "score": score, "text_sha256": row["text_sha"]})
+    hits.sort(key=lambda hit: (-hit["score"], hit["turn"]))
+    return {"status": "PASS", "hits": hits[:5], "scope": "similarity, not factual verification"}
+
+
+def clear(con, owner):
+    deleted = con.execute("DELETE FROM semantic_turns WHERE owner=?", (owner,)).rowcount
+    return {"status": "PASS", "deleted": deleted}

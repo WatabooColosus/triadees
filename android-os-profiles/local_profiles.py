@@ -41,6 +41,11 @@ def _connect(root):
             provenance TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '{}',
             created TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE INDEX IF NOT EXISTS idx_turns_conversation ON turns(conversation);
+        CREATE TABLE IF NOT EXISTS semantic_turns(
+            owner TEXT NOT NULL REFERENCES accounts(id),
+            turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+            model_sha TEXT NOT NULL, text_sha TEXT NOT NULL, vector BLOB NOT NULL,
+            PRIMARY KEY(owner,turn,model_sha));
         CREATE TABLE IF NOT EXISTS nomic_diagnostics(
             owner TEXT PRIMARY KEY REFERENCES accounts(id),
             evidence TEXT NOT NULL);
@@ -365,8 +370,25 @@ def dispatch(root, token, op, raw, transport=None):
         if op == "localSend":
             result = _send(root, token, args.get("id"), args.get("text"), transport)
         elif op == "localDiagnostic":
-            result = _diagnostic(root, args.get("command"), transport)
-            if args.get("command") == "lab.nomic":
+            command = args.get("command")
+            if command in {"memory.index", "memory.search", "memory.clear"}:
+                import semantic_memory
+
+                with closing(_connect(root)) as con, con:
+                    if command == "memory.clear":
+                        result = semantic_memory.clear(con, owner)
+                    elif command == "memory.index":
+                        con.execute("BEGIN IMMEDIATE")
+                        result = semantic_memory.index_batch(
+                            con, owner, args.get("id"), transport
+                        )
+                    else:
+                        result = semantic_memory.search(
+                            con, owner, args.get("text"), transport
+                        )
+            else:
+                result = _diagnostic(root, command, transport)
+            if command == "lab.nomic":
                 cases = result.get("cases")
                 valid = (
                     result.get("model_sha256") == _NOMIC_SHA
@@ -450,6 +472,10 @@ def dispatch(root, token, op, raw, transport=None):
                         (owner,),
                     ).fetchone()
                     result = {
+                        "semantic_index_count": con.execute(
+                            "SELECT count(*) FROM semantic_turns WHERE owner=? AND model_sha=?",
+                            (owner, _NOMIC_SHA),
+                        ).fetchone()[0],
                         "nomic_diagnostic_available": callable(
                             getattr(transport, "nomicProbe", None)
                         ),
