@@ -1,7 +1,7 @@
 name: Tríade Rust R1 portability
 on:
   push:
-    branches: [triade-rust-core, triade-rust-capability-lab, triade-rust-router-lab, triade-rust-cognitive-lab, triade-rust-context-lab, triade-rust-packet-lab]
+    branches: [triade-rust-core, triade-rust-capability-lab, triade-rust-router-lab, triade-rust-cognitive-lab, triade-rust-context-lab, triade-rust-packet-lab, triade-rust-crystal-lab]
     paths: ['rust-core/**','docs/TRIADE_RUST_MIGRATION.md','.github/workflows/triade-rust-core.yml']
   workflow_dispatch:
 permissions:
@@ -114,3 +114,6 @@ jobs:
       - run: rustup toolchain install 1.85.1 --profile minimal
       - run: cargo +1.85.1 build --locked --manifest-path rust-core/Cargo.toml -p triade-core --bin triade-contract-probe
       - run: PYTHONPATH="$PWD" python rust-core/parity/check_execution.py rust-core/target/debug/triade-contract-probe
+
+      - run: cargo +1.85.1 build --locked --manifest-path rust-core/Cargo.toml -p triade-core --bin triade-crystal-probe
+      - run: PYTHONPATH="$PWD" python rust-core/parity/check_crystal.py rust-core/target/debug/triade-crystal-probe

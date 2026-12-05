@@ -1,0 +1,147 @@
+//! Numeric projection of original Crystal v2 1.8F, plus a bounded
+//! conversational policy adapter. Scores are not permissions or evidence.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Risk {
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Urgency {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Reading {
+    pub ethics: f64,
+    pub depth: f64,
+    pub creativity: f64,
+    pub relation: f64,
+    pub pv7_score: f64,
+    pub stability: f64,
+    pub intensity: f64,
+    pub q_crystal: f64,
+    pub s_rel: f64,
+    pub phi_memory: f64,
+}
+
+fn clamp(x: f64) -> f64 {
+    x.clamp(0.0, 1.0)
+}
+
+fn round(x: f64, digits: usize) -> f64 {
+    // Decimal rounding of the finite binary float, matching Python round.
+    format!("{x:.digits$}").parse().expect("finite decimal")
+}
+
+pub fn regulate(
+    risk: Risk,
+    urgency: Urgency,
+    confidence: f64,
+    pv7: &[f64],
+) -> Option<Reading> {
+    if !confidence.is_finite()
+        || !(0.0..=1.0).contains(&confidence)
+        || pv7.len() > 32
+        || pv7.iter().any(|v| !v.is_finite())
+    {
+        return None;
+    }
+    let p = if pv7.is_empty() {
+        0.5
+    } else {
+        round(
+            pv7.iter().map(|v| clamp(*v)).sum::<f64>() / pv7.len() as f64,
+            2,
+        )
+    };
+    let u = match urgency {
+        Urgency::Low => 0.25,
+        Urgency::Medium => 0.55,
+        Urgency::High => 0.85,
+    };
+    let (r, penalty, pressure) = match risk {
+        Risk::Low => (0.20, 0.0, 0.10),
+        Risk::Medium => (0.45, 0.12, 0.35),
+        Risk::High => (0.75, 0.30, 0.70),
+        Risk::Critical => (1.0, 0.45, 1.0),
+    };
+    let intensity = round((u + r) / 2.0, 2);
+    let stability = round(clamp(0.45 + confidence * 0.30 + p * 0.25 - penalty), 2);
+    let mut ethics = clamp(0.72 + p * 0.22);
+    let mut depth = clamp(0.50 + confidence * 0.25 + stability * 0.10);
+    let mut creativity = clamp(0.45 + p * 0.12 - intensity * 0.10);
+    let relation = clamp(0.55 + p * 0.20 + confidence * 0.10);
+    if matches!(risk, Risk::High | Risk::Critical) {
+        ethics = ethics.max(0.95);
+        creativity = creativity.min(0.35);
+    }
+    if confidence < 0.4 {
+        depth = depth.min(0.55);
+    }
+    let s_h = clamp(p * 0.48 + (1.0 - intensity) * 0.30 + (1.0 - pressure) * 0.22);
+    let s_t = clamp(
+        ethics * 0.28 + depth * 0.24 + relation * 0.20 + stability * 0.18 + creativity * 0.10,
+    );
+    let alpha = clamp(0.55 + p * 0.10 - pressure * 0.10);
+    let beta = clamp(1.0 - alpha);
+    let s_rel = clamp(alpha * s_h + beta * s_t);
+    let c_prime = clamp(creativity * 0.22 + depth * 0.08);
+    let i_prime = 1.0 + intensity * 0.55 + pressure * 0.35;
+    let r_prime = 1.0 + stability * 0.45 + ethics * 0.10;
+    let phi_memory = clamp(0.62 + confidence * 0.38);
+    let q = clamp(clamp((s_rel + c_prime) / i_prime).powf(r_prime) * phi_memory);
+    Some(Reading {
+        ethics: round(ethics, 2),
+        depth: round(depth, 2),
+        creativity: round(creativity, 2),
+        relation: round(relation, 2),
+        pv7_score: p,
+        stability,
+        intensity,
+        q_crystal: round(q, 3),
+        s_rel: round(s_rel, 3),
+        phi_memory: round(phi_memory, 3),
+    })
+}
+
+/// New conservative adapter, NOT an original Crystal formula or Safety.
+/// The caller's independent risk verdict is authoritative; never reduced.
+pub fn conversational_limit(risk: Risk, confidence: f64, requested: u32) -> Option<u32> {
+    if !confidence.is_finite()
+        || !(0.0..=1.0).contains(&confidence)
+        || !(1..=96).contains(&requested)
+        || matches!(risk, Risk::High | Risk::Critical)
+    {
+        return None;
+    }
+    Some(if confidence < 0.4 || risk == Risk::Medium {
+        requested.min(32)
+    } else {
+        requested
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn risk_and_memory_regulate_without_granting_permissions() {
+        let low = regulate(Risk::Low, Urgency::Low, 0.8, &[0.5]).unwrap();
+        let high = regulate(Risk::High, Urgency::High, 0.2, &[0.5]).unwrap();
+        assert!(high.ethics >= 0.95);
+        assert!(high.creativity <= 0.35);
+        assert!(high.depth <= 0.55);
+        assert!(high.q_crystal < low.q_crystal);
+        assert_eq!(conversational_limit(Risk::High, 0.8, 48), None);
+        assert_eq!(conversational_limit(Risk::Low, 0.0, 48), Some(32));
+        assert_eq!(conversational_limit(Risk::Low, 0.8, 48), Some(48));
+        assert!(regulate(Risk::Low, Urgency::Low, f64::NAN, &[]).is_none());
+    }
+}

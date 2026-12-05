@@ -3,6 +3,7 @@
 use std::ffi::{c_char, CString};
 use std::time::Instant;
 use triade_core::context::ContextPacket;
+use triade_core::crystal::{conversational_limit, regulate, Risk, Urgency};
 use triade_core::packet::{Binding, Envelope, Intent, Organ, Payload, VERSION};
 use triade_core::governor::Resources;
 use triade_core::model_router::{route, Inventory, Model, Role, Route};
@@ -119,12 +120,20 @@ fn main() {
     };
     let packet = envelope.central_context(&binding).expect("validated advisory packet");
     println!("RUST_PACKET_BOUND_PASS version=1 kind=signal scope=fixture");
-    let system = packet.central_system();
+    let mut system = packet.central_system();
+    // Independent synthetic risk inputs. No actual Safety classifier yet.
+    let reading = regulate(Risk::Low, Urgency::Medium, 0.0, &[]).expect("Crystal baseline");
+    let limit = conversational_limit(Risk::Low, 0.0, 48).expect("bounded conversation");
+    assert_eq!(limit, 32);
+    assert!(conversational_limit(Risk::High, 0.0, 48).is_none());
+    system.push_str(" No verified memory is available. Be concise and acknowledge uncertainty when necessary.");
+    println!("RUST_CRYSTAL_APPLIED q={} depth={} limit={} requested=48 risk=fixture memory=absent",
+        reading.q_crystal, reading.depth, limit);
     println!("HYPOTHALAMUS_OBSERVED tone={:?} tokens={} output={:?}", packet.tone(), hypo_stats[1], advice);
     assert_eq!(route(Role::Central, inventory, resources, true, false, false),
         Route::Selected { model: Model::Qwen, shared: false });
     let started = Instant::now();
-    let (answer, central_stats) = generate(path, &system, prompt, 48)
+    let (answer, central_stats) = generate(path, &system, prompt, limit as i32)
         .expect("real central generation");
     let echo = answer.trim().eq_ignore_ascii_case(prompt.trim());
     let mentions_blue = answer.split(|c: char| !c.is_alphabetic())
