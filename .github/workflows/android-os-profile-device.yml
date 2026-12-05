@@ -1,13 +1,13 @@
 name: Triade OS authenticated native profile Android
 on:
   push:
-    branches: [android-os-convergence]
+    branches: [android-profile-recovery-lab]
     paths: ['android-os-profiles/**','.github/workflows/android-os-profile-device.yml']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: triade-os-profile-device
+  group: triade-os-profile-recovery-lab
   cancel-in-progress: false
 jobs:
   build:
@@ -167,11 +167,24 @@ jobs:
           cat > ui.py <<'PY'
           import sys,subprocess,re,time,xml.etree.ElementTree as ET
           target,op,output=sys.argv[1:4]
+          nodes=[]
+          failures=0
           for _ in range(20):
-              subprocess.run(["adb","shell","uiautomator","dump","/sdcard/profile-ui.xml"],check=True,stdout=subprocess.DEVNULL)
-              subprocess.run(["adb","pull","/sdcard/profile-ui.xml",output],check=True,stdout=subprocess.DEVNULL)
-              nodes=list(ET.parse(output).iter("node"))
-              hits=[n for n in nodes if target in (n.attrib.get("text","")+" "+n.attrib.get("content-desc",""))]
+              try:
+                  # Delete previous dumps so a failed accessibility request cannot pass on stale UI.
+                  subprocess.run(["adb","shell","rm","-f","/sdcard/profile-ui.xml"],check=True,timeout=10)
+                  subprocess.run(["adb","shell","uiautomator","dump","/sdcard/profile-ui.xml"],check=True,stdout=subprocess.DEVNULL,timeout=15)
+                  subprocess.run(["adb","pull","/sdcard/profile-ui.xml",output],check=True,stdout=subprocess.DEVNULL,timeout=10)
+                  nodes=list(ET.parse(output).iter("node"))
+                  if not nodes:
+                      raise ValueError("empty accessibility tree")
+              except (subprocess.SubprocessError, OSError, ET.ParseError, ValueError):
+                  failures+=1
+                  nodes=[]
+                  print("UI dump unavailable; retry",failures)
+                  time.sleep(2)
+                  continue
+              hits=[n for n in nodes if target.casefold() in (n.attrib.get("text","")+" "+n.attrib.get("content-desc","")).casefold()]
               if op=="field":
                   fields=[n for n in nodes if n.attrib.get("class")=="android.widget.EditText" and n.attrib.get("enabled")=="true"]
                   hits=[n for n in hits if n in fields]
@@ -220,13 +233,15 @@ jobs:
           adb exec-out screencap -p > native-chat.png
           adb shell am force-stop co.wataboo.triade
           adb shell am start -W -n co.wataboo.triade/.MainActivity
+          adb shell input keyevent 224
+          adb shell wm dismiss-keyguard
           python3 ui.py 'Cuenta local' see restart-login.xml
           python3 ui.py 'Usuario' field restart-user.xml alice
           python3 ui.py 'Contraseña' field restart-pass.xml lab-only-12345
           python3 ui.py 'Entrar' tap restart-login-button.xml
           python3 ui.py 'Sesión local validada' see restart-auth.xml
           python3 ui.py 'Bodega' tap bodega.xml
-          python3 ui.py 'Nueva conversación ·' tap saved-chat.xml
+          python3 ui.py 'Analiza el cielo azul' tap saved-chat.xml
           python3 ui.py 'Analiza el Cielo Azul.' see recovered.xml
           grep -F 'modelo local' recovered.xml
           python3 - <<'PY'
@@ -254,7 +269,7 @@ jobs:
           python3 ui.py 'Sesión local validada' see bob-auth.xml
           python3 ui.py 'Bodega' tap bob-bodega.xml
           python3 ui.py 'No hay conversaciones cargadas' see bob-history.xml
-          ! grep -Fq 'Nueva conversación ·' bob-history.xml
+          ! grep -Fiq 'Analiza el cielo azul' bob-history.xml
           adb shell run-as co.wataboo.triade cat files/profile-canary.txt | grep -Fx profile-upgrade
           printf 'LOGIN_GATE: PASS\nNATIVE_CHAT: PASS\nHISTORY_AFTER_PROCESS_RESTART: PASS\nSECOND_ACCOUNT_ISOLATION: PASS\nTERMUX_FREE: PASS\nFULL_RUNNER: NOT_INTEGRATED\n' | tee STATUS.txt
       - uses: actions/upload-artifact@v4
