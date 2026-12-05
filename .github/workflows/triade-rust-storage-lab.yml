@@ -18,10 +18,10 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.85.1 --profile minimal --component rustfmt
-      - name: Resolve initial lockfile in isolated dependency lab
+      - name: Require committed dependency lock
         run: |
-          cargo +1.85.1 generate-lockfile
-          cat Cargo.lock
+          cargo +1.85.1 fetch --locked
+          git diff --exit-code -- Cargo.lock
       - name: Format lab sources and show exact diff
         run: |
           cargo +1.85.1 fmt --all
