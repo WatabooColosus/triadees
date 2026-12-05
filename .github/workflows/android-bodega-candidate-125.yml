@@ -1,0 +1,305 @@
+name: Triade Android signed Bodega semantic 125 (no publication)
+on:
+  push:
+    branches: [android-native-v0.1]
+    paths: ['.github/workflows/android-bodega-candidate-125.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: triade-bodega-candidate-125
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: android-signing
+    defaults:
+      run:
+        working-directory: convergence-source/android-native
+    env:
+      TRIADE_VERSION_CODE: "25"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Exact continuity, resident overlay and login design revision.
+      - uses: actions/checkout@v4
+        with:
+          ref: dab34034d7756b8e9da702c39e60243f3b8c1fc8
+          path: convergence-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d518b08cee3730eea6d0db73f621ca9d8909b400
+          path: convergence-source/observatory-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: false
+          cache-cleanup: on-success
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Generate project
+        env:
+          GOOGLE_CONFIG: ${{ secrets.TRIADE_GOOGLE_SERVICES_JSON }}
+          TRIADE_ADMIN_EMAIL: ${{ secrets.TRIADE_ADMIN_EMAIL }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "dab34034d7756b8e9da702c39e60243f3b8c1fc8"
+          test "$((100 + TRIADE_VERSION_CODE))" -eq 125
+          bash ../android-os-cognition/bootstrap.sh
+          bash "$GITHUB_WORKSPACE/android-os-updater/progress.sh"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("app/src/main/java/co/wataboo/triade/Updates.java")
+          src=p.read_text()
+          old="LIMIT=768L*1024*1024;"
+          assert src.count(old)==1
+          p.write_text(src.replace(old,"LIMIT=1024L*1024*1024;",1))
+          PY
+          grep -F 'LIMIT=1024L*1024*1024;' app/src/main/java/co/wataboo/triade/Updates.java
+          bash ../android-os-profiles/bootstrap.sh
+          # Separate upstream license and model attribution; do not misattribute Qwen license.
+          curl --fail --location --retry 3 --max-time 60 https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/NOMIC-LICENSE.txt
+          printf '%s\n' 'Nomic AI: nomic-embed-text-v2-moe, Q4_K_M GGUF distribution by nomic-ai; Apache-2.0. Source: https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe-GGUF. Included as an unmodified model asset in Tríade OS.' > app/src/main/assets/NOMIC-NOTICE.txt
+          set -euo pipefail
+          test -n "$GOOGLE_CONFIG" && test -n "$TRIADE_ADMIN_EMAIL"
+          umask 077
+          CFG="$(mktemp)"
+          trap 'rm -f "$CFG"' EXIT
+          printf '%s' "$GOOGLE_CONFIG" > "$CFG"
+          unset GOOGLE_CONFIG
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
+          TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
+          unset TRIADE_ADMIN_EMAIL
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/convergence-source/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/convergence-source/android-os-google-auth" -p test_google_profiles.py -v)
+          node --test ../android-os-profiles/health-policy.test.mjs
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/convergence-source/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/convergence-source/android-os-profiles" -p test_profiles.py -v)
+          grep -F 'android.permission.SYSTEM_ALERT_WINDOW' app/src/main/AndroidManifest.xml
+          test -f app/src/main/java/co/wataboo/triade/ResidentOverlay.java
+          test -f app/src/main/java/co/wataboo/triade/AdminSessionVault.java
+          echo GOOGLE_CONFIG_VALIDATED
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/convergence-source/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/convergence-source/android-os-cognition" -p 'test_mobile_cycle.py' -v)
+          (cd ../android-standalone && PYTHONPATH=app/src/main/python python3.13 -m unittest -v test_runtime.py)
+          grep -q 'TRIADE_VERSION_CODE' app/build.gradle
+          test -f app/src/main/java/co/wataboo/triade/Updates.java
+          grep -q 'android.permission.ACCESS_NETWORK_STATE' app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.RECEIVE_BOOT_COMPLETED' app/src/main/AndroidManifest.xml
+          test -f app/src/main/java/co/wataboo/triade/SessionVault.java
+          test -f app/src/main/java/co/wataboo/triade/NativeDevice.java
+          grep -q 'AndroidKeyStore' app/src/main/java/co/wataboo/triade/SessionVault.java
+      - name: Build React
+        run: npm install --no-audit --no-fund && npm run build
+      - name: Build unsigned APK
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          grep -Fx 'android.useAndroidX=true' gradle.properties
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gradle --no-daemon --max-workers=2 :app:assembleRelease :app:lintRelease > gradle-build.log 2>&1; then
+              cat gradle-build.log
+              exit 0
+            fi
+            tail -n 100 gradle-build.log
+            if ! grep -q 'Received status code 429' gradle-build.log || [ "$attempt" = 3 ]; then
+              exit 1
+            fi
+            echo "::warning::Maven Central rate limit; bounded retry $attempt"
+            sleep "$((attempt * 60))"
+          done
+          exit 1
+      - name: Sign and verify
+        env:
+          KEYSTORE_B64: ${{ secrets.TRIADE_ANDROID_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.TRIADE_ANDROID_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ]; then
+            echo "::error::Permanent signing secrets required; unsigned build is not published"
+            exit 1
+          fi
+          umask 077
+          KS="$(mktemp)"
+          trap 'rm -f "$KS"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p dist
+          "$BT/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias triade --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out dist/Triade-Android.apk aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk > dist/signature.txt
+          cat dist/signature.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb" dist/signature.txt
+          "$BT/aapt" dump badging dist/Triade-Android.apk > dist/badging.txt
+          grep -F "versionCode='$((100 + TRIADE_VERSION_CODE))'" dist/badging.txt
+          grep -F "package: name='co.wataboo.triade'" dist/badging.txt
+          unzip -l dist/Triade-Android.apk > dist/contents.txt
+          grep -F 'lib/arm64-v8a/libtriade_inference.so' dist/contents.txt
+          grep -F 'lib/x86_64/libtriade_inference.so' dist/contents.txt
+          grep -F 'lib/arm64-v8a/libpython3.13.so' dist/contents.txt
+          unzip -p dist/Triade-Android.apk assets/qwen.gguf | sha256sum | grep -F '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+          # V124 accepts up to 1 GiB; verify both bundled model identities.
+          test "$(stat -c %s dist/Triade-Android.apk)" -le "$((1024*1024*1024))"
+          unzip -p dist/Triade-Android.apk assets/nomic.gguf | sha256sum | grep -F 'b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22'
+          grep -F 'assets/NOMIC-LICENSE.txt' dist/contents.txt
+          grep -F 'assets/NOMIC-NOTICE.txt' dist/contents.txt
+          printf '%s\n' 'dab34034d7756b8e9da702c39e60243f3b8c1fc8' > dist/CORE_SOURCE_SHA
+          (cd dist && sha256sum Triade-Android.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: triade-bodega-candidate-125-signed
+          path: convergence-source/android-native/dist/
+          if-no-files-found: error
+  startup-smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: triade-bodega-candidate-125-signed
+          path: dist
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Enable emulator acceleration
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Download and verify actual production baseline 124
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir baseline
+          gh release download android-native-v124 --repo "$GH_REPO" --pattern Triade-Android.apk --pattern SHA256SUMS --dir baseline
+          (cd baseline && sha256sum -c SHA256SUMS)
+          sdkmanager 'build-tools;35.0.0'
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in baseline/Triade-Android.apk dist/Triade-Android.apk; do
+            "$BT/apksigner" verify --print-certs "$apk" | grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb'
+            "$BT/aapt" dump badging "$apk" | head -1
+          done
+          "$BT/aapt" dump badging baseline/Triade-Android.apk > baseline-badging.txt
+          grep -F "versionCode='124'" baseline-badging.txt
+      - name: Signed upgrade and unauthenticated offline access gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name googlecandidate --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd googlecandidate -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'adb logcat -b crash -d > crash.txt || true; adb exec-out screencap -p > final-screen.png || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell input keyevent 224
+          adb shell wm dismiss-keyguard
+          adb shell input keyevent 82
+          adb shell wm size 1200x1600
+          adb shell wm density 160
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell pm list packages > packages.txt
+          ! grep -Fx 'package:com.termux' packages.txt
+          adb install baseline/Triade-Android.apk
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee old-launch.txt
+          grep -q 'Status: ok' old-launch.txt
+          adb shell am force-stop co.wataboo.triade
+          adb shell dumpsys package co.wataboo.triade > before-upgrade.txt
+          adb shell pm list packages -U co.wataboo.triade > before-uid.txt
+          adb install -r dist/Triade-Android.apk
+          adb shell dumpsys package co.wataboo.triade > after-upgrade.txt
+          adb shell pm list packages -U co.wataboo.triade > after-uid.txt
+          cmp before-uid.txt after-uid.txt
+          grep -m1 'firstInstallTime=' before-upgrade.txt > before-install-time.txt
+          grep -m1 'firstInstallTime=' after-upgrade.txt > after-install-time.txt
+          cmp before-install-time.txt after-install-time.txt
+          adb logcat -b crash -c
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee new-launch.txt
+          grep -q 'Status: ok' new-launch.txt
+          cat > gate.py <<'PY'
+          import subprocess,sys,time,xml.etree.ElementTree as ET
+          for _ in range(20):
+              try:
+                  subprocess.run(["adb","shell","rm","-f","/sdcard/gate.xml"],check=True,timeout=10)
+                  subprocess.run(["adb","shell","uiautomator","dump","/sdcard/gate.xml"],check=True,stdout=subprocess.DEVNULL,timeout=15)
+                  subprocess.run(["adb","pull","/sdcard/gate.xml",sys.argv[1]],check=True,stdout=subprocess.DEVNULL,timeout=10)
+                  nodes=list(ET.parse(sys.argv[1]).iter("node"))
+              except (subprocess.SubprocessError, OSError, ET.ParseError):
+                  time.sleep(2)
+                  continue
+              labels=" ".join(n.attrib.get("text","")+" "+n.attrib.get("content-desc","") for n in nodes)
+              if "Continuar con Google" in labels and "Tu instancia comienza aquí" in labels:
+                  assert "Mapa cognitivo" not in labels
+                  assert "Sesión local validada" not in labels
+                  assert "Crear cuenta" not in labels
+                  assert "Desbloquear Tríade" not in labels
+                  assert "Minimizar Ω" not in labels
+                  assert "Activar modo residente" not in labels
+                  print("UNREGISTERED_OFFLINE_GATE: PASS")
+                  break
+              time.sleep(2)
+          else:
+              raise SystemExit("Google gate not visible")
+          PY
+          python3 gate.py first-gate.xml
+          adb exec-out screencap -p > first-gate.png
+          if adb shell am start -W -n co.wataboo.triade/.standalone.MainActivity > bypass.txt 2>&1; then
+            grep -Eiq 'Permission Denial|not exported|SecurityException' bypass.txt
+          else
+            grep -Eiq 'Permission Denial|not exported|SecurityException' bypass.txt
+          fi
+          adb shell am force-stop co.wataboo.triade
+          adb shell am start -W -n co.wataboo.triade/.MainActivity
+          python3 gate.py restart-gate.xml
+          # Even if overlay permission was granted in Android, unregistered
+          # production users must never obtain the floating resident service.
+          adb shell appops set co.wataboo.triade SYSTEM_ALERT_WINDOW allow
+          adb shell input keyevent KEYCODE_HOME
+          sleep 5
+          adb shell dumpsys activity services co.wataboo.triade > services-unregistered.txt
+          ! grep -E 'ServiceRecord\{.*co\.wataboo\.triade/\.Monitor' services-unregistered.txt
+          adb shell dumpsys window windows > windows-unregistered.txt
+          ! grep -E 'Window\{.*co\.wataboo\.triade.*(APPLICATION_OVERLAY|TYPE_APPLICATION_OVERLAY)' windows-unregistered.txt
+          adb shell appops set co.wataboo.triade SYSTEM_ALERT_WINDOW default
+          adb logcat -b crash -d > crash.txt
+          ! grep -Fq 'Process: co.wataboo.triade' crash.txt
+          printf 'PERMANENT_SIGNER_MATCH: PASS\nSAME_PACKAGE_UPGRADE_124: PASS\nINSTALL_IDENTITY_PRESERVED: PASS\nUNREGISTERED_OFFLINE_GATE: PASS\nEXTERNAL_STANDALONE_BYPASS: DENIED\nUNREGISTERED_RESIDENT_SERVICE: DENIED\nAUTHENTICATED_RESIDENT_OVERLAY: NOT_TESTED\nANDROID_KEYSTORE_RESTORE_PHYSICAL: NOT_TESTED\nGOOGLE_LIVE_SIGN_IN: NOT_TESTED\nAUTHENTICATED_ANDROID_HISTORY: NOT_TESTED\nUPDATER_1GIB_LIMIT: PASS\nPRODUCTION_PUBLICATION: NOT_ATTEMPTED\n' | tee STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: triade-bodega-candidate-125-evidence
+          path: |
+            emulator.log
+            before-uid.txt
+            after-uid.txt
+            before-install-time.txt
+            after-install-time.txt
+            first-gate.xml
+            first-gate.png
+            restart-gate.xml
+            final-screen.png
+            bypass.txt
+            crash.txt
+            services-unregistered.txt
+            windows-unregistered.txt
+            STATUS.txt
