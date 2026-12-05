@@ -14,11 +14,18 @@ class Transport:
 
     def generate(self, system, prompt, limit):
         self.prompts.append(prompt)
-        return json.dumps({
-            "status": "PASS", "model_sha256": MODEL_SHA, "cpu_threads": 2,
-            "gpu_layers": 0, "context": 1024, "generated_tokens": 7,
-            "prompt_tokens": 100, "response": "Respuesta de prueba " + str(len(self.prompts)),
-        })
+        return json.dumps(
+            {
+                "status": "PASS",
+                "model_sha256": MODEL_SHA,
+                "cpu_threads": 2,
+                "gpu_layers": 0,
+                "context": 1024,
+                "generated_tokens": 7,
+                "prompt_tokens": 100,
+                "response": "Respuesta de prueba " + str(len(self.prompts)),
+            }
+        )
 
 
 class ProfileTests(unittest.TestCase):
@@ -60,6 +67,7 @@ class ProfileTests(unittest.TestCase):
             result = op(a, "localSend", id=cid, text="Analiza el cielo azul.")
             self.assertEqual(result["status"], "blocked")
             self.assertIsNone(result["turns"][0]["answer"])
+
 
 if __name__ == "__main__":
     unittest.main()
