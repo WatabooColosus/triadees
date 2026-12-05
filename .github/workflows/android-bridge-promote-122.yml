@@ -1,0 +1,68 @@
+name: Promote certified updater bridge 122 to experimental update channel
+on:
+  push:
+    branches: [android-native-v0.1]
+    paths: ['.github/workflows/android-bridge-promote-122.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: triade-android-signed
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Validate certified source and exact artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          RUN=47468884858
+          gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
+          jq -e '.head_sha=="7f5c48548d62efb943b03bdcc8e0ac9ff2fdbeda" and .conclusion=="success" and .head_branch=="android-native-v0.1"' run.json >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/15911121449" | jq -e '.expired==false and .name=="triade-updater-bridge-122-signed" and .digest=="sha256:c0e0a67dddb942d339d02b097759f29316ca8185a6dbf31ef509e0f5fd879d3a" and .workflow_run.id==47468884858' >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/15910593004" | jq -e '.expired==false and .name=="triade-updater-bridge-122-evidence" and .digest=="sha256:3cd50ac39d742d2bd43153f649b4fe72689dff203d8bc5aa5a9eea753cc2fedb" and .workflow_run.id==47468884858' >/dev/null
+          gh run download "$RUN" --repo "$GH_REPO" --name triade-updater-bridge-122-signed --dir dist
+          gh run download "$RUN" --repo "$GH_REPO" --name triade-updater-bridge-122-evidence --dir evidence
+          for gate in PERMANENT_SIGNER_MATCH SAME_PACKAGE_UPGRADE_121 INSTALL_IDENTITY_PRESERVED UNREGISTERED_OFFLINE_GATE UPDATER_BRIDGE_OLD_LIMIT; do grep -Fx "$gate: PASS" evidence/STATUS.txt; done
+          grep -Fx 'EXTERNAL_STANDALONE_BYPASS: DENIED' evidence/STATUS.txt
+          grep -Fx 'UNREGISTERED_RESIDENT_SERVICE: DENIED' evidence/STATUS.txt
+          grep -Fx 'GOOGLE_LIVE_SIGN_IN: NOT_TESTED' evidence/STATUS.txt
+          grep -Fx 'PRODUCTION_PUBLICATION: NOT_ATTEMPTED' evidence/STATUS.txt
+          test "$(cat dist/CORE_SOURCE_SHA)" = '68fb45f499f88194837bae8fef18583294d235e7'
+          grep -Ex '[0-9a-f]{64}  Triade-Android.apk' dist/SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+          test "$(stat -c %s dist/Triade-Android.apk)" -le "$((768*1024*1024))"
+          sdkmanager 'build-tools;35.0.0'
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk > signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb' signature.txt
+          "$BT/aapt" dump badging dist/Triade-Android.apk > badging.txt
+          grep -F "package: name='co.wataboo.triade' versionCode='122'" badging.txt
+          echo EXACT_CERTIFIED_CANDIDATE_VERIFIED
+      - name: Publish explicitly authorized experimental update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          HEAD="$(gh api "repos/$GH_REPO/git/ref/heads/android-native-v0.1" --jq '.object.sha')"
+          test "$HEAD" = "$GITHUB_SHA" || { echo "::error::Superseded promotion"; exit 1; }
+          # Never overwrite a release, or downgrade a newer published update.
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | .tag_name' > tags.txt
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          codes=[int(m.group(1)) for line in Path("tags.txt").read_text().splitlines() if (m:=re.fullmatch(r"android-native-v(\d+)",line))]
+          assert max(codes,default=0)==121, "Expected latest published baseline 121"
+          PY
+          gh release create android-native-v122 dist/Triade-Android.apk dist/SHA256SUMS --repo "$GH_REPO" --target 7f5c48548d62efb943b03bdcc8e0ac9ff2fdbeda --title "Tríade OS 122 · Puente de actualización" --notes "Actualización experimental firmada: artefacto exacto del run 47468884858. Compatible con V121, identidad de instalación y firma permanente verificadas; límite de descarga ampliado a 1 GiB conservando SHA-256 y verificación de firma. Mejoras de permisos y diagnóstico de hardware. Nomic v2 no incluido todavía. No se ha probado inicio Google real, historial autenticado ni overlay autenticado en dispositivo físico. No desinstalar ni borrar datos." --prerelease
+          gh release view android-native-v122 --repo "$GH_REPO" --json tagName,isPrerelease,isDraft,assets --jq '{tagName,isPrerelease,isDraft,assets:[.assets[].name]}'
+          echo EXPERIMENTAL_UPDATE_122_PUBLISHED
