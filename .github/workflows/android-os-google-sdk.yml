@@ -2,7 +2,7 @@ name: Triade OS Google SDK integration preflight
 on:
   push:
     branches: [android-os-convergence]
-    paths: ['android-os-google-auth/**','.github/workflows/android-os-google-sdk.yml']
+    paths: ['android-os-google-auth/**','android-os-profiles/**','.github/workflows/android-os-google-sdk.yml']
   workflow_dispatch:
 permissions:
   contents: read
