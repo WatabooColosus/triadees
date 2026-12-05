@@ -1,0 +1,66 @@
+name: Promote certified Google candidate 120 to experimental update channel
+on:
+  push:
+    branches: [android-native-v0.1]
+    paths: ['.github/workflows/android-google-promote-120.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: triade-android-signed
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Validate certified source and exact artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          RUN=47451850633
+          gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
+          jq -e '.head_sha=="df50f8631f4186c57fab0ef1209e41fe40dfb0d0" and .conclusion=="success" and .head_branch=="android-native-v0.1"' run.json >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/15902174107" | jq -e '.expired==false and .name=="triade-google-candidate-signed" and .digest=="sha256:4db47051f5d025e00beb407722847d9d8e6a0891cc3e028fb23247166d5ade87" and .workflow_run.id==47451850633' >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/15903646476" | jq -e '.expired==false and .name=="triade-google-candidate-evidence" and .digest=="sha256:8e0a8c3fedf5d7110e5f4470fcc210b25442bd36c97ace78ef64fb0991fae5b6" and .workflow_run.id==47451850633' >/dev/null
+          gh run download "$RUN" --repo "$GH_REPO" --name triade-google-candidate-signed --dir dist
+          gh run download "$RUN" --repo "$GH_REPO" --name triade-google-candidate-evidence --dir evidence
+          for gate in PERMANENT_SIGNER_MATCH SAME_PACKAGE_UPGRADE_119 INSTALL_IDENTITY_PRESERVED UNREGISTERED_OFFLINE_GATE; do grep -Fx "$gate: PASS" evidence/STATUS.txt; done
+          grep -Fx 'EXTERNAL_STANDALONE_BYPASS: DENIED' evidence/STATUS.txt
+          grep -Fx 'GOOGLE_LIVE_SIGN_IN: NOT_TESTED' evidence/STATUS.txt
+          grep -Fx 'PRODUCTION_PUBLICATION: NOT_ATTEMPTED' evidence/STATUS.txt
+          test "$(cat dist/CORE_SOURCE_SHA)" = '1ef1d3e5c7c297c9ea6039a7ee2cd250083e05a5'
+          grep -Ex '[0-9a-f]{64}  Triade-Android.apk' dist/SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+          sdkmanager 'build-tools;35.0.0'
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk > signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb' signature.txt
+          "$BT/aapt" dump badging dist/Triade-Android.apk > badging.txt
+          grep -F "package: name='co.wataboo.triade' versionCode='120'" badging.txt
+          echo EXACT_CERTIFIED_CANDIDATE_VERIFIED
+      - name: Publish explicitly authorized experimental update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          HEAD="$(gh api "repos/$GH_REPO/git/ref/heads/android-native-v0.1" --jq '.object.sha')"
+          test "$HEAD" = "$GITHUB_SHA" || { echo "::error::Superseded promotion"; exit 1; }
+          # Never overwrite a release, or downgrade a newer published update.
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | .tag_name' > tags.txt
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          codes=[int(m.group(1)) for line in Path("tags.txt").read_text().splitlines() if (m:=re.fullmatch(r"android-native-v(\d+)",line))]
+          assert max(codes,default=0)==119, "Expected latest published baseline 119"
+          PY
+          gh release create android-native-v120 dist/Triade-Android.apk dist/SHA256SUMS --repo "$GH_REPO" --target df50f8631f4186c57fab0ef1209e41fe40dfb0d0 --title "Tríade OS 120 · Validación Google experimental" --notes "Canal experimental autorizado para validar acceso real del administrador desde el actualizador interno. Exactamente la APK firmada del run 47451850633: firma permanente, actualización desde 119, UID y fecha de instalación preservados, acceso sin registro bloqueado y entrada externa denegada. Configuración Firebase real y pruebas locales aprobadas. Inicio de sesión real con Google y conversación autenticada en la tablet aún no probados. No se certifica migración de memoria previa, Runner completo ni autonomía neuronal. El acceso inicial requiere Internet y cuenta autorizada. No desinstalar ni borrar datos." --prerelease
+          gh release view android-native-v120 --repo "$GH_REPO" --json tagName,isPrerelease,isDraft,assets --jq '{tagName,isPrerelease,isDraft,assets:[.assets[].name]}'
+          echo EXPERIMENTAL_UPDATE_120_PUBLISHED
