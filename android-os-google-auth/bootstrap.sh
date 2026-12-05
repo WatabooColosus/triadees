@@ -33,6 +33,7 @@ cp ../android-os-google-auth/google_profiles.py app/src/main/python/
 cp ../android-os-google-auth/Monitor.java app/src/main/java/co/wataboo/triade/Monitor.java
 cp ../android-os-google-auth/ResidentOverlay.java app/src/main/java/co/wataboo/triade/ResidentOverlay.java
 cp ../android-os-google-auth/HardwareAudit.java app/src/main/java/co/wataboo/triade/HardwareAudit.java
+cp ../android-os-google-auth/DocumentInbox.java app/src/main/java/co/wataboo/triade/DocumentInbox.java
 python3 - <<'PY'
 from pathlib import Path
 def edit(p, replacements):
@@ -71,6 +72,49 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     (' private volatile boolean localBusy=false;', ''' private volatile boolean localBusy=false;
  private final co.wataboo.triade.auth.GoogleIdentity googleIdentity=new co.wataboo.triade.auth.GoogleIdentity();
 
+ private static final int DOCUMENT_PICK=4311;
+ private String documentPickerToken="";
+ private volatile String documentNotice="";
+ private void selectDocument(){
+  runOnUiThread(()->{
+   if(closed||localToken.isEmpty()||localBusy||!documentPickerToken.isEmpty())return;
+   documentPickerToken=localToken;
+   try{
+    Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    startActivityForResult(intent,DOCUMENT_PICK);
+   }catch(RuntimeException e){documentPickerToken="";documentNotice="Selector no disponible";}
+  });
+ }
+ @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+  super.onActivityResult(requestCode,resultCode,data);
+  if(requestCode!=DOCUMENT_PICK)return;
+  String session=documentPickerToken;documentPickerToken="";
+  if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
+  if(session.isEmpty()||!session.equals(localToken)||closed){documentNotice="Importación cancelada: sesión no válida";return;}
+  Uri uri=data.getData();
+  io.execute(()->{
+   if(closed||!session.equals(localToken))return;
+   localBusy=true;documentNotice="Importando documento seleccionado";
+   try{JSONObject info=DocumentInbox.importOne(MainActivity.this,uri);documentNotice="Documento guardado localmente ("+info.optLong("bytes")+" bytes)";}
+   catch(Exception e){documentNotice="Importación bloqueada: archivo inaccesible, límite de tamaño o almacenamiento";}
+   finally{localBusy=false;}
+  });
+ }
+ private void removeDocument(String id){
+  runOnUiThread(()->{
+   if(localToken.isEmpty()||closed||localBusy)return;
+   String session=localToken;
+   new AlertDialog.Builder(MainActivity.this).setTitle("Retirar copia de Tríade")
+    .setMessage("Se elimina únicamente la copia privada importada. El documento original no se modifica.")
+    .setNegativeButton("Cancelar",null).setPositiveButton("Retirar",(d,w)->io.execute(()->{
+     if(closed||!session.equals(localToken))return;
+     localBusy=true;
+     try{documentNotice=DocumentInbox.remove(MainActivity.this,id)?"Copia retirada":"No se pudo retirar la copia";}
+     catch(Exception e){documentNotice="No se pudo retirar la copia";}
+     finally{localBusy=false;}
+    })).show();
+  });
+ }
  private String profileRoot(){return new java.io.File(getFilesDir(),"local-profiles-v1").getAbsolutePath();}
  private String googleProject(){return com.google.firebase.FirebaseApp.getInstance().getOptions().getProjectId();}
  private String adminHash(){return getString(R.string.triade_admin_hash);}
@@ -173,6 +217,8 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     ('    j.put("localUser",localUser);','    j.put("residentRequested",ResidentOverlay.requested(MainActivity.this));j.put("overlayGranted",Settings.canDrawOverlays(MainActivity.this));j.put("overlayAttached",ResidentOverlay.attached);\n    j.put("localUser",localUser);'),
     ('   if(localToken.isEmpty())return;\n   if(!java.util.Arrays.asList', '''   if("googleSignIn".equals(action)){runOnUiThread(()->beginGoogleLogin());return;}
    if(localToken.isEmpty()&&!java.util.Arrays.asList("updateCheck","updateInstall","installer").contains(action))return;
+   if("documentPick".equals(action)){selectDocument();return;}
+   if(action.startsWith("documentRemove:")){String id=action.substring(15);if(id.matches("[a-f0-9-]{36}"))removeDocument(id);return;}
    if("androidSettings".equals(action)){
     settings(new Intent(Settings.ACTION_SETTINGS));return;
    }
@@ -208,7 +254,9 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
      output=HardwareAudit.graphicsProbe();
     }
     if("localStatus".equals(op)){
-     try{output.put("hardware",HardwareAudit.snapshot(MainActivity.this));}catch(Exception e){output.put("hardware_error",e.getClass().getSimpleName());}'''),
+     try{output.put("hardware",HardwareAudit.snapshot(MainActivity.this));}catch(Exception e){output.put("hardware_error",e.getClass().getSimpleName());}
+     try{output.put("documents",DocumentInbox.list(MainActivity.this));}catch(Exception e){output.put("documents_error",e.getClass().getSimpleName());}
+     output.put("documentNotice",documentNotice);'''),
     ('    if("localLogout".equals(op)&&output.optBoolean("ok")){localToken="";localUser="";}', '''    if("localOffline".equals(op)&&output.has("user")){
      try{rememberAdmin();}catch(Exception e){reply("notice",error("Sesión válida; no se pudo guardar la continuidad."));}
     }
