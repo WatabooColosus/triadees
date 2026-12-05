@@ -128,6 +128,7 @@ def package(source, target):
         ("android-os-cognition/metabolic_probe.py", "metabolic_probe.py"),
         ("android-os-cognition/metabolic_continuity.py", "metabolic_continuity.py"),
         ("android-os-cognition/metabolic_queue_probe.py", "metabolic_queue_probe.py"),
+        ("android-os-cognition/resident_mission.py", "resident_mission.py"),
     ):
         dst = target / destination
         shutil.copy2(source / relative, dst)

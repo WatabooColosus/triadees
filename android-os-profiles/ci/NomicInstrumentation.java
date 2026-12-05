@@ -133,6 +133,10 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(queue.getString("status"))||!queue.getBoolean("completed_with_artifact")||queue.getBoolean("full_worker_loop"))
     throw new IllegalStateException("Metabolic mission verification failed");
    result.putString("stream",result.getString("stream")+"METABOLIC_QUEUE_PASS receipt=verified task=completed artifact=verified\n");
+   JSONObject mission=new JSONObject(Python.getInstance().getModule("resident_mission").callAttr("certify",context.getCacheDir().getAbsolutePath(),transport).toString());
+   if(!"PASS".equals(mission.getString("status"))||!mission.getBoolean("idempotent")||!mission.getBoolean("missing_receipt_denied")||!mission.getBoolean("missing_artifact_denied")||mission.getBoolean("full_worker_loop"))
+    throw new IllegalStateException("Persistent maintenance mission not certified");
+   result.putString("stream",result.getString("stream")+"PERSISTENT_MAINTENANCE_MISSION_PASS idempotency=verified receipt=required artifact=required\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);
