@@ -25,12 +25,13 @@ impl HypothalamicRuntime{
         self.ontology.symbolic_batch(&[input.into()],true)?.pop().ok_or(Error::Conflict)
     }
     pub(crate) fn integrate(&self,lived:Vec<LivedQuery>,mut episodes:Vec<Episode>,focus:Option<&Triple>)->Result<CognitiveFrame>{
-        let entries=self.ontology.assessment_entries()?;
+        let ontology=self.ontology.frame_ontology()?;
+        let entries=ontology.assessment_entries();
         for (index,(run,_,r)) in entries.iter().enumerate(){
             episodes.push(Episode{key:format!("assessment:{index}"),reference:run.clone(),kind:EpisodeKind::Assessment,
                 outcome:if r.outcome==triade_core::trainer::Outcome::ImprovedExperimental{EpisodeOutcome::Improved}else{EpisodeOutcome::RolledBack},topics:vec![],mission:Some(run.clone())});
         }
-        let assessments:Vec<_>=entries.into_iter().map(|(_,_,r)|r).collect();
+        let assessments:Vec<_>=entries.iter().map(|(_,_,r)|r.clone()).collect();
         for e in &lived{
             let outcome=match e.outcome{
                 ExperiencedOutcome::Supported=>EpisodeOutcome::Supported,ExperiencedOutcome::Refuted=>EpisodeOutcome::Refuted,
@@ -41,14 +42,14 @@ impl HypothalamicRuntime{
         }
         let history=fuse_history(episodes,focus).ok_or(Error::InvalidInput)?;
         let queries:Vec<_>=lived.iter().map(|q|q.query.clone()).collect();
-        let answers=self.ontology.current_answers(&queries)?;
+        let answers=ontology.current_answers(&queries)?;
         let experiential_ontology=experience_ontology::build(&history,&lived,answers,focus).ok_or(Error::InvalidInput)?;
         let adaptation=adaptive_qualia::interpret(&history,&experiential_ontology).ok_or(Error::InvalidInput)?;
         let crystal=fuse_experiences(lived,&assessments,focus).ok_or(Error::InvalidInput)?;
         let observations:Vec<_>=crystal.lived.iter().map(|e|(e.reference.clone(),e.query.clone())).collect();
         // Qualia receives the fused experience inventory and checks its needs
         // against CURRENT ontology, not the recorded historical answer.
-        let needs=self.ontology.qualia_missions(&observations)?;
+        let needs=ontology.qualia_missions(&observations)?;
         Ok(CognitiveFrame{crystal,needs,history,experiential_ontology,adaptation})
     }
     pub(crate) fn seed_from_trusted_adapter(&mut self,key:&str,t:&Triple,p:Polarity,source:&str,review:&str,time:i64)->Result<String>{

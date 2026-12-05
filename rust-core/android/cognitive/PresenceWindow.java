@@ -18,6 +18,8 @@ final class PresenceWindow {
     private final WindowManager manager;
     private final Handler main=new Handler(Looper.getMainLooper());
     private TextView dot;
+    private int lastColor;
+    private String lastDescription;
     private final Runnable update=new Runnable(){public void run(){
         if(dot==null)return;
         if(!Settings.canDrawOverlays(context)){hide();return;}
@@ -25,11 +27,14 @@ final class PresenceWindow {
         String state=PhysiologyService.state();
         boolean fresh=snap!=null&&SystemClock.elapsedRealtime()-snap.at<=6000;
         int color=!fresh?0xff637384:"running".equals(state)?0xff16865c:0xffac6a16;
-        GradientDrawable bg=new GradientDrawable();
-        bg.setColor(color);bg.setCornerRadius(dp(24));
-        bg.setStroke(dp(2),0xffd8e8ef);
-        dot.setBackground(bg);
-        dot.setContentDescription("Tríade · "+(fresh?state:"sin lectura actual")+". Tocar para abrir; mantener para ocultar.");
+        if(color!=lastColor){
+            GradientDrawable bg=new GradientDrawable();
+            bg.setColor(color);bg.setCornerRadius(dp(24));
+            bg.setStroke(dp(2),0xffd8e8ef);
+            dot.setBackground(bg);lastColor=color;
+        }
+        String description="Tríade · "+(fresh?state:"sin lectura actual")+". Tocar para abrir; mantener para ocultar.";
+        if(!description.equals(lastDescription)){dot.setContentDescription(description);lastDescription=description;}
         main.postDelayed(this,1000);
     }};
     PresenceWindow(Context context){
@@ -53,7 +58,7 @@ final class PresenceWindow {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT);
         lp.gravity=Gravity.END|Gravity.CENTER_VERTICAL;lp.x=dp(8);
-        try{manager.addView(view,lp);dot=view;PhysiologyService.presenceChanged(true);main.post(update);return true;}
+        try{manager.addView(view,lp);dot=view;lastColor=0;lastDescription=null;PhysiologyService.presenceChanged(true);main.post(update);return true;}
         catch(RuntimeException e){android.util.Log.w("TriadePresence","overlay refused",e);return false;}
     }
     void hide(){

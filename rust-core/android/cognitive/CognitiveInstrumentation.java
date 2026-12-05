@@ -364,13 +364,26 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     await(()->visible(a,"toolsStatus").contains("Ajustes Android: Acción visible"),"actual software catalog");
                     runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("launchTool").performClick());
                     await(()->!a.hasWindowFocus()&&visible(a,"toolsStatus").startsWith("Apertura solicitada"),"settings launch");
-                    getUiAutomation().injectInputEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_BACK),true);
-                    getUiAutomation().injectInputEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_BACK),true);
-                    await(a::hasWindowFocus,"return from settings");
+                    // Observe the actual foreground Settings handler, not just loss of focus.
+                    android.content.pm.ResolveInfo handler=getTargetContext().getPackageManager().resolveActivity(SystemTools.intent(0),android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+                    if(handler==null||handler.activityInfo==null)throw new IllegalStateException("settings handler not resolved");
+                    final String settingsPackage=handler.activityInfo.packageName;
+                    await(()->{
+                        android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+                        return root!=null&&settingsPackage.contentEquals(root.getPackageName());
+                    },"settings window observed");
+                    final long away=PhysiologyService.cycles();
+                    await(()->PhysiologyService.cycles()>away,"pulse while settings visible");
+                    // Explicit launcher return, not OEM-dependent Back navigation.
+                    android.content.Intent reopen=new android.content.Intent(getTargetContext(),PhysiologyActivity.class)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK|android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP|android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    runOnMainSync(()->getTargetContext().startActivity(reopen));
+                    await(a::hasWindowFocus,"explicit return from settings");
+                    if(PhysiologyService.cycles()<=away)throw new IllegalStateException("pulse not retained");
                     runOnMainSync(a::stopPulse);
                     await(()->"stopped".equals(PhysiologyService.state()),"software stop");
                     runOnMainSync(a::finish);
-                    result.putString("central","SYSTEM_TOOLS_PASS scoped_visibility=true explicit_launch=true settings_open=true no_data_access=true production=false");
+                    result.putString("central","SYSTEM_TOOLS_PASS scoped_visibility=true explicit_launch=true settings_open=true explicit_return=true pulse_retained=true no_data_access=true production=false");
                     break;
                 }
                 case "hardware-governance":{

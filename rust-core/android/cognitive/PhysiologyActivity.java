@@ -71,7 +71,7 @@ public final class PhysiologyActivity extends Activity{
         body=authPanel;
         identityStatus=section("identityStatus","IDENTIDAD LOCAL · TRÍADE");
         unlockButton=button("unlock","Desbloquear con credencial del dispositivo",v->requestCredential());
-        lockButton=button("lock","Bloquear acceso",v->{LocalIdentity.lock();query.setText("");ModelProvisioner.cancel();render();});
+        lockButton=button("lock","Bloquear acceso",v->{LocalIdentity.lock();toolGeneration++;if(gpuClient!=null)gpuClient.cancel();query.setText("");ModelProvisioner.cancel();render();});
         organism=new LinearLayout(this);organism.setOrientation(LinearLayout.VERTICAL);
         root.addView(organism,new LinearLayout.LayoutParams(-1,0,1));body=organism;
         TextView header=text("TRÍADE  /  OS",25,FG);header.setTypeface(null,Typeface.BOLD);body.addView(header);
@@ -309,50 +309,53 @@ public final class PhysiologyActivity extends Activity{
     }
     private void action(String action){if(usable())startService(new Intent(this,PhysiologyService.class).setAction(action));}
     private String number(long n,String suffix){return n<0?"Desconocido":n+suffix;}
+    private static void textIfChanged(TextView view,String value){
+        if(!android.text.TextUtils.equals(view.getText(),value))view.setText(value);
+    }
     private void render(){
         boolean authenticated=LocalIdentity.unlocked(this);
         if(authenticated&&selected==4&&SystemClock.elapsedRealtime()>=nextCapabilityRead){
             nextCapabilityRead=SystemClock.elapsedRealtime()+5000;
-            try{DeviceCapabilities cap=new DeviceCapabilities(this);hardwareStatus.setText(cap.hardware());permissionStatus.setText(cap.permissions());}
-            catch(RuntimeException e){hardwareStatus.setText("Inventario no verificado");permissionStatus.setText("Permisos no verificados");}
+            try{DeviceCapabilities cap=new DeviceCapabilities(this);textIfChanged(hardwareStatus,cap.hardware());textIfChanged(permissionStatus,cap.permissions());}
+            catch(RuntimeException e){textIfChanged(hardwareStatus,"Inventario no verificado");textIfChanged(permissionStatus,"Permisos no verificados");}
         }
         organism.setVisibility(authenticated?View.VISIBLE:View.GONE);
         unlockButton.setVisibility(authenticated?View.GONE:View.VISIBLE);
         lockButton.setVisibility(authenticated?View.VISIBLE:View.GONE);
-        identityStatus.setText(authenticated?"Sesión local activa · "+LocalIdentity.installation(this):
+        textIfChanged(identityStatus,authenticated?"Sesión local activa · "+LocalIdentity.installation(this):
             LocalIdentity.configured(this)?"Acceso bloqueado · el organismo puede seguir activo":"Configura el bloqueo de pantalla de Android para acceder");
         String state=PhysiologyService.state();
         PhysiologyService.Snapshot snap=PhysiologyService.snapshot();
         boolean ready=usable()&&snap!=null;
-        status.setText(state+" · "+(ready?"Pulso "+snap.cycle:"Sin lectura actual")+(PhysiologyService.failure().isEmpty()?"":"\n"+PhysiologyService.failure()));
+        textIfChanged(status,state+" · "+(ready?"Pulso "+snap.cycle:"Sin lectura actual")+(PhysiologyService.failure().isEmpty()?"":"\n"+PhysiologyService.failure()));
         status.setTextColor(ready&&"running".equals(state)?GREEN:MUTED);
-        modelStatus.setText(ModelProvisioner.status());
+        textIfChanged(modelStatus,ModelProvisioner.status());
         downloadModel.setEnabled(ready&&!ModelProvisioner.busy());
         importModel.setEnabled(ready&&!ModelProvisioner.busy());
         cancelModel.setEnabled(ModelProvisioner.busy());
         boolean overlayAllowed=android.provider.Settings.canDrawOverlays(this);
-        presenceStatus.setText(PhysiologyService.presenceVisible()?"Visible · Ω":overlayAllowed?"Permiso concedido · oculto":"Permiso no concedido");
+        textIfChanged(presenceStatus,PhysiologyService.presenceVisible()?"Visible · Ω":overlayAllowed?"Permiso concedido · oculto":"Permiso no concedido");
         showPresence.setEnabled(ready&&!PhysiologyService.presenceVisible());
         hidePresence.setEnabled(PhysiologyService.presenceVisible());
         minimize.setEnabled(ready);
         start.setEnabled(authenticated&&("stopped".equals(state)||"failed".equals(state)));stop.setEnabled(authenticated&&!"stopped".equals(state));
         learn.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.queryPending());cancel.setEnabled(ready&&!PhysiologyService.queryPending());send.setEnabled(ready&&!PhysiologyService.queryPending());allowBlood.setEnabled(ready&&!PhysiologyService.queryPending());diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending()&&!PhysiologyService.queryPending());
-        hardwareAdvice.setText(ready?PhysiologyService.hardwareAdvice():"Sin lectura actual");
+        textIfChanged(hardwareAdvice,ready?PhysiologyService.hardwareAdvice():"Sin lectura actual");
         probeGpu.setEnabled(ready&&!gpuAdmission&&!GpuProbeClient.busy()&&!PhysiologyService.queryPending()&&!PhysiologyService.onboardingPending()&&!PhysiologyService.diagnosticPending()&&!ModelProvisioner.busy()&&snap.blood==0&&snap.values[17]==0);
         if(GpuProbeClient.busy()||gpuAdmission){send.setEnabled(false);learn.setEnabled(false);diagnostic.setEnabled(false);downloadModel.setEnabled(false);importModel.setEnabled(false);}
         reviewTools.setEnabled(ready&&!toolBusy);launchTool.setEnabled(ready&&!toolBusy);
         reviewHardware.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());
         onboard.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());if(GpuProbeClient.busy()||gpuAdmission)onboard.setEnabled(false);curriculum.setEnabled(onboard.isEnabled());withdrawCurriculum.setEnabled(onboard.isEnabled());
-        onboardingResult.setText(ready?PhysiologyService.onboardingResult():"Sin lectura actual");
+        textIfChanged(onboardingResult,ready?PhysiologyService.onboardingResult():"Sin lectura actual");
         if(!ready){
-            central.setText("Sin lectura actual");hypo.setText("Sin lectura actual");missions.setText("Sin lectura actual");resources.setText("Sin lectura actual");answer.setText(authenticated&&PhysiologyService.queryPending()?"Interpretación en curso":"Sin consulta disponible");route.setText(authenticated&&PhysiologyService.queryPending()?"Blood · interpretación":"Sin lectura actual");runnerResult.setText("Sin lectura actual");return;
+            textIfChanged(central,"Sin lectura actual");textIfChanged(hypo,"Sin lectura actual");textIfChanged(missions,"Sin lectura actual");textIfChanged(resources,"Sin lectura actual");textIfChanged(answer,authenticated&&PhysiologyService.queryPending()?"Interpretación en curso":"Sin consulta disponible");textIfChanged(route,authenticated&&PhysiologyService.queryPending()?"Blood · interpretación":"Sin lectura actual");textIfChanged(runnerResult,"Sin lectura actual");return;
         }
         long[] d=snap.values;BloodResources.Sample m=snap.resources;
-        central.setText("Neuronas registradas: "+d[1]+" · activas: "+d[2]+"\nSolicitudes procesadas: "+d[16]);
-        hypo.setText("Experiencias: "+d[3]+" · recuerdos: "+d[4]+"\nRelaciones experienciales: "+d[5]+"\nNecesidades: "+d[6]+" · recomendaciones: "+d[7]+"\nIncertidumbres: "+d[11]+" · objetivos sin sustento: "+d[14]+"\nPV14 humildad (peso funcional): "+d[15]+"/100");
-        missions.setText("Necesidades asignadas: "+d[8]+"\nHipótesis pendientes: "+d[9]+" · lecciones revisadas: "+d[10]+"\nRunner diagnósticos verificados: "+d[12]+"\nPresupuesto educativo: "+d[17]+"\n"+PhysiologyService.actionResult());
-        resources.setText("RAM disponible: "+number(m.memory," MiB")+"\nTemperatura Android: "+number(m.thermal," / 6")+"\nBatería: "+number(m.battery,"%")+" · "+(m.plugged==1?"Corriente":m.plugged==0?"Batería":"Desconocido")+"\nBlood: "+(snap.blood==1?"Residente":snap.blood==0?"Sin modelo":"No verificado")+" · registros: "+d[13]);
-        answer.setText(PhysiologyService.queryResult());route.setText(PhysiologyService.queryRoute());runnerResult.setText(PhysiologyService.diagnosticResult());
+        textIfChanged(central,"Neuronas registradas: "+d[1]+" · activas: "+d[2]+"\nSolicitudes procesadas: "+d[16]);
+        textIfChanged(hypo,"Experiencias: "+d[3]+" · recuerdos: "+d[4]+"\nRelaciones experienciales: "+d[5]+"\nNecesidades: "+d[6]+" · recomendaciones: "+d[7]+"\nIncertidumbres: "+d[11]+" · objetivos sin sustento: "+d[14]+"\nPV14 humildad (peso funcional): "+d[15]+"/100");
+        textIfChanged(missions,"Necesidades asignadas: "+d[8]+"\nHipótesis pendientes: "+d[9]+" · lecciones revisadas: "+d[10]+"\nRunner diagnósticos verificados: "+d[12]+"\nPresupuesto educativo: "+d[17]+"\n"+PhysiologyService.actionResult());
+        textIfChanged(resources,"RAM disponible: "+number(m.memory," MiB")+"\nTemperatura Android: "+number(m.thermal," / 6")+"\nBatería: "+number(m.battery,"%")+" · "+(m.plugged==1?"Corriente":m.plugged==0?"Batería":"Desconocido")+"\nBlood: "+(snap.blood==1?"Residente":snap.blood==0?"Sin modelo":"No verificado")+" · registros: "+d[13]);
+        textIfChanged(answer,PhysiologyService.queryResult());textIfChanged(route,PhysiologyService.queryRoute());textIfChanged(runnerResult,PhysiologyService.diagnosticResult());
     }
     private final Runnable refresh=new Runnable(){public void run(){render();main.postDelayed(this,500);}};
     @Override protected void onResume(){super.onResume();nextCapabilityRead=0;main.removeCallbacks(refresh);main.post(refresh);}

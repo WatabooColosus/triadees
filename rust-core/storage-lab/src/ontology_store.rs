@@ -103,6 +103,27 @@ fn replay(conn:&Connection,scope:&str)->Result<(State,i64)>{
     }
     Ok((state,seq))
 }
+/// Owned, validated read snapshot for one cognitive frame. Never cached
+/// across frames or writes; all three views use the same replay.
+pub(crate) struct FrameOntology {state:State,scope:String}
+impl FrameOntology {
+    pub(crate) fn assessment_entries(&self)->&[(String,i64,Report)]{&self.state.assessments}
+    pub(crate) fn current_answers(&self,queries:&[Triple])->Result<Vec<Answer>>{
+        if queries.len()>256{return Err(Error::InvalidInput);}
+        queries.iter().map(|q|self.state.matrix.query(&self.scope,q).map_err(invalid)).collect()
+    }
+    pub(crate) fn qualia_missions(&self,observations:&[(String,Triple)])->Result<Vec<Mission>>{
+        if observations.len()>256{return Err(Error::InvalidInput);}
+        let mut q=Qualia::new(&self.scope).map_err(invalid)?;
+        for (reference,query) in observations{
+            q.observe(&self.scope,&self.state.matrix,query,reference).map_err(invalid)?;
+        }
+        for (index,(run,_,report)) in self.state.assessments.iter().enumerate(){
+            q.assessment_from_trusted_adapter(&self.scope,run,&format!("assessment:{index}"),report).map_err(invalid)?;
+        }
+        q.missions(&self.scope,&self.state.matrix).map_err(invalid)
+    }
+}
 pub struct OntologyStore{conn:Connection,scope:String}
 impl OntologyStore{
     pub fn open(path:&Path,scope:&str)->Result<Self>{
@@ -186,6 +207,10 @@ impl OntologyStore{
             residency:Residency::Unknown,authorized,cpu_verified:false};
         inputs.iter().map(|input|answer(&state.matrix,&self.scope,input,&mut planner,&admission,
             |_,_,_|Err(())).map_err(invalid)).collect()
+    }
+    pub(crate) fn frame_ontology(&self)->Result<FrameOntology>{
+        let (state,_)=replay(&self.conn,&self.scope)?;
+        Ok(FrameOntology{state,scope:self.scope.clone()})
     }
     pub fn qualia_missions(&self, observations:&[(String,Triple)])->Result<Vec<Mission>>{
         if observations.len()>256{return Err(Error::InvalidInput);}
