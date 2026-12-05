@@ -1,4 +1,5 @@
 """Host fixtures exercise persistence, ownership, deletion and stale evidence."""
+
 import json
 import tempfile
 import unittest
@@ -12,7 +13,9 @@ class Transport:
     def nomicVector(self, role, text):
         vector = [0.0] * 768
         vector[0 if "bater" in text.lower() else 1] = 1.0
-        return json.dumps({"status": "PASS", "model_sha256": MODEL_SHA, "vector": vector})
+        return json.dumps(
+            {"status": "PASS", "model_sha256": MODEL_SHA, "vector": vector}
+        )
 
 
 class SemanticMemoryTests(unittest.TestCase):
@@ -21,9 +24,13 @@ class SemanticMemoryTests(unittest.TestCase):
             transport = Transport()
 
             def op(token, name, **values):
-                return json.loads(dispatch(root, token, name, json.dumps(values), transport))
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
 
-            a = op("", "localRegister", username="alice", password="passphrase-123")["token"]
+            a = op("", "localRegister", username="alice", password="passphrase-123")[
+                "token"
+            ]
             cid = op(a, "localNew")["id"]
             with closing(_connect(root)) as con, con:
                 for ident, text, status in [
@@ -36,18 +43,35 @@ class SemanticMemoryTests(unittest.TestCase):
                         (ident, cid, text, status),
                     )
             self.assertEqual(op(a, "localStatus")["semantic_index_count"], 0)
-            self.assertEqual(op(a, "localDiagnostic", command="memory.index", id=cid)["added"], 2)
-            self.assertEqual(op(a, "localDiagnostic", command="memory.index", id=cid)["added"], 0)
-            hits = op(a, "localDiagnostic", command="memory.search", text="batería")["hits"]
+            self.assertEqual(
+                op(a, "localDiagnostic", command="memory.index", id=cid)["added"], 2
+            )
+            self.assertEqual(
+                op(a, "localDiagnostic", command="memory.index", id=cid)["added"], 0
+            )
+            hits = op(a, "localDiagnostic", command="memory.search", text="batería")[
+                "hits"
+            ]
             self.assertEqual(hits[0]["turn"], "a")
             op(a, "localLogout")
-            b = op("", "localRegister", username="bob", password="passphrase-456")["token"]
-            self.assertEqual(op(b, "localDiagnostic", command="memory.search", text="batería")["hits"], [])
+            b = op("", "localRegister", username="bob", password="passphrase-456")[
+                "token"
+            ]
+            self.assertEqual(
+                op(b, "localDiagnostic", command="memory.search", text="batería")[
+                    "hits"
+                ],
+                [],
+            )
             with self.assertRaises(PermissionError):
                 op(b, "localDiagnostic", command="memory.index", id=cid)
-            a = op("", "localLogin", username="alice", password="passphrase-123")["token"]
+            a = op("", "localLogin", username="alice", password="passphrase-123")[
+                "token"
+            ]
             self.assertEqual(op(a, "localStatus")["semantic_index_count"], 2)
-            self.assertEqual(op(a, "localDiagnostic", command="memory.clear")["deleted"], 2)
+            self.assertEqual(
+                op(a, "localDiagnostic", command="memory.clear")["deleted"], 2
+            )
             self.assertEqual(len(op(a, "localHistory", id=cid)["turns"]), 3)
             with self.assertRaises(PermissionError):
                 op("", "localDiagnostic", command="memory.clear")

@@ -2,6 +2,7 @@
 
 No generated answers indexed, no implicit retrieval into prompts, no network.
 """
+
 import hashlib
 import json
 import math
@@ -60,13 +61,23 @@ def index_batch(con, owner, cid, transport):
         (owner, cid, MODEL_SHA, min(BATCH, available)),
     ).fetchall()
     vectors = [
-        (owner, row["id"], MODEL_SHA, digest(row["question"]),
-         struct.pack("<768f", *embed(transport, "document", row["question"])))
+        (
+            owner,
+            row["id"],
+            MODEL_SHA,
+            digest(row["question"]),
+            struct.pack("<768f", *embed(transport, "document", row["question"])),
+        )
         for row in rows
     ]
     con.executemany("INSERT OR IGNORE INTO semantic_turns VALUES (?,?,?,?,?)", vectors)
-    return {"status": "PASS", "added": len(vectors), "total": count(con, owner),
-            "capacity": CAP, "scope": "explicit indexing of user questions only"}
+    return {
+        "status": "PASS",
+        "added": len(vectors),
+        "total": count(con, owner),
+        "capacity": CAP,
+        "scope": "explicit indexing of user questions only",
+    }
 
 
 def search(con, owner, text, transport):
@@ -82,12 +93,23 @@ def search(con, owner, text, transport):
         if digest(row["question"]) != row["text_sha"]:
             continue
         vector = unit(struct.unpack("<768f", row["vector"]))
-        score = max(-1.0, min(1.0, math.fsum(a*b for a,b in zip(query, vector))))
-        hits.append({"turn": row["turn"], "conversation": row["id"],
-                     "title": row["title"], "question": row["question"],
-                     "score": score, "text_sha256": row["text_sha"]})
+        score = max(-1.0, min(1.0, math.fsum(a * b for a, b in zip(query, vector))))
+        hits.append(
+            {
+                "turn": row["turn"],
+                "conversation": row["id"],
+                "title": row["title"],
+                "question": row["question"],
+                "score": score,
+                "text_sha256": row["text_sha"],
+            }
+        )
     hits.sort(key=lambda hit: (-hit["score"], hit["turn"]))
-    return {"status": "PASS", "hits": hits[:5], "scope": "similarity, not factual verification"}
+    return {
+        "status": "PASS",
+        "hits": hits[:5],
+        "scope": "similarity, not factual verification",
+    }
 
 
 def clear(con, owner):
