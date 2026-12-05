@@ -44,6 +44,23 @@ def edit(path,pairs):
     p.write_text(s)
 java="app/src/main/java/co/wataboo/triade/MainActivity.java"
 edit(java,[
+    ('  web=new WebView(this);web.setBackgroundColor(Color.rgb(10,23,40));setContentView(web);', '''  web=new WebView(this);web.setBackgroundColor(Color.rgb(10,23,40));
+  android.widget.FrameLayout viewport=new android.widget.FrameLayout(this);
+  viewport.setTag("triade-safe-viewport");
+  viewport.setBackgroundColor(Color.rgb(10,23,40));
+  viewport.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));
+  getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+  if(Build.VERSION.SDK_INT>=35){
+   getWindow().setDecorFitsSystemWindows(false);
+   viewport.setOnApplyWindowInsetsListener((v,insets)->{
+    android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+    v.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+    return WindowInsets.CONSUMED;
+   });
+  }
+  setContentView(viewport);
+  viewport.requestApplyInsets();'''),
+    ('  if(Build.VERSION.SDK_INT>=35){web.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets b=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(b.left,b.top,b.right,b.bottom);return insets;});web.requestApplyInsets();}', ''),
     (' private volatile String token="",cid="";',' private volatile String token="",cid="";\n private volatile String localToken="",localUser="";\n private volatile boolean localBusy=false;'),
     ('  restoreSession();\n  try { Updates.schedule','  stopService(new Intent(this,Monitor.class));\n  try { Updates.schedule'),
     ('    j.put("native",device.snapshot());','    j.put("localUser",localUser);j.put("localAuthenticated",!localToken.isEmpty());j.put("localBusy",localBusy);\n    j.put("native",device.snapshot());'),

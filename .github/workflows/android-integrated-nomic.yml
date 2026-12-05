@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab]
     paths:
       - 'android-os-profiles/**'
       - '.github/workflows/android-integrated-nomic.yml'
@@ -83,7 +83,7 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
           mkdir -p app/src/androidTest/java/co/wataboo/triade/standalone
-          cp ../android-os-profiles/ci/NomicInstrumentation.java app/src/androidTest/java/co/wataboo/triade/standalone/
+          cp ../android-os-profiles/ci/NomicInstrumentation.java ../android-os-profiles/ci/SafeViewportInstrumentation.java app/src/androidTest/java/co/wataboo/triade/standalone/
           printf '\nandroid { defaultConfig { testInstrumentationRunner "co.wataboo.triade.standalone.NomicInstrumentation" } }\n' >> app/build.gradle
           gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest
           python3 - <<'PY'
@@ -147,6 +147,7 @@ jobs:
           grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'BODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'CENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ANDROID_SAFE_VIEWPORT_PASS' <(tr -d '\r' < instrumentation.txt)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
