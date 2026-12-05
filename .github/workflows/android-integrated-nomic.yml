@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab]
     paths:
       - 'android-os-profiles/**'
       - 'android-os-cognition/**'

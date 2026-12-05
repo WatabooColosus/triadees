@@ -13,7 +13,7 @@ from contextlib import closing
 
 MODEL_SHA = "b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22"
 DIM = 768
-CAP = 512
+CAP = 8192  # Explicit experimental storage quota, not a retrieval cutoff.
 BATCH = 8
 
 
@@ -136,9 +136,9 @@ def lookup_declared_name(con, owner):
         "JOIN turns t ON t.id=s.turn JOIN conversations c ON c.id=t.conversation "
         "WHERE s.owner=? AND c.owner=? AND s.model_sha=? AND t.status='completed' "
         "AND NOT EXISTS (SELECT 1 FROM memory_excluded e WHERE e.turn=t.id) "
-        "ORDER BY t.rowid DESC LIMIT ?",
-        (owner, owner, MODEL_SHA, CAP),
-    ).fetchall()
+        "ORDER BY t.rowid DESC",
+        (owner, owner, MODEL_SHA),
+    )
     found = {}
     for row in rows:
         text = row["question"]
@@ -158,6 +158,8 @@ def lookup_declared_name(con, owner):
                     "exact_phrase": False,
                 },
             )
+            if len(found) > 1:
+                return "ambiguous", None
     if len(found) == 1:
         return "selected", next(iter(found.values()))
     return ("ambiguous" if found else "no_candidate"), None
@@ -169,9 +171,9 @@ def search(con, owner, text, transport):
         "SELECT s.turn,s.text_sha,s.vector,t.question,c.id,c.title FROM semantic_turns s "
         "JOIN turns t ON t.id=s.turn JOIN conversations c ON c.id=t.conversation "
         "WHERE s.owner=? AND c.owner=? AND s.model_sha=? AND t.status='completed' "
-        "AND NOT EXISTS (SELECT 1 FROM memory_excluded e WHERE e.turn=t.id) LIMIT ?",
-        (owner, owner, MODEL_SHA, CAP),
-    ).fetchall()
+        "AND NOT EXISTS (SELECT 1 FROM memory_excluded e WHERE e.turn=t.id)",
+        (owner, owner, MODEL_SHA),
+    )
     hits = []
     for row in rows:
         if digest(row["question"]) != row["text_sha"]:
@@ -189,10 +191,15 @@ def search(con, owner, text, transport):
                 "text_sha256": row["text_sha"],
             }
         )
-    hits.sort(key=lambda hit: (not hit["exact_phrase"], -hit["score"], hit["turn"]))
+        # Keep only the best five while streaming the SQLite cursor.
+        # This preserves exact ranking and bounds Python result memory.
+        hits.sort(
+            key=lambda hit: (not hit["exact_phrase"], -hit["score"], hit["turn"])
+        )
+        del hits[5:]
     return {
         "status": "PASS",
-        "hits": hits[:5],
+        "hits": hits,
         "scope": "exact token phrase and semantic similarity, not factual verification",
     }
 

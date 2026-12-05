@@ -370,3 +370,75 @@ class SemanticMemoryTests(unittest.TestCase):
                 ],
                 "PAUSED",
             )
+
+    def test_retrieval_beyond_legacy_capacity(self):
+        import struct
+
+        from semantic_memory import CAP, digest, search
+
+        self.assertGreater(CAP, 512)
+        with tempfile.TemporaryDirectory() as root:
+            transport = Transport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            token = op(
+                "", "localRegister", username="scale", password="test-only-pass"
+            )["token"]
+            cid = op(token, "localNew")["id"]
+            other = op(
+                "", "localRegister", username="other-scale", password="test-only-pass"
+            )["token"]
+            other_cid = op(other, "localNew")["id"]
+            with closing(_connect(root)) as con, con:
+                owner = con.execute(
+                    "SELECT owner FROM conversations WHERE id=?", (cid,)
+                ).fetchone()[0]
+                other_owner = con.execute(
+                    "SELECT owner FROM conversations WHERE id=?", (other_cid,)
+                ).fetchone()[0]
+                vector = struct.pack("<768f", 1.0, *([0.0] * 767))
+                for n in range(520):
+                    ident = f"scale-{n:04d}"
+                    question = "Faro singular" if n == 519 else "batería"
+                    con.execute(
+                        "INSERT INTO turns(id,conversation,question,status) "
+                        "VALUES (?,?,?,'completed')",
+                        (ident, cid, question),
+                    )
+                    con.execute(
+                        "INSERT INTO semantic_turns VALUES (?,?,?,?,?)",
+                        (owner, ident, MODEL_SHA, digest(question), vector),
+                    )
+                con.execute(
+                    "INSERT INTO turns(id,conversation,question,status) "
+                    "VALUES (?,?,?,'completed')",
+                    ("other-secret", other_cid, "Faro singular"),
+                )
+                con.execute(
+                    "INSERT INTO semantic_turns VALUES (?,?,?,?,?)",
+                    (
+                        other_owner,
+                        "other-secret",
+                        MODEL_SHA,
+                        digest("Faro singular"),
+                        vector,
+                    ),
+                )
+                result = search(con, owner, "Faro singular", transport)
+                self.assertEqual(len(result["hits"]), 5)
+                self.assertEqual(result["hits"][0]["turn"], "scale-0519")
+                self.assertTrue(result["hits"][0]["exact_phrase"])
+                self.assertNotIn(
+                    "other-secret", [hit["turn"] for hit in result["hits"]]
+                )
+                con.execute(
+                    "INSERT INTO memory_excluded VALUES (?)", ("scale-0519",)
+                )
+                result = search(con, owner, "Faro singular", transport)
+                self.assertNotIn(
+                    "scale-0519", [hit["turn"] for hit in result["hits"]]
+                )
