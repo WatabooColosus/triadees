@@ -4,7 +4,7 @@ use crate::{Error, Result};
 use rusqlite::{params, Connection, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path, time::Duration};
 use triade_core::{creator::propose_batch, ontology::{Matrix, Triple, Relation, Polarity, Answer},
-    packet::{Envelope, Binding, Organ}, trainer::{assess, Case, Expected, IndependentEvidence, Report}};
+    ontology_qualia::{Qualia, Mission}, packet::{Envelope, Binding, Organ}, trainer::{assess, Case, Expected, IndependentEvidence, Report}};
 
 const APP_ID:i32=0x54524f4e;
 const MAX_EVENTS:i64=512;
@@ -32,9 +32,9 @@ fn pol(s:&str)->Result<Polarity>{match s{"supports"=>Ok(Polarity::Supports),"ref
 fn exp(s:&str)->Result<Expected>{match s{"supported"=>Ok(Expected::Supported),"refuted"=>Ok(Expected::Refuted),"unknown"=>Ok(Expected::Unknown),_=>Err(Error::InvalidInput)}}
 fn report(r:&Report)->String{format!("{:?}:{}/{}/{}:transfer={}/{}:reviewed={}:regressions={}:model_calls={}",r.outcome,r.baseline_correct,r.post_correct,r.cases,r.transfer_improved,r.transfer_cases,r.reviewed,r.regressions,r.model_calls)}
 struct Event{kind:String,run:String,source:String,time:i64,raw:String,aux:String}
-struct State{matrix:Matrix,pending:BTreeMap<String,Envelope>,last_time:i64}
+struct State{matrix:Matrix,pending:BTreeMap<String,Envelope>,last_time:i64, assessments:Vec<(String,i64,Report)>}
 impl State{
-    fn new(scope:&str)->Result<Self>{Ok(Self{matrix:Matrix::new(scope).map_err(invalid)?,pending:BTreeMap::new(),last_time:0})}
+    fn new(scope:&str)->Result<Self>{Ok(Self{matrix:Matrix::new(scope).map_err(invalid)?,pending:BTreeMap::new(),last_time:0,assessments:Vec::new()})}
     fn apply(&mut self,scope:&str,e:&Event)->Result<String>{
         if !id(&e.run)||!id(&e.source)||e.time<=0||e.time<self.last_time||e.raw.len()>16384||e.aux.len()>16384{return Err(Error::InvalidInput);}
         let receipt=match e.kind.as_str(){
@@ -74,7 +74,9 @@ impl State{
                 }
                 let r=assess(&mut self.matrix,&Binding{scope,run_id:&e.run,producer:Organ::Creator,receiver:Organ::Trainer,now_ms:e.time as u64},h,&evidence,&cases).map_err(invalid)?;
                 self.pending.remove(&e.run);
-                report(&r)
+                let receipt=report(&r);
+                self.assessments.push((e.run.clone(),e.time,r));
+                receipt
             }
             "revocation"=>{
                 if !id(&e.raw)||!e.aux.is_empty(){return Err(Error::InvalidInput);}
@@ -161,6 +163,20 @@ impl OntologyStore{
     }
     pub fn query(&self,t:&Triple)->Result<Answer>{
         replay(&self.conn,&self.scope)?.0.matrix.query(&self.scope,t).map_err(invalid)
+    }
+    /// Read-only snapshot: reconstruct graph and assessments from SQLite,
+    /// then classify trusted observations. No journal mutation or task dispatch.
+    pub fn qualia_missions(&self, observations:&[(String,Triple)])->Result<Vec<Mission>>{
+        if observations.len()>256{return Err(Error::InvalidInput);}
+        let (state,_)=replay(&self.conn,&self.scope)?;
+        let mut q=Qualia::new(&self.scope).map_err(invalid)?;
+        for (reference,query) in observations {
+            q.observe(&self.scope,&state.matrix,query,reference).map_err(invalid)?;
+        }
+        for (index,(run,_,report)) in state.assessments.iter().enumerate(){
+            q.assessment_from_trusted_adapter(&self.scope,run,&format!("assessment:{index}"),report).map_err(invalid)?;
+        }
+        q.missions(&self.scope,&state.matrix).map_err(invalid)
     }
     pub fn event_count(&self)->Result<i64>{Ok(replay(&self.conn,&self.scope)?.1)}
     pub fn integrity(&self)->Result<String>{Ok(self.conn.query_row("PRAGMA integrity_check",[],|r|r.get(0))?)}

@@ -37,6 +37,20 @@ fn main(){
         "revoke"=>{
             s.revoke("rev1","r1:hyp:2","review:withdrawn",4).unwrap();
         }
+        "qualia-before"=>{
+            use triade_core::ontology_qualia::Action;
+            let observations=vec![("obs1".into(),t("a","c")),("obs2".into(),t("a","c"))];
+            let missions=s.qualia_missions(&observations).unwrap();
+            assert_eq!(missions.len(),1);
+            assert_eq!(missions[0].action,Action::Research);
+            assert_eq!(missions[0].observations,2);
+            println!("QUALIA_GAP_PASS missions=1 observations=2 production=false");
+        }
+        "qualia-after"=>{
+            let observations=vec![("obs1".into(),t("a","c")),("obs2".into(),t("a","c"))];
+            assert!(s.qualia_missions(&observations).unwrap().is_empty());
+            println!("QUALIA_RESOLUTION_PASS missions=0 production=false");
+        }
         "verify-revoked"=>{
             assert_eq!(s.event_count().unwrap(),4);
             assert_eq!(s.query(&t("a","c")).unwrap(),Answer::Unknown);
