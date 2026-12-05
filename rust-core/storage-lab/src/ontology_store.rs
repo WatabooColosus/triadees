@@ -215,6 +215,7 @@ impl OntologyStore{
         let (state,_)=replay(&self.conn,&self.scope)?;
         Ok(state.pending.get(run).cloned())
     }
+    pub(crate) fn last_event_time(&self)->Result<i64>{Ok(replay(&self.conn,&self.scope)?.0.last_time)}
     pub fn event_count(&self)->Result<i64>{Ok(replay(&self.conn,&self.scope)?.1)}
     pub fn integrity(&self)->Result<String>{Ok(self.conn.query_row("PRAGMA integrity_check",[],|r|r.get(0))?)}
 }

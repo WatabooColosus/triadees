@@ -57,12 +57,37 @@ public final class CognitiveInstrumentation extends Instrumentation {
         result.putString("central","RESIDENT_CENTRAL_PASS phase="+phase+" runner_verified=1 writer_released=true production=false");
         result.putString("blood","PHYSIOLOGY_SERVICE_PASS phase="+phase+" ticks>=4 clean_stop=true interruptions="+b.pulse(4)+" production=false");
     }
+    private void educationPhase(CognitiveBridge b,Bundle result)throws Exception{
+        android.content.Intent intent=new android.content.Intent(getTargetContext(),PhysiologyActivity.class)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        PhysiologyActivity activity=(PhysiologyActivity)startActivitySync(intent);
+        long old=b.pulse(3);runOnMainSync(activity::startPulse);
+        await(()->PhysiologyService.cycles()>=old+2,"education heartbeat");
+        eq(b.call(2,true,"edu:q1","¿Perro es un tipo de mineral?"),10);
+        eq(b.call(2,true,"edu:q2","¿Perro es un tipo de mineral?"),10);
+        eq(b.call(13,true,"",""),0);
+        long before=b.pulse(3);
+        await(()->PhysiologyService.cycles()>=before+2,"unarmed ticks");
+        eq(b.call(13,true,"",""),0);
+        eq(b.call(12,false,"",""),-1);
+        eq(b.call(12,true,"",""),0);
+        await(()->b.call(13,true,"","")==1,"automatic proposal");
+        eq(b.call(2,true,"edu:post","¿Perro es un tipo de mineral?"),10);
+        eq(b.call(14,true,"",""),0);
+        runOnMainSync(activity::finish);
+        getTargetContext().stopService(new android.content.Intent(getTargetContext(),PhysiologyService.class));
+        await(()->"stopped".equals(PhysiologyService.state()),"stop education");
+        eq(b.call(13,true,"",""),1);
+        eq(b.call(12,true,"",""),-3);
+        result.putString("central","NEURAL_DISPATCH_PASS unarmed=0 proposed=1 unverified=true retained=true production=false");
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
             CognitiveBridge b=new CognitiveBridge(getTargetContext());
             eq(b.call(1,false,"",""),-1);
             switch(phase){
+                case "education":educationPhase(b,result);break;
                 case "service-clean":
                 case "service-interrupt":
                 case "service-recover":

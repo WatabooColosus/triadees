@@ -62,5 +62,6 @@ impl HypothalamicRuntime{
     pub(crate) fn revoke_review(&mut self,run:&str,key:&str,reason:&str,time:i64)->Result<String>{
         self.ontology.revoke(run,key,reason,time)
     }
+    pub(crate) fn last_event_time(&self)->Result<i64>{self.ontology.last_event_time()}
     pub(crate) fn integrity(&self)->Result<String>{self.ontology.integrity()}
 }

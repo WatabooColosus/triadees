@@ -295,6 +295,48 @@ impl Central{
             params![run,t.subject,rel(t.relation),t.object,reference])?;
         Ok(())
     }
+    /// Bounded autonomous proposal dispatch over the existing durable
+    /// educational mailbox. Never executes assessment or model inference.
+    /// Caller owns the session authorization and consumes one budget unit
+    /// per effect, even on error. No general Runner task is manufactured.
+    pub fn educational_step(&mut self,g:Grants<'_>,now:u64,sample:Option<triade_core::adaptive::Sample>)->Result<u8>{
+        use triade_core::{adaptive::Power,governor::{admit,Resources,Work,Decision}};
+        self.check(g,true)?;
+        let Some(s)=sample else{return Ok(0);};
+        if s.sampled_at_ms>now||now-s.sampled_at_ms>5000||s.low_memory||s.battery_percent>100||s.power!=Power::External
+            ||admit(Some(Resources{available_mib:s.available_mib,thermal:s.thermal}),Work::Formation,true)!=Decision::Allowed{return Ok(0);}
+        neuron_registry::require(&self.conn,"creator","creator",Effect::ProposeLearning)?;
+        let eligible=self.missions(g)?;
+        let pending:Option<(String,String,String,String)>=self.conn.query_row(
+            "SELECT run,subject,relation,object FROM neural_messages WHERE kind='learning_need' AND state='pending' AND run LIKE 'auto:%' ORDER BY rowid LIMIT 1",[],
+            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+        if let Some((run,subject,relation,object))=pending{
+            let t=Triple{subject,relation:parse(&relation)?,object};
+            if !eligible.iter().any(|m|m.action==Action::Research&&m.target==Target::Query(t.clone())){return Ok(0);}
+            let time=i64::try_from(now).map_err(|_|Error::Overflow)?.max(self.hypothalamus.last_event_time()?.checked_add(1).ok_or(Error::Overflow)?).max(1);
+            self.propose_target(g,&run,&t,"auto:unverified",time)?;
+            return Ok(2);
+        }
+        for m in eligible{
+            let Target::Query(t)=m.target else{continue;};
+            if m.action!=Action::Research||!valid(&t.subject)||!valid(&t.object){continue;}
+            // Never repeat a previously attempted target automatically,
+            // even if the past lesson was rejected or its evidence revoked.
+            let n:i64=self.conn.query_row("SELECT (SELECT count(*) FROM lessons WHERE subject=?1 AND relation=?2 AND object=?3)+(SELECT count(*) FROM neural_messages WHERE subject=?1 AND relation=?2 AND object=?3)",params![t.subject,rel(t.relation),t.object],|r|r.get(0))?;
+            if n!=0{continue;}
+            let seq:i64=self.conn.query_row("SELECT count(*) FROM neural_messages",[],|r|r.get(0))?;
+            let run=format!("auto:{}",seq+1);
+            self.stage_need(g,&run,&t)?;
+            return Ok(1);
+        }
+        Ok(0)
+    }
+    pub fn educational_counts(&self,g:Grants<'_>)->Result<(i64,i64)>{
+        self.check(g,false)?;
+        let staged=self.conn.query_row("SELECT count(*) FROM neural_messages WHERE run LIKE 'auto:%' AND kind='learning_need' AND state='pending'",[],|r|r.get(0))?;
+        let proposed=self.conn.query_row("SELECT count(*) FROM lessons WHERE run LIKE 'auto:%' AND state='proposed'",[],|r|r.get(0))?;
+        Ok((staged,proposed))
+    }
     pub fn message_state(&self,g:Grants<'_>,run:&str,kind:MessageKind)->Result<Option<String>>{
         self.check(g,false)?;
         Ok(self.conn.query_row("SELECT state FROM neural_messages WHERE run=?1 AND kind=?2",params![run,kind.key()],|r|r.get(0)).optional()?)
@@ -468,5 +510,44 @@ mod blood_recovery_tests{
         assert_eq!(c.hybrid_query(g,"call2","¿Perro es un animal?",&idle,|_,_,_|Ok("U".into())).unwrap().model_calls,1);
         assert!(c.cognitive_frame(g,None).unwrap().history.episodes.iter().any(|e|e.kind==EpisodeKind::Blood&&e.outcome==EpisodeOutcome::Abstained));
         drop(c);std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod educational_dispatch_tests{
+    use super::*;
+    use triade_core::{adaptive::{Sample,Power},trainer::Expected};
+    fn t(a:&str,b:&str)->Triple{Triple{subject:a.into(),relation:Relation::IsA,object:b.into()}}
+    #[test]
+    fn dispatch_requires_resources_preserves_hypothesis_and_independent_assessment(){
+        let root=std::env::temp_dir().join(format!("triade-education-dispatch-{}",std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let g=Grants{scope:"lab",query:true,learning:true,diagnostic:false};
+        let mut c=Central::open(&root,"lab",g).unwrap();
+        for (id,a,b,time) in [("s1","perro","animal",1),("s2","luna","individuo",2),("s3","mineral","objeto",3)]{
+            c.seed_from_trusted_adapter(g,id,&t(a,b),&format!("{id}:source"),&format!("{id}:review"),time).unwrap();
+        }
+        for id in ["q1","q2"]{c.query(g,id,"¿Luna es un tipo de perro?").unwrap();}
+        let sample=Sample{sampled_at_ms:10,available_mib:4096,thermal:0,battery_percent:90,power:Power::External,low_memory:false};
+        assert!(c.educational_step(Grants{learning:false,..g},10,Some(sample)).is_err());
+        assert_eq!(c.educational_step(g,10,None).unwrap(),0);
+        assert_eq!(c.educational_step(g,10,Some(Sample{power:Power::Battery,..sample})).unwrap(),0);
+        assert_eq!(c.educational_step(g,6011,Some(sample)).unwrap(),0);
+        assert_eq!(c.educational_step(g,10,Some(sample)).unwrap(),1);
+        assert_eq!(c.educational_counts(g).unwrap(),(1,0));
+        drop(c);
+        let mut c=Central::open(&root,"lab",g).unwrap();
+        assert_eq!(c.educational_counts(g).unwrap(),(1,0));
+        assert_eq!(c.educational_step(g,10,Some(sample)).unwrap(),2);
+        assert_eq!(c.educational_counts(g).unwrap(),(0,1));
+        assert_eq!(c.educational_step(g,10,Some(sample)).unwrap(),0);
+        assert!(matches!(c.query(g,"pre","¿Luna es un tipo de animal?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Unknown,..}));
+        let evidence=[IndependentEvidence{claim_id:"auto:1:hyp:0".into(),triple:t("luna","perro"),polarity:Polarity::Supports,reference:"independent".into()}];
+        let cases=[Case{id:"direct".into(),query:t("luna","perro"),expected:Expected::Supported},Case{id:"transfer".into(),query:t("luna","animal"),expected:Expected::Supported},Case{id:"control".into(),query:t("luna","mineral"),expected:Expected::Unknown}];
+        assert!(c.assess_from_trusted_adapter(g,"auto:1",11,&evidence,&cases).unwrap().starts_with("ImprovedExperimental:"));
+        assert!(matches!(c.query(g,"post","¿Luna es un tipo de animal?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Supported(_),..}));
+        assert_eq!(c.educational_step(g,12,Some(sample)).unwrap(),0);
+        assert!(c.integrity(g).unwrap());drop(c);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

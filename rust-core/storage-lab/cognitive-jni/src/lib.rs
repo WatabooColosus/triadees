@@ -10,6 +10,15 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
     let g=Grants{scope,query:true,learning:matches!(op,1|3|4|6),diagnostic:op==9};
     let admin=GovernanceGrant{scope,authorized:true};
     if op==10{return resident_requests(Path::new(root));}
+    if op==12||op==14{
+        let mut slot=CENTRAL.try_lock().map_err(|_|())?;
+        let resident=slot.as_mut().filter(|s|s.root==Path::new(root)).ok_or(())?;
+        if op==12{
+            if resident.education_budget!=0{return Err(());}
+            resident.education_budget=2;
+        }else{resident.education_budget=0;}
+        return Ok(0);
+    }
     // Diagnostic operation is explicitly resident-only; never creates a
     // temporary Central merely to execute this effect.
     with_central(Path::new(root),g,op==9,|c|match op{
@@ -68,6 +77,7 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
             let mission=c.diagnostic(g).map_err(|_|())?;
             i32::try_from(mission).map_err(|_|())
         }
+        13=>{let (_,proposed)=c.educational_counts(g).map_err(|_|())?;i32::try_from(proposed).map_err(|_|())}
         11=>{
             let f=c.cognitive_frame(g,None).map_err(|_|())?;
             let count=f.history.episodes.iter().filter(|e|e.kind==triade_core::crystal::EpisodeKind::Diagnostic&&e.outcome==triade_core::crystal::EpisodeOutcome::Verified).count();
@@ -83,7 +93,7 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
 pub unsafe extern "C" fn triade_cognitive_call(root:*const u8,root_len:usize,op:i32,authorized:i32,
     reference:*const u8,reference_len:usize,input:*const u8,input_len:usize)->i32{
     if authorized!=1{return -1;}
-    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=11).contains(&op){return -2;}
+    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=14).contains(&op){return -2;}
     catch_unwind(AssertUnwindSafe(||{
         let decode=|p:*const u8,n:usize|->Result<String,()>{
             let b=unsafe{std::slice::from_raw_parts(p,n)};
@@ -143,7 +153,7 @@ use std::sync::Mutex;
 use std::path::PathBuf;
 use triade_storage_lab::life::{Ledger,Health};
 use triade_core::{adaptive::{Plan,Residency,Sample,Power,Backend},model_router::Model};
-struct ResidentCentral {root:PathBuf,central:Central,requests:i32}
+struct ResidentCentral {root:PathBuf,central:Central,requests:i32,education_budget:u8}
 static CENTRAL:Mutex<Option<ResidentCentral>>=Mutex::new(None);
 fn with_central<T,F:FnOnce(&mut Central)->Result<T,()>>(root:&Path,g:Grants<'_>,resident_only:bool,f:F)->Result<T,()>{
     // Keep reservation during the operation. A competing JNI call fails
@@ -179,7 +189,7 @@ fn pulse(root:&Path,op:i32,now:i64,ram:i64,thermal:i32,battery:i32,plugged:i32,l
             let mut ledger=Ledger::open(&path).map_err(|_|())?;
             ledger.reconcile_interrupted().map_err(|_|())?;
             let cycle=ledger.tick().map_err(|_|())?;
-            *central_slot=Some(ResidentCentral{root:root.to_path_buf(),central,requests:0});
+            *central_slot=Some(ResidentCentral{root:root.to_path_buf(),central,requests:0,education_budget:0});
             *slot=Some(Supervisor{root:root.to_path_buf(),ledger});
             Ok(cycle)
         }
@@ -196,6 +206,16 @@ fn pulse(root:&Path,op:i32,now:i64,ram:i64,thermal:i32,battery:i32,plugged:i32,l
             let mut central_slot=match CENTRAL.try_lock(){Ok(s)=>s,Err(std::sync::TryLockError::WouldBlock)=>return Ok(2),Err(_)=>return Err(())};
             let central=central_slot.as_mut().filter(|c|c.root==root).ok_or(())?;
             let plan=central.central.monitor_resources(g,now.max(0) as u64,sample,residency).map_err(|_|())?;
+            // A user-armed budget expires on service/process stop. One
+            // durable transition per pulse, only with no resident model.
+            if plan==Plan::Hold&&resident==0&&central.education_budget>0{
+                let learning=Grants{learning:true,..g};
+                match central.central.educational_step(learning,now.max(0) as u64,sample){
+                    Ok(0)=>{},
+                    Ok(1|2)=>central.education_budget-=1,
+                    _=>{central.education_budget=0;return Ok(3);}
+                }
+            }
             // Only Hold permits an idle cache to remain. No model is loaded
             // by this observer, and a busy native engine cannot be cancelled.
             Ok(i64::from(plan!=Plan::Hold))

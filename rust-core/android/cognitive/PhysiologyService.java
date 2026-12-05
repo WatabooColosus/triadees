@@ -5,6 +5,8 @@ import android.os.*;
 
 public final class PhysiologyService extends Service{
     private static final String CHANNEL="triade-physiology";
+    static final String EDUCATE="co.wataboo.triade.cognitivelab.EDUCATE";
+    static final String CANCEL_EDUCATION="co.wataboo.triade.cognitivelab.CANCEL_EDUCATION";
     private static final String STOP="co.wataboo.triade.cognitivelab.STOP";
     private HandlerThread thread;
     private Handler worker;
@@ -31,6 +33,12 @@ public final class PhysiologyService extends Service{
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent!=null&&STOP.equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
+        if(intent!=null&&(EDUCATE.equals(intent.getAction())||CANCEL_EDUCATION.equals(intent.getAction()))){
+            if(!active){stopSelf();return START_NOT_STICKY;}
+            final int op=EDUCATE.equals(intent.getAction())?12:14;
+            worker.post(()->{if(active&&opened)bridge.call(op,true,"","");});
+            return START_NOT_STICKY;
+        }
         if(active)return START_NOT_STICKY;
         active=true;
         worker.post(()->{
@@ -50,7 +58,7 @@ public final class PhysiologyService extends Service{
                 long policy=bridge.pulse(1);
                 long cycle=bridge.pulse(3);
                 if(policy<0||cycle<=cycles)throw new IllegalStateException("pulse");
-                cycles=cycle;state=policy==0?"running":policy==2?"central_busy":"resource_limited";
+                cycles=cycle;state=policy==0?"running":policy==2?"central_busy":policy==3?"education_blocked":"resource_limited";
                 if(active)worker.postDelayed(this,2000);
             }catch(Throwable e){fail();}
         }

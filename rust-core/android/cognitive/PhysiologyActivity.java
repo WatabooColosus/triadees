@@ -15,6 +15,10 @@ public final class PhysiologyActivity extends Activity{
         layout.addView(label);
         Button start=new Button(this);start.setText("Activar pulso");start.setOnClickListener(v->startPulse());layout.addView(start);
         Button stop=new Button(this);stop.setText("Detener pulso");stop.setOnClickListener(v->stopPulse());layout.addView(stop);
+        Button learn=new Button(this);learn.setText("Autorizar 2 pasos educativos experimentales");
+        learn.setOnClickListener(v->startService(new Intent(this,PhysiologyService.class).setAction(PhysiologyService.EDUCATE)));layout.addView(learn);
+        Button cancel=new Button(this);cancel.setText("Cancelar autorización educativa");
+        cancel.setOnClickListener(v->startService(new Intent(this,PhysiologyService.class).setAction(PhysiologyService.CANCEL_EDUCATION)));layout.addView(cancel);
         setContentView(layout);
     }
     void startPulse(){startForegroundService(new Intent(this,PhysiologyService.class));}
