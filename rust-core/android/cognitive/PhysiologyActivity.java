@@ -21,7 +21,8 @@ public final class PhysiologyActivity extends Activity{
     private ScrollView scroll;
     private int selected;
     private Button diagnostic,showPresence,hidePresence,minimize;
-    private TextView presenceStatus;
+    private TextView presenceStatus,modelStatus;
+    private Button downloadModel,importModel,cancelModel;
     private TextView runnerResult;
     private TextView status,central,hypo,resources,missions,answer;
     private EditText query;
@@ -96,9 +97,25 @@ public final class PhysiologyActivity extends Activity{
         answer=section("answer","RESULTADO");
         body=pages[2];hypo=section("hypo","HIPOTÁLAMO · CRISTAL / ONTOLOGÍA / QUALIA");
         body=pages[4];resources=section("resources","METABOLISMO · BLOOD");
+        modelStatus=section("modelStatus","MODELO QWEN · ADQUISICIÓN");
+        downloadModel=button("downloadModel","Descargar modelo verificado",v->new android.app.AlertDialog.Builder(this)
+            .setTitle("Descargar Qwen 2.5 0.5B")
+            .setMessage("Se descargará un archivo de varios cientos de MiB desde Hugging Face. La APK no contiene el modelo. Se verificará SHA-256 antes de instalar.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Descargar",(d,k)->{
+                if(usable())ModelProvisioner.download(this);
+            }).show());
+        importModel=button("importModel","Importar GGUF local",v->{
+            Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            startActivityForResult(pick,106);
+        });
+        cancelModel=button("cancelModel","Cancelar adquisición",v->ModelProvisioner.cancel());
         body.addView(text("Las mediciones corresponden al dispositivo. El laboratorio no concede permisos adicionales.",13,MUTED));
         setContentView(root);
         showPage(state==null?0:Math.max(0,Math.min(pages.length-1,state.getInt("page",0))));render();
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==106&&result==RESULT_OK&&data!=null&&usable())ModelProvisioner.importUri(this,data.getData());
     }
     private void showPage(int page){
         selected=page;
@@ -123,6 +140,10 @@ public final class PhysiologyActivity extends Activity{
         boolean ready=usable()&&snap!=null;
         status.setText(state+" · "+(ready?"Pulso "+snap.cycle:"Sin lectura actual")+(PhysiologyService.failure().isEmpty()?"":"\n"+PhysiologyService.failure()));
         status.setTextColor(ready&&"running".equals(state)?GREEN:MUTED);
+        modelStatus.setText(ModelProvisioner.status());
+        downloadModel.setEnabled(ready&&!ModelProvisioner.busy());
+        importModel.setEnabled(ready&&!ModelProvisioner.busy());
+        cancelModel.setEnabled(ModelProvisioner.busy());
         boolean overlayAllowed=android.provider.Settings.canDrawOverlays(this);
         presenceStatus.setText(PhysiologyService.presenceVisible()?"Visible · Ω":overlayAllowed?"Permiso concedido · oculto":"Permiso no concedido");
         showPresence.setEnabled(ready&&!PhysiologyService.presenceVisible());

@@ -143,6 +143,7 @@ public final class PhysiologyService extends Service{
     }
     @Override public void onDestroy(){
         active=false;snapshot=null;state="stopping";
+        ModelProvisioner.cancel();
         if(presence!=null)presence.hide();
         if(worker!=null){
             worker.removeCallbacks(tick);

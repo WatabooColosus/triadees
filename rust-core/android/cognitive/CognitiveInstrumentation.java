@@ -186,6 +186,22 @@ public final class CognitiveInstrumentation extends Instrumentation {
             CognitiveBridge b=new CognitiveBridge(getTargetContext());
             eq(b.call(1,false,"",""),-1);
             switch(phase){
+                case "model-install":{
+                    java.io.File dir=getTargetContext().getFilesDir();
+                    java.io.File bad=new java.io.File(dir,"bad-model.gguf");
+                    try(java.io.FileOutputStream out=new java.io.FileOutputStream(bad)){out.write(new byte[]{1,2,3});}
+                    boolean rejected=false;
+                    try{ModelProvisioner.installFixture(getTargetContext(),bad);}catch(java.io.IOException expected){rejected=true;}
+                    if(!rejected||new java.io.File(dir,"qwen.gguf").exists())throw new IllegalStateException("corrupt accepted");
+                    bad.delete();
+                    java.io.File good=new java.io.File(dir,"staged-qwen.gguf");
+                    ModelProvisioner.installFixture(getTargetContext(),good);
+                    if(!BloodResources.verify(new java.io.File(dir,"qwen.gguf")))throw new IllegalStateException("model verification");
+                    good.delete();
+                    for(String name:dir.list())if(name.endsWith(".part"))throw new IllegalStateException("partial remains");
+                    result.putString("central","MODEL_INSTALL_PASS corrupt_rejected=true sha_verified=true atomic_publish=true no_partial=true network_tested=false production=false");
+                    break;
+                }
                 case "presence":presencePhase(b,result);break;
                 case "dashboard":dashboardPhase(b,result);break;
                 case "education":educationPhase(b,result);break;
