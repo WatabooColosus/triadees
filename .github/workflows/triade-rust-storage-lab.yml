@@ -1,7 +1,7 @@
 name: Tríade Rust M03 SQLite bootstrap
 on:
   push:
-    branches: [triade-rust-storage-lab]
+    branches: [triade-rust-storage-lab, triade-rust-storage-device-lab]
     paths: ['rust-core/storage-lab/**','.github/workflows/triade-rust-storage-lab.yml']
   workflow_dispatch:
 permissions:
@@ -39,7 +39,7 @@ jobs:
   android-build:
     needs: storage-bootstrap
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: rust-core/storage-lab
@@ -72,3 +72,38 @@ jobs:
           for target in aarch64-linux-android x86_64-linux-android; do
             cargo +1.85.1 build --locked --release --target "$target"
           done
+
+      - name: Execute durable Rust mission on Android
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name ruststorage --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd ruststorage -memory 2048 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell mkdir -p /data/local/tmp/triade-storage-lab
+          adb push target/x86_64-linux-android/release/queue-probe /data/local/tmp/triade-storage-lab/probe
+          adb shell chmod 700 /data/local/tmp/triade-storage-lab/probe
+          P=/data/local/tmp/triade-storage-lab/probe
+          DB=/data/local/tmp/triade-storage-lab/new-fixture.sqlite3
+          adb shell test ! -e "$DB"
+          adb shell "$P" "$DB" seed | tr -d '\r' | tee seed.txt
+          grep -Fx 'SEEDED 1' seed.txt
+          adb shell "$P" "$DB" execute | tr -d '\r' | tee execute.txt
+          grep -Fx 'NATIVE_MISSION_COMPLETED id=1 result=42' execute.txt
+          adb shell "$P" "$DB" verify 1 | tr -d '\r' | tee verify.txt
+          grep -Fx 'NATIVE_MISSION_RECOVERY_PASS result=42 integrity=ok' verify.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-storage-native-evidence
+          path: |
+            rust-core/storage-lab/seed.txt
+            rust-core/storage-lab/execute.txt
+            rust-core/storage-lab/verify.txt
+            rust-core/storage-lab/emulator.log
