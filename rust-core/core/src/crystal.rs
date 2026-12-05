@@ -39,12 +39,7 @@ fn round(x: f64, digits: usize) -> f64 {
     format!("{x:.digits$}").parse().expect("finite decimal")
 }
 
-pub fn regulate(
-    risk: Risk,
-    urgency: Urgency,
-    confidence: f64,
-    pv7: &[f64],
-) -> Option<Reading> {
+pub fn regulate(risk: Risk, urgency: Urgency, confidence: f64, pv7: &[f64]) -> Option<Reading> {
     if !confidence.is_finite()
         || !(0.0..=1.0).contains(&confidence)
         || pv7.len() > 32
