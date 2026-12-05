@@ -88,8 +88,9 @@ pub fn education_feedback(
             evidence_refs: vec![evidence.into(), experience.packet_id.clone()],
             payload: Payload::CompetencyProposal {
                 domain: "learning".into(),
-                objective: "Investigate the remaining functional deficit before preparing a new lesson."
-                    .into(),
+                objective:
+                    "Investigate the remaining functional deficit before preparing a new lesson."
+                        .into(),
             },
         };
         p.validate(&Binding {

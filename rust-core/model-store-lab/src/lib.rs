@@ -2,6 +2,8 @@
 //! Isolated verified model import. The caller must provide an app-private root.
 //! No network, production authorization, deletion, or model execution.
 
+pub mod curriculum;
+
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};

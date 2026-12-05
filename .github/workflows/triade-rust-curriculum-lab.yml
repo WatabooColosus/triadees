@@ -1,0 +1,23 @@
+name: Tríade Rust M06 curriculum provenance
+on:
+  push:
+    branches: [triade-rust-curriculum-lab]
+    paths: ['rust-core/model-store-lab/**','rust-core/core/**','.github/workflows/triade-rust-curriculum-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  curriculum:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: rust-core/model-store-lab
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 fetch --locked
+      - run: cargo +1.85.1 test --locked --all-targets
+      - run: git diff --exit-code -- Cargo.lock
