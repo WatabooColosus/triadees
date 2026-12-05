@@ -1,7 +1,7 @@
 name: Tríade Rust M07 life observation
 on:
   push:
-    branches: [triade-rust-life-lab, triade-rust-metabolism-runner-lab, triade-rust-supervisor-recovery-lab]
+    branches: [triade-rust-life-lab, triade-rust-metabolism-runner-lab, triade-rust-supervisor-recovery-lab, triade-rust-hardware-lab]
     paths: ['rust-core/storage-lab/**','.github/workflows/triade-rust-life-lab.yml']
   workflow_dispatch:
 permissions:
@@ -19,12 +19,14 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install 1.85.1 --profile minimal
       - run: cargo +1.85.1 test --locked --all-targets
-      - run: cargo +1.85.1 build --locked --release --bin life-probe --bin metabolic-runner-probe --bin supervisor-recovery-probe
+      - run: cargo +1.85.1 build --locked --release --bin life-probe --bin metabolic-runner-probe --bin supervisor-recovery-probe --bin hardware-probe
       - name: Measure live process and clean stop on Linux
         run: |
           bash life-check.sh target/release/life-probe "$RUNNER_TEMP/life.sqlite3" host
           mkdir host-evidence
           mv life-*.txt host-evidence/
+          target/release/hardware-probe | tee host-evidence/hardware.txt
+          grep -Fx 'HARDWARE_OBSERVATION_PASS thermal_severity=unknown inference=blocked formation=blocked production=false' host-evidence/hardware.txt
           P=target/release/metabolic-runner-probe
           "$P" "$RUNNER_TEMP/metabolic-life.sqlite3" "$RUNNER_TEMP/metabolic-queue.sqlite3" run | tee host-evidence/metabolic-run.txt
           "$P" "$RUNNER_TEMP/metabolic-life.sqlite3" "$RUNNER_TEMP/metabolic-queue.sqlite3" verify | tee host-evidence/metabolic-verify.txt
@@ -56,7 +58,7 @@ jobs:
           export AR_aarch64_linux_android="$NDK/llvm-ar"
           export AR_x86_64_linux_android="$NDK/llvm-ar"
           for target in aarch64-linux-android x86_64-linux-android; do
-            cargo +1.85.1 build --locked --release --bin life-probe --bin metabolic-runner-probe --bin supervisor-recovery-probe --target "$target"
+            cargo +1.85.1 build --locked --release --bin life-probe --bin metabolic-runner-probe --bin supervisor-recovery-probe --bin hardware-probe --target "$target"
           done
       - name: Measure live process and clean stop on Android
         run: |
@@ -73,6 +75,10 @@ jobs:
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
           D=/data/local/tmp/triade-life-lab
           adb shell mkdir -p "$D"
+          adb push target/x86_64-linux-android/release/hardware-probe "$D/"
+          adb shell chmod 700 "$D/hardware-probe"
+          adb shell "$D/hardware-probe" | tr -d '\r' | tee hardware-android.txt
+          grep -Fx 'HARDWARE_OBSERVATION_PASS thermal_severity=unknown inference=blocked formation=blocked production=false' hardware-android.txt
           adb push target/x86_64-linux-android/release/life-probe "$D/"
           adb shell chmod 700 "$D/life-probe"
           bash life-check.sh "$D/life-probe" "$D/life.sqlite3" android
@@ -99,4 +105,5 @@ jobs:
             rust-core/storage-lab/life-*.txt
             rust-core/storage-lab/metabolic-*.txt
             rust-core/storage-lab/recovery-*.txt
+            rust-core/storage-lab/hardware-android.txt
             rust-core/storage-lab/emulator.log
