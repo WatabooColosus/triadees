@@ -1,0 +1,18 @@
+#![forbid(unsafe_code)]
+//! R1: portable contracts and bounded admission, not the Full runtime.
+
+pub mod governor;
+
+pub const CONTRACT_VERSION: i32 = 1;
+
+/// Synthetic smoke test; no device measurement or production authorization.
+pub fn self_test() -> bool {
+    use governor::{admit, Decision, Resources, Work};
+    let reading = Resources {
+        available_mib: 2048,
+        thermal: 0,
+    };
+    admit(Some(reading), Work::Maintenance, true) == Decision::Allowed
+        && admit(None, Work::Maintenance, true) == Decision::MissingTelemetry
+        && admit(Some(reading), Work::Inference, false) == Decision::Unauthorized
+}

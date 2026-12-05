@@ -1,0 +1,101 @@
+name: Tríade Rust R1 portability
+on:
+  push:
+    branches: [triade-rust-core]
+    paths: ['rust-core/**','docs/TRIADE_RUST_MIGRATION.md','.github/workflows/triade-rust-core.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: triade-rust-r1-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  host:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal --component rustfmt --component clippy
+      - run: cargo +1.85.1 fmt --all -- --check
+      - run: cargo +1.85.1 clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo +1.85.1 test --locked --workspace
+      - run: cargo +1.85.1 build --locked --release --workspace
+      - run: cargo +1.85.1 run --locked --release -p triade-core --bin triade-probe
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Real JVM loading and JNI call on Linux
+        if: runner.os == 'Linux'
+        run: |
+          javac -d target/java android/co/wataboo/triade/rustcore/NativeCore.java
+          java -Djava.library.path=target/release -cp target/java co.wataboo.triade.rustcore.NativeCore
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - run: sdkmanager 'ndk;28.2.13676358'
+      - run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android24-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android24-clang"
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.85.1 build --locked --release --workspace --target "$target"
+            lib="target/$target/release/libtriade_native.so"
+            "$NDK/llvm-readelf" -h "$lib"
+            "$NDK/llvm-nm" -D --defined-only "$lib" | grep -F Java_co_wataboo_triade_rustcore_NativeCore_contractVersion
+            "$NDK/llvm-nm" -D --defined-only "$lib" | grep -F Java_co_wataboo_triade_rustcore_NativeCore_selfTest
+            test -x "target/$target/release/triade-probe"
+          done
+      - name: Enable emulator acceleration
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Execute real Rust binary in Android emulator
+        run: |
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name rustprobe --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd rustprobe -memory 2048 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb push target/x86_64-linux-android/release/triade-probe /data/local/tmp/triade-probe
+          adb shell chmod 700 /data/local/tmp/triade-probe
+          adb shell /data/local/tmp/triade-probe | tr -d '\r' | tee android-result.txt
+          grep -Fx 'TRIADE_RUST_R1_PASS contract=1 synthetic=true' android-result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-r1-android-evidence
+          path: |
+            rust-core/android-result.txt
+            rust-core/emulator.log
+            rust-core/target/aarch64-linux-android/release/libtriade_native.so
+            rust-core/target/x86_64-linux-android/release/libtriade_native.so
