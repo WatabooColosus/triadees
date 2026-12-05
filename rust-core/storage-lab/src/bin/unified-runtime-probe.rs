@@ -2,6 +2,7 @@ use std::path::Path;
 use triade_storage_lab::neuron_registry::GovernanceGrant;
 use triade_core::governance::Status;
 use triade_core::crystal::{EpisodeKind,EpisodeOutcome};
+use triade_core::experience_ontology::{Change,Association};
 use triade_core::{ontology::{Triple,Relation,Answer},hybrid::ResultKind,trainer::{Case,Expected,IndependentEvidence},ontology::Polarity};
 use triade_storage_lab::runtime::{Central as Runtime,Grants,MessageKind};
 fn t(a:&str,b:&str)->Triple{Triple{subject:a.into(),relation:Relation::IsA,object:b.into()}}
@@ -109,6 +110,14 @@ fn main(){
             assert!(history.episodes.iter().any(|e|e.kind==EpisodeKind::NeuronOperation));
             assert!(history.relevant_keys.contains(&"memory:memory:1".into()));
             assert_eq!(history.episodes.iter().filter(|e|e.kind==EpisodeKind::Delivery&&e.outcome==EpisodeOutcome::Delivered).count(),2);
+            let graph=&frame.experiential_ontology;
+            assert_eq!(graph.comparisons.iter().filter(|c|c.change==Change::ResolvedGap).count(),2);
+            assert!(graph.comparisons.iter().filter(|c|c.change==Change::ResolvedGap).all(|c|matches!(&c.current,Answer::Supported(proof) if !proof.is_empty())));
+            assert!(graph.focus_keys.contains(&"assessment:0".into()));
+            assert!(graph.edges.iter().any(|e|e.association==Association::RecalledTopic("a".into())));
+            assert_eq!(graph.edges.iter().filter(|e|e.association==Association::Mission("r1".into())).count(),3);
+            assert_eq!(graph.deferred_conversations.len(),1);
+            println!("EXPERIENTIAL_ONTOLOGY_PASS resolved_gaps=2 mission_links=3 recalled_separate=true causal_claims=0 production=false");
             println!("CRYSTAL_EXPERIENCE_PASS queries=3 assessment=1 deliveries=2 diagnostic=true recalled=1 deferred=1 production=false");
             println!("NEURAL_INTERCONNECT_PASS need_delivered=1 proposal_delivered=1 duplicate_blocked=true production=false");
             println!("UNIFIED_RUNTIME_PASS learning_reviewed=1 transfer=true diagnostic_verified=true model_calls=0 production=false");
@@ -118,7 +127,9 @@ fn main(){
             assert_eq!(before.recalled_count,1);
             assert!(before.episodes.iter().any(|e|e.kind==EpisodeKind::Diagnostic&&e.outcome==EpisodeOutcome::Verified));
             assert!(r.withdraw_recall(g,"memory:1").unwrap());
-            let after=r.cognitive_frame(g,Some(&t("a","b"))).unwrap().history;
+            let frame=r.cognitive_frame(g,Some(&t("a","b"))).unwrap();
+            assert!(!frame.experiential_ontology.edges.iter().any(|e|matches!(e.association,Association::RecalledTopic(_))));
+            let after=frame.history;
             assert_eq!(after.recalled_count,0);
             assert_eq!(after.lived_count,before.lived_count);
             assert!(!after.relevant_keys.contains(&"memory:memory:1".into()));
@@ -136,6 +147,7 @@ fn main(){
             assert_eq!(r.lesson_state(g,"r1").unwrap().as_deref(),Some("uncertain"));
             assert!(r.propose_target(g,"r1",&t("a","b"),"source",4).is_err());
             assert!(r.cognitive_frame(g,None).unwrap().history.episodes.iter().any(|e|e.kind==EpisodeKind::Delivery&&e.outcome==EpisodeOutcome::Uncertain));
+            assert_eq!(r.cognitive_frame(g,None).unwrap().experiential_ontology.uncertain_deliveries.len(),1);
             println!("NEURAL_RECOVERY_PASS uncertain=1 replayed=0 production=false");
         }
         _=>panic!("invalid phase"),

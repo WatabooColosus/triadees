@@ -194,6 +194,11 @@ impl OntologyStore{
         }
         q.missions(&self.scope,&state.matrix).map_err(invalid)
     }
+    pub(crate) fn current_answers(&self,queries:&[Triple])->Result<Vec<Answer>>{
+        if queries.len()>256{return Err(Error::InvalidInput);}
+        let (state,_)=replay(&self.conn,&self.scope)?;
+        queries.iter().map(|q|state.matrix.query(&self.scope,q).map_err(invalid)).collect()
+    }
     pub(crate) fn assessment_entries(&self)->Result<Vec<(String,i64,Report)>>{
         Ok(replay(&self.conn,&self.scope)?.0.assessments)
     }

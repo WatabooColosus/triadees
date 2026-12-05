@@ -196,6 +196,7 @@ pub struct Episode {
     pub kind:EpisodeKind,
     pub outcome:EpisodeOutcome,
     pub topics:Vec<String>,
+    pub mission:Option<String>,
 }
 #[derive(Clone,Debug)]
 pub struct IntegratedHistory {

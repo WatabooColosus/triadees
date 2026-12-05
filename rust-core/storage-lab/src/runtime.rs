@@ -168,31 +168,31 @@ impl Central{
         let mut stmt=self.conn.prepare("SELECT ref FROM deferred_conversations ORDER BY ref")?;
         for row in stmt.query_map([],|r|r.get::<_,String>(0))?{
             let reference=row?;
-            episodes.push(Episode{key:format!("conversation:{reference}"),reference,kind:EpisodeKind::ConversationDeferred,outcome:EpisodeOutcome::Deferred,topics:vec![]});
+            episodes.push(Episode{key:format!("conversation:{reference}"),reference,kind:EpisodeKind::ConversationDeferred,outcome:EpisodeOutcome::Deferred,topics:vec![],mission:None});
         }
         let mut stmt=self.conn.prepare("SELECT seq,neuron,action,reference FROM neuron_audit ORDER BY seq")?;
         let mut rows=stmt.query([])?;
         while let Some(r)=rows.next()?{
             let seq:i64=r.get(0)?;let neuron:String=r.get(1)?;let action:String=r.get(2)?;
             let outcome=match action.as_str(){"register"=>EpisodeOutcome::Registered,"suspend"=>EpisodeOutcome::Suspended,"resume"=>EpisodeOutcome::Resumed,"observe"=>EpisodeOutcome::Observed,_=>return Err(Error::Conflict)};
-            episodes.push(Episode{key:format!("neuron:{seq}"),reference:r.get(3)?,kind:EpisodeKind::NeuronOperation,outcome,topics:vec![neuron]});
+            episodes.push(Episode{key:format!("neuron:{seq}"),reference:r.get(3)?,kind:EpisodeKind::NeuronOperation,outcome,topics:vec![neuron],mission:None});
         }
         let mut stmt=self.conn.prepare("SELECT run,kind,subject,object,state,reference FROM neural_messages WHERE state IN ('delivered','uncertain') ORDER BY run,kind")?;
         let mut rows=stmt.query([])?;
         while let Some(r)=rows.next()?{
             let run:String=r.get(0)?;let kind:String=r.get(1)?;let state:String=r.get(4)?;
             episodes.push(Episode{key:format!("delivery:{run}:{kind}"),reference:r.get(5)?,kind:EpisodeKind::Delivery,
-                outcome:if state=="delivered"{EpisodeOutcome::Delivered}else{EpisodeOutcome::Uncertain},topics:vec![r.get(2)?,r.get(3)?]});
+                outcome:if state=="delivered"{EpisodeOutcome::Delivered}else{EpisodeOutcome::Uncertain},topics:vec![r.get(2)?,r.get(3)?],mission:Some(run)});
         }
         for (id,kind,state) in self.physiology.experience_entries()?{
             let outcome=match state.as_str(){"verified"=>EpisodeOutcome::Verified,"blocked"=>EpisodeOutcome::Blocked,"uncertain"|"intent"=>EpisodeOutcome::Uncertain,_=>return Err(Error::Conflict)};
-            episodes.push(Episode{key:format!("diagnostic:{id}"),reference:format!("physiology:{id}"),kind:EpisodeKind::Diagnostic,outcome,topics:vec![kind]});
+            episodes.push(Episode{key:format!("diagnostic:{id}"),reference:format!("physiology:{id}"),kind:EpisodeKind::Diagnostic,outcome,topics:vec![kind],mission:None});
         }
         let mut stmt=self.conn.prepare("SELECT ref,topic FROM recalled_memory ORDER BY ref")?;
         let mut rows=stmt.query([])?;
         while let Some(r)=rows.next()?{
             let reference:String=r.get(0)?;
-            episodes.push(Episode{key:format!("memory:{reference}"),reference,kind:EpisodeKind::MemoryReference,outcome:EpisodeOutcome::RecalledOnly,topics:vec![r.get(1)?]});
+            episodes.push(Episode{key:format!("memory:{reference}"),reference,kind:EpisodeKind::MemoryReference,outcome:EpisodeOutcome::RecalledOnly,topics:vec![r.get(1)?],mission:None});
         }
         Ok(episodes)
     }
