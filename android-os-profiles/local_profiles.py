@@ -656,9 +656,10 @@ def dispatch(root, token, op, raw, transport=None):
                         "conversations": [
                             dict(row)
                             for row in con.execute(
-                                "SELECT id,title,created FROM conversations WHERE owner=? "
-                                "ORDER BY rowid DESC LIMIT 200",
-                                (owner,),
+                                "SELECT id,title,created FROM conversations c WHERE owner=? "
+                                "AND (?=0 OR EXISTS (SELECT 1 FROM turns t "
+                                "WHERE t.conversation=c.id)) ORDER BY c.rowid DESC LIMIT 200",
+                                (owner, int(args.get("hide_empty") is True)),
                             )
                         ]
                     }

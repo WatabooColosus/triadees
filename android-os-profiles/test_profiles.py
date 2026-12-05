@@ -67,6 +67,26 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(len(op(a2, "localHistory", id=cid)["turns"]), 2)
             self.assertEqual(op(a2, "localStatus")["sqlite"], "ok")
 
+    def test_visible_history_excludes_empty_conversations(self):
+        with tempfile.TemporaryDirectory() as root:
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            transport = Transport()
+            token = op(
+                "", "localRegister", username="history", password="test-only-pass"
+            )["token"]
+            empty = op(token, "localNew")["id"]
+            active = op(token, "localNew")["id"]
+            op(token, "localSend", id=active, text="Analiza el cielo azul.")
+            rows = op(token, "localList", hide_empty=True)["conversations"]
+            self.assertEqual([row["id"] for row in rows], [active])
+            self.assertEqual(op(token, "localHistory", id=empty)["turns"], [])
+            self.assertEqual(len(op(token, "localList")["conversations"]), 2)
+
     def test_failed_generation_is_not_template(self):
         with tempfile.TemporaryDirectory() as root:
 
