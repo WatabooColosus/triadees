@@ -1,13 +1,13 @@
 name: Triade OS isolated original Runner Android probe
 on:
   push:
-    branches: [android-os-convergence]
+    branches: [android-os-convergence, android-full-functional-lab]
     paths: ['android-os-full/bootstrap_device.sh','android-os-full/device_probe.py','.github/workflows/android-os-full-device.yml']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: triade-os-full-device
+  group: triade-os-full-device-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   build:

@@ -1,7 +1,7 @@
 name: Triade OS original Full Runner readiness
 on:
   push:
-    branches: [android-os-convergence]
+    branches: [android-os-convergence, android-full-functional-lab]
     paths: ['android-os-full/**','.github/workflows/android-os-full-readiness.yml']
   workflow_dispatch:
 permissions:
