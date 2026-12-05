@@ -1,0 +1,32 @@
+name: Tríade curriculum restart regression
+on:
+  push:
+    branches: [triade-rust-curriculum-restart-regression]
+    paths: ['rust-core/**','.github/workflows/triade-rust-curriculum-restart-regression.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - name: Reproduce curriculum sequence without Android or model dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p target/restart-regression
+          cargo +1.85.1 test --locked --manifest-path storage-lab/Cargo.toml --workspace curriculum_android_sequence_with_reopen_and_prior_queries -- --nocapture 2>&1 | tee target/restart-regression/result.txt
+          grep -Fx 'CURRICULUM_RESTART_HOST_PASS scope=android-cognitive-lab models=0 android=false production=false' target/restart-regression/result.txt
+          grep -E 'test .*curriculum_android_sequence_with_reopen_and_prior_queries .*ok' target/restart-regression/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: curriculum-restart-regression
+          path: rust-core/target/restart-regression/result.txt

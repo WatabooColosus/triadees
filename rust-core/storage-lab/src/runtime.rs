@@ -584,6 +584,37 @@ mod certification_tests{
         assert!(r.admit_tool_launch(Grants{scope:"other",query:true,learning:false,diagnostic:false},255,0,true).is_err());
     }
     #[test]
+    fn curriculum_android_sequence_with_reopen_and_prior_queries(){
+        let root=Temp::new();
+        let scope="android-cognitive-lab";
+        let grant=Grants{scope,query:true,learning:true,diagnostic:false};
+        let mut central=Central::open(&root.0,scope,grant).expect("first Central");
+        let geometry=central.teach_curriculum(grant,"geometry-v1").expect("geometry assessment");
+        assert!(geometry.starts_with("ImprovedExperimental:1/4/4:transfer=1/2:reviewed=2:regressions=0:model_calls=0"),"{geometry}");
+        for (reference,input) in [
+            ("curriculum:direct","¿cuadrado es un tipo de rectangulo?"),
+            ("curriculum:transfer","¿cuadrado es un tipo de cuadrilatero?")]{
+            assert!(matches!(central.query(grant,reference,input).expect(reference).kind,ResultKind::Symbolic{answer:Answer::Supported(_),..}),"{reference}");
+        }
+        assert!(matches!(central.query(grant,"curriculum:control","¿triangulo es un tipo de cuadrado?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Unknown,..}));
+        assert!(central.integrity(grant).unwrap());
+        drop(central);
+        let mut central=Central::open(&root.0,scope,grant).expect("reopen after geometry");
+        assert_eq!(central.lesson_state(grant,"catalog:geometry-v1").unwrap().as_deref(),Some("reviewed"));
+        assert!(matches!(central.query(grant,"curriculum:retained","¿cuadrado es una clase de cuadrilatero?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Supported(_),..}));
+        let numbers=central.teach_curriculum(grant,"numbers-v1").expect("numbers after restart");
+        assert!(numbers.starts_with("ImprovedExperimental:1/4/4:transfer=1/2:reviewed=2:regressions=0:model_calls=0"),"{numbers}");
+        assert!(matches!(central.query(grant,"numbers:transfer","¿entero es un tipo de real?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Supported(_),..}));
+        central.withdraw_curriculum_edge(grant,GovernanceGrant{scope,authorized:true},"numbers-v1").expect("withdrawal");
+        assert!(matches!(central.query(grant,"numbers:withdrawn","¿entero es un tipo de real?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Unknown,..}));
+        assert!(matches!(central.query(grant,"numbers:remaining","¿racional es un tipo de real?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Supported(_),..}));
+        drop(central);
+        let mut central=Central::open(&root.0,scope,grant).expect("reopen after withdrawal");
+        assert!(matches!(central.query(grant,"numbers:final","¿entero es un tipo de real?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Unknown,..}));
+        assert!(central.integrity(grant).unwrap());
+        println!("CURRICULUM_RESTART_HOST_PASS scope=android-cognitive-lab models=0 android=false production=false");
+    }
+    #[test]
     fn catalog_reuses_evaluator_and_withdrawal_changes_current_proof(){
         let root=Temp::new();let mut r=Central::open(&root.0,"lab",g()).unwrap();
         assert!(r.teach_curriculum(g(),"unknown-v1").is_err());
