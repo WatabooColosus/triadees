@@ -55,6 +55,16 @@ fn kib(raw: &str, label: &str) -> Result<i64> {
     Ok(value)
 }
 
+/// Raw kernel CPU accounting in clock ticks; no guessed clock frequency.
+pub fn cpu_ticks() -> Result<u64> {
+    let raw = fs::read_to_string("/proc/self/stat").map_err(|_| Error::InvalidInput)?;
+    let (_, tail) = raw.rsplit_once(')').ok_or(Error::InvalidInput)?;
+    let fields: Vec<_> = tail.split_whitespace().collect();
+    let user: u64 = fields.get(11).ok_or(Error::InvalidInput)?.parse().map_err(|_| Error::InvalidInput)?;
+    let system: u64 = fields.get(12).ok_or(Error::InvalidInput)?.parse().map_err(|_| Error::InvalidInput)?;
+    user.checked_add(system).ok_or(Error::Overflow)
+}
+
 pub fn observe() -> Result<Reading> {
     let pid = std::process::id();
     let (start_ticks, alive) = proc_identity(pid)?;

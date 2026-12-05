@@ -4,6 +4,7 @@
 
 pub mod education_archive;
 pub mod life;
+pub mod metabolism;
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
