@@ -1,0 +1,25 @@
+name: H6.4 receipt review fixtures
+on:
+  push:
+    branches: [triade-rust-physical-evidence-h64]
+    paths:
+      - 'rust-core/blood-lab/native/*physical_evidence.py'
+      - '.github/workflows/triade-h64-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  review-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - working-directory: rust-core/blood-lab/native
+        run: |
+          python -m unittest -v test_review_physical_evidence
+          echo H64_RECEIPT_REVIEW_PASS synthetic=true physical=false production=false
