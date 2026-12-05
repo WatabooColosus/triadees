@@ -133,7 +133,8 @@ def _conversation(con, owner, ident):
 def _history(con, ident):
     rows = con.execute(
         "SELECT id,question,answer,status,provenance,created FROM turns "
-        "WHERE conversation=? ORDER BY rowid DESC LIMIT 200", (ident,)
+        "WHERE conversation=? ORDER BY rowid DESC LIMIT 200",
+        (ident,),
     ).fetchall()
     return [dict(row) for row in reversed(rows)]
 
@@ -172,7 +173,9 @@ def _send(root, token, ident, question, transport):
 
     try:
         result = run_slice(
-            Path(root) / "scratch", question, AndroidNativeProvider(generate),
+            Path(root) / "scratch",
+            question,
+            AndroidNativeProvider(generate),
             history=history[-4:],
         )
         provenance = result.get("provider", "policy")
@@ -181,7 +184,8 @@ def _send(root, token, ident, question, transport):
             if len(observed) != 1 or result.get("trace_integrity") != "verified":
                 raise RuntimeError("native response not verified")
             if (
-                history and len(str(answer)) > 40
+                history
+                and len(str(answer)) > 40
                 and question.strip() != history[-1]["question"].strip()
                 and str(answer).strip() == str(history[-1]["answer"]).strip()
             ):
@@ -193,7 +197,14 @@ def _send(root, token, ident, question, transport):
             answer, provenance, status = None, "", "blocked"
         evidence = {
             key: result.get(key)
-            for key in ("run_id", "scope", "safety", "trace_integrity", "intent", "reason")
+            for key in (
+                "run_id",
+                "scope",
+                "safety",
+                "trace_integrity",
+                "intent",
+                "reason",
+            )
         }
         if observed:
             evidence["generated_tokens"] = observed[0].get("generated_tokens")
@@ -227,12 +238,19 @@ def _diagnostic(root, command, transport):
             integrity = con.execute("PRAGMA quick_check").fetchone()[0]
             con.execute("CREATE VIRTUAL TABLE temp.probe_fts USING fts5(body)")
             con.execute("INSERT INTO probe_fts VALUES ('triade')")
-            fts = con.execute(
-                "SELECT count(*) FROM probe_fts WHERE probe_fts MATCH 'triade'"
-            ).fetchone()[0] == 1
-        return {"sqlite_integrity": integrity, "fts5": fts,
-                "status": "PASS" if integrity == "ok" and fts else "BLOCKED",
-                "full_runner": False, "semantic_recall": False}
+            fts = (
+                con.execute(
+                    "SELECT count(*) FROM probe_fts WHERE probe_fts MATCH 'triade'"
+                ).fetchone()[0]
+                == 1
+            )
+        return {
+            "sqlite_integrity": integrity,
+            "fts5": fts,
+            "status": "PASS" if integrity == "ok" and fts else "BLOCKED",
+            "full_runner": False,
+            "semantic_recall": False,
+        }
     if command == "model.test":
         from triade.models.android_native_provider import MODEL, AndroidNativeProvider
 
@@ -246,7 +264,8 @@ def _diagnostic(root, command, transport):
         provider = AndroidNativeProvider(generate)
         # Separate successful transport from a tiny, objectively scored task.
         result = provider.generate(
-            MODEL, "Cuanto es 7 + 5? Responde solamente con el numero.",
+            MODEL,
+            "Cuanto es 7 + 5? Responde solamente con el numero.",
             system="Responde con un numero entero, sin explicacion.",
             options={"num_predict": 24},
         )
@@ -271,8 +290,12 @@ def _diagnostic(root, command, transport):
 def dispatch(root, token, op, raw, transport=None):
     args = json.loads(raw)
     if op in {"localLogin", "localRegister"}:
-        result = authenticate(root, args.get("username"), args.get("password"),
-                              create=op == "localRegister")
+        result = authenticate(
+            root,
+            args.get("username"),
+            args.get("password"),
+            create=op == "localRegister",
+        )
     elif op == "localLogout":
         _owner(root, token)
         _SESSIONS.pop(token, None)
@@ -286,12 +309,16 @@ def dispatch(root, token, op, raw, transport=None):
         else:
             with closing(_connect(root)) as con, con:
                 if op == "localList":
-                    result = {"conversations": [
-                        dict(row) for row in con.execute(
-                            "SELECT id,title,created FROM conversations WHERE owner=? "
-                            "ORDER BY rowid DESC LIMIT 200", (owner,)
-                        )
-                    ]}
+                    result = {
+                        "conversations": [
+                            dict(row)
+                            for row in con.execute(
+                                "SELECT id,title,created FROM conversations WHERE owner=? "
+                                "ORDER BY rowid DESC LIMIT 200",
+                                (owner,),
+                            )
+                        ]
+                    }
                 elif op == "localNew":
                     ident = secrets.token_hex(16)
                     title = str(args.get("title") or "Nueva conversación")[:80]
@@ -310,8 +337,10 @@ def dispatch(root, token, op, raw, transport=None):
                         "ON t.conversation=c.id WHERE c.owner=? ORDER BY t.rowid DESC LIMIT 1",
                         (owner,),
                     ).fetchone()
-                    result = {"sqlite": con.execute("PRAGMA quick_check").fetchone()[0],
-                              "last": dict(row) if row else None}
+                    result = {
+                        "sqlite": con.execute("PRAGMA quick_check").fetchone()[0],
+                        "last": dict(row) if row else None,
+                    }
                 else:
                     raise ValueError("Operación local no permitida")
     return json.dumps(result, ensure_ascii=False)
