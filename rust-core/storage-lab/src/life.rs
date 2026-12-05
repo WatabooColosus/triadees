@@ -3,7 +3,7 @@
 use crate::{Error, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const APP_ID: i32 = 0x54524c46;
@@ -16,7 +16,14 @@ CREATE TABLE heartbeat (
     uptime_ms INTEGER NOT NULL CHECK(uptime_ms>=0),
     rss_kib INTEGER NOT NULL CHECK(rss_kib>0),
     available_kib INTEGER NOT NULL CHECK(available_kib>0),
-    state TEXT NOT NULL CHECK(state IN ('running','stopped'))
+    state TEXT NOT NULL CHECK(state IN ('running','stopped','interrupted'))
+);
+CREATE TABLE interruptions (
+    cycle INTEGER PRIMARY KEY,
+    pid INTEGER NOT NULL,
+    start_ticks INTEGER NOT NULL,
+    last_uptime_ms INTEGER NOT NULL,
+    reconciled_uptime_ms INTEGER NOT NULL
 );";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,9 +86,15 @@ pub fn observe() -> Result<Reading> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Health { Missing, Stopped, Stale, Unverified, ResourceLimited, Fresh }
+pub enum Health { Missing, Stopped, Interrupted, Stale, Unverified, ResourceLimited, Fresh }
 
-pub struct Ledger { conn: Connection }
+pub struct Ledger {
+    conn: Connection,
+    lock_path: PathBuf,
+    // SQLite transaction is released by the OS on process death.
+    // Every writer in schema v2 must hold this separate database lock.
+    writer: Option<Connection>,
+}
 
 impl Ledger {
     pub fn open(path: &Path) -> Result<Self> {
@@ -93,18 +106,57 @@ impl Ledger {
         let count: i64 = tx.query_row("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'", [], |r| r.get(0))?;
         if id == 0 && version == 0 && count == 0 {
             tx.pragma_update(None,"application_id",APP_ID)?;
-            tx.pragma_update(None,"user_version",1)?;
+            tx.pragma_update(None,"user_version",2)?;
             tx.execute_batch(SCHEMA)?;
-        } else if id != APP_ID || version != 1 { return Err(Error::ForeignDatabase); }
+        } else if id != APP_ID || version != 2 { return Err(Error::ForeignDatabase); }
         tx.commit()?;
         conn.pragma_update(None,"journal_mode","WAL")?;
         conn.pragma_update(None,"synchronous","FULL")?;
-        Ok(Self{conn})
+        let mut lock_name = path.as_os_str().to_os_string();
+        lock_name.push(".writer-lock.sqlite3");
+        Ok(Self { conn, lock_path: PathBuf::from(lock_name), writer: None })
     }
 
-    /// Do not replace a running owner, even after a crash: reconciliation is
-    /// an explicit future operation. A stopped owner can be replaced.
+    fn acquire_writer(&mut self) -> Result<()> {
+        if self.writer.is_none() {
+            let lock = Connection::open(&self.lock_path)?;
+            lock.busy_timeout(Duration::ZERO)?;
+            // A write reservation, not a marker file. No lock deletion.
+            lock.execute_batch("BEGIN IMMEDIATE")?;
+            self.writer = Some(lock);
+        }
+        Ok(())
+    }
+
+    /// Reconcile an abandoned heartbeat only after taking the exclusive
+    /// cooperating-writer lock. Never infer death solely from /proc denial.
+    pub fn reconcile_interrupted(&mut self) -> Result<bool> {
+        if self.writer.is_some() {
+            return Err(Error::Conflict);
+        }
+        self.acquire_writer()?;
+        let now = uptime()?;
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "INSERT INTO interruptions(cycle,pid,start_ticks,last_uptime_ms,reconciled_uptime_ms)
+             SELECT cycle,pid,start_ticks,uptime_ms,?1 FROM heartbeat WHERE id=1 AND state='running'",
+            [now],
+        )?;
+        let updated = tx.execute("UPDATE heartbeat SET state='interrupted' WHERE id=1 AND state='running'", [])?;
+        if changed != updated { return Err(Error::Conflict); }
+        tx.commit()?;
+        self.writer.take();
+        Ok(changed == 1)
+    }
+
+    pub fn interruption_count(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT count(*) FROM interruptions", [], |r| r.get(0))?)
+    }
+
+    /// An abandoned running heartbeat requires explicit reconciliation.
     pub fn tick(&mut self) -> Result<i64> {
+        let already_owner = self.writer.is_some();
+        self.acquire_writer()?;
         let r = observe()?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let old: Option<(u32,i64,i64,i64,String)> = tx.query_row(
@@ -114,7 +166,8 @@ impl Ledger {
         let cycle = match old {
             None => 1,
             Some((pid,ticks,cycle,last,state)) => {
-                if state=="running" && (pid!=r.pid || ticks!=r.start_ticks || last>r.uptime_ms) {
+                if state=="running" && (!already_owner || pid!=r.pid || ticks!=r.start_ticks || last>r.uptime_ms) {
+                    self.writer.take();
                     return Err(Error::Conflict);
                 }
                 cycle.checked_add(1).ok_or(Error::Overflow)?
@@ -130,10 +183,12 @@ impl Ledger {
     }
 
     pub fn stop(&mut self) -> Result<()> {
+        if self.writer.is_none() { return Err(Error::NotOwner); }
         let r = observe()?;
         if self.conn.execute("UPDATE heartbeat SET state='stopped'
             WHERE id=1 AND pid=?1 AND start_ticks=?2 AND state='running'",
             params![r.pid,r.start_ticks])? != 1 { return Err(Error::NotOwner); }
+        self.writer.take();
         Ok(())
     }
 
@@ -144,6 +199,7 @@ impl Ledger {
         ).optional()?;
         let Some((pid,start,cycle,last,available,state))=row else {return Ok((Health::Missing,0));};
         if state=="stopped" {return Ok((Health::Stopped,cycle));}
+        if state=="interrupted" {return Ok((Health::Interrupted,cycle));}
         let now=uptime()?;
         let health=if now<last || now-last>12000 {Health::Stale}
             else if proc_identity(pid).ok()!=Some((start,true)) {Health::Unverified}
