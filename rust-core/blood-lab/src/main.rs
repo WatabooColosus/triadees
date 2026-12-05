@@ -3,8 +3,9 @@
 use std::ffi::{c_char, CString};
 use std::time::Instant;
 use triade_core::context::ContextPacket;
-use triade_core::crystal::{conversational_limit, regulate, Risk, Urgency};
-use triade_core::packet::{Binding, Envelope, Intent, Organ, Payload, VERSION};
+use triade_core::crystal::{conversational_limit, regulate, Risk};
+use triade_core::hypothalamus::analyze_rules;
+use triade_core::packet::{Binding, Envelope, Organ, Payload, VERSION};
 use triade_core::governor::Resources;
 use triade_core::model_router::{route, Inventory, Model, Role, Route};
 use triade_model_store_lab::{Store, QWEN};
@@ -98,6 +99,7 @@ fn main() {
     let (advice, hypo_stats) = generate(path,
         "Classify the emotional tone as calm, concerned, angry, or neutral. Output exactly one word.",
         prompt, 12).expect("real hypothalamus generation");
+    let rules = analyze_rules(prompt).expect("bounded rule signals");
     let envelope = Envelope {
         version: VERSION,
         packet_id: "lab-signal-1".into(),
@@ -108,7 +110,7 @@ fn main() {
         evidence_refs: vec![],
         payload: Payload::Signal {
             context: ContextPacket::from_advice(&advice),
-            intent: Intent::Unknown,
+            intent: rules.intent,
         },
     };
     let binding = Binding {
@@ -122,8 +124,9 @@ fn main() {
     println!("RUST_PACKET_BOUND_PASS version=1 kind=signal scope=fixture");
     let mut system = packet.central_system();
     // Independent synthetic risk inputs. No actual Safety classifier yet.
-    let reading = regulate(Risk::Low, Urgency::Medium, 0.0, &[]).expect("Crystal baseline");
-    let limit = conversational_limit(Risk::Low, 0.0, 48).expect("bounded conversation");
+    let reading = regulate(rules.risk, rules.urgency, 0.0, &rules.pv7).expect("Crystal baseline");
+    println!("RUST_PV7_RULES_APPLIED intent={:?} pv7={} source=legacy_rules", rules.intent, reading.pv7_score);
+    let limit = conversational_limit(rules.risk, 0.0, 48).expect("bounded conversation");
     assert_eq!(limit, 32);
     assert!(conversational_limit(Risk::High, 0.0, 48).is_none());
     system.push_str(" No verified memory is available. Be concise and acknowledge uncertainty when necessary.");

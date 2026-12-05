@@ -5,6 +5,7 @@ pub mod capability;
 pub mod context;
 pub mod crystal;
 pub mod governor;
+pub mod hypothalamus;
 pub mod lease;
 pub mod model_router;
 pub mod packet;
