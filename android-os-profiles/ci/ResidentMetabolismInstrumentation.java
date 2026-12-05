@@ -41,7 +41,7 @@ public final class ResidentMetabolismInstrumentation {
  private static void checkBodega(Instrumentation test,Activity activity)throws Exception{
   String root=new java.io.File(activity.getFilesDir(),"local-profiles-v1").getAbsolutePath();
   com.chaquo.python.PyObject profiles=com.chaquo.python.Python.getInstance().getModule("local_profiles");
-  JSONObject account=new JSONObject().put("username","resident-ci-"+java.util.UUID.randomUUID()).put("password","synthetic-test-only");
+  JSONObject account=new JSONObject().put("username","resident-ci-"+java.util.UUID.randomUUID().toString().substring(0,16)).put("password","synthetic-test-only");
   String token=new JSONObject(profiles.callAttr("dispatch",root,"","localRegister",account.toString()).toString()).getString("token");
   String cid=new JSONObject(profiles.callAttr("dispatch",root,token,"localNew","{}").toString()).getString("id");
   String id="resident-ci-"+java.util.UUID.randomUUID();
@@ -67,7 +67,7 @@ public final class ResidentMetabolismInstrumentation {
    if(!indexed)throw new IllegalStateException("Resident Bodega did not produce verified minimized evidence: "+new JSONObject(Monitor.snapshot).optJSONObject("bodega"));
    con=profiles.callAttr("_connect",root);
    try{
-    int count=con.callAttr("execute","SELECT count(*) FROM semantic_turns WHERE turn=?",new String[]{id}).callAttr("fetchone").asList().get(0).toInt();
+    int count=con.callAttr("execute","SELECT count(*) FROM semantic_turns WHERE turn=?",new String[]{id}).callAttr("fetchone").callAttr("__getitem__",0).toInt();
     if(count!=1)throw new IllegalStateException("Resident Bodega vector was not persisted");
    }finally{con.callAttr("close");}
    Monitor.revokeBodega();
