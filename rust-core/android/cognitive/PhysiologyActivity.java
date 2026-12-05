@@ -22,6 +22,10 @@ public final class PhysiologyActivity extends Activity{
     private int selected;
     private Button diagnostic,showPresence,hidePresence,minimize;
     private TextView presenceStatus,modelStatus;
+    private LinearLayout authPanel,organism;
+    private TextView identityStatus;
+    private Button unlockButton,lockButton;
+    private boolean credentialPending;
     private Button downloadModel,importModel,cancelModel;
     private TextView runnerResult;
     private TextView status,central,hypo,resources,missions,answer;
@@ -48,17 +52,25 @@ public final class PhysiologyActivity extends Activity{
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
         root.setPadding(dp(12),dp(12),dp(12),dp(8));
         body=root;
+        authPanel=new LinearLayout(this);authPanel.setOrientation(LinearLayout.VERTICAL);
+        root.addView(authPanel,new LinearLayout.LayoutParams(-1,-2));
+        body=authPanel;
+        identityStatus=section("identityStatus","IDENTIDAD LOCAL · TRÍADE");
+        unlockButton=button("unlock","Desbloquear con credencial del dispositivo",v->requestCredential());
+        lockButton=button("lock","Bloquear acceso",v->{LocalIdentity.lock();query.setText("");ModelProvisioner.cancel();render();});
+        organism=new LinearLayout(this);organism.setOrientation(LinearLayout.VERTICAL);
+        root.addView(organism,new LinearLayout.LayoutParams(-1,0,1));body=organism;
         TextView header=text("TRÍADE  /  OS",25,FG);header.setTypeface(null,Typeface.BOLD);body.addView(header);
         body.addView(text("Agencia Digital Wataboo · laboratorio local",12,MUTED));
         status=section("status","●  SUPERVISOR");
         HorizontalScrollView nav=new HorizontalScrollView(this);nav.setHorizontalScrollBarEnabled(false);
-        LinearLayout strip=new LinearLayout(this);strip.setOrientation(LinearLayout.HORIZONTAL);nav.addView(strip);root.addView(nav);
+        LinearLayout strip=new LinearLayout(this);strip.setOrientation(LinearLayout.HORIZONTAL);nav.addView(strip);organism.addView(nav);
         String[] labels={"Inicio","Central","Hipotálamo","Misiones","Recursos"};
         for(int k=0;k<labels.length;k++){
             final int index=k;Button tab=new Button(this);tab.setAllCaps(false);tab.setText(labels[k]);tab.setTag("nav:"+k);
             tab.setContentDescription("Abrir "+labels[k]);tab.setOnClickListener(v->showPage(index));strip.addView(tab);tabs[k]=tab;
         }
-        scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        scroll=new ScrollView(this);scroll.setFillViewport(true);organism.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout stack=new LinearLayout(this);stack.setOrientation(LinearLayout.VERTICAL);scroll.addView(stack);
         for(int k=0;k<pages.length;k++){pages[k]=new LinearLayout(this);pages[k].setOrientation(LinearLayout.VERTICAL);pages[k].setTag("page:"+k);stack.addView(pages[k]);}
         body=pages[0];
@@ -115,7 +127,24 @@ public final class PhysiologyActivity extends Activity{
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==107&&credentialPending){
+            credentialPending=false;
+            if(result==RESULT_OK)LocalIdentity.acceptDeviceCredential(this);
+            render();
+        }
         if(request==106&&result==RESULT_OK&&data!=null&&usable())ModelProvisioner.importUri(this,data.getData());
+    }
+    private void requestCredential(){
+        if(credentialPending)return;
+        android.app.KeyguardManager k=getSystemService(android.app.KeyguardManager.class);
+        if(k==null||!k.isDeviceSecure()){
+            try{startActivity(new Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS));}catch(RuntimeException ignored){}
+            return;
+        }
+        Intent challenge=k.createConfirmDeviceCredentialIntent("Tríade · acceso local","Confirma la credencial de este dispositivo");
+        if(challenge==null)return;
+        credentialPending=true;
+        try{startActivityForResult(challenge,107);}catch(RuntimeException e){credentialPending=false;}
     }
     private void showPage(int page){
         selected=page;
@@ -130,11 +159,17 @@ public final class PhysiologyActivity extends Activity{
     @Override public void onBackPressed(){if(selected!=0)showPage(0);else super.onBackPressed();}
     private boolean usable(){
         String s=PhysiologyService.state();PhysiologyService.Snapshot snap=PhysiologyService.snapshot();
-        return snap!=null&&SystemClock.elapsedRealtime()-snap.at<=6000&&("running".equals(s)||"resource_limited".equals(s)||"education_blocked".equals(s));
+        return LocalIdentity.unlocked(this)&&snap!=null&&SystemClock.elapsedRealtime()-snap.at<=6000&&("running".equals(s)||"resource_limited".equals(s)||"education_blocked".equals(s));
     }
     private void action(String action){if(usable())startService(new Intent(this,PhysiologyService.class).setAction(action));}
     private String number(long n,String suffix){return n<0?"Desconocido":n+suffix;}
     private void render(){
+        boolean authenticated=LocalIdentity.unlocked(this);
+        organism.setVisibility(authenticated?View.VISIBLE:View.GONE);
+        unlockButton.setVisibility(authenticated?View.GONE:View.VISIBLE);
+        lockButton.setVisibility(authenticated?View.VISIBLE:View.GONE);
+        identityStatus.setText(authenticated?"Sesión local activa · "+LocalIdentity.installation(this):
+            LocalIdentity.configured(this)?"Acceso bloqueado · el organismo puede seguir activo":"Configura el bloqueo de pantalla de Android para acceder");
         String state=PhysiologyService.state();
         PhysiologyService.Snapshot snap=PhysiologyService.snapshot();
         boolean ready=usable()&&snap!=null;
@@ -149,7 +184,7 @@ public final class PhysiologyActivity extends Activity{
         showPresence.setEnabled(ready&&!PhysiologyService.presenceVisible());
         hidePresence.setEnabled(PhysiologyService.presenceVisible());
         minimize.setEnabled(ready);
-        start.setEnabled("stopped".equals(state)||"failed".equals(state));stop.setEnabled(!"stopped".equals(state));
+        start.setEnabled(authenticated&&("stopped".equals(state)||"failed".equals(state)));stop.setEnabled(authenticated&&!"stopped".equals(state));
         learn.setEnabled(ready&&"running".equals(state));cancel.setEnabled(ready);send.setEnabled(ready);diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending());
         if(!ready){
             central.setText("Sin lectura actual");hypo.setText("Sin lectura actual");missions.setText("Sin lectura actual");resources.setText("Sin lectura actual");answer.setText("Sin consulta disponible");runnerResult.setText("Sin lectura actual");return;
@@ -165,10 +200,11 @@ public final class PhysiologyActivity extends Activity{
     @Override protected void onResume(){super.onResume();main.removeCallbacks(refresh);main.post(refresh);}
     @Override protected void onPause(){main.removeCallbacks(refresh);super.onPause();}
     void startPulse(){
+        if(!LocalIdentity.unlocked(this))return;
         if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},99);
         }
         startForegroundService(new Intent(this,PhysiologyService.class));
     }
-    void stopPulse(){stopService(new Intent(this,PhysiologyService.class));}
+    void stopPulse(){if(!LocalIdentity.unlocked(this))return;stopService(new Intent(this,PhysiologyService.class));}
 }

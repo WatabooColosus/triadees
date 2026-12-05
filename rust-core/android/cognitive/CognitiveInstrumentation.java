@@ -184,8 +184,36 @@ public final class CognitiveInstrumentation extends Instrumentation {
         Bundle result=new Bundle();
         try {
             CognitiveBridge b=new CognitiveBridge(getTargetContext());
+            if(!phase.equals("identity"))LocalIdentity.acceptDeviceCredential(getTargetContext());
             eq(b.call(1,false,"",""),-1);
             switch(phase){
+                case "identity":{
+                    LocalIdentity.lock();
+                    if(!LocalIdentity.configured(getTargetContext()))throw new IllegalStateException("CI device credential missing");
+                    PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                    runOnMainSync(a::startPulse);
+                    if(!"stopped".equals(PhysiologyService.state()))throw new IllegalStateException("unauthorized start");
+                    String identity=LocalIdentity.installation(getTargetContext());
+                    if(identity.equals("No disponible")||!identity.equals(LocalIdentity.installation(getTargetContext())))throw new IllegalStateException("identity");
+                    // Test seam: real device credential setup is required, but
+                    // instrumentation does not impersonate the OS challenge UI.
+                    LocalIdentity.acceptDeviceCredential(getTargetContext());
+                    runOnMainSync(a::startPulse);
+                    await(()->PhysiologyService.cycles()>0,"authorized start");
+                    LocalIdentity.lock();
+                    long cycle=PhysiologyService.cycles();
+                    await(()->PhysiologyService.cycles()>cycle,"lock retains pulse");
+                    await(()->visible(a,"identityStatus").contains("Acceso bloqueado"),"locked UI");
+                    if(LocalIdentity.unlocked(getTargetContext()))throw new IllegalStateException("lock");
+                    getTargetContext().startService(new android.content.Intent(getTargetContext(),PhysiologyService.class).setAction(PhysiologyService.DIAGNOSTIC));
+                    android.os.SystemClock.sleep(500);
+                    if(PhysiologyService.diagnosticPending()||!PhysiologyService.diagnosticResult().startsWith("Sin diagnóstico"))throw new IllegalStateException("locked command admitted");
+                    getTargetContext().stopService(new android.content.Intent(getTargetContext(),PhysiologyService.class));
+                    await(()->"stopped".equals(PhysiologyService.state()),"clean stop");
+                    runOnMainSync(a::finish);
+                    result.putString("central","IDENTITY_PASS locked_start_denied=true locked_command_denied=true pulse_retained=true credential_ui_tested=false production=false");
+                    break;
+                }
                 case "model-install":{
                     java.io.File dir=getTargetContext().getFilesDir();
                     java.io.File bad=new java.io.File(dir,"bad-model.gguf");

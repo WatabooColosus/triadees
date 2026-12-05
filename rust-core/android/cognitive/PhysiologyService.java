@@ -63,6 +63,7 @@ public final class PhysiologyService extends Service{
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent!=null&&STOP.equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
+        if(!LocalIdentity.unlocked(this)){if(!active)stopSelf();return START_NOT_STICKY;}
         if(intent!=null&&(SHOW_PRESENCE.equals(intent.getAction())||HIDE_PRESENCE.equals(intent.getAction()))){
             if(!active){stopSelf();return START_NOT_STICKY;}
             if(SHOW_PRESENCE.equals(intent.getAction()))presence.show();else presence.hide();
@@ -74,7 +75,7 @@ public final class PhysiologyService extends Service{
             diagnosticPending=true;diagnosticResult="Diagnóstico solicitado";
             worker.post(()->{
                 try{
-                    if(!active||!opened){diagnosticResult="Central no disponible";return;}
+                    if(!active||!opened||!LocalIdentity.unlocked(this)){diagnosticResult="Central no disponible";return;}
                     int code=bridge.call(9,true,"","");
                     diagnosticResult=code>0?"Diagnóstico verificado · misión "+code:"No verificado · código "+code;
                 }catch(RuntimeException error){diagnosticResult="Diagnóstico no verificado";}
@@ -87,7 +88,7 @@ public final class PhysiologyService extends Service{
             final String input=intent.getStringExtra("input");
             if(input==null||input.trim().isEmpty()||input.length()>2048){queryResult="Entrada inválida";return START_NOT_STICKY;}
             worker.post(()->{
-                if(!active||!opened){queryResult="Central no disponible";return;}
+                if(!active||!opened||!LocalIdentity.unlocked(this)){queryResult="Central no disponible";return;}
                 int code=bridge.call(2,true,"ui:"+java.util.UUID.randomUUID(),input);
                 switch(code){
                     case 10:queryResult="Desconocido";break;
@@ -104,7 +105,7 @@ public final class PhysiologyService extends Service{
         if(intent!=null&&(EDUCATE.equals(intent.getAction())||CANCEL_EDUCATION.equals(intent.getAction()))){
             if(!active){stopSelf();return START_NOT_STICKY;}
             final int op=EDUCATE.equals(intent.getAction())?12:14;
-            worker.post(()->{if(active&&opened){int code=bridge.call(op,true,"","");actionResult=code==0?(op==12?"Autorización: 2 pasos":"Autorización cancelada"):"Acción no ejecutada ("+code+")";}});
+            worker.post(()->{if(active&&opened&&LocalIdentity.unlocked(this)){int code=bridge.call(op,true,"","");actionResult=code==0?(op==12?"Autorización: 2 pasos":"Autorización cancelada"):"Acción no ejecutada ("+code+")";}});
             return START_NOT_STICKY;
         }
         if(active)return START_NOT_STICKY;
