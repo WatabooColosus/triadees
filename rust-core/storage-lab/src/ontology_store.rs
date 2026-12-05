@@ -194,6 +194,10 @@ impl OntologyStore{
         }
         q.missions(&self.scope,&state.matrix).map_err(invalid)
     }
+    pub(crate) fn assessment_reports(&self)->Result<Vec<Report>>{
+        let (state,_)=replay(&self.conn,&self.scope)?;
+        Ok(state.assessments.into_iter().map(|(_,_,r)|r).collect())
+    }
     pub(crate) fn pending_handoff(&self,run:&str)->Result<Option<Envelope>>{
         let (state,_)=replay(&self.conn,&self.scope)?;
         Ok(state.pending.get(run).cloned())

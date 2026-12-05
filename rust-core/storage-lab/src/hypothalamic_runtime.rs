@@ -1,0 +1,36 @@
+//! Owned subsystem inside Central. Crystal synthesizes lived and recalled
+//! experiences; ontology structures knowledge; Qualia proposes needs.
+//! This adapter has no scheduler, grants or authority over neurons.
+use crate::{Error,Result,ontology_store::OntologyStore};
+use std::path::Path;
+use triade_core::{crystal::{ExperienceFusion,LivedQuery,fuse_experiences},hybrid::ResultRecord,
+    ontology::{Triple,Polarity},ontology_qualia::Mission,packet::Envelope,trainer::{IndependentEvidence,Case}};
+pub struct CognitiveFrame {
+    pub crystal:ExperienceFusion,
+    pub needs:Vec<Mission>,
+}
+pub(crate) struct HypothalamicRuntime{ontology:OntologyStore}
+impl HypothalamicRuntime{
+    pub(crate) fn open(path:&Path,scope:&str)->Result<Self>{Ok(Self{ontology:OntologyStore::open(path,scope)?})}
+    pub(crate) fn query(&self,input:&str)->Result<ResultRecord>{
+        self.ontology.symbolic_batch(&[input.into()],true)?.pop().ok_or(Error::Conflict)
+    }
+    pub(crate) fn integrate(&self,lived:Vec<LivedQuery>,focus:Option<&Triple>)->Result<CognitiveFrame>{
+        let assessments=self.ontology.assessment_reports()?;
+        let crystal=fuse_experiences(lived,&assessments,focus).ok_or(Error::InvalidInput)?;
+        let observations:Vec<_>=crystal.lived.iter().map(|e|(e.reference.clone(),e.query.clone())).collect();
+        // Qualia receives the fused experience inventory and checks its needs
+        // against CURRENT ontology, not the recorded historical answer.
+        let needs=self.ontology.qualia_missions(&observations)?;
+        Ok(CognitiveFrame{crystal,needs})
+    }
+    pub(crate) fn seed_from_trusted_adapter(&mut self,key:&str,t:&Triple,p:Polarity,source:&str,review:&str,time:i64)->Result<String>{
+        self.ontology.seed_from_trusted_adapter(key,t,p,source,review,time)
+    }
+    pub(crate) fn propose(&mut self,run:&str,source:&str,time:i64,raw:&str)->Result<String>{self.ontology.propose(run,source,time,raw)}
+    pub(crate) fn pending_handoff(&self,run:&str)->Result<Option<Envelope>>{self.ontology.pending_handoff(run)}
+    pub(crate) fn assess_from_trusted_adapter(&mut self,run:&str,time:i64,e:&[IndependentEvidence],c:&[Case])->Result<String>{
+        self.ontology.assess_from_trusted_adapter(run,time,e,c)
+    }
+    pub(crate) fn integrity(&self)->Result<String>{self.ontology.integrity()}
+}

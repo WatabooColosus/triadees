@@ -1,6 +1,6 @@
 use std::path::Path;
 use triade_core::{ontology::{Triple,Relation,Answer},hybrid::ResultKind,trainer::{Case,Expected,IndependentEvidence},ontology::Polarity};
-use triade_storage_lab::runtime::{Runtime,Grants,MessageKind};
+use triade_storage_lab::runtime::{Central as Runtime,Grants,MessageKind};
 fn t(a:&str,b:&str)->Triple{Triple{subject:a.into(),relation:Relation::IsA,object:b.into()}}
 fn grants()->Grants<'static>{Grants{scope:"lab",query:true,learning:true,diagnostic:true}}
 fn main(){
@@ -20,6 +20,12 @@ fn main(){
                 assert_eq!(q.model_calls,0);
             }
             assert!(r.query(g,"obs1","¿a es un tipo de b?").is_err());
+            let frame=r.cognitive_frame(g,Some(&t("a","b"))).unwrap();
+            assert_eq!(frame.crystal.lived.len(),2);
+            assert_eq!(frame.crystal.recalled_refs.len(),2);
+            assert_eq!(frame.crystal.historical_unknown,2);
+            assert_eq!(frame.needs.len(),1);
+            assert!(r.cognitive_frame(Grants{query:false,..g},None).is_err());
             assert_eq!(r.missions(g).unwrap().len(),1);
             assert!(r.stage_need(Grants{learning:false,..g},"r1",&t("a","b")).is_err());
             r.stage_need(g,"r1",&t("a","b")).unwrap();
@@ -51,6 +57,16 @@ fn main(){
             let q=r.query(g,"post","¿a es un tipo de c?").unwrap();
             assert!(matches!(q.kind,ResultKind::Symbolic{answer:Answer::Supported(p),..} if p.len()==2));
             assert_eq!(q.model_calls,0);
+            let frame=r.cognitive_frame(g,Some(&t("a","b"))).unwrap();
+            assert_eq!(frame.crystal.lived.len(),3);
+            assert_eq!(frame.crystal.recalled_refs.len(),3);
+            assert_eq!(frame.crystal.historical_unknown,2);
+            assert_eq!(frame.crystal.reviewed_lessons,1);
+            assert!(frame.needs.is_empty());
+            let unrelated=r.cognitive_frame(g,Some(&t("d","e"))).unwrap();
+            assert_eq!(unrelated.crystal.lived.len(),3);
+            assert!(unrelated.crystal.recalled_refs.is_empty());
+            println!("CENTRAL_HYPOTHALAMUS_PASS lived=3 recalled=3 historical_unknown=2 reviewed=1 current_needs=0 production=false");
             assert!(r.missions(g).unwrap().is_empty());
             assert!(r.integrity(g).unwrap());
             assert!(Runtime::open(root,"lab",g).is_err());

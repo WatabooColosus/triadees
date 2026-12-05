@@ -1,15 +1,15 @@
 //! Single scoped laboratory facade. Trusted adapter flags are not authentication.
 //! Cooperating callers only; no production data or automatic model execution.
-use crate::{Error,Result,Store,life::Ledger,physiology::Journal,ontology_store::OntologyStore};
+use crate::{Error,Result,Store,life::Ledger,physiology::Journal,hypothalamic_runtime::{HypothalamicRuntime,CognitiveFrame}};
 use rusqlite::{params,Connection,TransactionBehavior,OptionalExtension};
 use std::{path::Path,time::Duration};
-use triade_core::{adaptive::Planner,hybrid::{ResultRecord,ResultKind},ontology::{Triple,Relation,Polarity},
+use triade_core::{adaptive::Planner,hybrid::{ResultRecord,ResultKind},ontology::{Triple,Relation,Polarity,Answer},crystal::{LivedQuery,ExperiencedOutcome},
     ontology_qualia::{Mission,Target,Action},trainer::{IndependentEvidence,Case}};
 
 const APP_ID:i32=0x5452554e;
 const SCHEMA:&str="
 CREATE TABLE runtime_meta(id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL);
-CREATE TABLE observations(ref TEXT PRIMARY KEY, subject TEXT NOT NULL, relation TEXT NOT NULL, object TEXT NOT NULL);
+CREATE TABLE observations(ref TEXT PRIMARY KEY, subject TEXT NOT NULL, relation TEXT NOT NULL, object TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT 'unrecorded');
 CREATE TABLE lessons(run TEXT PRIMARY KEY, subject TEXT NOT NULL, relation TEXT NOT NULL, object TEXT NOT NULL,
  state TEXT NOT NULL CHECK(state IN ('intent','proposed','assessment_intent','reviewed','rejected','uncertain')),
  receipt TEXT);
@@ -32,11 +32,14 @@ pub enum MessageKind{LearningNeed,CompetencyProposal}
 impl MessageKind{fn key(self)->&'static str{match self{Self::LearningNeed=>"learning_need",Self::CompetencyProposal=>"competency_proposal"}}}
 #[derive(Clone,Copy)]
 pub struct Grants<'a>{pub scope:&'a str,pub query:bool,pub learning:bool,pub diagnostic:bool}
-pub struct Runtime{
-    scope:String, conn:Connection, _writer:Connection, ontology:OntologyStore,
+/// Central owns the logical process and dispatch; Hypothalamus owns its cognitive subsystem.
+pub struct Central{
+    scope:String, conn:Connection, _writer:Connection, hypothalamus:HypothalamicRuntime,
     life:Ledger, queue:Store, physiology:Journal, planner:Planner,
 }
-impl Runtime{
+/// Compatibility name for existing laboratory consumers.
+pub type Runtime=Central;
+impl Central{
     pub fn open(root:&Path,scope:&str,grants:Grants<'_>)->Result<Self>{
         if !valid(scope)||scope!=grants.scope||!grants.query||!root.is_dir(){return Err(Error::NotOwner);}
         let lock=Connection::open(root.join("runtime-writer.sqlite3"))?;
@@ -50,30 +53,34 @@ impl Runtime{
         let count:i64=tx.query_row("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
         if app==0&&version==0&&count==0{
             tx.pragma_update(None,"application_id",APP_ID)?;
-            tx.pragma_update(None,"user_version",2)?;
+            tx.pragma_update(None,"user_version",3)?;
             tx.execute_batch(SCHEMA)?;
             tx.execute("INSERT INTO runtime_meta VALUES(1,?1)",[scope])?;
-        }else if app!=APP_ID||version!=2{return Err(Error::ForeignDatabase);}
+        }else if app!=APP_ID||!matches!(version,2|3){return Err(Error::ForeignDatabase);}
         let saved:String=tx.query_row("SELECT scope FROM runtime_meta WHERE id=1",[],|r|r.get(0))?;
         if saved!=scope{return Err(Error::NotOwner);}
+        if version==2 {
+            tx.execute("ALTER TABLE observations ADD COLUMN outcome TEXT NOT NULL DEFAULT 'unrecorded'",[])?;
+            tx.pragma_update(None,"user_version",3)?;
+        }
         // An abandoned cross-database effect is never automatically replayed.
         tx.execute("UPDATE lessons SET state='uncertain' WHERE state IN ('intent','assessment_intent')",[])?;
         tx.execute("UPDATE neural_messages SET state='uncertain' WHERE state='delivering'",[])?;
         tx.commit()?;
         conn.pragma_update(None,"journal_mode","WAL")?;
         conn.pragma_update(None,"synchronous","FULL")?;
-        let ontology=OntologyStore::open(&root.join("ontology.sqlite3"),scope)?;
+        let hypothalamus=HypothalamicRuntime::open(&root.join("ontology.sqlite3"),scope)?;
         let life=Ledger::open(&root.join("life.sqlite3"))?;
         let queue=Store::open(&root.join("queue.sqlite3"))?;
         let physiology=Journal::open(&root.join("physiology.sqlite3"))?;
-        Ok(Self{scope:scope.into(),conn,_writer:lock,ontology,life,queue,physiology,planner:Planner::default()})
+        Ok(Self{scope:scope.into(),conn,_writer:lock,hypothalamus,life,queue,physiology,planner:Planner::default()})
     }
     fn check(&self,g:Grants<'_>,learning:bool)->Result<()>{
         if g.scope!=self.scope||!g.query||(learning&&!g.learning){Err(Error::NotOwner)}else{Ok(())}
     }
     pub fn seed_from_trusted_adapter(&mut self,g:Grants<'_>,key:&str,t:&Triple,source:&str,review:&str,time:i64)->Result<String>{
         self.check(g,true)?;
-        self.ontology.seed_from_trusted_adapter(key,t,Polarity::Supports,source,review,time)
+        self.hypothalamus.seed_from_trusted_adapter(key,t,Polarity::Supports,source,review,time)
     }
     pub fn query(&mut self,g:Grants<'_>,reference:&str,input:&str)->Result<ResultRecord>{
         self.check(g,false)?;
@@ -81,22 +88,33 @@ impl Runtime{
         let duplicate:i64=self.conn.query_row("SELECT count(*) FROM observations WHERE ref=?1",[reference],|r|r.get(0))?;
         let count:i64=self.conn.query_row("SELECT count(*) FROM observations",[],|r|r.get(0))?;
         if duplicate!=0||count>=256{return Err(Error::Conflict);}
-        let r=self.ontology.symbolic_batch(&[input.to_owned()],true)?.pop().ok_or(Error::Conflict)?;
-        if let ResultKind::Symbolic{query,..}=&r.kind{
-            self.conn.execute("INSERT INTO observations VALUES(?1,?2,?3,?4)",
-                params![reference,query.subject,rel(query.relation),query.object])?;
+        let r=self.hypothalamus.query(input)?;
+        if let ResultKind::Symbolic{query,answer}=&r.kind{
+            let outcome=match answer{Answer::Supported(_)=>"supported",Answer::Refuted(_)=>"refuted",Answer::Unknown=>"unknown",Answer::Conflict=>"conflict",Answer::BudgetExceeded=>"budget"};
+            self.conn.execute("INSERT INTO observations VALUES(?1,?2,?3,?4,?5)",
+                params![reference,query.subject,rel(query.relation),query.object,outcome])?;
         }
         Ok(r)
     }
-    pub fn missions(&self,g:Grants<'_>)->Result<Vec<Mission>>{
+    pub fn cognitive_frame(&self,g:Grants<'_>,focus:Option<&Triple>)->Result<CognitiveFrame>{
         self.check(g,false)?;
-        let mut stmt=self.conn.prepare("SELECT ref,subject,relation,object FROM observations ORDER BY rowid")?;
-        let mut rows=stmt.query([])?;let mut observations=Vec::new();
+        let mut stmt=self.conn.prepare("SELECT ref,subject,relation,object,outcome FROM observations ORDER BY rowid")?;
+        let mut rows=stmt.query([])?;let mut lived=Vec::new();
         while let Some(r)=rows.next()?{
             let relation:String=r.get(2)?;
-            observations.push((r.get(0)?,Triple{subject:r.get(1)?,relation:parse(&relation)?,object:r.get(3)?}));
+            let outcome:String=r.get(4)?;
+            let outcome=match outcome.as_str(){
+                "supported"=>ExperiencedOutcome::Supported,"refuted"=>ExperiencedOutcome::Refuted,
+                "unknown"=>ExperiencedOutcome::Unknown,"conflict"=>ExperiencedOutcome::Conflict,
+                "budget"=>ExperiencedOutcome::BudgetExceeded,"unrecorded"=>ExperiencedOutcome::Unrecorded,
+                _=>return Err(Error::Conflict),
+            };
+            lived.push(LivedQuery{reference:r.get(0)?,query:Triple{subject:r.get(1)?,relation:parse(&relation)?,object:r.get(3)?},outcome});
         }
-        let mut missions=self.ontology.qualia_missions(&observations)?;
+        self.hypothalamus.integrate(lived,focus)
+    }
+    pub fn missions(&self,g:Grants<'_>)->Result<Vec<Mission>>{
+        let mut missions=self.cognitive_frame(g,None)?.needs;
         // Suppress targets with a pending or uncertain cross-store effect.
         let mut filtered=Vec::new();
         for m in missions.drain(..){
@@ -143,9 +161,9 @@ impl Runtime{
             params![run,t.subject,rel(t.relation),t.object])?;
         tx.commit()?;
         let raw=format!("H\t{}\t{}\t{}\tsupports",t.subject,rel(t.relation),t.object);
-        let receipt=self.ontology.propose(run,source,time,&raw)?;
+        let receipt=self.hypothalamus.propose(run,source,time,&raw)?;
         if receipt!="proposed=1:concepts=0:duplicates=0"{return Err(Error::Conflict);}
-        let handoff=self.ontology.pending_handoff(run)?.ok_or(Error::Conflict)?;
+        let handoff=self.hypothalamus.pending_handoff(run)?.ok_or(Error::Conflict)?;
         use triade_core::packet::{Binding,Organ};
         handoff.validate(&Binding{scope:&self.scope,run_id:run,producer:Organ::Creator,receiver:Organ::Trainer,now_ms:time as u64}).map_err(|_|Error::InvalidInput)?;
         let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -158,7 +176,7 @@ impl Runtime{
     }
     pub fn assess_from_trusted_adapter(&mut self,g:Grants<'_>,run:&str,time:i64,evidence:&[IndependentEvidence],cases:&[Case])->Result<String>{
         self.check(g,true)?;
-        let handoff=self.ontology.pending_handoff(run)?.ok_or(Error::Conflict)?;
+        let handoff=self.hypothalamus.pending_handoff(run)?.ok_or(Error::Conflict)?;
         use triade_core::packet::{Binding,Organ};
         if time<=0{return Err(Error::InvalidInput);}
         handoff.validate(&Binding{scope:&self.scope,run_id:run,producer:Organ::Creator,receiver:Organ::Trainer,now_ms:time as u64}).map_err(|_|Error::InvalidInput)?;
@@ -166,7 +184,7 @@ impl Runtime{
         if tx.execute("UPDATE neural_messages SET state='delivering' WHERE run=?1 AND kind='competency_proposal' AND reference=?2 AND state='pending'",params![run,handoff.packet_id])?!=1{return Err(Error::Conflict);}
         if tx.execute("UPDATE lessons SET state='assessment_intent',receipt=NULL WHERE run=?1 AND state='proposed'",[run])?!=1{return Err(Error::Conflict);}
         tx.commit()?;
-        let receipt=self.ontology.assess_from_trusted_adapter(run,time,evidence,cases)?;
+        let receipt=self.hypothalamus.assess_from_trusted_adapter(run,time,evidence,cases)?;
         let state=if receipt.starts_with("ImprovedExperimental:"){"reviewed"}else{"rejected"};
         let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if tx.execute("UPDATE lessons SET state=?1,receipt=?2 WHERE run=?3 AND state='assessment_intent'",params![state,receipt,run])?!=1{return Err(Error::Conflict);}
@@ -188,6 +206,6 @@ impl Runtime{
     pub fn integrity(&self,g:Grants<'_>)->Result<bool>{
         self.check(g,false)?;
         let own:String=self.conn.query_row("PRAGMA integrity_check",[],|r|r.get(0))?;
-        Ok(own=="ok"&&self.ontology.integrity()?=="ok"&&self.life.integrity()?=="ok"&&self.queue.integrity()?=="ok"&&self.physiology.integrity()?=="ok")
+        Ok(own=="ok"&&self.hypothalamus.integrity()?=="ok"&&self.life.integrity()?=="ok"&&self.queue.integrity()?=="ok"&&self.physiology.integrity()?=="ok")
     }
 }

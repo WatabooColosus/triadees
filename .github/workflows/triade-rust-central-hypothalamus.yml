@@ -1,0 +1,180 @@
+name: Tríade Rust M09 Central Hypothalamus architecture
+on:
+  push:
+    branches: [triade-rust-central-hypothalamus-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-central-hypothalamus.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  life:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: rust-core/storage-lab
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --locked --all-targets
+      - run: cargo +1.85.1 build --locked --release --bin life-probe --bin metabolic-runner-probe --bin supervisor-recovery-probe --bin hardware-probe --bin physiology-probe --bin ontology-store-probe --bin ontology-generalization-probe --bin unified-runtime-probe
+      - name: Measure live process and clean stop on Linux
+        run: |
+          bash life-check.sh target/release/life-probe "$RUNNER_TEMP/life.sqlite3" host
+          mkdir host-evidence
+          mv life-*.txt host-evidence/
+          target/release/hardware-probe | tee host-evidence/hardware.txt
+          grep -Fx 'HARDWARE_OBSERVATION_PASS thermal_severity=unknown inference=blocked formation=blocked production=false' host-evidence/hardware.txt
+          P=target/release/metabolic-runner-probe
+          "$P" "$RUNNER_TEMP/metabolic-life.sqlite3" "$RUNNER_TEMP/metabolic-queue.sqlite3" run | tee host-evidence/metabolic-run.txt
+          "$P" "$RUNNER_TEMP/metabolic-life.sqlite3" "$RUNNER_TEMP/metabolic-queue.sqlite3" verify | tee host-evidence/metabolic-verify.txt
+          grep -Fx 'METABOLIC_RUNNER_RECOVERY_PASS cycles=3 verified_missions=3 result=42 thermal=unknown inference=blocked production=false' host-evidence/metabolic-verify.txt
+          P=target/release/supervisor-recovery-probe
+          L="$RUNNER_TEMP/recovery-life.sqlite3"; Q="$RUNNER_TEMP/recovery-queue.sqlite3"
+          rc=0; "$P" "$L" "$Q" interrupt > host-evidence/recovery-interrupt.txt || rc=$?
+          test "$rc" = 77
+          grep -Fx 'SUPERVISOR_INTERRUPTION_ARMED cycle=1 running_mission=2 live_recovery_denied=true' host-evidence/recovery-interrupt.txt
+          "$P" "$L" "$Q" recover | tee host-evidence/recovery-reconcile.txt
+          "$P" "$L" "$Q" verify | tee host-evidence/recovery-verify.txt
+          grep -Fx 'SUPERVISOR_RECOVERY_PASS completed=2 uncertain=1 replayed=0 interruptions=1 production=false' host-evidence/recovery-verify.txt
+          P=target/release/physiology-probe
+          J="$RUNNER_TEMP/physiology-journal.sqlite3"; L="$RUNNER_TEMP/physiology-life.sqlite3"; Q="$RUNNER_TEMP/physiology-queue.sqlite3"
+          rc=0; "$P" "$J" "$L" "$Q" interrupt > host-evidence/physiology-interrupt.txt || rc=$?
+          test "$rc" = 77
+          "$P" "$J" "$L" "$Q" recover
+          "$P" "$J" "$L" "$Q" verify | tee host-evidence/physiology-verify.txt
+          grep -Fx 'PHYSIOLOGY_RECOVERY_PASS verified=1 uncertain=1 model_blocked=2 runner_completed=2 replayed=0 production=false' host-evidence/physiology-verify.txt
+          P=target/release/ontology-store-probe
+          DB="$RUNNER_TEMP/ontology.sqlite3"
+          for phase in propose qualia-before assess verify qualia-after revoke verify-revoked qualia-before; do "$P" "$DB" "$phase" | tee -a host-evidence/ontology.txt; done
+          grep -Fx 'ONTOLOGY_PERSISTENCE_PASS events=3 transfer=true replayed_assessment=true model_calls=0 production=false' host-evidence/ontology.txt
+          grep -Fx 'ONTOLOGY_REVOCATION_PASS events=4 dependent_answer_unknown=true production=false' host-evidence/ontology.txt
+          test "$(grep -Fxc 'QUALIA_GAP_PASS missions=1 observations=2 production=false' host-evidence/ontology.txt)" = 2
+          grep -Fx 'QUALIA_RESOLUTION_PASS missions=0 production=false' host-evidence/ontology.txt
+          G="$RUNNER_TEMP/generalization"; mkdir "$G"
+          for phase in baseline teach retention revoke revoked; do target/release/ontology-generalization-probe "$G" "$phase" | tee -a host-evidence/generalization.txt; done
+          grep -Fx 'GENERALIZATION_PASS phase=baseline domains=3 correct=9/12 supported=3 model_calls=0 synthetic=true production=false' host-evidence/generalization.txt
+          grep -Fx 'GENERALIZATION_PASS phase=retention domains=3 correct=12/12 supported=6 model_calls=0 synthetic=true production=false' host-evidence/generalization.txt
+          grep -Fx 'GENERALIZATION_PASS phase=revoked domains=3 correct=9/12 supported=3 model_calls=0 synthetic=true production=false' host-evidence/generalization.txt
+          R="$RUNNER_TEMP/unified"; mkdir "$R"
+          for phase in observe propose assess verify; do target/release/unified-runtime-probe "$R" "$phase" | tee -a host-evidence/unified.txt; done
+          grep -Fx 'UNIFIED_RUNTIME_PASS learning_reviewed=1 transfer=true diagnostic_verified=true model_calls=0 production=false' host-evidence/unified.txt
+          grep -Fx 'NEURAL_INTERCONNECT_PASS need_delivered=1 proposal_delivered=1 duplicate_blocked=true production=false' host-evidence/unified.txt
+          R="$RUNNER_TEMP/neural-interrupt"; mkdir "$R"
+          target/release/unified-runtime-probe "$R" observe
+          rc=0; target/release/unified-runtime-probe "$R" interrupt || rc=$?
+          test "$rc" = 77
+          target/release/unified-runtime-probe "$R" recover | tee host-evidence/neural-recovery.txt
+          grep -Fx 'NEURAL_RECOVERY_PASS uncertain=1 replayed=0 production=false' host-evidence/neural-recovery.txt
+          grep -Fx 'CENTRAL_HYPOTHALAMUS_PASS lived=3 recalled=3 historical_unknown=2 reviewed=1 current_needs=0 production=false' host-evidence/unified.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - run: sdkmanager 'ndk;28.2.13676358'
+      - name: Build Android ARM64 and x86_64
+        run: |
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android24-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android24-clang"
+          export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+          export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+          export AR_aarch64_linux_android="$NDK/llvm-ar"
+          export AR_x86_64_linux_android="$NDK/llvm-ar"
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.85.1 build --locked --release --bin life-probe --bin metabolic-runner-probe --bin supervisor-recovery-probe --bin hardware-probe --bin physiology-probe --bin ontology-store-probe --bin ontology-generalization-probe --bin unified-runtime-probe --target "$target"
+          done
+      - name: Measure live process and clean stop on Android
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name rustlife --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd rustlife -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          D=/data/local/tmp/triade-life-lab
+          adb shell mkdir -p "$D"
+          adb push target/x86_64-linux-android/release/hardware-probe "$D/"
+          adb shell chmod 700 "$D/hardware-probe"
+          adb shell "$D/hardware-probe" | tr -d '\r' | tee hardware-android.txt
+          grep -Fx 'HARDWARE_OBSERVATION_PASS thermal_severity=unknown inference=blocked formation=blocked production=false' hardware-android.txt
+          adb push target/x86_64-linux-android/release/life-probe "$D/"
+          adb shell chmod 700 "$D/life-probe"
+          bash life-check.sh "$D/life-probe" "$D/life.sqlite3" android
+          adb push target/x86_64-linux-android/release/metabolic-runner-probe "$D/"
+          adb shell chmod 700 "$D/metabolic-runner-probe"
+          adb shell "$D/metabolic-runner-probe" "$D/metabolic-life.sqlite3" "$D/metabolic-queue.sqlite3" run | tr -d '\r' | tee metabolic-run.txt
+          adb shell "$D/metabolic-runner-probe" "$D/metabolic-life.sqlite3" "$D/metabolic-queue.sqlite3" verify | tr -d '\r' | tee metabolic-verify.txt
+          grep -Fx 'METABOLIC_RUNNER_RECOVERY_PASS cycles=3 verified_missions=3 result=42 thermal=unknown inference=blocked production=false' metabolic-verify.txt
+          adb push target/x86_64-linux-android/release/supervisor-recovery-probe "$D/"
+          P="$D/supervisor-recovery-probe"; L="$D/recovery-life.sqlite3"; Q="$D/recovery-queue.sqlite3"
+          adb shell chmod 700 "$P"
+          rc=0; adb shell "$P" "$L" "$Q" interrupt > recovery-interrupt.txt || rc=$?
+          test "$rc" = 77
+          tr -d '\r' < recovery-interrupt.txt | grep -Fx 'SUPERVISOR_INTERRUPTION_ARMED cycle=1 running_mission=2 live_recovery_denied=true'
+          adb shell "$P" "$L" "$Q" recover | tr -d '\r' | tee recovery-reconcile.txt
+          adb shell "$P" "$L" "$Q" verify | tr -d '\r' | tee recovery-verify.txt
+          grep -Fx 'SUPERVISOR_RECOVERY_PASS completed=2 uncertain=1 replayed=0 interruptions=1 production=false' recovery-verify.txt
+          adb push target/x86_64-linux-android/release/physiology-probe "$D/"
+          P="$D/physiology-probe"; J="$D/physiology-journal.sqlite3"; L="$D/physiology-life.sqlite3"; Q="$D/physiology-queue.sqlite3"
+          adb shell chmod 700 "$P"
+          rc=0; adb shell "$P" "$J" "$L" "$Q" interrupt > physiology-interrupt.txt || rc=$?
+          test "$rc" = 77
+          adb shell "$P" "$J" "$L" "$Q" recover
+          adb shell "$P" "$J" "$L" "$Q" verify | tr -d '\r' | tee physiology-verify.txt
+          grep -Fx 'PHYSIOLOGY_RECOVERY_PASS verified=1 uncertain=1 model_blocked=2 runner_completed=2 replayed=0 production=false' physiology-verify.txt
+          adb push target/x86_64-linux-android/release/ontology-store-probe "$D/"
+          P="$D/ontology-store-probe"; DB="$D/ontology.sqlite3"
+          adb shell chmod 700 "$P"
+          for phase in propose qualia-before assess verify qualia-after revoke verify-revoked qualia-before; do adb shell "$P" "$DB" "$phase" | tr -d '\r' | tee -a ontology-android.txt; done
+          grep -Fx 'ONTOLOGY_PERSISTENCE_PASS events=3 transfer=true replayed_assessment=true model_calls=0 production=false' ontology-android.txt
+          grep -Fx 'ONTOLOGY_REVOCATION_PASS events=4 dependent_answer_unknown=true production=false' ontology-android.txt
+          test "$(grep -Fxc 'QUALIA_GAP_PASS missions=1 observations=2 production=false' ontology-android.txt)" = 2
+          grep -Fx 'QUALIA_RESOLUTION_PASS missions=0 production=false' ontology-android.txt
+          adb push target/x86_64-linux-android/release/ontology-generalization-probe "$D/"
+          adb shell chmod 700 "$D/ontology-generalization-probe"
+          G="$D/generalization"; adb shell mkdir "$G"
+          for phase in baseline teach retention revoke revoked; do adb shell "$D/ontology-generalization-probe" "$G" "$phase" | tr -d '\r' | tee -a generalization-android.txt; done
+          grep -Fx 'GENERALIZATION_PASS phase=baseline domains=3 correct=9/12 supported=3 model_calls=0 synthetic=true production=false' generalization-android.txt
+          grep -Fx 'GENERALIZATION_PASS phase=retention domains=3 correct=12/12 supported=6 model_calls=0 synthetic=true production=false' generalization-android.txt
+          grep -Fx 'GENERALIZATION_PASS phase=revoked domains=3 correct=9/12 supported=3 model_calls=0 synthetic=true production=false' generalization-android.txt
+          adb push target/x86_64-linux-android/release/unified-runtime-probe "$D/"
+          adb shell chmod 700 "$D/unified-runtime-probe"
+          R="$D/unified"; adb shell mkdir "$R"
+          for phase in observe propose assess verify; do adb shell "$D/unified-runtime-probe" "$R" "$phase" | tr -d '\r' | tee -a unified-android.txt; done
+          grep -Fx 'UNIFIED_RUNTIME_PASS learning_reviewed=1 transfer=true diagnostic_verified=true model_calls=0 production=false' unified-android.txt
+          grep -Fx 'NEURAL_INTERCONNECT_PASS need_delivered=1 proposal_delivered=1 duplicate_blocked=true production=false' unified-android.txt
+          R="$D/neural-interrupt"; adb shell mkdir "$R"
+          adb shell "$D/unified-runtime-probe" "$R" observe
+          rc=0; adb shell "$D/unified-runtime-probe" "$R" interrupt || rc=$?
+          test "$rc" = 77
+          adb shell "$D/unified-runtime-probe" "$R" recover | tr -d '\r' | tee neural-recovery-android.txt
+          grep -Fx 'NEURAL_RECOVERY_PASS uncertain=1 replayed=0 production=false' neural-recovery-android.txt
+          grep -Fx 'CENTRAL_HYPOTHALAMUS_PASS lived=3 recalled=3 historical_unknown=2 reviewed=1 current_needs=0 production=false' unified-android.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: central-hypothalamus-evidence
+          path: |
+            rust-core/storage-lab/host-evidence/
+            rust-core/storage-lab/life-*.txt
+            rust-core/storage-lab/metabolic-*.txt
+            rust-core/storage-lab/recovery-*.txt
+            rust-core/storage-lab/hardware-android.txt
+            rust-core/storage-lab/physiology-*.txt
+            rust-core/storage-lab/ontology-android.txt
+            rust-core/storage-lab/generalization-android.txt
+            rust-core/storage-lab/unified-android.txt
+            rust-core/storage-lab/neural-recovery-android.txt
+            rust-core/storage-lab/emulator.log

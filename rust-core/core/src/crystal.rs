@@ -140,3 +140,45 @@ mod tests {
         assert!(regulate(Risk::Low, Urgency::Low, f64::NAN, &[]).is_none());
     }
 }
+
+/// Observed historical outcome, distinct from current ontological truth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExperiencedOutcome {
+    Supported, Refuted, Unknown, Conflict, BudgetExceeded, Unrecorded,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LivedQuery {
+    pub reference: String,
+    pub query: crate::ontology::Triple,
+    pub outcome: ExperiencedOutcome,
+}
+#[derive(Clone, Debug)]
+pub struct ExperienceFusion {
+    pub lived: Vec<LivedQuery>,
+    pub recalled_refs: Vec<String>,
+    pub reviewed_lessons: usize,
+    pub rolled_back_lessons: usize,
+    pub historical_unknown: usize,
+    pub historical_conflict: usize,
+}
+/// Fuse the whole bounded authorized history of this adapter with a
+/// context-specific recall projection. Recall is a reference, not a new event.
+/// Assessment outcomes originate from replayed independent graph evaluations.
+/// No score here is a confidence probability or a permission.
+pub fn fuse_experiences(lived: Vec<LivedQuery>, assessments: &[crate::trainer::Report],
+    focus: Option<&crate::ontology::Triple>) -> Option<ExperienceFusion> {
+    use std::collections::BTreeSet;
+    use crate::trainer::Outcome;
+    if lived.len()>256 || assessments.len()>512 {return None;}
+    let mut seen=BTreeSet::new();
+    if lived.iter().any(|e|e.reference.is_empty()||e.reference.len()>128||!seen.insert(e.reference.as_str())) {return None;}
+    let recalled_refs=lived.iter().filter(|e| focus.is_some_and(|f|
+        e.query.subject==f.subject||e.query.object==f.object||
+        e.query.subject==f.object||e.query.object==f.subject))
+        .map(|e|e.reference.clone()).collect();
+    let reviewed_lessons=assessments.iter().filter(|r|r.outcome==Outcome::ImprovedExperimental).count();
+    let rolled_back_lessons=assessments.len()-reviewed_lessons;
+    let historical_unknown=lived.iter().filter(|e|e.outcome==ExperiencedOutcome::Unknown).count();
+    let historical_conflict=lived.iter().filter(|e|e.outcome==ExperiencedOutcome::Conflict).count();
+    Some(ExperienceFusion{lived,recalled_refs,reviewed_lessons,rolled_back_lessons,historical_unknown,historical_conflict})
+}
