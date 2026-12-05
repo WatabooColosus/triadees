@@ -47,6 +47,10 @@ public final class NomicInstrumentation extends Instrumentation {
     throw new IllegalStateException("Unexpected semantic evidence");
    for(int i=0;i<cases.length();i++)if(!cases.getJSONObject(i).getBoolean("pass"))
     throw new IllegalStateException("Incorrect retrieval");
+   JSONObject health=new JSONObject(profiles.callAttr("dispatch",root,token,"localStatus","{}",transport).toString());
+   if(!health.getBoolean("nomic_diagnostic_available")||health.getBoolean("semantic_recall")||
+      !"PASS".equals(health.getJSONObject("nomic_diagnostic").getString("status")))
+    throw new IllegalStateException("Health ledger did not preserve diagnostic distinction");
    profiles.callAttr("dispatch",root,token,"localLogout","{}",transport);
    result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\n");
    finish(Activity.RESULT_OK,result);
