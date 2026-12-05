@@ -45,6 +45,27 @@ fn article(tokens:&[String])->bool{
         matches!(tokens[0].as_str(),"un"|"una"|"el"|"la"|"los"|"las"))
 }
 
+/// Only the narrow ambiguous copula is eligible for a bounded model choice.
+pub(crate) fn copula_candidates(matrix:&Matrix,scope:&str,input:&str)->Result<Option<[Triple;2]>,GraphError>{
+    let Interpretation::Ambiguous{mentions}=interpret(matrix,scope,input)? else{return Ok(None);};
+    if mentions.len()!=2 || mentions.iter().any(|m|m.concepts.len()!=1) || mentions[0].end>mentions[1].start {
+        return Ok(None);
+    }
+    let words=tokens(input);
+    let a=&mentions[0];let b=&mentions[1];
+    let trimmed=input.trim();
+    let body=trimmed.strip_prefix('¿').unwrap_or(trimmed);
+    if !body.strip_suffix('?').is_some_and(|x|x.chars().all(|c|c.is_alphanumeric()||c==' '||c=='-'))
+        || !article(&words[..a.start]) || b.end!=words.len() || a.concepts==b.concepts
+        || words.iter().any(|t|matches!(t.as_str(),"no"|"nunca"|"excepto"|"si"|"o"|"y")) {
+        return Ok(None);
+    }
+    let middle=&words[a.end..b.start];
+    if !(eq(middle,&["es"])||eq(middle,&["es","un"])||eq(middle,&["es","una"])){return Ok(None);}
+    let t=|relation|Triple{subject:a.concepts[0].clone(),relation,object:b.concepts[0].clone()};
+    Ok(Some([t(Relation::IsA),t(Relation::InstanceOf)]))
+}
+
 pub fn interpret(matrix:&Matrix,scope:&str,input:&str)->Result<Interpretation,GraphError>{
     let vocabulary=matrix.vocabulary(scope)?;
     if input.len()>MAX_BYTES {return Ok(Interpretation::BudgetExceeded);}

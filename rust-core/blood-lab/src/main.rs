@@ -11,6 +11,7 @@ use triade_core::model_router::{route, Inventory, Model, Role, Route};
 use triade_model_store_lab::{Store, QWEN};
 use std::path::Path;
 mod teaching;
+mod hybrid_lab;
 
 extern "C" {
     fn triade_llama_generate_v1(
@@ -71,12 +72,13 @@ fn generate(path: &str, system: &str, prompt: &str, limit: i32) -> Result<(Strin
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(args.len() == 3 || args.len() == 5, "triade-blood-lab PRIVATE_STORE SOURCE_GGUF [PHASE EVIDENCE_DIR]");
+    assert!(args.len() == 3 || args.len() == 5 || (args.len() == 4 && args[3] == "hybrid"), "triade-blood-lab PRIVATE_STORE SOURCE_GGUF [PHASE EVIDENCE_DIR]");
     let store = Store::open(Path::new(&args[1])).expect("private store");
     store.install(QWEN, std::fs::File::open(&args[2]).expect("model source"))
         .expect("verified model import");
     let path = store.acquire(QWEN).expect("verified acquisition");
     let path = path.to_str().expect("UTF-8 model path");
+    if args.len() == 4 { hybrid_lab::run(path); return; }
     let resources = Some(Resources { available_mib: 4096, thermal: 0 });
     let inventory = Inventory {
         qwen_verified: true,

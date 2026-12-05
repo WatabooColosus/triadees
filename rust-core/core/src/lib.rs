@@ -10,6 +10,7 @@ pub mod education;
 pub mod governance;
 pub mod governor;
 pub mod hypothalamus;
+pub mod hybrid;
 pub mod lease;
 pub mod model_router;
 pub mod ontology;
