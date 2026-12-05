@@ -1,0 +1,76 @@
+name: Tríade Rust H2B Vulkan host repair
+on:
+  push:
+    branches: [triade-rust-vulkan-host-repair-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-vulkan-host-repair.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Vulkan software backend and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev vulkan-tools mesa-vulkan-drivers glslc spirv-headers ninja-build
+      - name: Exact source and model
+        run: |
+          set -euo pipefail
+          mkdir -p blood-lab/vendor/llama.cpp target/backend-bench
+          git -C blood-lab/vendor/llama.cpp init -q
+          git -C blood-lab/vendor/llama.cpp fetch --depth=1 https://github.com/ggml-org/llama.cpp.git 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          git -C blood-lab/vendor/llama.cpp checkout --detach FETCH_HEAD
+          test "$(git -C blood-lab/vendor/llama.cpp rev-parse HEAD)" = 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o target/backend-bench/qwen.gguf
+          printf '%s  %s\n' 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db target/backend-bench/qwen.gguf | sha256sum -c -
+      - name: Build isolated benchmark
+        run: |
+          cmake -G Ninja -S blood-lab/native -B target/backend-bench/build -DCMAKE_BUILD_TYPE=Release -DTRIADE_VULKAN_BENCH=ON
+          cmake --build target/backend-bench/build --target triade_backend_bench --parallel 2
+      - name: CPU vs software Vulkan, three independent process runs
+        run: |
+          set -euo pipefail
+          ICD=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -n "$ICD"
+          export VK_ICD_FILENAMES="$ICD"
+          # Pinned ggml default enumerator admits only supported integrated/discrete GPUs.
+          # Explicitly select the single software ICD device in this host-only experiment.
+          export GGML_VK_VISIBLE_DEVICES=0
+          vulkaninfo --summary > target/backend-bench/device.txt 2>&1
+          grep -Ei 'llvmpipe|lavapipe' target/backend-bench/device.txt
+          for rep in 1 2 3; do
+            for mode in cpu vulkan; do
+              if timeout 180 target/backend-bench/build/triade_backend_bench target/backend-bench/qwen.gguf "$mode" > "target/backend-bench/$mode-$rep.txt" 2> "target/backend-bench/$mode-$rep.log"; then
+                :
+              else
+                rc=$?
+                cat "target/backend-bench/$mode-$rep.txt"
+                tail -80 "target/backend-bench/$mode-$rep.log"
+                exit "$rc"
+              fi
+              grep -E "^BENCH mode=$mode valid=1 " "target/backend-bench/$mode-$rep.txt"
+              if [ "$mode" = vulkan ]; then
+                grep -E 'offloaded [1-9][0-9]*/[1-9][0-9]* layers to GPU' "target/backend-bench/$mode-$rep.log"
+                grep -Ei 'Vulkan[0-9]+ model buffer size = +[1-9][0-9]*\.' "target/backend-bench/$mode-$rep.log"
+              else
+                if grep -E 'offloaded [1-9][0-9]*/[1-9][0-9]* layers to GPU' "target/backend-bench/$mode-$rep.log"; then exit 1; fi
+              fi
+            done
+          done
+          python3 blood-lab/native/benchmark_report.py target/backend-bench
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h2b-host-repair-evidence
+          path: |
+            rust-core/target/backend-bench/*.txt
+            rust-core/target/backend-bench/*.log
+            rust-core/target/backend-bench/*.json
