@@ -215,14 +215,20 @@ s=s[:a]+''' if(!s.localAuthenticated)return <GoogleAccess state={s} request={req
 s=s.replace("function App(){",'''function GoogleAccess({state,request,note,busy}){
  const [profiles,SetProfiles]=useState([]),[owner,SetOwner]=useState(''),[key,SetKey]=useState(''),[error,SetError]=useState('');
  useEffect(()=>{request('localGoogleProfiles').then(r=>{if(r.profiles){SetProfiles(r.profiles);SetOwner(r.profiles[0]?.owner||'')}});const listener=e=>SetError(e.detail?.error||'');window.addEventListener('native-notice',listener);return()=>window.removeEventListener('native-notice',listener)},[]);
- return <main><section className="profile-login"><Logo/><h1>TRÍADE OS</h1><small>Agencia Digital Wataboo · Identidad Google</small>
- <p>Acceso reservado a la cuenta administradora autorizada. Tus conversaciones permanecen en este dispositivo.</p>
- <button className="primary" disabled={busy||state.localBusy} onClick={()=>{SetError('');action('googleSignIn')}}>Iniciar sesión con Google</button>
+ const registered=profiles.length>0;
+ const selected=profiles.find(p=>p.owner===owner);
+ return <main className="access-shell"><section className="profile-login access-card"><div className="access-brand"><Logo/><h1>TRÍADE Ω</h1><small>AGENCIA DIGITAL WATABOO · INSTANCIA PERSONAL</small></div>
+ <div className="access-identity"><span className="health-dot health-unknown"/><strong>{state.localBusy&&!registered?'Comprobando acceso':registered?'Identidad Google vinculada':'Activación inicial'}</strong></div>
+ <h2>{registered?'Bienvenido de nuevo':'Tu instancia comienza aquí'}</h2>
+ <p>{registered?'Tu registro y conversaciones siguen en este dispositivo. Desbloquea con tu clave local; no necesitas registrarte otra vez.':'Verifica la cuenta administradora con Google. Después podrás usar Tríade sin Internet.'}</p>
+ {registered&&<><div className="access-account"><strong>{selected?.email||'Cuenta administradora'}</strong><small>{selected?.validated_at?'Validada el '+new Date(selected.validated_at*1000).toLocaleDateString('es-CO'):'Validación previa guardada'}</small></div>
+ {profiles.length>1&&<label>Cuenta<select value={owner} onChange={e=>SetOwner(e.target.value)}>{profiles.map(p=><option key={p.owner} value={p.owner}>{p.email}</option>)}</select></label>}
+ <label>Clave local<input aria-label="Clave local" type="password" placeholder="Tu clave de Tríade" value={key} onChange={e=>SetKey(e.target.value)} autoComplete="off" maxLength={128}/></label>
+ <button className="primary access-primary" disabled={busy||state.localBusy||key.length<10} onClick={async()=>{await request('localOffline',{owner,password:key});SetKey('')}}>Desbloquear Tríade</button><small>Funciona con o sin conexión a Internet.</small></>}
+ <button className={registered?'access-secondary':'primary access-primary'} disabled={busy||state.localBusy} onClick={()=>{SetError('');action('googleSignIn')}}>{registered?'Verificar de nuevo con Google':'Continuar con Google'}</button>
+ {(note||error)&&<p className="notice" role="status">{note||error}</p>}
  <details><summary>Actualización y recuperación</summary><p>{state.update?.version||'—'} · {state.update?.status||'Sin comprobación'}</p>{state.update?.progress?.total>0&&<progress max={state.update.progress.total} value={state.update.progress.received}/>}<div className="row"><button disabled={state.update?.busy} onClick={()=>action('updateCheck')}>Buscar actualización</button><button disabled={!state.update?.ready||state.update?.busy} onClick={()=>action('updateInstall')}>Instalar</button></div></details>
- {profiles.length>0&&<><h2>Acceso local sin conexión</h2><label>Cuenta registrada<select value={owner} onChange={e=>SetOwner(e.target.value)}>{profiles.map(p=><option key={p.owner} value={p.owner}>{p.email}</option>)}</select></label>
- <label>Clave local<input type="password" value={key} onChange={e=>SetKey(e.target.value)} autoComplete="off" maxLength={128}/></label>
- <button disabled={busy||state.localBusy||key.length<10} onClick={async()=>{await request('localOffline',{owner,password:key});SetKey('')}}>Desbloquear sin conexión</button></>}
- {(note||error)&&<p role="status">{note||error}</p>}<small>No se solicitan permisos para leer Gmail. La sesión se recupera desde el almacén seguro del dispositivo; cerrar sesión revoca el acceso recordado. Revalidación en línea cada 30 días.</small>
+ <small className="access-footnote">Cerrar la ventana no elimina tu identidad. La sesión recordada se protege con Android Keystore. Revalidación Google cada 30 días. No se leen tus correos.</small>
  </section></main>
 }
 function App(){''',1)
