@@ -1,4 +1,6 @@
 use std::path::Path;
+use triade_storage_lab::neuron_registry::GovernanceGrant;
+use triade_core::governance::Status;
 use triade_core::{ontology::{Triple,Relation,Answer},hybrid::ResultKind,trainer::{Case,Expected,IndependentEvidence},ontology::Polarity};
 use triade_storage_lab::runtime::{Central as Runtime,Grants,MessageKind};
 fn t(a:&str,b:&str)->Triple{Triple{subject:a.into(),relation:Relation::IsA,object:b.into()}}
@@ -7,6 +9,7 @@ fn main(){
     let a:Vec<String>=std::env::args().collect();assert_eq!(a.len(),3);
     let root=Path::new(&a[1]);let g=grants();
     let mut r=Runtime::open(root,"lab",g).unwrap();
+    let admin=GovernanceGrant{scope:"lab",authorized:true};
     match a[2].as_str(){
         "observe"=>{
             r.seed_from_trusted_adapter(g,"seed",&t("b","c"),"seed:source","seed:review",1).unwrap();
@@ -31,11 +34,21 @@ fn main(){
             r.stage_need(g,"r1",&t("a","b")).unwrap();
             assert!(r.stage_need(g,"duplicate",&t("a","b")).is_err());
             assert_eq!(r.message_state(g,"r1",MessageKind::LearningNeed).unwrap().as_deref(),Some("pending"));
+            assert!(r.register_neuron(g,GovernanceGrant{authorized:false,..admin},"observer1","Inspect experiential gaps","obs1").is_err());
+            r.register_neuron(g,admin,"observer1","Inspect experiential gaps","obs1").unwrap();
+            assert_eq!(r.neuron(g,"observer1").unwrap().unwrap().status,Status::Candidate);
+            assert_eq!(r.run_observer(g,"observer1","observe:1").unwrap(),(2,1));
+            r.set_neuron_enabled(g,admin,"observer1",false,"pause:1").unwrap();
+            assert!(r.run_observer(g,"observer1","observe:2").is_err());
         }
         "propose"=>{
             assert_eq!(r.missions(g).unwrap().len(),1);
             assert!(r.propose_target(Grants{learning:false,..g},"r1",&t("a","b"),"source",4).is_err());
             assert!(r.propose_target(g,"wrong",&t("a","b"),"source",4).is_err());
+            assert!(!r.neuron(g,"observer1").unwrap().unwrap().enabled);
+            r.set_neuron_enabled(g,admin,"creator",false,"pause:creator").unwrap();
+            assert!(r.propose_target(g,"r1",&t("a","b"),"source",4).is_err());
+            r.set_neuron_enabled(g,admin,"creator",true,"resume:creator").unwrap();
             r.propose_target(g,"r1",&t("a","b"),"source",4).unwrap();
             assert_eq!(r.message_state(g,"r1",MessageKind::LearningNeed).unwrap().as_deref(),Some("delivered"));
             assert_eq!(r.message_state(g,"r1",MessageKind::CompetencyProposal).unwrap().as_deref(),Some("pending"));
@@ -47,6 +60,9 @@ fn main(){
             let cases=[Case{id:"direct".into(),query:t("a","b"),expected:Expected::Supported},
                 Case{id:"transfer".into(),query:t("a","c"),expected:Expected::Supported},
                 Case{id:"control".into(),query:t("a","d"),expected:Expected::Unknown}];
+            r.set_neuron_enabled(g,admin,"trainer",false,"pause:trainer").unwrap();
+            assert!(r.assess_from_trusted_adapter(g,"r1",5,&evidence,&cases).is_err());
+            r.set_neuron_enabled(g,admin,"trainer",true,"resume:trainer").unwrap();
             let receipt=r.assess_from_trusted_adapter(g,"r1",5,&evidence,&cases).unwrap();
             assert!(receipt.starts_with("ImprovedExperimental:1/3/3"));
             assert!(r.assess_from_trusted_adapter(g,"r1",5,&evidence,&cases).is_err());
@@ -66,6 +82,11 @@ fn main(){
             let unrelated=r.cognitive_frame(g,Some(&t("d","e"))).unwrap();
             assert_eq!(unrelated.crystal.lived.len(),3);
             assert!(unrelated.crystal.recalled_refs.is_empty());
+            assert_eq!(r.neuron_audit_count(g,"observer1").unwrap(),3);
+            r.set_neuron_enabled(g,admin,"observer1",true,"resume:1").unwrap();
+            assert_eq!(r.run_observer(g,"observer1","observe:3").unwrap(),(3,0));
+            assert_eq!(r.neuron_audit_count(g,"observer1").unwrap(),5);
+            println!("CENTRAL_NEURON_GOVERNANCE_PASS candidate_observed=true suspension_enforced=true creator_trainer_gated=true audit=5 production=false");
             println!("CENTRAL_HYPOTHALAMUS_PASS lived=3 recalled=3 historical_unknown=2 reviewed=1 current_needs=0 production=false");
             assert!(r.missions(g).unwrap().is_empty());
             assert!(r.integrity(g).unwrap());

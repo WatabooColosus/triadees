@@ -8,6 +8,7 @@ pub mod metabolism;
 pub mod ontology_store;
 pub mod physiology;
 pub mod runtime;
+pub mod neuron_registry;
 pub mod hypothalamic_runtime;
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};

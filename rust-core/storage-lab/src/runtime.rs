@@ -1,6 +1,8 @@
 //! Single scoped laboratory facade. Trusted adapter flags are not authentication.
 //! Cooperating callers only; no production data or automatic model execution.
 use crate::{Error,Result,Store,life::Ledger,physiology::Journal,hypothalamic_runtime::{HypothalamicRuntime,CognitiveFrame}};
+use crate::neuron_registry::{self,GovernanceGrant,Neuron};
+use triade_core::governance::Effect;
 use rusqlite::{params,Connection,TransactionBehavior,OptionalExtension};
 use std::{path::Path,time::Duration};
 use triade_core::{adaptive::Planner,hybrid::{ResultRecord,ResultKind},ontology::{Triple,Relation,Polarity,Answer},crystal::{LivedQuery,ExperiencedOutcome},
@@ -53,15 +55,20 @@ impl Central{
         let count:i64=tx.query_row("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
         if app==0&&version==0&&count==0{
             tx.pragma_update(None,"application_id",APP_ID)?;
-            tx.pragma_update(None,"user_version",3)?;
+            tx.pragma_update(None,"user_version",4)?;
             tx.execute_batch(SCHEMA)?;
+            tx.execute_batch(neuron_registry::SCHEMA)?;
             tx.execute("INSERT INTO runtime_meta VALUES(1,?1)",[scope])?;
-        }else if app!=APP_ID||!matches!(version,2|3){return Err(Error::ForeignDatabase);}
+        }else if app!=APP_ID||!matches!(version,2|3|4){return Err(Error::ForeignDatabase);}
         let saved:String=tx.query_row("SELECT scope FROM runtime_meta WHERE id=1",[],|r|r.get(0))?;
         if saved!=scope{return Err(Error::NotOwner);}
         if version==2 {
             tx.execute("ALTER TABLE observations ADD COLUMN outcome TEXT NOT NULL DEFAULT 'unrecorded'",[])?;
             tx.pragma_update(None,"user_version",3)?;
+        }
+        if matches!(version,2|3) {
+            tx.execute_batch(neuron_registry::SCHEMA)?;
+            tx.pragma_update(None,"user_version",4)?;
         }
         // An abandoned cross-database effect is never automatically replayed.
         tx.execute("UPDATE lessons SET state='uncertain' WHERE state IN ('intent','assessment_intent')",[])?;
@@ -77,6 +84,40 @@ impl Central{
     }
     fn check(&self,g:Grants<'_>,learning:bool)->Result<()>{
         if g.scope!=self.scope||!g.query||(learning&&!g.learning){Err(Error::NotOwner)}else{Ok(())}
+    }
+    fn governance(&self,g:Grants<'_>,admin:GovernanceGrant<'_>)->Result<()>{
+        self.check(g,true)?;
+        if admin.scope!=self.scope||!admin.authorized{return Err(Error::NotOwner);}
+        Ok(())
+    }
+    /// Candidate descriptor proposed under Central's explicit authority.
+    /// Does not install executable code or assign new privileges.
+    pub fn register_neuron(&mut self,g:Grants<'_>,admin:GovernanceGrant<'_>,id:&str,mission:&str,source:&str)->Result<()>{
+        self.governance(g,admin)?;
+        neuron_registry::require(&self.conn,"creator","creator",Effect::ProposeLearning)?;
+        neuron_registry::register(&mut self.conn,id,mission,source)
+    }
+    pub fn set_neuron_enabled(&mut self,g:Grants<'_>,admin:GovernanceGrant<'_>,id:&str,value:bool,reference:&str)->Result<()>{
+        self.governance(g,admin)?;
+        neuron_registry::enabled(&mut self.conn,id,value,reference)
+    }
+    pub fn neuron(&self,g:Grants<'_>,id:&str)->Result<Option<Neuron>>{
+        self.check(g,false)?;
+        neuron_registry::get(&self.conn,id)
+    }
+    pub fn neuron_audit_count(&self,g:Grants<'_>,id:&str)->Result<i64>{
+        self.check(g,false)?;
+        neuron_registry::audit_count(&self.conn,id)
+    }
+    /// Central invokes the only dynamic candidate duty: inspect an authorized
+    /// cognitive frame. Return measured counts, not an arbitrary action.
+    pub fn run_observer(&mut self,g:Grants<'_>,id:&str,reference:&str)->Result<(usize,usize)>{
+        self.check(g,true)?;
+        neuron_registry::require(&self.conn,id,"observer",Effect::Observe)?;
+        let frame=self.cognitive_frame(g,None)?;
+        let result=(frame.crystal.lived.len(),frame.needs.len());
+        neuron_registry::record_observation(&mut self.conn,id,reference)?;
+        Ok(result)
     }
     pub fn seed_from_trusted_adapter(&mut self,g:Grants<'_>,key:&str,t:&Triple,source:&str,review:&str,time:i64)->Result<String>{
         self.check(g,true)?;
@@ -148,6 +189,7 @@ impl Central{
     /// Source is a trusted adapter reference, not proof. No model call.
     pub fn propose_target(&mut self,g:Grants<'_>,run:&str,t:&Triple,source:&str,time:i64)->Result<String>{
         self.check(g,true)?;
+        neuron_registry::require(&self.conn,"creator","creator",Effect::ProposeLearning)?;
         if !valid(run)||!valid(&t.subject)||!valid(&t.object)||!valid(source){return Err(Error::InvalidInput);}
         if !self.missions(g)?.iter().any(|m|m.action==Action::Research&&m.target==Target::Query(t.clone())){
             return Err(Error::Conflict);
@@ -176,6 +218,7 @@ impl Central{
     }
     pub fn assess_from_trusted_adapter(&mut self,g:Grants<'_>,run:&str,time:i64,evidence:&[IndependentEvidence],cases:&[Case])->Result<String>{
         self.check(g,true)?;
+        neuron_registry::require(&self.conn,"trainer","trainer",Effect::WriteExperimentalMemory)?;
         let handoff=self.hypothalamus.pending_handoff(run)?.ok_or(Error::Conflict)?;
         use triade_core::packet::{Binding,Organ};
         if time<=0{return Err(Error::InvalidInput);}
