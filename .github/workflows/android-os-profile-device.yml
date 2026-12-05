@@ -227,8 +227,24 @@ jobs:
           python3 ui.py 'Sesión local validada' see restart-auth.xml
           python3 ui.py 'Bodega' tap bodega.xml
           python3 ui.py 'Nueva conversación ·' tap saved-chat.xml
-          python3 ui.py 'Analiza el cielo azul.' see recovered.xml
+          python3 ui.py 'Analiza el Cielo Azul.' see recovered.xml
           grep -F 'modelo local' recovered.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          def conversation(path):
+              nodes=list(ET.parse(path).iter("node"))
+              values=[n.attrib.get("text","") for n in nodes]
+              user=next(i for i,v in enumerate(values) if v=="Tú")
+              assistant=next(i for i,v in enumerate(values) if v=="Tríade · modelo local")
+              assert user < assistant
+              question=next(v for v in values[user+1:assistant] if v)
+              answer=next(v for v in values[assistant+1:] if v)
+              assert question.casefold()=="analiza el cielo azul."
+              assert answer.strip()
+              return question,answer
+          assert conversation("native-chat.xml")==conversation("recovered.xml"), "Stored text changed across process restart"
+          print("EXACT_TURN_RECOVERY: PASS")
+          PY
           adb exec-out screencap -p > recovered.png
           python3 ui.py 'Cerrar sesión' tap logout.xml
           python3 ui.py 'Cuenta local' see logout-login.xml
@@ -253,6 +269,7 @@ jobs:
             recovered.png
             final-screen.png
             login.xml
+            native-chat.xml
             recovered.xml
             user.xml
             message.xml
