@@ -25,7 +25,10 @@ def run(archive, cache, telemetry_json, transport):
             raise ValueError("duplicate package entries")
         if set(names) != set(expected) | {"FULL_PACKAGE_MANIFEST.json"}:
             raise ValueError("package entries differ from manifest")
-        if len(expected) > 1000 or sum(i.file_size for i in bundle.infolist()) > 64 * 1024**2:
+        if (
+            len(expected) > 1000
+            or sum(i.file_size for i in bundle.infolist()) > 64 * 1024**2
+        ):
             raise ValueError("package budget exceeded")
         for name, digest in expected.items():
             dest = (package / name).resolve()
