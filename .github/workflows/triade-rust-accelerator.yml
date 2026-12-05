@@ -70,7 +70,7 @@ jobs:
           timeout 300 adb wait-for-device
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
           adb install target/telemetry/telemetry-lab.apk
-          timeout 120 adb shell am instrument -w -e allowCompute true co.wataboo.triade.rustcore/.HardwareInstrumentation | tr -d '\r' | tee target/telemetry/result.txt
+          timeout 120 adb shell am instrument -w -r -e allowCompute true co.wataboo.triade.rustcore/.HardwareInstrumentation | tr -d '\r' | tee target/telemetry/result.txt
           grep -F 'ANDROID_TELEMETRY_JNI_PASS' target/telemetry/result.txt
           grep -Fx 'INSTRUMENTATION_CODE: -1' target/telemetry/result.txt
           grep -E 'VULKAN_COMPUTE_(PASS|NOT_RUN|NOT_VERIFIED)' target/telemetry/result.txt
