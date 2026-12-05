@@ -36,7 +36,7 @@ jobs:
           grep -Fx 'UNREGISTERED_RESIDENT_SERVICE: DENIED' evidence/STATUS.txt
           grep -Fx 'GOOGLE_LIVE_SIGN_IN: NOT_TESTED' evidence/STATUS.txt
           grep -Fx 'PRODUCTION_PUBLICATION: NOT_ATTEMPTED' evidence/STATUS.txt
-          test "$(cat dist/CORE_SOURCE_SHA)" = '43f14128392a73b67bf24f0ff72c0bc93033dc03'
+          test "$(cat dist/CORE_SOURCE_SHA)" = '660d6491e7b44a6b3998e2b9ca7107e665e0a37c'
           grep -Ex '[0-9a-f]{64}  Triade-Android.apk' dist/SHA256SUMS
           (cd dist && sha256sum -c SHA256SUMS)
           test "$(stat -c %s dist/Triade-Android.apk)" -le "$((1024*1024*1024))"
@@ -47,9 +47,9 @@ jobs:
           "$BT/aapt" dump badging dist/Triade-Android.apk > badging.txt
           grep -F "package: name='co.wataboo.triade' versionCode='129'" badging.txt
           unzip -p dist/Triade-Android.apk assets/nomic.gguf | sha256sum | grep -F 'b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22'
-          gh api "repos/$GH_REPO/actions/runs/47548913406" | jq -e '.conclusion=="success" and .head_sha=="43f14128392a73b67bf24f0ff72c0bc93033dc03"' >/dev/null
-          gh api "repos/$GH_REPO/actions/runs/47548913431" | jq -e '.conclusion=="success" and .head_sha=="43f14128392a73b67bf24f0ff72c0bc93033dc03"' >/dev/null
-          gh api "repos/$GH_REPO/actions/runs/47548913455" | jq -e '.conclusion=="success" and .head_sha=="43f14128392a73b67bf24f0ff72c0bc93033dc03"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47548913406" | jq -e '.conclusion=="success" and .head_sha=="660d6491e7b44a6b3998e2b9ca7107e665e0a37c"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47548913431" | jq -e '.conclusion=="success" and .head_sha=="660d6491e7b44a6b3998e2b9ca7107e665e0a37c"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47548913455" | jq -e '.conclusion=="success" and .head_sha=="660d6491e7b44a6b3998e2b9ca7107e665e0a37c"' >/dev/null
           echo EXACT_CERTIFIED_CANDIDATE_VERIFIED
       - name: Publish explicitly authorized experimental update
         env:
