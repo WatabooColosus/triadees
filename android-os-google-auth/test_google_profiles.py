@@ -13,10 +13,14 @@ from google_profiles import (
     enroll_verified,
     list_admin_json,
     list_profiles,
+    remember_admin_json,
+    resume_admin_json,
+    revalidate_admin_json,
+    revoke_admin_json,
     unlock,
     unlock_admin_json,
 )
-from local_profiles import dispatch
+from local_profiles import _SESSIONS, dispatch
 
 
 class GoogleProfileTests(unittest.TestCase):
@@ -160,6 +164,37 @@ class GoogleProfileTests(unittest.TestCase):
                 "google_registered_offline",
             )
             self.assertEqual(json.loads(list_admin_json(root, "p", ""))["profiles"], [])
+
+
+    def test_remembered_admin_across_process_and_logout(self):
+        with tempfile.TemporaryDirectory() as root:
+            allowed = hashlib.sha256(b"admin@example.test").hexdigest()
+            args = (root, "p", "u", "s", "admin@example.test")
+            self.assertFalse(json.loads(revalidate_admin_json(*args, allowed))["registered"])
+            auth = json.loads(enroll_admin_json(*args, "local-secret-123", allowed))
+            cid = json.loads(dispatch(root, auth["token"], "localNew", "{}"))["id"]
+            ticket = json.loads(remember_admin_json(root, auth["token"], "p", allowed))["ticket"]
+            _SESSIONS.clear()
+            restored = json.loads(resume_admin_json(root, ticket, "p", allowed))
+            self.assertNotEqual(auth["token"], restored["token"])
+            self.assertEqual(json.loads(dispatch(root, restored["token"], "localList", "{}"))["conversations"][0]["id"], cid)
+            with self.assertRaises(PermissionError):
+                resume_admin_json(root, ticket, "other-project", allowed)
+            with self.assertRaises(PermissionError):
+                resume_admin_json(root, ticket, "p", "")
+            with self.assertRaises(PermissionError):
+                resume_admin_json(root, "x" * 43, "p", allowed)
+            profile = list_profiles(root, "p")[0]
+            with patch("google_profiles.time.time", return_value=profile["validated_at"] + 31 * 86400):
+                with self.assertRaises(PermissionError):
+                    resume_admin_json(root, ticket, "p", allowed)
+            revoke_admin_json(root, restored["token"])
+            dispatch(root, restored["token"], "localLogout", "{}")
+            with self.assertRaises(PermissionError):
+                resume_admin_json(root, ticket, "p", allowed)
+            existing = json.loads(revalidate_admin_json(*args, allowed))
+            self.assertTrue(existing["registered"])
+            self.assertEqual(json.loads(dispatch(root, existing["token"], "localList", "{}"))["conversations"][0]["id"], cid)
 
 
 if __name__ == "__main__":
