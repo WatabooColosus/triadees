@@ -64,6 +64,7 @@ pub enum Answer {
     BudgetExceeded,
 }
 
+#[derive(Clone)]
 pub struct Matrix {
     scope: String,
     concepts: BTreeMap<String, String>,
@@ -102,6 +103,16 @@ impl Matrix {
         if self.concepts.len() >= MAX_CONCEPTS { return Err(Error::Limit); }
         self.concepts.insert(key.into(), label.into());
         Ok(())
+    }
+
+    pub(crate) fn concept_label(&self, scope: &str, key: &str) -> Result<Option<&str>, Error> {
+        self.scope(scope)?;
+        Ok(self.concepts.get(key).map(String::as_str))
+    }
+
+    pub(crate) fn has_claim(&self, scope: &str, triple: &Triple, polarity: Polarity) -> Result<bool, Error> {
+        self.scope(scope)?;
+        Ok(self.claims.values().any(|c| &c.triple == triple && c.polarity == polarity && !c.revoked))
     }
 
     /// All new claims are hypotheses, including claims from a model.
