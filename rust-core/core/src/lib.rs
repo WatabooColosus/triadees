@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! R1: portable contracts and bounded admission, not the Full runtime.
 
+pub mod capability;
 pub mod governor;
 pub mod lease;
 pub mod task;

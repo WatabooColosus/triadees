@@ -1,10 +1,11 @@
 #![forbid(unsafe_code)]
-//! Isolated SQLite mission queue. Only a bounded, pure integer-sum mission.
+//! Isolated SQLite mission queue. Only compiled, bounded, pure capabilities.
 //! No connection to the installed profile database or production dispatcher.
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 use std::time::Duration;
+use triade_core::capability::Capability;
 
 const APP_ID: i32 = 0x54524c42;
 const SCHEMA: &str = "
@@ -12,6 +13,7 @@ CREATE TABLE IF NOT EXISTS missions (
     id INTEGER PRIMARY KEY,
     owner TEXT NOT NULL,
     idem TEXT NOT NULL,
+    capability TEXT NOT NULL CHECK(capability IN ('arithmetic.sum.v1','arithmetic.compare.v1')),
     a INTEGER NOT NULL,
     b INTEGER NOT NULL,
     status TEXT NOT NULL CHECK(status IN (
@@ -98,9 +100,9 @@ impl Store {
         let version: i32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if app_id == 0 && count == 0 && version == 0 {
             tx.pragma_update(None, "application_id", APP_ID)?;
-            tx.pragma_update(None, "user_version", 1)?;
+            tx.pragma_update(None, "user_version", 2)?;
             tx.execute_batch(SCHEMA)?;
-        } else if app_id != APP_ID || version != 1 {
+        } else if app_id != APP_ID || version != 2 {
             return Err(Error::ForeignDatabase);
         }
         tx.commit()?;
@@ -117,23 +119,36 @@ impl Store {
         b: i64,
         max_attempts: i64,
     ) -> Result<i64> {
+        self.enqueue_capability(owner, key, Capability::SumV1.id(), a, b, max_attempts)
+    }
+
+    pub fn enqueue_capability(
+        &mut self,
+        owner: &str,
+        key: &str,
+        capability: &str,
+        a: i64,
+        b: i64,
+        max_attempts: i64,
+    ) -> Result<i64> {
+        let capability = Capability::parse(capability).ok_or(Error::InvalidInput)?;
         if !valid(owner) || !valid(key) || !(1..=10).contains(&max_attempts) {
             return Err(Error::InvalidInput);
         }
-        a.checked_add(b).ok_or(Error::Overflow)?;
+        capability.execute(a, b).ok_or(Error::Overflow)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
-            "INSERT INTO missions(owner,idem,a,b,status,max_attempts)
-             VALUES(?1,?2,?3,?4,'pending',?5)
+            "INSERT INTO missions(owner,idem,capability,a,b,status,max_attempts)
+             VALUES(?1,?2,?3,?4,?5,'pending',?6)
              ON CONFLICT(owner,idem) DO NOTHING",
-            params![owner, key, a, b, max_attempts],
+            params![owner, key, capability.id(), a, b, max_attempts],
         )?;
-        let row: (i64, i64, i64, i64) = tx.query_row(
-            "SELECT id,a,b,max_attempts FROM missions WHERE owner=?1 AND idem=?2",
+        let row: (i64, i64, i64, i64, String) = tx.query_row(
+            "SELECT id,a,b,max_attempts,capability FROM missions WHERE owner=?1 AND idem=?2",
             params![owner, key],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?;
-        if (row.1, row.2, row.3) != (a, b, max_attempts) {
+        if (row.1, row.2, row.3) != (a, b, max_attempts) || row.4 != capability.id() {
             return Err(Error::Conflict);
         }
         tx.commit()?;
@@ -243,17 +258,20 @@ impl Store {
         if now < 0 {
             return Err(Error::InvalidInput);
         }
-        let (a, b) = self.operands(token, now)?;
-        a.checked_add(b).ok_or(Error::Overflow)
+        let (a, b, id) = self.operands(token, now)?;
+        Capability::parse(&id)
+            .ok_or(Error::InvalidInput)?
+            .execute(a, b)
+            .ok_or(Error::Overflow)
     }
 
-    fn operands(&self, token: &Token, now: i64) -> Result<(i64, i64)> {
+    fn operands(&self, token: &Token, now: i64) -> Result<(i64, i64, String)> {
         self.conn
             .query_row(
-                "SELECT a,b FROM missions WHERE id=?1 AND owner=?2 AND worker=?3
+                "SELECT a,b,capability FROM missions WHERE id=?1 AND owner=?2 AND worker=?3
                  AND generation=?4 AND status='running' AND expires_at>?5",
                 params![token.id, token.owner, token.worker, token.generation, now],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?
             .ok_or(Error::NotOwner)
@@ -266,24 +284,25 @@ impl Store {
             return Err(Error::InvalidInput);
         }
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (a, b): (i64, i64) = tx
+        let (a, b, id): (i64, i64, String) = tx
             .query_row(
-                "SELECT a,b FROM missions WHERE id=?1 AND owner=?2 AND worker=?3
+                "SELECT a,b,capability FROM missions WHERE id=?1 AND owner=?2 AND worker=?3
                  AND generation=?4 AND status='running' AND expires_at>?5",
                 params![token.id, token.owner, token.worker, token.generation, now],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?
             .ok_or(Error::NotOwner)?;
-        if i128::from(a) + i128::from(b) != i128::from(result) {
+        let capability = Capability::parse(&id).ok_or(Error::InvalidInput)?;
+        if !capability.verify(a, b, result) {
             return Err(Error::WrongResult);
         }
         let changed = tx.execute(
             "UPDATE missions SET status='completed',result=?1,
-             verifier='sum_i128_v1',worker=NULL,expires_at=NULL
-             WHERE id=?2 AND owner=?3 AND worker=?4 AND generation=?5
-             AND status='running' AND expires_at>?6",
-            params![result, token.id, token.owner, token.worker, token.generation, now],
+             verifier=?2,worker=NULL,expires_at=NULL
+             WHERE id=?3 AND owner=?4 AND worker=?5 AND generation=?6
+             AND status='running' AND expires_at>?7",
+            params![result, capability.verifier(), token.id, token.owner, token.worker, token.generation, now],
         )?;
         if changed != 1 {
             return Err(Error::NotOwner);

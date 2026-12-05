@@ -17,6 +17,8 @@ fn main() {
             assert_eq!(args.len(), 3);
             let id = store.enqueue("fixture", "native-sum", 20, 22, 2).unwrap();
             println!("SEEDED {id}");
+            let second = store.enqueue_capability("fixture", "native-compare", "arithmetic.compare.v1", 20, 22, 2).unwrap();
+            println!("SEEDED_COMPARE {second}");
         }
         "execute" => {
             assert_eq!(args.len(), 3);
@@ -31,10 +33,11 @@ fn main() {
             assert_eq!(args.len(), 4);
             let id = args[3].parse::<i64>().unwrap();
             assert_eq!(store.status("fixture", id).unwrap(), Some(("completed".into(), Some(42))));
+            assert_eq!(store.status("fixture", id + 1).unwrap(), Some(("completed".into(), Some(-1))));
             assert!(store.status("another-owner", id).unwrap().is_none());
             assert!(store.claim("fixture", "other-worker", 50, 30).unwrap().is_none());
             assert_eq!(store.integrity().unwrap(), "ok");
-            println!("NATIVE_MISSION_RECOVERY_PASS result=42 integrity=ok");
+            println!("NATIVE_CAPABILITIES_RECOVERY_PASS sum=42 compare=-1 integrity=ok");
         }
         _ => panic!("unknown laboratory command"),
     }

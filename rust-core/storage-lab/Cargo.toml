@@ -8,3 +8,4 @@ rust-version = "1.85"
 
 [dependencies]
 rusqlite = { version = "=0.32.1", features = ["bundled"] }
+triade-core = { path = "../core" }

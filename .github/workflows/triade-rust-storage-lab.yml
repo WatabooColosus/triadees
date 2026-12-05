@@ -1,8 +1,8 @@
 name: Tríade Rust M03 SQLite bootstrap
 on:
   push:
-    branches: [triade-rust-storage-lab, triade-rust-storage-device-lab]
-    paths: ['rust-core/storage-lab/**','.github/workflows/triade-rust-storage-lab.yml']
+    branches: [triade-rust-storage-lab, triade-rust-storage-device-lab, triade-rust-capability-lab]
+    paths: ['rust-core/storage-lab/**','rust-core/core/**','.github/workflows/triade-rust-storage-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -94,10 +94,13 @@ jobs:
           adb shell test ! -e "$DB"
           adb shell "$P" "$DB" seed | tr -d '\r' | tee seed.txt
           grep -Fx 'SEEDED 1' seed.txt
+          grep -Fx 'SEEDED_COMPARE 2' seed.txt
           adb shell "$P" "$DB" execute | tr -d '\r' | tee execute.txt
           grep -Fx 'NATIVE_MISSION_COMPLETED id=1 result=42' execute.txt
+          adb shell "$P" "$DB" execute | tr -d '\r' | tee -a execute.txt
+          grep -Fx 'NATIVE_MISSION_COMPLETED id=2 result=-1' execute.txt
           adb shell "$P" "$DB" verify 1 | tr -d '\r' | tee verify.txt
-          grep -Fx 'NATIVE_MISSION_RECOVERY_PASS result=42 integrity=ok' verify.txt
+          grep -Fx 'NATIVE_CAPABILITIES_RECOVERY_PASS sum=42 compare=-1 integrity=ok' verify.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
