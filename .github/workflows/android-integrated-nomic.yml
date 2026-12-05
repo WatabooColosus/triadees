@@ -144,6 +144,7 @@ jobs:
           timeout 1200 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee instrumentation.txt
           grep -Fx 'NOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'BODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified' <(tr -d '\r' < instrumentation.txt)
       - uses: actions/upload-artifact@v4
         if: always()
         with:

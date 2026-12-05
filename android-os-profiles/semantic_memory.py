@@ -50,7 +50,7 @@ def index_batch(con, owner, cid, transport):
         "SELECT 1 FROM conversations WHERE owner=? AND id=?", (owner, cid)
     ).fetchone():
         raise PermissionError("conversation unavailable")
-    available = CAP - count(con, owner)
+    available = max(0, CAP - count(con, owner))
     rows = con.execute(
         "SELECT t.id,t.question FROM turns t JOIN conversations c "
         "ON c.id=t.conversation WHERE c.owner=? AND c.id=? "

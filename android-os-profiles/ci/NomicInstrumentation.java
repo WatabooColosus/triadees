@@ -51,8 +51,42 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!health.getBoolean("nomic_diagnostic_available")||health.getBoolean("semantic_recall")||
       !"PASS".equals(health.getJSONObject("nomic_diagnostic").getString("status")))
     throw new IllegalStateException("Health ledger did not preserve diagnostic distinction");
+   String cid=new JSONObject(profiles.callAttr("dispatch",root,token,"localNew","{}",transport).toString()).getString("id");
+   PyObject con=profiles.callAttr("_connect",root);
+   try {
+    String sql="INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'completed')";
+    con.callAttr("execute",sql,new String[]{"battery",cid,"La batería del dispositivo se descarga al usar la pantalla."});
+    con.callAttr("execute",sql,new String[]{"plants",cid,"Las plantas necesitan agua y luz solar para crecer."});
+    con.callAttr("commit");
+   } finally { con.callAttr("close"); }
+   String index=new JSONObject().put("command","memory.index").put("id",cid).toString();
+   String search=new JSONObject().put("command","memory.search").put("text","¿Por qué se agota la carga de mi tableta?").toString();
+   JSONObject indexed=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic",index,transport).toString());
+   if(indexed.getInt("added")!=2||indexed.getInt("total")!=2)throw new IllegalStateException("Native indexing failed");
+   JSONObject repeat=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic",index,transport).toString());
+   if(repeat.getInt("added")!=0)throw new IllegalStateException("Duplicate index");
    profiles.callAttr("dispatch",root,token,"localLogout","{}",transport);
-   result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\n");
+   JSONObject other=new JSONObject().put("username","otherfixture").put("password",UUID.randomUUID().toString());
+   String otherToken=new JSONObject(profiles.callAttr("dispatch",root,"","localRegister",other.toString(),transport).toString()).getString("token");
+   JSONObject isolated=new JSONObject(profiles.callAttr("dispatch",root,otherToken,"localDiagnostic",search,transport).toString());
+   if(isolated.getJSONArray("hits").length()!=0)throw new IllegalStateException("Cross-account search leak");
+   blocked=false;
+   try { profiles.callAttr("dispatch",root,otherToken,"localDiagnostic",index,transport); }
+   catch(PyException e) { blocked=e.toString().contains("PermissionError"); }
+   if(!blocked)throw new IllegalStateException("Cross-account index allowed");
+   profiles.callAttr("dispatch",root,otherToken,"localLogout","{}",transport);
+   token=new JSONObject(profiles.callAttr("dispatch",root,"","localLogin",fixture.toString(),transport).toString()).getString("token");
+   JSONObject recalled=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic",search,transport).toString());
+   JSONArray hits=recalled.getJSONArray("hits");
+   if(hits.length()!=2||!"battery".equals(hits.getJSONObject(0).getString("turn"))||
+      !cid.equals(hits.getJSONObject(0).getString("conversation")))
+    throw new IllegalStateException("Native semantic ranking or source failed");
+   JSONObject removed=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic","{\"command\":\"memory.clear\"}",transport).toString());
+   JSONObject history=new JSONObject(profiles.callAttr("dispatch",root,token,"localHistory",new JSONObject().put("id",cid).toString(),transport).toString());
+   if(removed.getInt("deleted")!=2||history.getJSONArray("turns").length()!=2)
+    throw new IllegalStateException("Index deletion altered conversation");
+   profiles.callAttr("dispatch",root,token,"localLogout","{}",transport);
+   result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\nBODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified\n");
    finish(Activity.RESULT_OK,result);
   } catch(Exception|LinkageError e) {
    Log.e("TriadeNomicCI","Nomic instrumentation blocked",e);
