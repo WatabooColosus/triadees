@@ -153,6 +153,8 @@ fn main(){
             assert!(matches!(q.kind,ResultKind::Deferred));
         }
         "adapt-verify"=>{
+            assert!(r.cognitive_frame(Grants{scope:"other",..g},None).is_err());
+            assert!(r.recall_reference(Grants{scope:"other",..g},true,"cross","a").is_err());
             let frame=r.cognitive_frame(g,Some(&t("a","c"))).unwrap();
             assert_eq!(frame.adaptation.resolved_observations,0);
             assert_eq!(frame.adaptation.unsupported_targets,2);
@@ -167,6 +169,8 @@ fn main(){
             let again=r.cognitive_frame(g,Some(&t("a","c"))).unwrap();
             assert_eq!(again.adaptation.advice,frame.adaptation.advice);
             assert_eq!(again.adaptation.pv14.get("humildad"),frame.adaptation.pv14.get("humildad"));
+            assert!(r.integrity(g).unwrap());
+            println!("COGNITIVE_CYCLE_PASS retained=true scope_denied=true review_gate=true deterministic=true integrity=true production=false");
             println!("QUALIA_ADAPTATION_REVIEW_PASS knowledge_review=1 interpreter_need=1 ordinary_research_blocked=true deterministic=true production=false");
         }
         "interrupt"=>{

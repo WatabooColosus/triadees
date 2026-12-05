@@ -258,6 +258,9 @@ impl Central{
     /// Explicitly authorized, bounded symbolic lesson proposal; not a scheduler.
     /// Source is a trusted adapter reference, not proof. No model call.
     pub fn propose_target(&mut self,g:Grants<'_>,run:&str,t:&Triple,source:&str,time:i64)->Result<String>{
+        self.propose_target_inner(g,run,t,source,time,||{})
+    }
+    fn propose_target_inner<F:FnOnce()>(&mut self,g:Grants<'_>,run:&str,t:&Triple,source:&str,time:i64,after_commit:F)->Result<String>{
         self.check(g,true)?;
         neuron_registry::require(&self.conn,"creator","creator",Effect::ProposeLearning)?;
         if !valid(run)||!valid(&t.subject)||!valid(&t.object)||!valid(source){return Err(Error::InvalidInput);}
@@ -274,6 +277,7 @@ impl Central{
         tx.commit()?;
         let raw=format!("H\t{}\t{}\t{}\tsupports",t.subject,rel(t.relation),t.object);
         let receipt=self.hypothalamus.propose(run,source,time,&raw)?;
+        after_commit();
         if receipt!="proposed=1:concepts=0:duplicates=0"{return Err(Error::Conflict);}
         let handoff=self.hypothalamus.pending_handoff(run)?.ok_or(Error::Conflict)?;
         use triade_core::packet::{Binding,Organ};
@@ -320,5 +324,64 @@ impl Central{
         self.check(g,false)?;
         let own:String=self.conn.query_row("PRAGMA integrity_check",[],|r|r.get(0))?;
         Ok(own=="ok"&&self.hypothalamus.integrity()?=="ok"&&self.life.integrity()?=="ok"&&self.queue.integrity()?=="ok"&&self.physiology.integrity()?=="ok")
+    }
+}
+
+#[cfg(test)]
+mod certification_tests{
+    use super::*;
+    fn t(a:&str,b:&str)->Triple{Triple{subject:a.into(),relation:Relation::IsA,object:b.into()}}
+    fn g()->Grants<'static>{Grants{scope:"lab",query:true,learning:true,diagnostic:true}}
+    struct Temp(std::path::PathBuf);
+    impl Temp{
+        fn new()->Self{
+            let n=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            let p=std::env::temp_dir().join(format!("triade-cert-{}-{n}",std::process::id()));
+            std::fs::create_dir(&p).unwrap();Self(p)
+        }
+    }
+    impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    #[test]
+    fn post_commit_unwind_quarantines_real_proposal_without_replay(){
+        let root=Temp::new();let mut r=Central::open(&root.0,"lab",g()).unwrap();
+        r.seed_from_trusted_adapter(g(),"s1",&t("a","c"),"s1:source","s1:review",1).unwrap();
+        r.seed_from_trusted_adapter(g(),"s2",&t("b","c"),"s2:source","s2:review",2).unwrap();
+        for id in ["q1","q2"]{r.query(g(),id,"¿a es un tipo de b?").unwrap();}
+        r.stage_need(g(),"r1",&t("a","b")).unwrap();
+        let caught=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+            let _=r.propose_target_inner(g(),"r1",&t("a","b"),"source",3,||panic!("injected after ontology commit"));
+        }));
+        assert!(caught.is_err());
+        assert!(r.hypothalamus.pending_handoff("r1").unwrap().is_some());
+        assert_eq!(r.lesson_state(g(),"r1").unwrap().as_deref(),Some("intent"));
+        drop(r);
+        let mut r=Central::open(&root.0,"lab",g()).unwrap();
+        assert_eq!(r.lesson_state(g(),"r1").unwrap().as_deref(),Some("uncertain"));
+        assert_eq!(r.message_state(g(),"r1",MessageKind::LearningNeed).unwrap().as_deref(),Some("uncertain"));
+        assert!(r.hypothalamus.pending_handoff("r1").unwrap().is_some());
+        assert!(r.propose_target(g(),"r1",&t("a","b"),"source",4).is_err());
+        assert!(r.stage_need(g(),"r2",&t("a","b")).is_err());
+        assert!(matches!(r.query(g(),"q3","¿a es un tipo de b?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Unknown,..}));
+        assert!(r.integrity(g()).unwrap());
+    }
+    #[test]
+    fn migration_preserves_observations_and_scope(){
+        let root=Temp::new();let mut r=Central::open(&root.0,"lab",g()).unwrap();
+        r.seed_from_trusted_adapter(g(),"s",&t("a","b"),"source","review",1).unwrap();
+        r.query(g(),"q1","¿a es un tipo de b?").unwrap();
+        drop(r);
+        // Construct a schema-v4-shaped fixture from the current lab schema.
+        let conn=Connection::open(root.0.join("runtime.sqlite3")).unwrap();
+        conn.execute_batch("DROP TABLE deferred_conversations; DROP TABLE recalled_memory; PRAGMA user_version=4;").unwrap();
+        drop(conn);
+        let other=Grants{scope:"other",..g()};
+        assert!(Central::open(&root.0,"other",other).is_err());
+        let conn=Connection::open(root.0.join("runtime.sqlite3")).unwrap();
+        let version:i64=conn.query_row("PRAGMA user_version",[],|row|row.get(0)).unwrap();
+        assert_eq!(version,4);drop(conn);
+        let r=Central::open(&root.0,"lab",g()).unwrap();
+        assert_eq!(r.cognitive_frame(g(),None).unwrap().crystal.lived.len(),1);
+        assert!(r.cognitive_frame(other,None).is_err());
+        assert!(r.integrity(g()).unwrap());
     }
 }
