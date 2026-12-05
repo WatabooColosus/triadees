@@ -58,6 +58,9 @@ dependencies {
 """)
 with Path("gradle.properties").open("a") as f:
     f.write("\nandroid.useAndroidX=true\n")
+vault=Path("app/src/main/java/co/wataboo/triade/SessionVault.java")
+v=vault.read_text().replace("class SessionVault","class AdminSessionVault").replace("triade.session.v1","triade.admin.continuity.v1").replace('"secure_session"','"secure_admin_continuity"')
+vault.with_name("AdminSessionVault.java").write_text(v)
 edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     (' private volatile boolean localBusy=false;', ''' private volatile boolean localBusy=false;
  private final co.wataboo.triade.auth.GoogleIdentity googleIdentity=new co.wataboo.triade.auth.GoogleIdentity();
@@ -72,6 +75,22 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
    return java.security.MessageDigest.isEqual(hex.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII),adminHash().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
   }catch(Exception e){return false;}
  }
+ private void rememberAdmin() throws Exception {
+  String raw=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("remember_admin_json",profileRoot(),localToken,googleProject(),adminHash()).toString();
+  AdminSessionVault.save(this,new JSONObject(raw));
+ }
+ private void restoreAdmin(){
+  localBusy=true;
+  io.execute(()->{try{
+   JSONObject saved=AdminSessionVault.load(this);
+   if(saved==null)return;
+   if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(getApplicationContext()));
+   String raw=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("resume_admin_json",profileRoot(),saved.getString("ticket"),googleProject(),adminHash()).toString();
+   JSONObject out=new JSONObject(raw);
+   if(!closed){localToken=out.getString("token");localUser=out.getString("user");}
+  }catch(Exception|LinkageError e){AdminSessionVault.clear(this);}
+  finally{localBusy=false;}});
+ }
  private void beginGoogleLogin(){
   if(localBusy||!localToken.isEmpty())return;
   localBusy=true;
@@ -82,6 +101,23 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
    public void verified(String project,String uid,String sub,String email){
     if(closed||isFinishing()||isDestroyed()){localBusy=false;return;}
     if(!isAuthorizedAdmin(email)){localBusy=false;reply("notice",error("Esta cuenta de Google no está autorizada para Tríade."));return;}
+    io.execute(()->{try{
+     if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(getApplicationContext()));
+     String raw=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("revalidate_admin_json",profileRoot(),project,uid,sub,email,adminHash()).toString();
+     JSONObject out=new JSONObject(raw);
+     if(closed){localBusy=false;return;}
+     if(out.optBoolean("registered")){
+      localToken=out.getString("token");localUser=out.getString("user");
+      try{rememberAdmin();}catch(Exception e){reply("notice",error("Sesión válida; no se pudo guardar la continuidad."));}
+      localBusy=false;
+     }else runOnUiThread(()->enrollAdmin(project,uid,sub,email));
+    }catch(Exception|LinkageError e){localBusy=false;reply("notice",error("No se pudo revalidar la identidad"));}
+    });
+   }
+  });
+ }
+ private void enrollAdmin(String project,String uid,String sub,String email){
+    if(closed||isFinishing()||isDestroyed()){localBusy=false;return;}
     android.widget.LinearLayout content=new android.widget.LinearLayout(MainActivity.this);
     content.setOrientation(android.widget.LinearLayout.VERTICAL);
     android.widget.TextView label=new android.widget.TextView(MainActivity.this);
@@ -105,14 +141,14 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
       if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(getApplicationContext()));
       String raw=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("enroll_admin_json",profileRoot(),project,uid,sub,email,secret,adminHash()).toString();
       JSONObject out=new JSONObject(raw);
-      if(!closed){localToken=out.getString("token");localUser=out.getString("user");}
+      if(!closed){localToken=out.getString("token");localUser=out.getString("user");
+       try{rememberAdmin();}catch(Exception e){reply("notice",error("Sesión válida; no se pudo guardar la continuidad."));}}
      }catch(Exception|LinkageError e){reply("notice",error("Registro local no completado"));}
      finally{localBusy=false;}});
     }));
     dialog.show();
-   }
-  });
  }'''),
+    ('  stopService(new Intent(this,Monitor.class));\n  try { Updates.schedule', '  restoreAdmin();\n  stopService(new Intent(this,Monitor.class));\n  try { Updates.schedule'),
     ('   if(localToken.isEmpty())return;\n   if(!java.util.Arrays.asList', '''   if("googleSignIn".equals(action)){runOnUiThread(()->beginGoogleLogin());return;}
    if(localToken.isEmpty()&&!java.util.Arrays.asList("updateCheck","updateInstall","installer").contains(action))return;
    if(!java.util.Arrays.asList'''),
@@ -127,6 +163,18 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     }else{
      result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();
     }'''),
+])
+edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
+    ('    if("localLogout".equals(op)&&output.optBoolean("ok")){localToken="";localUser="";}', '''    if("localOffline".equals(op)&&output.has("user")){
+     try{rememberAdmin();}catch(Exception e){reply("notice",error("Sesión válida; no se pudo guardar la continuidad."));}
+    }
+    if("localLogout".equals(op)&&output.optBoolean("ok")){AdminSessionVault.clear(this);localToken="";localUser="";}'''),
+    ('    }else{\n     result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();', '''    }else{
+     if("localLogout".equals(op)){
+      com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("revoke_admin_json",root,localToken);
+      AdminSessionVault.clear(this);
+     }
+     result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();'''),
 ])
 p=Path("ui.jsx")
 s=p.read_text()
@@ -143,7 +191,7 @@ s=s.replace("function App(){",'''function GoogleAccess({state,request,note,busy}
  {profiles.length>0&&<><h2>Acceso local sin conexión</h2><label>Cuenta registrada<select value={owner} onChange={e=>SetOwner(e.target.value)}>{profiles.map(p=><option key={p.owner} value={p.owner}>{p.email}</option>)}</select></label>
  <label>Clave local<input type="password" value={key} onChange={e=>SetKey(e.target.value)} autoComplete="off" maxLength={128}/></label>
  <button disabled={busy||state.localBusy||key.length<10} onClick={async()=>{await request('localOffline',{owner,password:key});SetKey('')}}>Desbloquear sin conexión</button></>}
- {(note||error)&&<p role="status">{note||error}</p>}<small>No se solicitan permisos para leer Gmail. Revalidación en línea requerida cada 30 días.</small>
+ {(note||error)&&<p role="status">{note||error}</p>}<small>No se solicitan permisos para leer Gmail. La sesión se recupera desde el almacén seguro del dispositivo; cerrar sesión revoca el acceso recordado. Revalidación en línea cada 30 días.</small>
  </section></main>
 }
 function App(){''',1)
