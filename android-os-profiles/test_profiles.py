@@ -82,5 +82,41 @@ class ProfileTests(unittest.TestCase):
             self.assertIsNone(result["turns"][0]["answer"])
 
 
+    def test_health_and_isolated_storage_lab(self):
+        with tempfile.TemporaryDirectory() as root:
+            auth = json.loads(
+                dispatch(
+                    root,
+                    "",
+                    "localRegister",
+                    json.dumps(
+                        {"username": "labuser", "password": "test-only-phrase-123"}
+                    ),
+                )
+            )
+            token = auth["token"]
+            before = json.loads(dispatch(root, token, "localList", "{}"))
+            result = json.loads(
+                dispatch(
+                    root, token, "localDiagnostic", '{"command":"lab.storage"}'
+                )
+            )
+            self.assertEqual(result["status"], "PASS")
+            self.assertTrue(result["reopen_recovery"])
+            self.assertFalse(result["semantic_recall"])
+            self.assertEqual(
+                before, json.loads(dispatch(root, token, "localList", "{}"))
+            )
+            health = json.loads(dispatch(root, token, "localStatus", "{}"))
+            self.assertEqual(health["sqlite"], "ok")
+            self.assertTrue(health["foreign_keys_ok"])
+            self.assertIsNone(health["last_native"])
+            self.assertFalse(health["runner_connected"])
+            self.assertFalse(health["semantic_recall"])
+            self.assertEqual(health["turn_counts"], {})
+            with self.assertRaises(PermissionError):
+                dispatch(root, "", "localDiagnostic", '{"command":"lab.storage"}')
+
+
 if __name__ == "__main__":
     unittest.main()
