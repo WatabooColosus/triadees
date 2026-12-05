@@ -35,3 +35,18 @@ test('resident maintenance evidence never implies full worker runtime',()=>{
  assert.equal(r.checks.find(x=>x.id==='runner').level,'degraded');
  assert.notEqual(healthSummary({...d,running:false},null,now).checks.find(x=>x.id==='maintenance').level,'ok');
 });
+
+test('resident Qualia requires matching fresh mission and no stable promotion',()=>{
+ const mission={status:'PASS',source:'foreground_supervisor',scope:'metabolic_ledger_verification',task_id:'task-example',cycle_id:1,observed_at_ms:now,artifact_sha256:'a'.repeat(64)};
+ const qualia={status:'PASS',source:'foreground_supervisor',scope:'resident_qualia_observation_only',task_id:mission.task_id,cycle_id:1,observed_at_ms:now,evidence_ref:'sha256:'+mission.artifact_sha256,persisted_components:5,learning_ingested:false,full_life_pulse:false};
+ const d={...device,checks:{...device.checks,mission,qualia}};
+ const level=x=>item(healthSummary(x,ledger,now),'qualia').level;
+ assert.equal(level(d),'ok');
+ assert.notEqual(level({...d,running:false}),'ok');
+ assert.notEqual(level({...d,localAuthenticated:false}),'ok');
+ for(const patch of [{task_id:'other'},{cycle_id:2},{evidence_ref:'wrong'},{observed_at_ms:now-360001},{learning_ingested:true},{persisted_components:4}]){
+  assert.notEqual(level({...d,checks:{...d.checks,qualia:{...qualia,...patch}}}),'ok');
+ }
+ assert.notEqual(level({...d,checks:{...d.checks,mission:{...mission,status:'BLOCKED'}}}),'ok');
+ assert.equal(item(healthSummary(d,ledger,now),'life').level,'unknown');
+});

@@ -179,9 +179,7 @@ def certify(cache, transport):
         target = root / "qualia-observations" / (mission["task_id"] + ".sqlite3")
         assert len(list(target.parent.glob("*.sqlite3"))) == 1
         with sqlite3.connect(target) as con:
-            con.execute(
-                "UPDATE qualia_storage_packets SET promotion_status='stable'"
-            )
+            con.execute("UPDATE qualia_storage_packets SET promotion_status='stable'")
         assert process(root, mission, reading)["status"] == "BLOCKED"
         artifact = root / "mission-artifacts" / (mission["task_id"] + ".json")
         artifact.unlink()
