@@ -210,6 +210,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "triade-cognitive-jni"
+version = "0.1.0"
+dependencies = [
+ "triade-core",
+ "triade-storage-lab",
+]
+
+[[package]]
 name = "triade-core"
 version = "0.1.0"
 

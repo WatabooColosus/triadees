@@ -5,6 +5,8 @@ edition = "2021"
 rust-version = "1.85"
 
 [workspace]
+members = ["cognitive-jni"]
+resolver = "2"
 
 [dependencies]
 rusqlite = { version = "=0.32.1", features = ["bundled"] }

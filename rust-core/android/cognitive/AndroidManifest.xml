@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="co.wataboo.triade.cognitivelab">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <application android:label="Triade Cognitive Lab" android:extractNativeLibs="true" android:allowBackup="false" android:debuggable="false"/>
+    <instrumentation android:name=".CognitiveInstrumentation" android:targetPackage="co.wataboo.triade.cognitivelab" android:functionalTest="true"/>
+</manifest>
