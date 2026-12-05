@@ -3,6 +3,7 @@
 //! No connection to the installed profile database or production dispatcher.
 
 pub mod education_archive;
+pub mod life;
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
