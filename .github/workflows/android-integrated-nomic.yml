@@ -139,7 +139,7 @@ jobs:
           adb install "$(find dist -name app-debug-androidTest.apk -print -quit)"
           adb shell pm list instrumentation | grep -F 'co.wataboo.triade.standalone.NomicInstrumentation'
           adb logcat -c
-          timeout 1200 adb shell am instrument -w co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee instrumentation.txt
+          timeout 1200 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee instrumentation.txt
           grep -Fx 'NOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < instrumentation.txt)
       - uses: actions/upload-artifact@v4
