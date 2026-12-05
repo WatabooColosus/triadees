@@ -5,6 +5,7 @@
 pub mod education_archive;
 pub mod life;
 pub mod metabolism;
+pub mod ontology_store;
 pub mod physiology;
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
