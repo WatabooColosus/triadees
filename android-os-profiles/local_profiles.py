@@ -49,6 +49,9 @@ def _connect(root):
         CREATE TABLE IF NOT EXISTS semantic_observation(
             owner TEXT PRIMARY KEY REFERENCES accounts(id),
             evidence TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS metabolic_diagnostics(
+            owner TEXT PRIMARY KEY REFERENCES accounts(id),
+            evidence TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nomic_diagnostics(
             owner TEXT PRIMARY KEY REFERENCES accounts(id),
             evidence TEXT NOT NULL);
@@ -416,6 +419,15 @@ def _diagnostic(root, command, transport):
             "reopen_recovery": ok,
             "semantic_recall": False,
         }
+    if command == "lab.metabolism":
+        if not callable(getattr(transport, "metabolicSensors", None)):
+            return {"status": "BLOCKED", "reason": "native_telemetry_unavailable"}
+        from metabolic_probe import run
+
+        try:
+            return json.loads(run(root, transport))
+        except Exception as exc:  # noqa: BLE001 - diagnostic must expose failure
+            return {"status": "BLOCKED", "reason": type(exc).__name__}
     if command == "lab.nomic":
         if not callable(getattr(transport, "nomicProbe", None)):
             return {"status": "BLOCKED", "reason": "native_transport_unavailable"}
@@ -521,6 +533,13 @@ def dispatch(root, token, op, raw, transport=None):
                         )
             else:
                 result = _diagnostic(root, command, transport)
+            if command == "lab.metabolism":
+                result["checked_at_ms"] = int(time.time() * 1000)
+                with closing(_connect(root)) as con, con:
+                    con.execute(
+                        "INSERT OR REPLACE INTO metabolic_diagnostics VALUES (?,?)",
+                        (owner, json.dumps(result, ensure_ascii=False)),
+                    )
             if command == "lab.nomic":
                 cases = result.get("cases")
                 valid = (
@@ -604,11 +623,18 @@ def dispatch(root, token, op, raw, transport=None):
                         "SELECT evidence FROM nomic_diagnostics WHERE owner=?",
                         (owner,),
                     ).fetchone()
+                    metabolism = con.execute(
+                        "SELECT evidence FROM metabolic_diagnostics WHERE owner=?",
+                        (owner,),
+                    ).fetchone()
                     observation = con.execute(
                         "SELECT evidence FROM semantic_observation WHERE owner=?",
                         (owner,),
                     ).fetchone()
                     result = {
+                        "metabolic_diagnostic": (
+                            json.loads(metabolism[0]) if metabolism else None
+                        ),
                         "semantic_search_available": callable(
                             getattr(transport, "nomicVector", None)
                         ),

@@ -29,6 +29,13 @@ export function healthSummary(device, ledger, now=Date.now()) {
  if(heartbeat)add('supervisor','Continuidad Android','ok','Latido reciente del servicio','Ver permisos','Permisos');
  else if(device.running===true)add('supervisor','Continuidad Android','degraded','Servicio sin latido reciente','Revisar continuidad','Supervisor');
  else add('supervisor','Continuidad Android','degraded','Servicio de vigilancia detenido','Activar continuidad','Supervisor');
+ const metabolic=ledger?.metabolic_diagnostic;
+ const metabolicStages=['observe','evaluate','propose','authorize','execute','verify','consolidate'];
+ const metabolicPass=metabolic?.status==='PASS'&&metabolic.scope==='original_metabolic_coordinator_observe_only'&&Array.isArray(metabolic.stages)&&metabolic.stages.length===7&&metabolicStages.every(x=>metabolic.stages.includes(x))&&metabolic.verified_receipts===2&&metabolic.recovery==='interrupted'&&metabolic.full_life_pulse===false;
+ if(!current)add('metabolism','Metabolismo','unknown','Sin lectura reciente del registro','Consultar','Laboratorio');
+ else if(metabolicPass)add('metabolism','Metabolismo','unknown','Laboratorio aprobado; servicio metabólico continuo aún no conectado','Ver evidencia','Laboratorio');
+ else if(metabolic?.status==='BLOCKED')add('metabolism','Metabolismo','degraded','Prueba no aprobada: '+(metabolic.reason||'revisar evidencia'),'Repetir','Laboratorio');
+ else add('metabolism','Metabolismo','unknown','Prueba original pendiente','Ejecutar prueba','Laboratorio');
  if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner original no conectado en este perfil','Consultar misiones','Misiones');
  else add('runner','Runner Full','unknown','Conexión informada; falta certificación integral','Consultar misiones','Misiones');
  const nomic=ledger?.nomic_diagnostic;

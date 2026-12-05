@@ -108,6 +108,10 @@ public final class NomicInstrumentation extends Instrumentation {
    JSONArray turns=named.getJSONArray("turns");
    JSONObject namedEvidence=named.getJSONObject("last").getJSONObject("recall");
    if(!"source_answered".equals(namedEvidence.getString("state"))||!"name".equals(namedEvidence.getJSONArray("sources").getJSONObject(0).getString("turn"))||!"Me dijiste que te llamas Valeria.".equals(turns.getJSONObject(turns.length()-1).getString("answer")))throw new IllegalStateException("Grounded name response failed");
+   JSONObject metabolism=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic",new JSONObject().put("command","lab.metabolism").toString(),transport).toString());
+   JSONObject storedMetabolism=new JSONObject(profiles.callAttr("dispatch",root,token,"localStatus","{}",transport).toString()).getJSONObject("metabolic_diagnostic");
+   if(!"PASS".equals(metabolism.getString("status"))||metabolism.getJSONArray("stages").length()!=7||metabolism.getInt("verified_receipts")!=2||metabolism.getBoolean("full_life_pulse")||!"PASS".equals(storedMetabolism.getString("status"))||metabolism.getLong("checked_at_ms")!=storedMetabolism.getLong("checked_at_ms"))
+    throw new IllegalStateException("Authenticated metabolic diagnostic evidence invalid");
    profiles.callAttr("dispatch",root,token,"localLogout","{}",transport);
    result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\nBODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified\nCENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified\n");
    result.putString("stream",result.getString("stream")+"DECLARED_NAME_RECALL_PASS source=verified unindexed=denied\n");
@@ -120,9 +124,6 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(routing.getString("status"))||routing.getInt("calls")!=2)
     throw new IllegalStateException("Shared model roles not certified");
    result.putString("stream",result.getString("stream")+"SHARED_MODEL_ROUTER_PASS sequential_calls=2\n");
-   JSONObject metabolism=new JSONObject(Python.getInstance().getModule("metabolic_probe").callAttr("run",context.getCacheDir().getAbsolutePath(),transport).toString());
-   if(!"PASS".equals(metabolism.getString("status"))||metabolism.getJSONArray("stages").length()!=7||metabolism.getInt("verified_receipts")!=2||metabolism.getBoolean("full_life_pulse"))
-    throw new IllegalStateException("Metabolic evidence not certified");
    result.putString("stream",result.getString("stream")+"ORIGINAL_METABOLISM_PASS "+metabolism.toString()+"\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
