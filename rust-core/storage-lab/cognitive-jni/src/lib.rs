@@ -249,3 +249,21 @@ pub unsafe extern "C" fn triade_cognitive_pulse(root:*const u8,len:usize,op:i32,
         pulse(Path::new(s),op,now,ram,thermal,battery,plugged,low,resident).unwrap_or(-3)
     })).unwrap_or(-4)
 }
+
+/// Snapshot only from the existing resident instance. Does not open stores
+/// or count itself as a dispatched request. Output array must contain 18 i64.
+#[no_mangle]
+pub unsafe extern "C" fn triade_dashboard(root:*const u8,len:usize,out:*mut i64,capacity:usize)->i32{
+    if root.is_null()||out.is_null()||len==0||len>1024||capacity!=18{return -2;}
+    catch_unwind(AssertUnwindSafe(||{
+        let Ok(root)=std::str::from_utf8(unsafe{std::slice::from_raw_parts(root,len)}) else{return -2;};
+        let Ok(slot)=CENTRAL.try_lock() else{return -3;};
+        let Some(s)=slot.as_ref().filter(|s|s.root==Path::new(root)) else{return -1;};
+        let g=Grants{scope:"android-cognitive-lab",query:true,learning:false,diagnostic:false};
+        let Ok(counts)=s.central.dashboard_counts(g) else{return -4;};
+        let output=unsafe{std::slice::from_raw_parts_mut(out,capacity)};
+        output[..16].copy_from_slice(&counts);
+        output[16]=i64::from(s.requests);output[17]=i64::from(s.education_budget);
+        0
+    })).unwrap_or(-4)
+}

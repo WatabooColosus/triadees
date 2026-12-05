@@ -331,6 +331,22 @@ impl Central{
         }
         Ok(0)
     }
+    /// Read-only, versioned fixed-width projection. No raw memories, prompts
+    /// or cross-scope information. A missing frame is an error, not zeros.
+    pub fn dashboard_counts(&self,g:Grants<'_>)->Result<[i64;16]>{
+        self.check(g,false)?;
+        let f=self.cognitive_frame(g,None)?;
+        let count=|sql:&str|->Result<i64>{Ok(self.conn.query_row(sql,[],|r|r.get(0))?)};
+        let (staged,proposed)=self.educational_counts(g)?;
+        let runner=f.history.episodes.iter().filter(|e|e.kind==EpisodeKind::Diagnostic&&e.outcome==EpisodeOutcome::Verified).count();
+        let blood=f.history.episodes.iter().filter(|e|e.kind==EpisodeKind::Blood).count();
+        Ok([1,count("SELECT count(*) FROM neurons")?,count("SELECT count(*) FROM neurons WHERE enabled=1")?,
+            f.history.lived_count as i64,f.history.recalled_count as i64,f.experiential_ontology.edges.len() as i64,
+            f.needs.len() as i64,f.adaptation.advice.len() as i64,staged,proposed,
+            count("SELECT count(*) FROM lessons WHERE state='reviewed'")?,f.history.uncertain_count as i64,
+            runner as i64,blood as i64,f.adaptation.unsupported_targets as i64,
+            (f.adaptation.pv14.get("humildad").ok_or(Error::Conflict)?*100.0).round() as i64])
+    }
     pub fn educational_counts(&self,g:Grants<'_>)->Result<(i64,i64)>{
         self.check(g,false)?;
         let staged=self.conn.query_row("SELECT count(*) FROM neural_messages WHERE run LIKE 'auto:%' AND kind='learning_need' AND state='pending'",[],|r|r.get(0))?;

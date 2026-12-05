@@ -7,6 +7,7 @@ public final class PhysiologyService extends Service{
     private static final String CHANNEL="triade-physiology";
     static final String EDUCATE="co.wataboo.triade.cognitivelab.EDUCATE";
     static final String CANCEL_EDUCATION="co.wataboo.triade.cognitivelab.CANCEL_EDUCATION";
+    static final String QUERY="co.wataboo.triade.cognitivelab.QUERY";
     private static final String STOP="co.wataboo.triade.cognitivelab.STOP";
     private HandlerThread thread;
     private Handler worker;
@@ -15,6 +16,18 @@ public final class PhysiologyService extends Service{
     private boolean opened;
     private static volatile long cycles;
     private static volatile String state="stopped";
+    static final class Snapshot{
+        final long at,cycle;final long[] values;final BloodResources.Sample resources;final int blood;
+        Snapshot(long cycle,long[] values,BloodResources.Sample resources,int blood){
+            this.at=SystemClock.elapsedRealtime();this.cycle=cycle;this.values=values;this.resources=resources;this.blood=blood;
+        }
+    }
+    private static volatile Snapshot snapshot;
+    private static volatile String queryResult="Sin consulta";
+    private static volatile String actionResult="Sin acción";
+    static Snapshot snapshot(){return snapshot;}
+    static String queryResult(){return queryResult;}
+    static String actionResult(){return actionResult;}
     static long cycles(){return cycles;}
     static String state(){return state;}
     @Override public void onCreate(){
@@ -28,15 +41,34 @@ public final class PhysiologyService extends Service{
             .setContentText("Laboratorio activo · sin inferencia automática")
             .setOngoing(true).addAction(new Notification.Action.Builder(null,"Detener",pi).build()).build();
         startForeground(613,notification);
-        state="starting";cycles=0;
+        state="starting";cycles=0;snapshot=null;queryResult="Sin consulta";actionResult="Sin acción";
         thread=new HandlerThread("triade-pulse");thread.start();worker=new Handler(thread.getLooper());
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent!=null&&STOP.equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
+        if(intent!=null&&QUERY.equals(intent.getAction())){
+            if(!active){stopSelf();return START_NOT_STICKY;}
+            final String input=intent.getStringExtra("input");
+            if(input==null||input.trim().isEmpty()||input.length()>2048){queryResult="Entrada inválida";return START_NOT_STICKY;}
+            worker.post(()->{
+                if(!active||!opened){queryResult="Central no disponible";return;}
+                int code=bridge.call(2,true,"ui:"+java.util.UUID.randomUUID(),input);
+                switch(code){
+                    case 10:queryResult="Desconocido";break;
+                    case 11:queryResult="Sustentado en la ontología";break;
+                    case 12:queryResult="Refutado en la ontología";break;
+                    case 13:queryResult="Conflicto";break;
+                    case 14:queryResult="Presupuesto agotado";break;
+                    case 15:queryResult="Interpretación pendiente";break;
+                    default:queryResult="No ejecutado ("+code+")";
+                }
+            });
+            return START_NOT_STICKY;
+        }
         if(intent!=null&&(EDUCATE.equals(intent.getAction())||CANCEL_EDUCATION.equals(intent.getAction()))){
             if(!active){stopSelf();return START_NOT_STICKY;}
             final int op=EDUCATE.equals(intent.getAction())?12:14;
-            worker.post(()->{if(active&&opened)bridge.call(op,true,"","");});
+            worker.post(()->{if(active&&opened){int code=bridge.call(op,true,"","");actionResult=code==0?(op==12?"Autorización: 2 pasos":"Autorización cancelada"):"Acción no ejecutada ("+code+")";}});
             return START_NOT_STICKY;
         }
         if(active)return START_NOT_STICKY;
@@ -59,13 +91,16 @@ public final class PhysiologyService extends Service{
                 long cycle=bridge.pulse(3);
                 if(policy<0||cycle<=cycles)throw new IllegalStateException("pulse");
                 cycles=cycle;state=policy==0?"running":policy==2?"central_busy":policy==3?"education_blocked":"resource_limited";
+                long[] data=bridge.dashboard();
+                snapshot=data!=null&&data.length==18&&data[0]==1?
+                    new Snapshot(cycle,data,new BloodResources.Sample(getApplicationContext()),CognitiveBridge.residentControl(0)):null;
                 if(active)worker.postDelayed(this,2000);
             }catch(Throwable e){fail();}
         }
     };
-    private void fail(){state="failed";active=false;CognitiveBridge.residentControl(1);stopSelf();}
+    private void fail(){state="failed";snapshot=null;active=false;CognitiveBridge.residentControl(1);stopSelf();}
     @Override public void onDestroy(){
-        active=false;
+        active=false;snapshot=null;state="stopping";
         if(worker!=null){
             worker.removeCallbacks(tick);
             worker.post(()->{

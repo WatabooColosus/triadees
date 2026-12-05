@@ -64,3 +64,17 @@ JNIEXPORT jlong JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_puls
  if(op==2)triade_llama_resident_control_v1(1);
  return result;
 }
+
+extern int32_t triade_dashboard(const uint8_t*,size_t,int64_t*,size_t);
+JNIEXPORT jlongArray JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_dashboardNative(JNIEnv *env,jclass klass,jbyteArray root){
+    (void)klass;
+    if(!root)return NULL;
+    jsize len=(*env)->GetArrayLength(env,root);
+    if(len<1||len>1024)return NULL;
+    uint8_t bytes[1024];int64_t values[18];
+    (*env)->GetByteArrayRegion(env,root,0,len,(jbyte*)bytes);
+    if((*env)->ExceptionCheck(env)||triade_dashboard(bytes,(size_t)len,values,18)!=0)return NULL;
+    jlongArray arr=(*env)->NewLongArray(env,18);
+    if(arr)(*env)->SetLongArrayRegion(env,arr,0,18,(const jlong*)values);
+    return arr;
+}

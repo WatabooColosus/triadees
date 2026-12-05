@@ -81,12 +81,39 @@ public final class CognitiveInstrumentation extends Instrumentation {
         eq(b.call(12,true,"",""),-3);
         result.putString("central","NEURAL_DISPATCH_PASS unarmed=0 proposed=1 unverified=true retained=true production=false");
     }
+    private String visible(PhysiologyActivity a,String tag){
+        final String[] value={""};runOnMainSync(()->value[0]=((android.widget.TextView)a.findViewById(android.R.id.content).findViewWithTag(tag)).getText().toString());return value[0];
+    }
+    private void dashboardPhase(CognitiveBridge b,Bundle result)throws Exception{
+        PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        await(()->visible(a,"central").equals("Sin lectura actual"),"stopped UI");
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("start").performClick());
+        await(()->visible(a,"central").contains("Neuronas registradas: 2"),"real dashboard");
+        await(()->visible(a,"missions").contains("Hipótesis pendientes: 1"),"retained mission");
+        long[] d=PhysiologyService.snapshot().values;
+        if(d[3]<1||d[5]<1||d[12]!=1||d[13]!=3||d[17]!=0)throw new IllegalStateException("snapshot counts");
+        runOnMainSync(()->{
+            ((android.widget.EditText)a.findViewById(android.R.id.content).findViewWithTag("query")).setText("¿Perro es un tipo de animal?");
+            a.findViewById(android.R.id.content).findViewWithTag("send").performClick();
+        });
+        await(()->visible(a,"answer").equals("Sustentado en la ontología"),"query result");
+        android.graphics.Bitmap shot=getUiAutomation().takeScreenshot();
+        if(shot==null)throw new IllegalStateException("no screenshot");
+        java.io.File file=new java.io.File(getTargetContext().getFilesDir(),"dashboard.png");
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){if(!shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out))throw new IllegalStateException("screenshot write");}
+        shot.recycle();
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("stop").performClick());
+        await(()->visible(a,"central").equals("Sin lectura actual")&&"stopped".equals(PhysiologyService.state()),"stop clears UI");
+        runOnMainSync(a::finish);
+        result.putString("central","DASHBOARD_PASS real_counts=true query_click=true stale_cleared=true screenshot=true production=false");
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
             CognitiveBridge b=new CognitiveBridge(getTargetContext());
             eq(b.call(1,false,"",""),-1);
             switch(phase){
+                case "dashboard":dashboardPhase(b,result);break;
                 case "education":educationPhase(b,result);break;
                 case "service-clean":
                 case "service-interrupt":
