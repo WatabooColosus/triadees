@@ -29,13 +29,13 @@ final class HardwareAudit {
   j.put("abi",Build.SUPPORTED_ABIS[0]);
   ActivityManager am=c.getSystemService(ActivityManager.class);
   j.put("glesVersion",am.getDeviceConfigurationInfo().getGlEsVersion());
-  j.put("backgroundRestricted",am.isBackgroundRestricted());
+  if(Build.VERSION.SDK_INT>=28)j.put("backgroundRestricted",am.isBackgroundRestricted());
   PowerManager power=c.getSystemService(PowerManager.class);
   j.put("batteryAllowlisted",power.isIgnoringBatteryOptimizations(c.getPackageName()));
   j.put("powerSave",power.isPowerSaveMode());
   if(Build.VERSION.SDK_INT>=34)j.put("lowPowerStandbyExempt",power.isExemptFromLowPowerStandby());
   UsageStatsManager usage=c.getSystemService(UsageStatsManager.class);
-  if(usage!=null)try{j.put("standbyBucket",usage.getAppStandbyBucket());}catch(RuntimeException ignored){}
+  if(Build.VERSION.SDK_INT>=28&&usage!=null)try{j.put("standbyBucket",usage.getAppStandbyBucket());}catch(RuntimeException ignored){}
   for(FeatureInfo f:pm.getSystemAvailableFeatures()){
    if("android.hardware.vulkan.version".equals(f.name)){
     int v=f.version;j.put("vulkanVersion",(v>>>22)+"."+((v>>>12)&1023)+"."+(v&4095));
