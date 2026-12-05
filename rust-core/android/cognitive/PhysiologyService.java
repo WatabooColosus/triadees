@@ -7,6 +7,11 @@ public final class PhysiologyService extends Service{
     private static final String CHANNEL="triade-physiology";
     static final String EDUCATE="co.wataboo.triade.cognitivelab.EDUCATE";
     static final String CANCEL_EDUCATION="co.wataboo.triade.cognitivelab.CANCEL_EDUCATION";
+    static final String DIAGNOSTIC="co.wataboo.triade.cognitivelab.DIAGNOSTIC";
+    private static volatile boolean diagnosticPending;
+    private static volatile String diagnosticResult="Sin diagnóstico solicitado en esta sesión";
+    static boolean diagnosticPending(){return diagnosticPending;}
+    static String diagnosticResult(){return diagnosticResult;}
     static final String QUERY="co.wataboo.triade.cognitivelab.QUERY";
     private static final String STOP="co.wataboo.triade.cognitivelab.STOP";
     private HandlerThread thread;
@@ -43,11 +48,25 @@ public final class PhysiologyService extends Service{
             .setContentText("Laboratorio activo · sin inferencia automática")
             .setOngoing(true).addAction(new Notification.Action.Builder(null,"Detener",pi).build()).build();
         startForeground(613,notification);
-        state="starting";failure="";cycles=0;snapshot=null;queryResult="Sin consulta";actionResult="Sin acción";
+        state="starting";failure="";cycles=0;snapshot=null;queryResult="Sin consulta";actionResult="Sin acción";diagnosticPending=false;diagnosticResult="Sin diagnóstico solicitado en esta sesión";
         thread=new HandlerThread("triade-pulse");thread.start();worker=new Handler(thread.getLooper());
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent!=null&&STOP.equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
+        if(intent!=null&&DIAGNOSTIC.equals(intent.getAction())){
+            if(!active){stopSelf();return START_NOT_STICKY;}
+            if(diagnosticPending)return START_NOT_STICKY;
+            diagnosticPending=true;diagnosticResult="Diagnóstico solicitado";
+            worker.post(()->{
+                try{
+                    if(!active||!opened){diagnosticResult="Central no disponible";return;}
+                    int code=bridge.call(9,true,"","");
+                    diagnosticResult=code>0?"Diagnóstico verificado · misión "+code:"No verificado · código "+code;
+                }catch(RuntimeException error){diagnosticResult="Diagnóstico no verificado";}
+                finally{diagnosticPending=false;}
+            });
+            return START_NOT_STICKY;
+        }
         if(intent!=null&&QUERY.equals(intent.getAction())){
             if(!active){stopSelf();return START_NOT_STICKY;}
             final String input=intent.getStringExtra("input");

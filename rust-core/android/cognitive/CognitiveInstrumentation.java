@@ -101,7 +101,10 @@ public final class CognitiveInstrumentation extends Instrumentation {
         await(()->visible(a,"missions").contains("Hipótesis pendientes: 1"),"retained mission");
         long[] d=PhysiologyService.snapshot().values;
         if(d[3]<1||d[5]<1||d[12]!=1||d[13]!=3||d[17]!=0)throw new IllegalStateException("snapshot counts");
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("nav:1").performClick());
         runOnMainSync(()->{
+            if(a.findViewById(android.R.id.content).findViewWithTag("page:1").getVisibility()!=android.view.View.VISIBLE
+                ||a.findViewById(android.R.id.content).findViewWithTag("page:0").getVisibility()!=android.view.View.GONE)throw new IllegalStateException("navigation");
             ((android.widget.EditText)a.findViewById(android.R.id.content).findViewWithTag("query")).setText("¿Perro es un tipo de animal?");
             a.findViewById(android.R.id.content).findViewWithTag("send").performClick();
         });
@@ -111,10 +114,23 @@ public final class CognitiveInstrumentation extends Instrumentation {
         java.io.File file=new java.io.File(getTargetContext().getFilesDir(),"dashboard.png");
         try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){if(!shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out))throw new IllegalStateException("screenshot write");}
         shot.recycle();
+        long cycle=PhysiologyService.cycles();
+        for(int k:new int[]{2,4,3}){
+            final int page=k;
+            runOnMainSync(()->{
+                a.findViewById(android.R.id.content).findViewWithTag("nav:"+page).performClick();
+                if(a.findViewById(android.R.id.content).findViewWithTag("page:"+page).getVisibility()!=android.view.View.VISIBLE)throw new IllegalStateException("navigation page "+page);
+            });
+        }
+        await(()->PhysiologyService.cycles()>cycle,"pulse across pages");
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("diagnostic").performClick());
+        await(()->visible(a,"runnerResult").startsWith("Diagnóstico verificado"),"runner UI");
+        await(()->visible(a,"missions").contains("Runner diagnósticos verificados: 2"),"runner UI count");
+        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("nav:0").performClick());
         runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("stop").performClick());
         await(()->visible(a,"central").equals("Sin lectura actual")&&"stopped".equals(PhysiologyService.state()),"stop clears UI");
         runOnMainSync(a::finish);
-        result.putString("central","DASHBOARD_PASS real_counts=true query_click=true stale_cleared=true screenshot=true production=false");
+        result.putString("central","DASHBOARD_PASS real_counts=true query_click=true stale_cleared=true screenshot=true production=false\nNAVIGATION_PASS pages=5 pulse_retained=true runner_click=true");
     }
     @Override public void onStart(){
         Bundle result=new Bundle();

@@ -16,6 +16,12 @@ import android.view.ViewGroup;
 public final class PhysiologyActivity extends Activity{
     private final Handler main=new Handler(Looper.getMainLooper());
     private LinearLayout body;
+    private final LinearLayout[] pages=new LinearLayout[5];
+    private final Button[] tabs=new Button[5];
+    private ScrollView scroll;
+    private int selected;
+    private Button diagnostic;
+    private TextView runnerResult;
     private TextView status,central,hypo,resources,missions,answer;
     private EditText query;
     private Button start,stop,learn,cancel,send;
@@ -37,19 +43,33 @@ public final class PhysiologyActivity extends Activity{
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
-        body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(18),dp(16),dp(18),dp(22));scroll.addView(body);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
+        root.setPadding(dp(12),dp(12),dp(12),dp(8));
+        body=root;
         TextView header=text("TRÍADE  /  OS",25,FG);header.setTypeface(null,Typeface.BOLD);body.addView(header);
         body.addView(text("Agencia Digital Wataboo · laboratorio local",12,MUTED));
         status=section("status","●  SUPERVISOR");
-        central=section("central","CENTRAL · RED NEURONAL");
-        hypo=section("hypo","HIPOTÁLAMO · CRISTAL / ONTOLOGÍA / QUALIA");
-        missions=section("missions","CREADORA · FORMATIVA · RUNNER");
-        resources=section("resources","METABOLISMO · BLOOD");
+        HorizontalScrollView nav=new HorizontalScrollView(this);nav.setHorizontalScrollBarEnabled(false);
+        LinearLayout strip=new LinearLayout(this);strip.setOrientation(LinearLayout.HORIZONTAL);nav.addView(strip);root.addView(nav);
+        String[] labels={"Inicio","Central","Hipotálamo","Misiones","Recursos"};
+        for(int k=0;k<labels.length;k++){
+            final int index=k;Button tab=new Button(this);tab.setAllCaps(false);tab.setText(labels[k]);tab.setTag("nav:"+k);
+            tab.setContentDescription("Abrir "+labels[k]);tab.setOnClickListener(v->showPage(index));strip.addView(tab);tabs[k]=tab;
+        }
+        scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout stack=new LinearLayout(this);stack.setOrientation(LinearLayout.VERTICAL);scroll.addView(stack);
+        for(int k=0;k<pages.length;k++){pages[k]=new LinearLayout(this);pages[k].setOrientation(LinearLayout.VERTICAL);pages[k].setTag("page:"+k);stack.addView(pages[k]);}
+        body=pages[0];
+        body.addView(text("Organismo local · control de sesión",19,GREEN));
         start=button("start","Activar organismo",v->startPulse());
         stop=button("stop","Detener organismo",v->stopPulse());
+        body=pages[3];
+        missions=section("missions","CREADORA · FORMATIVA · RUNNER");
         learn=button("learn","Autorizar 2 pasos educativos",v->action(PhysiologyService.EDUCATE));
         cancel=button("cancel","Cancelar autorización educativa",v->action(PhysiologyService.CANCEL_EDUCATION));
+        diagnostic=button("diagnostic","Ejecutar diagnóstico de Runner",v->action(PhysiologyService.DIAGNOSTIC));
+        runnerResult=section("runnerResult","ÚLTIMO DIAGNÓSTICO");
+        body=pages[1];central=section("central","CENTRAL · RED NEURONAL");
         body.addView(text("Consulta ontológica local · sin Blood",16,GREEN));
         query=new EditText(this);query.setTag("query");query.setTextColor(FG);query.setHintTextColor(MUTED);
         query.setHint("¿Perro es un tipo de animal?");query.setMaxLines(3);query.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2048)});body.addView(query);
@@ -60,8 +80,23 @@ public final class PhysiologyActivity extends Activity{
             startService(new Intent(this,PhysiologyService.class).setAction(PhysiologyService.QUERY).putExtra("input",input));
         });
         answer=section("answer","RESULTADO");
-        setContentView(scroll);render();
+        body=pages[2];hypo=section("hypo","HIPOTÁLAMO · CRISTAL / ONTOLOGÍA / QUALIA");
+        body=pages[4];resources=section("resources","METABOLISMO · BLOOD");
+        body.addView(text("Las mediciones corresponden al dispositivo. El laboratorio no concede permisos adicionales.",13,MUTED));
+        setContentView(root);
+        showPage(state==null?0:Math.max(0,Math.min(pages.length-1,state.getInt("page",0))));render();
     }
+    private void showPage(int page){
+        selected=page;
+        for(int k=0;k<pages.length;k++){
+            pages[k].setVisibility(k==page?View.VISIBLE:View.GONE);
+            tabs[k].setSelected(k==page);
+            tabs[k].setTextColor(k==page?0xff126b50:0xff263442);
+        }
+        scroll.scrollTo(0,0);
+    }
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("page",selected);}
+    @Override public void onBackPressed(){if(selected!=0)showPage(0);else super.onBackPressed();}
     private boolean usable(){
         String s=PhysiologyService.state();PhysiologyService.Snapshot snap=PhysiologyService.snapshot();
         return snap!=null&&SystemClock.elapsedRealtime()-snap.at<=6000&&("running".equals(s)||"resource_limited".equals(s)||"education_blocked".equals(s));
@@ -75,16 +110,16 @@ public final class PhysiologyActivity extends Activity{
         status.setText(state+" · "+(ready?"Pulso "+snap.cycle:"Sin lectura actual")+(PhysiologyService.failure().isEmpty()?"":"\n"+PhysiologyService.failure()));
         status.setTextColor(ready&&"running".equals(state)?GREEN:MUTED);
         start.setEnabled("stopped".equals(state)||"failed".equals(state));stop.setEnabled(!"stopped".equals(state));
-        learn.setEnabled(ready&&"running".equals(state));cancel.setEnabled(ready);send.setEnabled(ready);
+        learn.setEnabled(ready&&"running".equals(state));cancel.setEnabled(ready);send.setEnabled(ready);diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending());
         if(!ready){
-            central.setText("Sin lectura actual");hypo.setText("Sin lectura actual");missions.setText("Sin lectura actual");resources.setText("Sin lectura actual");answer.setText("Sin consulta disponible");return;
+            central.setText("Sin lectura actual");hypo.setText("Sin lectura actual");missions.setText("Sin lectura actual");resources.setText("Sin lectura actual");answer.setText("Sin consulta disponible");runnerResult.setText("Sin lectura actual");return;
         }
         long[] d=snap.values;BloodResources.Sample m=snap.resources;
         central.setText("Neuronas registradas: "+d[1]+" · activas: "+d[2]+"\nSolicitudes procesadas: "+d[16]);
         hypo.setText("Experiencias: "+d[3]+" · recuerdos: "+d[4]+"\nRelaciones experienciales: "+d[5]+"\nNecesidades: "+d[6]+" · recomendaciones: "+d[7]+"\nIncertidumbres: "+d[11]+" · objetivos sin sustento: "+d[14]+"\nPV14 humildad (peso funcional): "+d[15]+"/100");
         missions.setText("Necesidades asignadas: "+d[8]+"\nHipótesis pendientes: "+d[9]+" · lecciones revisadas: "+d[10]+"\nRunner diagnósticos verificados: "+d[12]+"\nPresupuesto educativo: "+d[17]+"\n"+PhysiologyService.actionResult());
         resources.setText("RAM disponible: "+number(m.memory," MiB")+"\nTemperatura Android: "+number(m.thermal," / 6")+"\nBatería: "+number(m.battery,"%")+" · "+(m.plugged==1?"Corriente":m.plugged==0?"Batería":"Desconocido")+"\nBlood: "+(snap.blood==1?"Residente":snap.blood==0?"Sin modelo":"No verificado")+" · registros: "+d[13]);
-        answer.setText(PhysiologyService.queryResult());
+        answer.setText(PhysiologyService.queryResult());runnerResult.setText(PhysiologyService.diagnosticResult());
     }
     private final Runnable refresh=new Runnable(){public void run(){render();main.postDelayed(this,500);}};
     @Override protected void onResume(){super.onResume();main.removeCallbacks(refresh);main.post(refresh);}
