@@ -185,9 +185,14 @@ class GoogleProfileTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 resume_admin_json(root, "x" * 43, "p", allowed)
             profile = list_profiles(root, "p")[0]
-            with patch("google_profiles.time.time", return_value=profile["validated_at"] + 31 * 86400):
-                with self.assertRaises(PermissionError):
-                    resume_admin_json(root, ticket, "p", allowed)
+            with (
+                patch(
+                    "google_profiles.time.time",
+                    return_value=profile["validated_at"] + 31 * 86400,
+                ),
+                self.assertRaises(PermissionError),
+            ):
+                resume_admin_json(root, ticket, "p", allowed)
             revoke_admin_json(root, restored["token"])
             dispatch(root, restored["token"], "localLogout", "{}")
             with self.assertRaises(PermissionError):
