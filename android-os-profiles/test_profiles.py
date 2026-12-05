@@ -81,7 +81,6 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(result["status"], "blocked")
             self.assertIsNone(result["turns"][0]["answer"])
 
-
     def test_health_and_isolated_storage_lab(self):
         with tempfile.TemporaryDirectory() as root:
             auth = json.loads(
@@ -97,9 +96,7 @@ class ProfileTests(unittest.TestCase):
             token = auth["token"]
             before = json.loads(dispatch(root, token, "localList", "{}"))
             result = json.loads(
-                dispatch(
-                    root, token, "localDiagnostic", '{"command":"lab.storage"}'
-                )
+                dispatch(root, token, "localDiagnostic", '{"command":"lab.storage"}')
             )
             self.assertEqual(result["status"], "PASS")
             self.assertTrue(result["reopen_recovery"])

@@ -320,7 +320,9 @@ def _diagnostic(root, command, transport):
         return {
             "status": "PASS" if exact else "BLOCKED",
             "transport_ok": result.ok,
-            "reason": result.error if not result.ok else (None if exact else "unexpected_answer"),
+            "reason": result.error
+            if not result.ok
+            else (None if exact else "unexpected_answer"),
             "arithmetic_exact": exact,
             "response": result.text if result.ok else None,
             "generated_tokens": sample.get("generated_tokens"),
@@ -416,7 +418,8 @@ def dispatch(root, token, op, raw, transport=None):
                         "sqlite": con.execute("PRAGMA quick_check").fetchone()[0],
                         "foreign_keys_ok": con.execute(
                             "PRAGMA foreign_key_check"
-                        ).fetchone() is None,
+                        ).fetchone()
+                        is None,
                         "last": dict(row) if row else None,
                         "last_native": dict(native) if native else None,
                         "turn_counts": counts,

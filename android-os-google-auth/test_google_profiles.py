@@ -165,19 +165,27 @@ class GoogleProfileTests(unittest.TestCase):
             )
             self.assertEqual(json.loads(list_admin_json(root, "p", ""))["profiles"], [])
 
-
     def test_remembered_admin_across_process_and_logout(self):
         with tempfile.TemporaryDirectory() as root:
             allowed = hashlib.sha256(b"admin@example.test").hexdigest()
             args = (root, "p", "u", "s", "admin@example.test")
-            self.assertFalse(json.loads(revalidate_admin_json(*args, allowed))["registered"])
+            self.assertFalse(
+                json.loads(revalidate_admin_json(*args, allowed))["registered"]
+            )
             auth = json.loads(enroll_admin_json(*args, "local-secret-123", allowed))
             cid = json.loads(dispatch(root, auth["token"], "localNew", "{}"))["id"]
-            ticket = json.loads(remember_admin_json(root, auth["token"], "p", allowed))["ticket"]
+            ticket = json.loads(remember_admin_json(root, auth["token"], "p", allowed))[
+                "ticket"
+            ]
             _SESSIONS.clear()
             restored = json.loads(resume_admin_json(root, ticket, "p", allowed))
             self.assertNotEqual(auth["token"], restored["token"])
-            self.assertEqual(json.loads(dispatch(root, restored["token"], "localList", "{}"))["conversations"][0]["id"], cid)
+            self.assertEqual(
+                json.loads(dispatch(root, restored["token"], "localList", "{}"))[
+                    "conversations"
+                ][0]["id"],
+                cid,
+            )
             with self.assertRaises(PermissionError):
                 resume_admin_json(root, ticket, "other-project", allowed)
             with self.assertRaises(PermissionError):
@@ -199,7 +207,12 @@ class GoogleProfileTests(unittest.TestCase):
                 resume_admin_json(root, ticket, "p", allowed)
             existing = json.loads(revalidate_admin_json(*args, allowed))
             self.assertTrue(existing["registered"])
-            self.assertEqual(json.loads(dispatch(root, existing["token"], "localList", "{}"))["conversations"][0]["id"], cid)
+            self.assertEqual(
+                json.loads(dispatch(root, existing["token"], "localList", "{}"))[
+                    "conversations"
+                ][0]["id"],
+                cid,
+            )
 
 
 if __name__ == "__main__":
