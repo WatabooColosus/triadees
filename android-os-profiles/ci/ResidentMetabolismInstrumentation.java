@@ -38,6 +38,54 @@ public final class ResidentMetabolismInstrumentation {
   while(Monitor.running&&SystemClock.elapsedRealtime()<end)SystemClock.sleep(100);
   if(Monitor.running)throw new IllegalStateException("Supervisor did not stop");
  }
+ private static void checkBodega(Instrumentation test,Activity activity)throws Exception{
+  String root=new java.io.File(activity.getFilesDir(),"local-profiles-v1").getAbsolutePath();
+  com.chaquo.python.PyObject profiles=com.chaquo.python.Python.getInstance().getModule("local_profiles");
+  JSONObject account=new JSONObject().put("username","resident-ci-"+java.util.UUID.randomUUID()).put("password","synthetic-test-only");
+  String token=new JSONObject(profiles.callAttr("dispatch",root,"","localRegister",account.toString()).toString()).getString("token");
+  String cid=new JSONObject(profiles.callAttr("dispatch",root,token,"localNew","{}").toString()).getString("id");
+  String id="resident-ci-"+java.util.UUID.randomUUID();
+  com.chaquo.python.PyObject con=profiles.callAttr("_connect",root);
+  try{
+   con.callAttr("execute","INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'completed')",new String[]{id,cid,"Batería y recursos de prueba"});
+   con.callAttr("commit");
+  }finally{con.callAttr("close");}
+  try{
+   Monitor.authorizeBodega(token);
+   test.runOnMainSync(()->activity.moveTaskToBack(true));
+   long deadline=SystemClock.elapsedRealtime()+120000;
+   boolean indexed=false;
+   while(SystemClock.elapsedRealtime()<deadline){
+    JSONObject evidence=new JSONObject(Monitor.snapshot).optJSONObject("bodega");
+    if(!ResidentOverlay.appVisible&&evidence!=null&&"PASS".equals(evidence.optString("status"))
+      &&"authenticated_resident_idle".equals(evidence.optString("scope"))
+      &&"foreground_supervisor".equals(evidence.optString("source"))&&evidence.optInt("indexed")==1){
+     indexed=true;break;
+    }
+    SystemClock.sleep(250);
+   }
+   if(!indexed)throw new IllegalStateException("Resident Bodega did not produce verified minimized evidence: "+new JSONObject(Monitor.snapshot).optJSONObject("bodega"));
+   con=profiles.callAttr("_connect",root);
+   try{
+    int count=con.callAttr("execute","SELECT count(*) FROM semantic_turns WHERE turn=?",new String[]{id}).callAttr("fetchone").asList().get(0).toInt();
+    if(count!=1)throw new IllegalStateException("Resident Bodega vector was not persisted");
+   }finally{con.callAttr("close");}
+   Monitor.revokeBodega();
+   profiles.callAttr("dispatch",root,token,"localLogout","{}");
+   token="";
+   deadline=SystemClock.elapsedRealtime()+75000;
+   boolean paused=false;
+   while(SystemClock.elapsedRealtime()<deadline){
+    JSONObject evidence=new JSONObject(Monitor.snapshot).optJSONObject("bodega");
+    if(evidence!=null&&"PAUSED".equals(evidence.optString("status"))){paused=true;break;}
+    SystemClock.sleep(250);
+   }
+   if(!paused)throw new IllegalStateException("Resident Bodega did not pause after revocation");
+  }finally{
+   Monitor.revokeBodega();
+   if(!token.isEmpty())profiles.callAttr("dispatch",root,token,"localLogout","{}");
+  }
+ }
  public static void check(Instrumentation test,Activity activity)throws Exception{
   // Wait for the existing asynchronous restore to finish before the CI fixture.
   // Reflection is confined to androidTest, not exposed to the app or WebView.
@@ -107,6 +155,7 @@ public final class ResidentMetabolismInstrumentation {
    });
    int third=await("PASS",second,30000).getInt("cycle_id");
    if(third<=second)throw new IllegalStateException("Persistent cycle lost");
+   checkBodega(test,activity);
   }finally{stop(test,activity);}
   if(Monitor.running||Monitor.requested(context))throw new IllegalStateException("Supervisor retained authorization");
  }

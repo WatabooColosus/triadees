@@ -346,9 +346,7 @@ class SemanticMemoryTests(unittest.TestCase):
                     root,
                     "",
                     "localRegister",
-                    json.dumps(
-                        {"username": "resident", "password": "test-only-pass"}
-                    ),
+                    json.dumps({"username": "resident", "password": "test-only-pass"}),
                     transport,
                 )
             )["token"]
@@ -367,6 +365,8 @@ class SemanticMemoryTests(unittest.TestCase):
                     0,
                 )
             self.assertEqual(
-                json.loads(resident_step_json(root, token, transport, permit))["status"],
+                json.loads(resident_step_json(root, token, transport, permit))[
+                    "status"
+                ],
                 "PAUSED",
             )

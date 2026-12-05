@@ -190,6 +190,7 @@ jobs:
           grep -Fx 'CENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'ANDROID_SAFE_VIEWPORT_PASS' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'RESIDENT_METABOLISM_PASS paused_without_session=verified scheduled_cycles=2 restart=verified stop=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'BODEGA_RESIDENT_SERVICE_PASS minimized=verified persisted=verified revoked=verified' <(tr -d '\r' < instrumentation.txt)
           adb logcat -d -s TriadeNomicCI:I | grep -F 'NATIVE_GOVERNOR_DECISION '
           adb logcat -d -s TriadeNomicCI:I | grep -F 'GOVERNED_RESIDENT_MISSION '
           adb logcat -d -s TriadeNomicCI:I | grep -F 'RESIDENT_QUALIA_OBSERVATION '

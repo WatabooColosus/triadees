@@ -273,7 +273,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
 edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     ('   io.execute(()->{localBusy=true;try{', '''   if("localLogout".equals(op))Monitor.revokeBodega();
    io.execute(()->{localBusy=true;Monitor.profileLock.lock();try{'''),
-    ('    finally{localBusy=false;}});\n  }\n  private void legacyCall', '    finally{Monitor.profileLock.unlock();localBusy=false;}});\n  }\n  private void legacyCall'),
+    ('   finally{localBusy=false;}});\n  }\n  private void legacyCall', '   finally{Monitor.profileLock.unlock();localBusy=false;}});\n  }\n  private void legacyCall'),
 ])
 p=Path("ui.jsx")
 s=p.read_text()
