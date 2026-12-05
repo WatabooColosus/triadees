@@ -5,14 +5,14 @@ A completed experiment is not necessarily an improvement.
 """
 
 import json
-import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from triade.models.android_native_provider import MODEL, AndroidNativeProvider
 
 from triade.core.neuron_creator import NeuronCreator
 from triade.core.neuron_registry import NeuronRegistry
 from triade.core.neuron_trainer import NeuronTrainer
-from triade.models.android_native_provider import MODEL, AndroidNativeProvider
 
 # Fictional inventory policy, independent of the held-out examples.
 LESSON = (
@@ -61,14 +61,13 @@ def measure(cache, transport):
                     MODEL,
                     question,
                     system=(
-                        "Responde solo NORI, VEK o DESCONOCIDO si no sabes. "
-                        + context
+                        "Responde solo NORI, VEK o DESCONOCIDO si no sabes. " + context
                     ),
                     options={"num_predict": 16},
                 )
                 if not output.ok:
                     return json.dumps({"status": "BLOCKED", "reason": output.error})
-                value = re.sub(r"[^A-Z]", "", output.text.upper())
+                value = output.text.strip().strip("` .").upper()
                 row[condition] = {
                     "actual": output.text,
                     "correct": value == expected,

@@ -17,3 +17,12 @@ The original Runner host contract passed on 8c3596f. The native packaging failed
 while resolving Pydantic dependencies. The separate no-API-dependency probe
 locates actual import callers before any package adaptation. Do not replace
 missing dependencies with fake implementations or bypass safety.
+
+## Next compatibility gate
+
+Worker package exports now load on demand. Planner/store imports must not
+load the background engine. Original EffectReceipt and ExecutionResult
+validation are unchanged; full WorkerLoop still requires its real dependencies.
+Run the no-API import diagnostic again to test whether the isolated original
+Runner can operate without eagerly importing desktop execution dependencies.
+The original curriculum, applications and resolver tests are also mandatory.
