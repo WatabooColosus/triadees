@@ -33,7 +33,9 @@ def main(native_transport=None, native_telemetry=None) -> int:
     transport_calls = []
     platform_calls = []
     report = {
-        "scope": "original_runner_device_probe" if device else "original_runner_host_contract",
+        "scope": "original_runner_device_probe"
+        if device
+        else "original_runner_host_contract",
         "status": "BLOCKED",
         "transport": "jni" if device else "synthetic",
         "real_android_inference": False,
@@ -70,7 +72,10 @@ def main(native_transport=None, native_telemetry=None) -> int:
         class DesktopDependencyGuard(MetaPathFinder):
             def find_spec(self, fullname, path=None, target=None):
                 if fullname.split(".")[0] in {
-                    "pydantic", "pydantic_core", "fastapi", "uvicorn"
+                    "pydantic",
+                    "pydantic_core",
+                    "fastapi",
+                    "uvicorn",
                 }:
                     report.setdefault("blocked_imports", []).append(
                         {
@@ -114,7 +119,9 @@ def main(native_transport=None, native_telemetry=None) -> int:
             if device:
                 raw = str(native_transport.generate(system, prompt, limit))
                 evidence = json.loads(raw)
-                transport_calls[-1]["generated_tokens"] = evidence.get("generated_tokens")
+                transport_calls[-1]["generated_tokens"] = evidence.get(
+                    "generated_tokens"
+                )
                 transport_calls[-1]["prompt_tokens"] = evidence.get("prompt_tokens")
                 transport_calls[-1]["elapsed_ms"] = evidence.get("elapsed_ms")
                 return raw
@@ -269,7 +276,9 @@ def main(native_transport=None, native_telemetry=None) -> int:
             count = int(native_transport.getCalls()) - native_before
             report["native_calls"] = count
             assert count == len(transport_calls) and count > 0
-            assert all((item.get("generated_tokens") or 0) > 0 for item in transport_calls)
+            assert all(
+                (item.get("generated_tokens") or 0) > 0 for item in transport_calls
+            )
             report["real_android_inference"] = True
             report["status"] = "DEVICE_RUNNER_PASS"
         else:
