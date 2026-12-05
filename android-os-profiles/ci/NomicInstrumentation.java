@@ -90,6 +90,11 @@ public final class NomicInstrumentation extends Instrumentation {
       evidence.getInt("generated_tokens")<1||!"included".equals(memory.getString("state"))||
       memory.getJSONArray("sources").length()!=1||!"battery".equals(memory.getJSONArray("sources").getJSONObject(0).getString("turn")))
     throw new IllegalStateException("Native Central recall evidence missing: "+generated.optString("status")+" "+evidence.toString());
+   JSONObject clockRequest=new JSONObject().put("id",destination).put("text","Cuéntame cómo está el clima hoy y qué día es").put("use_memory",false);
+   JSONObject clockResult=new JSONObject(profiles.callAttr("dispatch",root,token,"localSend",clockRequest.toString(),transport).toString());
+   JSONObject clockEvidence=clockResult.getJSONObject("last").getJSONObject("device_context");
+   if(!"completed".equals(clockResult.getString("status"))||!"android_device_clock+external_weather_unavailable".equals(clockEvidence.getString("source"))||clockEvidence.getBoolean("native_generation"))
+    throw new IllegalStateException("Grounded device clock route missing");
    JSONObject removed=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic","{\"command\":\"memory.clear\"}",transport).toString());
    JSONObject history=new JSONObject(profiles.callAttr("dispatch",root,token,"localHistory",new JSONObject().put("id",cid).toString(),transport).toString());
    if(removed.getInt("deleted")!=2||history.getJSONArray("turns").length()!=2)

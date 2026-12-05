@@ -122,6 +122,38 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(result["last"]["recall"]["state"], "history_overview")
             self.assertEqual(len(result["last"]["recall"]["sources"]), 2)
 
+    def test_device_context_does_not_hallucinate(self):
+        from local_profiles import _device_answer
+
+        class Clock:
+            def deviceClock(self):
+                return json.dumps(
+                    {
+                        "year": 2026,
+                        "month": 12,
+                        "day": 5,
+                        "hour": 12,
+                        "minute": 6,
+                        "timezone": "America/Bogota",
+                    }
+                )
+
+        reply, source = _device_answer(
+            "Cuéntame cómo está el clima hoy y qué día es", Clock()
+        )
+        self.assertIn("sábado 05/12/2026", reply)
+        self.assertIn("No puedo comprobar el clima", reply)
+        self.assertEqual(
+            source, "android_device_clock+external_weather_unavailable"
+        )
+        reply, source = _device_answer("¿Y estás viva?", None)
+        self.assertIn("no soy un organismo vivo", reply)
+        self.assertEqual(source, "operational_identity")
+        reply, source = _device_answer("¿Qué día es hoy?", None)
+        self.assertEqual(source, "device_clock_unavailable")
+        self.assertNotIn("2026", reply)
+        self.assertEqual(_device_answer("Explica la memoria", None), (None, None))
+
     def test_failed_generation_is_not_template(self):
         with tempfile.TemporaryDirectory() as root:
 

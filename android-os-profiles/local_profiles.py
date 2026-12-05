@@ -189,6 +189,86 @@ def _title(question):
     return title or "Conversación"
 
 
+def _device_answer(question, transport):
+    """Narrow, grounded local answers; no model or external weather lookup."""
+    from datetime import datetime
+
+    import semantic_memory
+
+    normalized = " ".join(semantic_memory._tokens(question))
+    date_request = any(
+        phrase in normalized
+        for phrase in (
+            "que dia es",
+            "que fecha es",
+            "cual es la fecha",
+            "fecha de hoy",
+            "que hora es",
+            "cual es la hora",
+        )
+    )
+    weather = any(
+        phrase in normalized
+        for phrase in (
+            "como esta el clima",
+            "como esta el tiempo",
+            "clima de hoy",
+            "clima hoy",
+            "va a llover hoy",
+            "temperatura exterior",
+        )
+    )
+    if normalized in {
+        "estas viva",
+        "y estas viva",
+        "estas vivo",
+        "y estas vivo",
+        "eres un ser vivo",
+        "tienes vida",
+        "tu estas viva",
+        "tienes conciencia",
+        "eres consciente",
+    }:
+        return (
+            "Estoy operativa como sistema informático, no soy un organismo vivo. "
+            "Mis ciclos y registros muestran actividad del software, "
+            "no prueban conciencia.",
+            "operational_identity",
+        )
+    if not date_request and not weather:
+        return None, None
+    parts = []
+    source = "external_weather_unavailable"
+    if date_request:
+        try:
+            data = json.loads(str(transport.deviceClock()))
+            values = [data[key] for key in ("year", "month", "day", "hour", "minute")]
+            if not all(type(value) is int for value in values):
+                raise ValueError("invalid device clock")
+            dt = datetime(*values)
+            zone = data["timezone"]
+            if not isinstance(zone, str) or not re.fullmatch(
+                r"[A-Za-z0-9_+./:-]{1,80}", zone
+            ):
+                raise ValueError("invalid time zone")
+            days = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+            parts.append(
+                f"Según el reloj del dispositivo: {days[dt.weekday()]} "
+                f"{dt:%d/%m/%Y}, {dt:%H:%M} ({zone})."
+            )
+            source = "android_device_clock"
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            parts.append("No pude verificar la fecha y hora del dispositivo.")
+            source = "device_clock_unavailable"
+    if weather:
+        parts.append(
+            "No puedo comprobar el clima actual: no tengo un servicio meteorológico conectado."
+        )
+        if date_request:
+            source += "+external_weather_unavailable"
+    return " ".join(parts), source
+
+
 def _history_overview(con, owner, current_turn):
     # All eligible conversations are counted; the bounded response shows examples,
     # never claims to be a complete semantic summary of all answers.
@@ -204,7 +284,9 @@ def _history_overview(con, owner, current_turn):
     if not counts[0]:
         return "No hay mensajes anteriores autorizados para resumir.", []
     rows = con.execute(
-        "SELECT t.id,t.question,c.id AS cid" + where + " ORDER BY t.rowid DESC LIMIT 12",
+        "SELECT t.id,t.question,c.id AS cid"
+        + where
+        + " ORDER BY t.rowid DESC LIMIT 12",
         args,
     )
     import semantic_memory
@@ -285,7 +367,11 @@ def _send(root, token, ident, question, transport, use_memory=True):
         "que hemos hablado en todas las conversaciones",
         "resumen de todas mis conversaciones",
     }
-    if overview_query:
+    device_reply, device_source = _device_answer(question, transport)
+    if device_reply is not None:
+        memory_reply = device_reply
+        recall_state = "not_requested" if use_memory is not True else "device_context"
+    elif overview_query:
         memory_reply = "No consulté Bodega porque la memoria está desactivada."
         if use_memory is True:
             try:
@@ -445,6 +531,11 @@ def _send(root, token, ident, question, transport, use_memory=True):
             if used or source_answered or overview_answered
             else [],
         }
+        if device_source is not None and status == "completed":
+            evidence["device_context"] = {
+                "source": device_source,
+                "native_generation": False,
+            }
         evidence["hypothalamus"] = result.get(
             "hypothalamus_model_result", {"ok": False, "provider": "rules"}
         )
