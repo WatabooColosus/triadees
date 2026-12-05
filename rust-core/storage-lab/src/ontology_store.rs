@@ -170,6 +170,18 @@ impl OntologyStore{
         let (state,_)=replay(&self.conn,&self.scope)?;
         triade_core::semantic::interpret(&state.matrix,&self.scope,input).map_err(invalid)
     }
+    /// Symbolic-only laboratory batch. No model inventory or telemetry supplied,
+    /// so the hybrid path cannot authorize a native call.
+    pub fn symbolic_batch(&self, inputs:&[String], authorized:bool)->Result<Vec<triade_core::hybrid::ResultRecord>>{
+        use triade_core::{adaptive::{Planner,Residency},hybrid::{answer,Admission},model_router::Inventory};
+        if inputs.is_empty()||inputs.len()>64{return Err(Error::InvalidInput);}
+        let (state,_)=replay(&self.conn,&self.scope)?;
+        let mut planner=Planner::default();
+        let admission=Admission{now_ms:0,sample:None,inventory:Inventory::default(),
+            residency:Residency::Unknown,authorized,cpu_verified:false};
+        inputs.iter().map(|input|answer(&state.matrix,&self.scope,input,&mut planner,&admission,
+            |_,_,_|Err(())).map_err(invalid)).collect()
+    }
     pub fn qualia_missions(&self, observations:&[(String,Triple)])->Result<Vec<Mission>>{
         if observations.len()>256{return Err(Error::InvalidInput);}
         let (state,_)=replay(&self.conn,&self.scope)?;
