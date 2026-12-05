@@ -70,7 +70,9 @@ class SemanticIndex:
                 "SELECT count(*) FROM vectors WHERE owner=?", (owner,)
             ).fetchone()[0]
             if not exists and count >= MAX_ROWS:
-                raise RuntimeError("Index capacity reached; explicit maintenance required")
+                raise RuntimeError(
+                    "Index capacity reached; explicit maintenance required"
+                )
             con.execute(
                 "INSERT OR REPLACE INTO vectors VALUES (?,?,?,?,?)",
                 (owner, source, model_sha, text_sha, packed),
@@ -89,7 +91,9 @@ class SemanticIndex:
             ranked = []
             for source, text_sha, packed in rows:
                 candidate = _unit(struct.unpack("<768f", packed))
-                score = max(-1.0, min(1.0, math.fsum(a * b for a, b in zip(query, candidate))))
+                score = max(
+                    -1.0, min(1.0, math.fsum(a * b for a, b in zip(query, candidate)))
+                )
                 ranked.append({"source": source, "text_sha": text_sha, "score": score})
         return sorted(ranked, key=lambda r: (-r["score"], r["source"]))[:limit]
 

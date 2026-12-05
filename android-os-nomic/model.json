@@ -1,0 +1,11 @@
+{
+  "model": "nomic-ai/nomic-embed-text-v1.5-GGUF",
+  "filename": "nomic-embed-text-v1.5.Q8_0.gguf",
+  "url": "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf",
+  "sha256": "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
+  "dimension": 768,
+  "license": "Apache-2.0",
+  "llama_revision": "8b8de44c287ae2390adbb7a6d7e251f514602c43",
+  "backend": "cpu",
+  "status": "candidate_not_certified"
+}

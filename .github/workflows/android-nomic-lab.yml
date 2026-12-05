@@ -1,0 +1,57 @@
+name: Nomic host semantic laboratory
+on:
+  push:
+    branches: [android-nomic-memory-lab]
+    paths:
+      - 'android-os-nomic/**'
+      - '.github/workflows/android-nomic-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s android-os-nomic -p 'test_*.py' -v
+  real-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch verified model and pinned engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/nomic-lab
+          curl --fail --location --retry 3 --max-time 600 'https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf' -o /tmp/nomic-lab/nomic.gguf
+          echo '3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7  /tmp/nomic-lab/nomic.gguf' | sha256sum -c -
+          git init -q /tmp/nomic-lab/llama
+          git -C /tmp/nomic-lab/llama remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C /tmp/nomic-lab/llama fetch --depth=1 origin 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          git -C /tmp/nomic-lab/llama checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/nomic-lab/llama rev-parse HEAD)" = 8b8de44c287ae2390adbb7a6d7e251f514602c43
+      - name: Build CPU embedding server
+        run: |
+          cmake -S /tmp/nomic-lab/llama -B /tmp/nomic-lab/build -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_COMMON=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_OPENSSL=OFF -DGGML_VULKAN=OFF -DGGML_CUDA=OFF -DGGML_NATIVE=OFF
+          cmake --build /tmp/nomic-lab/build --target llama-server -j2
+      - name: Real Spanish semantic retrieval
+        run: |
+          set -euo pipefail
+          /tmp/nomic-lab/build/bin/llama-server -m /tmp/nomic-lab/nomic.gguf --embeddings --pooling mean --host 127.0.0.1 --port 18761 -ngl 0 -t 2 -c 1024 > nomic-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          python android-os-nomic/host_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nomic-host-evidence
+          path: |
+            nomic-host-evidence.json
+            nomic-server.log
