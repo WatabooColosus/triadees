@@ -43,6 +43,7 @@ pub struct Grants<'a>{pub scope:&'a str,pub query:bool,pub learning:bool,pub dia
 pub struct Central{
     scope:String, conn:Connection, _writer:Connection, hypothalamus:HypothalamicRuntime,
     life:Ledger, queue:Store, physiology:Journal, planner:Planner,
+    engine_evidence:crate::engine_evidence_store::EvidenceJournal,
 }
 /// Compatibility name for existing laboratory consumers.
 pub type Runtime=Central;
@@ -96,7 +97,8 @@ impl Central{
         let life=Ledger::open(&root.join("life.sqlite3"))?;
         let queue=Store::open(&root.join("queue.sqlite3"))?;
         let physiology=Journal::open(&root.join("physiology.sqlite3"))?;
-        Ok(Self{scope:scope.into(),conn,_writer:lock,hypothalamus,life,queue,physiology,planner:Planner::default()})
+        let engine_evidence=crate::engine_evidence_store::EvidenceJournal::open(&root.join("engine-evidence.sqlite3"),scope)?;
+        Ok(Self{scope:scope.into(),conn,_writer:lock,hypothalamus,life,queue,physiology,planner:Planner::default(),engine_evidence})
     }
     fn check(&self,g:Grants<'_>,learning:bool)->Result<()>{
         if g.scope!=self.scope||!g.query||(learning&&!g.learning){Err(Error::NotOwner)}else{Ok(())}
@@ -523,6 +525,25 @@ impl Central{
         if index>=8{return Err(Error::InvalidInput);}
         Ok(consent&&(self.software_opportunities(g,observed)?&(1<<index))!=0)
     }
+    /// Trusted diagnostic adapter only. Grants are not authentication.
+    /// No JNI/UI ingestion, automatic execution or ontology truth promotion.
+    pub fn record_engine_evidence(&mut self,g:Grants<'_>,reference:&str,batch:triade_core::engine_evidence::Batch)->Result<()>{
+        self.check(g,false)?;
+        if !g.diagnostic{return Err(Error::NotOwner);}
+        self.engine_evidence.append(reference,batch)
+    }
+    pub fn engine_evidence_count(&self,g:Grants<'_>)->Result<i64>{
+        self.check(g,false)?;
+        if !g.diagnostic{return Err(Error::NotOwner);}
+        self.engine_evidence.count()
+    }
+    pub fn engine_advice(&self,g:Grants<'_>,context:&triade_core::engine_evidence::Context,
+        keys:&[triade_core::engine_evidence::Key],now:u64,sample:triade_core::adaptive::Sample,busy:bool)
+        ->Result<std::result::Result<triade_core::engine_evidence::Advice,triade_core::engine_evidence::Reject>>{
+        self.check(g,false)?;
+        if !g.diagnostic{return Err(Error::NotOwner);}
+        Ok(self.engine_evidence.snapshot()?.recommend(context,keys,now,sample,true,busy))
+    }
     /// Diagnostic permission only: not authorization for model inference.
     pub fn admit_gpu_probe(&self,g:Grants<'_>,sample:triade_core::adaptive::Sample)->Result<bool>{
         use triade_core::adaptive::Power;
@@ -554,7 +575,7 @@ impl Central{
     pub fn integrity(&self,g:Grants<'_>)->Result<bool>{
         self.check(g,false)?;
         let own:String=self.conn.query_row("PRAGMA integrity_check",[],|r|r.get(0))?;
-        Ok(own=="ok"&&self.hypothalamus.integrity()?=="ok"&&self.life.integrity()?=="ok"&&self.queue.integrity()?=="ok"&&self.physiology.integrity()?=="ok")
+        Ok(own=="ok"&&self.hypothalamus.integrity()?=="ok"&&self.life.integrity()?=="ok"&&self.queue.integrity()?=="ok"&&self.physiology.integrity()?=="ok"&&self.engine_evidence.integrity()?)
     }
 }
 
@@ -572,6 +593,46 @@ mod certification_tests{
         }
     }
     impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+
+    #[test]
+    fn engine_evidence_survives_restart_and_failure(){
+        use triade_core::engine_evidence::*;
+        use triade_core::adaptive::{Sample,Power};
+        let root=Temp::new();
+        let context=Context{environment:Environment::PhysicalDevice,device:"synthetic-fixture".into(),
+            engine_revision:"a".repeat(40),model_sha256:"b".repeat(64),suite_revision:"four-v2".into(),
+            workload:"generation".into(),context_tokens:1024};
+        let key=|engine|Key{context:context.clone(),engine,driver:"fixture-v1".into(),profile:"safe".into()};
+        let cpu=key(Engine::Cpu);let gpu=key(Engine::VulkanSystem);
+        let keys=[cpu.clone(),gpu.clone()];
+        let batch=|key:Key,ms,time|{let offload=key.engine!=Engine::Cpu;Batch{key,stage:Stage::Inference,observed_at_ms:time,
+            trials:(0..12).map(|i|Trial{case:i/3,repetition:i%3,outcome:Outcome::Correct,
+                elapsed_ms:ms,peak_rss_mib:700,offload_observed:offload}).collect()}};
+        let sample=Sample{sampled_at_ms:100,available_mib:4096,thermal:0,battery_percent:90,power:Power::External,low_memory:false};
+        let advice=|r:&Central|r.engine_advice(g(),&context,&keys,100,sample,false).unwrap().unwrap().key.engine;
+        let mut r=Central::open(&root.0,"lab",g()).unwrap();
+        assert!(r.record_engine_evidence(Grants{diagnostic:false,..g()},"denied",batch(cpu.clone(),1000,10)).is_err());
+        r.record_engine_evidence(g(),"cpu:1",batch(cpu.clone(),1000,10)).unwrap();
+        r.record_engine_evidence(g(),"gpu:1",batch(gpu.clone(),700,20)).unwrap();
+        assert_eq!(advice(&r),Engine::VulkanSystem);
+        drop(r);
+        let mut r=Central::open(&root.0,"lab",g()).unwrap();
+        assert_eq!(advice(&r),Engine::VulkanSystem);
+        let mut fail=batch(gpu.clone(),700,30);fail.trials[0].outcome=Outcome::Timeout;
+        r.record_engine_evidence(g(),"gpu:failure",fail).unwrap();
+        assert_eq!(advice(&r),Engine::Cpu);
+        assert!(r.record_engine_evidence(g(),"gpu:old",batch(gpu.clone(),500,25)).is_err());
+        assert!(r.record_engine_evidence(g(),"cpu:1",batch(cpu.clone(),800,40)).is_err());
+        assert_eq!(r.engine_evidence_count(g()).unwrap(),3);
+        assert!(r.integrity(g()).unwrap());
+        drop(r);
+        let r=Central::open(&root.0,"lab",g()).unwrap();
+        assert_eq!(advice(&r),Engine::Cpu);
+        assert_eq!(r.engine_evidence_count(g()).unwrap(),3);
+        assert!(r.integrity(g()).unwrap());
+        println!("ENGINE_EVIDENCE_DURABLE_PASS restart=true failure_retained=true synthetic=true production=false");
+    }
+
     #[test]
     fn software_tool_admission_is_scoped_and_explicit(){
         let root=Temp::new();let r=Central::open(&root.0,"lab",g()).unwrap();

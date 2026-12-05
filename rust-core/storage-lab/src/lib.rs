@@ -3,6 +3,7 @@
 //! No connection to the installed profile database or production dispatcher.
 
 pub mod education_archive;
+mod engine_evidence_store;
 pub mod life;
 pub mod metabolism;
 pub mod ontology_store;
