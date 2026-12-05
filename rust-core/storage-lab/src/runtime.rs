@@ -368,6 +368,35 @@ impl Central{
     }
     /// Explicitly authorized, bounded symbolic lesson proposal; not a scheduler.
     /// Source is a trusted adapter reference, not proof. No model call.
+    /// Explicit user-supplied taxonomy proposal, NOT a trusted assessment.
+    /// Allows a clean installation to acquire vocabulary without asserting truth.
+    pub fn onboard_hypothesis(&mut self,g:Grants<'_>,run:&str,subject:&str,object:&str,source:&str)->Result<()>{
+        self.check(g,true)?;
+        neuron_registry::require(&self.conn,"creator","creator",Effect::ProposeLearning)?;
+        let key=|x:&str|!x.is_empty()&&x.len()<=48&&x.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit());
+        if !valid(run)||!run.starts_with("user:")||!key(subject)||!key(object)||subject==object||!valid(source)||!source.starts_with("user-source:")||source.len()<=12{return Err(Error::InvalidInput);}
+        let count:i64=self.conn.query_row("SELECT count(*) FROM lessons",[],|row|row.get(0))?;
+        let messages:i64=self.conn.query_row("SELECT count(*) FROM neural_messages",[],|row|row.get(0))?;
+        let duplicate:i64=self.conn.query_row("SELECT count(*) FROM lessons WHERE subject=?1 AND relation='is-a' AND object=?2",params![subject,object],|row|row.get(0))?;
+        if count>=128||messages>254||duplicate!=0{return Err(Error::Conflict);}
+        let time=self.hypothalamus.last_event_time()?.checked_add(1).ok_or(Error::Overflow)?.max(1);
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("INSERT INTO neural_messages VALUES(?1,'learning_need',?2,'is-a',?3,?4,'delivering')",params![run,subject,object,source])?;
+        tx.execute("INSERT INTO lessons(run,subject,relation,object,state) VALUES(?1,?2,'is-a',?3,'intent')",params![run,subject,object])?;
+        tx.commit()?;
+        let raw=format!("C\t{subject}\t{subject}\nC\t{object}\t{object}\nH\t{subject}\tis-a\t{object}\tsupports");
+        let receipt=self.hypothalamus.propose(run,source,time,&raw)?;
+        if !receipt.starts_with("proposed=1:concepts=")||!receipt.ends_with(":duplicates=0"){return Err(Error::Conflict);}
+        let handoff=self.hypothalamus.pending_handoff(run)?.ok_or(Error::Conflict)?;
+        use triade_core::packet::{Binding,Organ};
+        handoff.validate(&Binding{scope:&self.scope,run_id:run,producer:Organ::Creator,receiver:Organ::Trainer,now_ms:time as u64}).map_err(|_|Error::InvalidInput)?;
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("UPDATE lessons SET state='proposed',receipt=?1 WHERE run=?2 AND state='intent'",params![receipt,run])?!=1{return Err(Error::Conflict);}
+        if tx.execute("UPDATE neural_messages SET state='delivered' WHERE run=?1 AND kind='learning_need' AND state='delivering'",[run])?!=1{return Err(Error::Conflict);}
+        tx.execute("INSERT INTO neural_messages VALUES(?1,'competency_proposal',?2,'is-a',?3,?4,'pending')",params![run,subject,object,handoff.packet_id])?;
+        tx.commit()?;
+        Ok(())
+    }
     pub fn propose_target(&mut self,g:Grants<'_>,run:&str,t:&Triple,source:&str,time:i64)->Result<String>{
         self.propose_target_inner(g,run,t,source,time,||{})
     }
@@ -464,6 +493,21 @@ mod certification_tests{
         }
     }
     impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    #[test]
+    fn clean_onboarding_retains_vocabulary_not_truth(){
+        let root=Temp::new();let mut r=Central::open(&root.0,"lab",g()).unwrap();
+        let denied=Grants{scope:"lab",query:true,learning:false,diagnostic:false};
+        assert!(r.onboard_hypothesis(denied,"user:1","triangulo","poligono","user-source:book1").is_err());
+        r.onboard_hypothesis(g(),"user:1","triangulo","poligono","user-source:book1").unwrap();
+        assert_eq!(r.lesson_state(g(),"user:1").unwrap().as_deref(),Some("proposed"));
+        assert!(matches!(r.query(g(),"q1","¿triangulo es un tipo de poligono?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Unknown,..}));
+        assert!(r.onboard_hypothesis(g(),"user:2","triangulo","poligono","user-source:book2").is_err());
+        drop(r);
+        let mut r=Central::open(&root.0,"lab",g()).unwrap();
+        assert_eq!(r.lesson_state(g(),"user:1").unwrap().as_deref(),Some("proposed"));
+        assert!(matches!(r.query(g(),"q2","¿triangulo es una clase de poligono?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Unknown,..}));
+        assert!(r.integrity(g()).unwrap());
+    }
     #[test]
     fn post_commit_unwind_quarantines_real_proposal_without_replay(){
         let root=Temp::new();let mut r=Central::open(&root.0,"lab",g()).unwrap();

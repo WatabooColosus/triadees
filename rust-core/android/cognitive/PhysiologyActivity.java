@@ -28,7 +28,9 @@ public final class PhysiologyActivity extends Activity{
     private Button unlockButton,lockButton;
     private boolean credentialPending;
     private Button downloadModel,importModel,cancelModel;
-    private TextView runnerResult;
+    private TextView runnerResult,onboardingResult;
+    private EditText subject,object,sourceRef;
+    private Button onboard;
     private TextView status,central,hypo,resources,missions,answer;
     private EditText query;
     private CheckBox allowBlood;
@@ -99,6 +101,20 @@ public final class PhysiologyActivity extends Activity{
         cancel=button("cancel","Cancelar autorización educativa",v->action(PhysiologyService.CANCEL_EDUCATION));
         diagnostic=button("diagnostic","Ejecutar diagnóstico de Runner",v->action(PhysiologyService.DIAGNOSTIC));
         runnerResult=section("runnerResult","ÚLTIMO DIAGNÓSTICO");
+        body.addView(text("Enseñar una hipótesis a Creadora",16,GREEN));
+        body.addView(text("Usa identificadores sencillos, sin tildes ni espacios. Indica una referencia de origen (por ejemplo libro1). No se considerará un hecho verificado.",13,MUTED));
+        subject=knowledgeField("teachSubject","Concepto (ej. triangulo)");
+        object=knowledgeField("teachObject","Categoría (ej. poligono)");
+        sourceRef=knowledgeField("teachSource","Referencia de origen (ej. libro1)");
+        onboard=button("onboard","Registrar hipótesis · es un tipo de",v->{
+            if(!usable()||PhysiologyService.onboardingPending())return;
+            String a=subject.getText().toString().trim(),b=object.getText().toString().trim(),src=sourceRef.getText().toString().trim();
+            if(!a.matches("[a-z0-9]{1,48}")||!b.matches("[a-z0-9]{1,48}")||a.equals(b)||!src.matches("[a-zA-Z0-9_.:-]{1,64}")){
+                onboardingResult.setText("Identificadores o referencia inválidos");return;
+            }
+            startService(new Intent(this,PhysiologyService.class).setAction(PhysiologyService.ONBOARD).putExtra("proposal",a+"\t"+b+"\tuser-source:"+src));
+        });
+        onboardingResult=section("onboardingResult","ENTREGA A FORMATIVA");
         body=pages[1];central=section("central","CENTRAL · RED NEURONAL");
         body.addView(text("Conversación cognitiva local",16,GREEN));
         query=new EditText(this);query.setTag("query");query.setTextColor(FG);query.setHintTextColor(MUTED);
@@ -147,6 +163,11 @@ public final class PhysiologyActivity extends Activity{
             render();
         }
         if(request==106&&result==RESULT_OK&&data!=null&&usable())ModelProvisioner.importUri(this,data.getData());
+    }
+    private EditText knowledgeField(String tag,String hint){
+        EditText field=new EditText(this);field.setTag(tag);field.setSingleLine(true);field.setHint(hint);
+        field.setTextColor(FG);field.setHintTextColor(MUTED);field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(64)});
+        body.addView(field);return field;
     }
     private void openSettings(String action,boolean packageUri){
         if(!LocalIdentity.unlocked(this))return;
@@ -213,6 +234,8 @@ public final class PhysiologyActivity extends Activity{
         minimize.setEnabled(ready);
         start.setEnabled(authenticated&&("stopped".equals(state)||"failed".equals(state)));stop.setEnabled(authenticated&&!"stopped".equals(state));
         learn.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.queryPending());cancel.setEnabled(ready&&!PhysiologyService.queryPending());send.setEnabled(ready&&!PhysiologyService.queryPending());allowBlood.setEnabled(ready&&!PhysiologyService.queryPending());diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending()&&!PhysiologyService.queryPending());
+        onboard.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());
+        onboardingResult.setText(ready?PhysiologyService.onboardingResult():"Sin lectura actual");
         if(!ready){
             central.setText("Sin lectura actual");hypo.setText("Sin lectura actual");missions.setText("Sin lectura actual");resources.setText("Sin lectura actual");answer.setText(authenticated&&PhysiologyService.queryPending()?"Interpretación en curso":"Sin consulta disponible");route.setText(authenticated&&PhysiologyService.queryPending()?"Blood · interpretación":"Sin lectura actual");runnerResult.setText("Sin lectura actual");return;
         }

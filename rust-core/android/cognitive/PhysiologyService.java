@@ -13,6 +13,11 @@ public final class PhysiologyService extends Service{
     private static volatile boolean presenceVisible;
     static boolean presenceVisible(){return presenceVisible;}
     static void presenceChanged(boolean visible){presenceVisible=visible;}
+    static final String ONBOARD="co.wataboo.triade.cognitivelab.ONBOARD";
+    private static volatile boolean onboardingPending;
+    private static volatile String onboardingResult="Sin hipótesis enviada";
+    static boolean onboardingPending(){return onboardingPending;}
+    static String onboardingResult(){return onboardingResult;}
     static final String DIAGNOSTIC="co.wataboo.triade.cognitivelab.DIAGNOSTIC";
     private static volatile boolean diagnosticPending;
     private static volatile String diagnosticResult="Sin diagnóstico solicitado en esta sesión";
@@ -62,7 +67,7 @@ public final class PhysiologyService extends Service{
             .setContentText("Laboratorio activo · sin inferencia automática")
             .setOngoing(true).addAction(new Notification.Action.Builder(null,"Detener",pi).build()).build();
         startForeground(613,notification);
-        state="starting";failure="";cycles=0;snapshot=null;queryResult="Sin consulta";queryRoute="Sin ruta";queryPending=false;actionResult="Sin acción";diagnosticPending=false;diagnosticResult="Sin diagnóstico solicitado en esta sesión";
+        state="starting";failure="";cycles=0;snapshot=null;queryResult="Sin consulta";queryRoute="Sin ruta";queryPending=false;actionResult="Sin acción";diagnosticPending=false;diagnosticResult="Sin diagnóstico solicitado en esta sesión";onboardingPending=false;onboardingResult="Sin hipótesis enviada";
         thread=new HandlerThread("triade-pulse");thread.start();worker=new Handler(thread.getLooper());
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
@@ -73,9 +78,25 @@ public final class PhysiologyService extends Service{
             if(SHOW_PRESENCE.equals(intent.getAction()))presence.show();else presence.hide();
             return START_NOT_STICKY;
         }
+        if(intent!=null&&ONBOARD.equals(intent.getAction())){
+            if(!active){stopSelf();return START_NOT_STICKY;}
+            if(onboardingPending||diagnosticPending||queryPending)return START_NOT_STICKY;
+            final String raw=intent.getStringExtra("proposal");
+            final long session=LocalIdentity.session(this);
+            if(raw==null||raw.length()>256||session==0)return START_NOT_STICKY;
+            onboardingPending=true;onboardingResult="Creadora está registrando la hipótesis";
+            worker.post(()->{
+                try{
+                    if(!active||!opened||LocalIdentity.session(this)!=session){onboardingResult="No autorizado";return;}
+                    int code=bridge.call(18,true,"user:"+java.util.UUID.randomUUID(),raw);
+                    onboardingResult=code==0?"Hipótesis registrada · pendiente de revisión independiente":"No confirmada · código "+code;
+                }finally{onboardingPending=false;}
+            });
+            return START_NOT_STICKY;
+        }
         if(intent!=null&&DIAGNOSTIC.equals(intent.getAction())){
             if(!active){stopSelf();return START_NOT_STICKY;}
-            if(diagnosticPending||queryPending)return START_NOT_STICKY;
+            if(diagnosticPending||queryPending||onboardingPending)return START_NOT_STICKY;
             diagnosticPending=true;diagnosticResult="Diagnóstico solicitado";
             worker.post(()->{
                 try{
@@ -91,7 +112,7 @@ public final class PhysiologyService extends Service{
             if(!active){stopSelf();return START_NOT_STICKY;}
             final String input=intent.getStringExtra("input");
             if(input==null||input.trim().isEmpty()||input.length()>2048){queryResult="Entrada inválida";return START_NOT_STICKY;}
-            if(queryPending||diagnosticPending)return START_NOT_STICKY;
+            if(queryPending||diagnosticPending||onboardingPending)return START_NOT_STICKY;
             final boolean useBlood=intent.getBooleanExtra("allowBlood",false);
             final long session=LocalIdentity.session(this);
             queryPending=true;queryResult="Consultando Central";queryRoute="Ontología";

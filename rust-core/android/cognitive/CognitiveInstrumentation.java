@@ -215,6 +215,31 @@ public final class CognitiveInstrumentation extends Instrumentation {
             a.findViewById(android.R.id.content).findViewWithTag("send").performClick();
         });
     }
+    private void onboardingPhase(CognitiveBridge b,Bundle result)throws Exception{
+        PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        runOnMainSync(a::startPulse);
+        await(()->visible(a,"central").contains("Neuronas registradas: 2"),"clean organism");
+        eq(b.call(2,true,"onboard:before","¿triangulo es un tipo de poligono?"),15);
+        eq(b.call(18,false,"user:denied","triangulo\tpoligono\tuser-source:book1"),-1);
+        runOnMainSync(()->{
+            a.findViewById(android.R.id.content).findViewWithTag("nav:3").performClick();
+            ((android.widget.EditText)a.findViewById(android.R.id.content).findViewWithTag("teachSubject")).setText("triangulo");
+            ((android.widget.EditText)a.findViewById(android.R.id.content).findViewWithTag("teachObject")).setText("poligono");
+            ((android.widget.EditText)a.findViewById(android.R.id.content).findViewWithTag("teachSource")).setText("book1");
+            a.findViewById(android.R.id.content).findViewWithTag("onboard").performClick();
+        });
+        await(()->visible(a,"onboardingResult").startsWith("Hipótesis registrada"),"onboard UI");
+        eq(b.call(2,true,"onboard:after","¿triangulo es un tipo de poligono?"),10);
+        runOnMainSync(a::stopPulse);
+        await(()->"stopped".equals(PhysiologyService.state()),"onboard stop");
+        runOnMainSync(a::startPulse);
+        await(()->"running".equals(PhysiologyService.state())&&PhysiologyService.cycles()>0,"reopen");
+        eq(b.call(2,true,"onboard:retained","¿triangulo es una clase de poligono?"),10);
+        runOnMainSync(a::stopPulse);
+        await(()->"stopped".equals(PhysiologyService.state()),"onboard final stop");
+        runOnMainSync(a::finish);
+        result.putString("central","ONBOARDING_PASS clean=true ui_proposal=true vocabulary_retained=true truth_unverified=true independent_assessment=false production=false");
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
@@ -283,6 +308,7 @@ public final class CognitiveInstrumentation extends Instrumentation {
                     }
                     break;
                 }
+                case "onboarding":onboardingPhase(b,result);break;
                 case "conversation":conversationPhase(b,result);break;
                 case "presence":presencePhase(b,result);break;
                 case "dashboard":dashboardPhase(b,result);break;
