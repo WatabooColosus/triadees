@@ -2,6 +2,8 @@
 //! Isolated SQLite mission queue. Only compiled, bounded, pure capabilities.
 //! No connection to the installed profile database or production dispatcher.
 
+pub mod education_archive;
+
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 use std::time::Duration;

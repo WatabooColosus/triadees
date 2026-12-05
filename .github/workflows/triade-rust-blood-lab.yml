@@ -1,15 +1,15 @@
 name: Tríade Rust M04 Blood native inference
 on:
   push:
-    branches: [triade-rust-blood-lab, triade-rust-cognitive-lab, triade-rust-context-lab, triade-rust-packet-lab, triade-rust-crystal-lab, triade-rust-pv14-lab, triade-rust-teaching-lab]
-    paths: ['rust-core/blood-lab/**','rust-core/core/**','rust-core/model-store-lab/**','.github/workflows/triade-rust-blood-lab.yml']
+    branches: [triade-rust-blood-lab, triade-rust-cognitive-lab, triade-rust-context-lab, triade-rust-packet-lab, triade-rust-crystal-lab, triade-rust-pv14-lab, triade-rust-teaching-lab, triade-rust-competency-lab]
+    paths: ['rust-core/blood-lab/**','rust-core/core/**','rust-core/model-store-lab/**','rust-core/storage-lab/**','.github/workflows/triade-rust-blood-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   native:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: rust-core/blood-lab
@@ -56,6 +56,13 @@ jobs:
           grep -Fx 'TEACHING_POST_SAVED calls=5' teaching-host.txt
           grep -E '^TEACHING_PERSISTED_PASS calls=10 baseline=[0-9]+ post=[0-9]+ decision=(ImprovedExperimental|Neutral|DegradedRollback|RegressionRollback) weights_changed=false production=false$' teaching-host.txt
           test -s models/education/report.txt
+          cargo +1.85.1 test --locked --manifest-path ../storage-lab/Cargo.toml --all-targets
+          cargo +1.85.1 build --locked --manifest-path ../storage-lab/Cargo.toml --release --bin education-archive
+          A=../storage-lab/target/release/education-archive
+          "$A" models/education/archive.sqlite3 import models/education | tee archive-host-import.txt
+          "$A" models/education/archive.sqlite3 verify | tee archive-host-verify.txt
+          diff archive-host-import.txt archive-host-verify.txt
+          grep -E '^EDUCATION_ARCHIVE_PASS baseline=[0-9]+ post=[0-9]+ decision=[A-Za-z]+ runs=5 cases=5 production=false$' archive-host-verify.txt
       - name: Build native ARM64 and x86-64 bridge
         run: |
           sdkmanager 'ndk;28.2.13676358'
@@ -63,6 +70,13 @@ jobs:
           NDK="$ANDROID_HOME/ndk/28.2.13676358"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
           export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang"
+          export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+          export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+          export AR_aarch64_linux_android="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          export AR_x86_64_linux_android="$AR_aarch64_linux_android"
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.85.1 build --locked --manifest-path ../storage-lab/Cargo.toml --release --bin education-archive --target "$target"
+          done
           for pair in 'arm64-v8a:aarch64-linux-android' 'x86_64:x86_64-linux-android'; do
             abi="${pair%%:*}"; target="${pair#*:}"
             cmake -S native -B "build/$abi" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static
@@ -103,6 +117,12 @@ jobs:
           grep -Fx 'TEACHING_BASELINE_SAVED calls=5' teaching-android.txt
           grep -Fx 'TEACHING_POST_SAVED calls=5' teaching-android.txt
           grep -E '^TEACHING_PERSISTED_PASS calls=10 baseline=[0-9]+ post=[0-9]+ decision=(ImprovedExperimental|Neutral|DegradedRollback|RegressionRollback) weights_changed=false production=false$' teaching-android.txt
+          adb push ../storage-lab/target/x86_64-linux-android/release/education-archive "$D/"
+          adb shell chmod 700 "$D/education-archive"
+          adb shell "$D/education-archive" "$D/education/archive.sqlite3" import "$D/education" | tr -d '\r' | tee archive-android-import.txt
+          adb shell "$D/education-archive" "$D/education/archive.sqlite3" verify | tr -d '\r' | tee archive-android-verify.txt
+          diff archive-android-import.txt archive-android-verify.txt
+          grep -E '^EDUCATION_ARCHIVE_PASS baseline=[0-9]+ post=[0-9]+ decision=[A-Za-z]+ runs=5 cases=5 production=false$' archive-android-verify.txt
           adb pull "$D/education" education-android
           test -s education-android/report.txt
       - uses: actions/upload-artifact@v4
@@ -113,6 +133,7 @@ jobs:
             rust-core/blood-lab/host.txt
             rust-core/blood-lab/android.txt
             rust-core/blood-lab/emulator.log
+            rust-core/blood-lab/archive-*.txt
             rust-core/blood-lab/teaching-host.txt
             rust-core/blood-lab/teaching-android.txt
             rust-core/blood-lab/models/education/
