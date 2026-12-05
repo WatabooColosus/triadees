@@ -126,3 +126,64 @@ pub unsafe extern "C" fn triade_cognitive_blood(root:*const u8,root_len:usize,mo
         }
     })).unwrap_or(-4)
 }
+
+// Dedicated heartbeat ledger for the foreground supervisor. It is distinct
+// from Central's bounded Runner diagnostic ledger to avoid writer contention.
+use std::sync::Mutex;
+use std::path::PathBuf;
+use triade_storage_lab::life::{Ledger,Health};
+use triade_core::{adaptive::{Planner,Plan,Residency,Sample,Power,Backend},model_router::{Inventory,Model}};
+struct Supervisor { root:PathBuf, ledger:Ledger, planner:Planner }
+static SUPERVISOR:Mutex<Option<Supervisor>>=Mutex::new(None);
+fn pulse(root:&Path,op:i32,now:i64,ram:i64,thermal:i32,battery:i32,plugged:i32,low:i32,resident:i32)->Result<i64,()>{
+    let mut slot=SUPERVISOR.lock().map_err(|_|())?;
+    let path=root.join("resident-life.sqlite3");
+    if slot.as_ref().is_some_and(|s|s.root!=root){return Err(());}
+    match op{
+        0=>{
+            if slot.is_some(){return Err(());}
+            let mut ledger=Ledger::open(&path).map_err(|_|())?;
+            ledger.reconcile_interrupted().map_err(|_|())?;
+            let cycle=ledger.tick().map_err(|_|())?;
+            let s=Supervisor{root:root.to_path_buf(),ledger,planner:Planner::default()};
+            *slot=Some(s);
+            Ok(cycle)
+        }
+        1=>{
+            let s=slot.as_mut().ok_or(())?;
+            s.ledger.tick().map_err(|_|())?;
+            let sample=if now>=0&&ram>=0&&(0..=6).contains(&thermal)&&(0..=100).contains(&battery)&&(0..=1).contains(&plugged)&&(0..=1).contains(&low){
+                Some(Sample{sampled_at_ms:now as u64,available_mib:ram as u64,thermal:thermal as u8,battery_percent:battery as u8,power:if plugged==1{Power::External}else{Power::Battery},low_memory:low==1})
+            }else{None};
+            let residency=match resident{0=>Residency::Empty,1=>Residency::Idle{model:Model::Qwen,backend:Backend::Cpu,idle_since_ms:now.max(0) as u64},_=>Residency::Unknown};
+            let plan=s.planner.plan(now.max(0) as u64,sample,residency,None,Inventory::default(),true,false);
+            // Only Hold permits an idle cache to remain. No model is loaded
+            // by this observer, and a busy native engine cannot be cancelled.
+            Ok(i64::from(plan!=Plan::Hold))
+        }
+        2=>{
+            let s=slot.as_mut().ok_or(())?;
+            s.ledger.stop().map_err(|_|())?;
+            *slot=None;Ok(0)
+        }
+        3|4|5=>{
+            // During a live service read its own Ledger, otherwise inspect
+            // persisted state with a read-compatible new connection.
+            let tmp;
+            let ledger=if let Some(s)=slot.as_ref(){&s.ledger}else{tmp=Ledger::open(&path).map_err(|_|())?;&tmp};
+            let (health,cycle)=ledger.inspect().map_err(|_|())?;
+            Ok(match op{3=>cycle,4=>ledger.interruption_count().map_err(|_|())?,_=>match health{Health::Missing=>0,Health::Stopped=>1,Health::Interrupted=>2,Health::Fresh=>3,Health::Stale=>4,Health::Unverified=>5,Health::ResourceLimited=>6}})
+        }
+        _=>Err(()),
+    }
+}
+/// Test-only native supervisor boundary. Caller owns the private root bytes.
+#[no_mangle]
+pub unsafe extern "C" fn triade_cognitive_pulse(root:*const u8,len:usize,op:i32,now:i64,ram:i64,thermal:i32,battery:i32,plugged:i32,low:i32,resident:i32)->i64{
+    if root.is_null()||len==0||len>1024{return -2;}
+    catch_unwind(AssertUnwindSafe(||{
+        let Ok(s)=std::str::from_utf8(unsafe{std::slice::from_raw_parts(root,len)}) else{return -2;};
+        if s.contains('\0'){return -2;}
+        pulse(Path::new(s),op,now,ram,thermal,battery,plugged,low,resident).unwrap_or(-3)
+    })).unwrap_or(-4)
+}

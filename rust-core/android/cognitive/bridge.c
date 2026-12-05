@@ -49,3 +49,18 @@ JNIEXPORT jint JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_blood
  if(result!=40&&result!=41)triade_llama_resident_control_v1(1);
  return result;
 }
+
+extern int64_t triade_cognitive_pulse(const uint8_t*,size_t,int32_t,int64_t,int64_t,int32_t,int32_t,int32_t,int32_t,int32_t);
+JNIEXPORT jlong JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_pulseNative(
+ JNIEnv *env,jclass klass,jbyteArray root,jint op,jlong now,jlong ram,jint thermal,jint battery,jint plugged,jboolean low){
+ (void)klass;
+ if(!root)return -2;
+ jsize len=(*env)->GetArrayLength(env,root);if(len<1||len>1024)return -2;
+ uint8_t data[1024];(*env)->GetByteArrayRegion(env,root,0,len,(jbyte*)data);
+ if((*env)->ExceptionCheck(env))return -2;
+ int32_t resident=op==1?triade_llama_resident_control_v1(0):0;
+ int64_t result=triade_cognitive_pulse(data,(size_t)len,op,now,ram,thermal,battery,plugged,low,resident);
+ if(op==1&&result!=0)triade_llama_resident_control_v1(1);
+ if(op==2)triade_llama_resident_control_v1(1);
+ return result;
+}

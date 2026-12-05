@@ -10,12 +10,49 @@ public final class CognitiveInstrumentation extends Instrumentation {
         super.onCreate(args);phase=args==null?"":args.getString("phase","");start();
     }
     static void eq(int actual,int expected){if(actual!=expected)throw new IllegalStateException("expected="+expected+" actual="+actual);}
+    private void await(java.util.function.BooleanSupplier predicate,String label){
+        long deadline=android.os.SystemClock.elapsedRealtime()+20000;
+        while(!predicate.getAsBoolean()&&android.os.SystemClock.elapsedRealtime()<deadline)android.os.SystemClock.sleep(100);
+        if(!predicate.getAsBoolean())throw new IllegalStateException(label+" state="+PhysiologyService.state());
+    }
+    private void servicePhase(CognitiveBridge b,Bundle result)throws Exception{
+        android.content.Intent intent=new android.content.Intent(getTargetContext(),PhysiologyActivity.class)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        PhysiologyActivity activity=(PhysiologyActivity)startActivitySync(intent);
+        long old=b.pulse(3), interrupted=b.pulse(4);
+        runOnMainSync(activity::startPulse);
+        await(()->PhysiologyService.cycles()>=old+3,"heartbeat");
+        if(b.pulse(5)!=3)throw new IllegalStateException("not fresh");
+        long live=b.pulse(3);
+        if(phase.equals("service-interrupt")){
+            Bundle marker=new Bundle();
+            marker.putString("stream","\nSERVICE_INTERRUPTION_ARMED cycle="+live+" pid="+Process.myPid()+"\n");
+            sendStatus(1,marker);
+            android.os.SystemClock.sleep(500);
+            Process.killProcess(Process.myPid());
+            throw new IllegalStateException("kill returned");
+        }
+        if(phase.equals("service-recover")&&b.pulse(4)!=interrupted+1)throw new IllegalStateException("recovery count");
+        if(phase.equals("service-clean")&&b.pulse(4)!=interrupted)throw new IllegalStateException("unexpected recovery");
+        // Closing the UI does not stop the explicitly activated service.
+        runOnMainSync(activity::finish);
+        await(()->PhysiologyService.cycles()>live,"pulse without activity");
+        getTargetContext().stopService(new android.content.Intent(getTargetContext(),PhysiologyService.class));
+        await(()->"stopped".equals(PhysiologyService.state()),"stop");
+        eq((int)b.pulse(5),1);
+        result.putString("blood","PHYSIOLOGY_SERVICE_PASS phase="+phase+" ticks>=4 clean_stop=true interruptions="+b.pulse(4)+" production=false");
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
             CognitiveBridge b=new CognitiveBridge(getTargetContext());
             eq(b.call(1,false,"",""),-1);
             switch(phase){
+                case "service-clean":
+                case "service-interrupt":
+                case "service-recover":
+                    servicePhase(b,result);
+                    break;
                 case "observe":
                     eq(b.call(1,true,"",""),0);
                     eq(b.call(2,true,"q1","¿Luna es un tipo de perro?"),10);

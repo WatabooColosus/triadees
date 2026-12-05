@@ -19,6 +19,14 @@ final class CognitiveBridge {
         if(!canonical.getParentFile().equals(parent))throw new IOException("invalid root");
         root=canonical.getPath().getBytes(StandardCharsets.UTF_8);
     }
+    private static native long pulseNative(byte[] root,int op,long now,long ram,int thermal,int battery,int plugged,boolean low);
+    long pulse(int op){
+        if(op!=1)return pulseNative(root,op,0,0,0,0,0,false);
+        BloodResources.Sample s=new BloodResources.Sample(context);
+        // Reject delayed snapshots rather than relabeling them fresh.
+        long now=android.os.SystemClock.elapsedRealtime();
+        return pulseNative(root,op,s.time,s.memory,now-s.time>5000?-1:s.thermal,s.battery,s.plugged,s.low);
+    }
     static native int residentControl(int op);
     private static native int bloodNative(byte[] root,byte[] model,byte[] ref,byte[] input,long now,long sampled,long ram,int thermal,int battery,int plugged,boolean low,boolean verified,boolean authorized);
     synchronized int blood(String reference,String input,boolean authorized,boolean forceMissing) throws Exception{
