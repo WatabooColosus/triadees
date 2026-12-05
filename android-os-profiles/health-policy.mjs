@@ -1,0 +1,34 @@
+// Deterministic health policy. Never promotes an absent component to PASS.
+export function healthSummary(device, ledger, now=Date.now()) {
+ const checks=[];
+ const add=(id,name,level,reason,action,page)=>checks.push({id,name,level,reason,action,page});
+ const fresh=(stamp,age)=>Number.isFinite(stamp)&&now>=stamp&&now-stamp<=age;
+ const current=ledger&&fresh(ledger.checked_at_ms,120000);
+ const heartbeat=device.running===true&&device.checks?.scope==='resource_heartbeat_only'&&fresh(device.checks.timestamp,90000);
+ if(!device.localAuthenticated)add('identity','Identidad','blocked','Sesión local no validada','Iniciar sesión','Inicio');
+ else add('identity','Identidad','ok','Sesión local validada; no es revalidación Google en vivo','Consultar acceso','Inicio');
+ if(!current)add('sqlite','Bodega local','unknown','Sin diagnóstico reciente de SQLite','Consultar estado','Supervisor');
+ else if(ledger.sqlite!=='ok'||ledger.foreign_keys_ok!==true)add('sqlite','Bodega local','blocked','Integridad SQLite o relaciones no aprobadas','Revisar diagnóstico; no borrar datos','Terminal');
+ else add('sqlite','Bodega local','ok','SQLite y relaciones comprobadas','Consultar ledger.status','Terminal');
+ const ram=device.ram, thermal=device.native?.thermal;
+ if(!Number.isFinite(ram)||!Number.isFinite(thermal)||thermal<0)add('resources','Recursos','unknown','Faltan mediciones de RAM o temperatura del sistema','Consultar recursos','Recursos');
+ else if(ram<1536||thermal>=3)add('resources','Recursos','blocked',(ram<1536?'RAM libre inferior a 1536 MiB. ':'')+(thermal>=3?'Estado térmico severo o superior.':''),'Liberar memoria o dejar enfriar','Recursos');
+ else if(device.native?.powerSave===true)add('resources','Recursos','degraded','Ahorro de energía activo','Revisar batería','Permisos');
+ else add('resources','Recursos','ok','RAM y estado térmico dentro del límite preventivo','Ver mediciones','Recursos');
+ let ev={};try{ev=JSON.parse(ledger?.last?.evidence||'{}')}catch{}
+ let native={};try{native=JSON.parse(ledger?.last_native?.evidence||'{}')}catch{}
+ if(!current)add('central','Central / Qwen','unknown','Sin consulta reciente del registro de inferencia','Consultar evidencia','Supervisor');
+ else if(ledger.last?.status==='blocked')add('central','Central / Qwen','blocked','Último turno bloqueado: '+(ev.reason||'causa no informada'),'Probar modelo y revisar traza','Laboratorio');
+ else if(ledger.last?.status==='interrupted')add('central','Central / Qwen','degraded','Último turno interrumpido; no reejecutado','Abrir conversación','Conversar');
+ else if(ledger.last_native?.status==='completed'&&native.trace_integrity==='verified'&&native.generated_tokens>0)add('central','Central / Qwen','ok','Generación previa verificada; no demuestra exactitud factual','Ver modelo','Modelos');
+ else add('central','Central / Qwen','unknown','Aún no hay evidencia nativa verificada','Probar modelo','Laboratorio');
+ if(heartbeat)add('supervisor','Continuidad Android','ok','Latido reciente del servicio','Ver permisos','Permisos');
+ else if(device.running===true)add('supervisor','Continuidad Android','degraded','Servicio sin latido reciente','Revisar continuidad','Supervisor');
+ else add('supervisor','Continuidad Android','degraded','Servicio de vigilancia detenido','Activar continuidad','Permisos');
+ if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner original no conectado en este perfil','Consultar misiones','Misiones');
+ else add('runner','Runner Full','unknown','Conexión informada; falta certificación integral','Consultar misiones','Misiones');
+ if(ledger?.semantic_recall!==true)add('nomic','Nomic / memoria semántica','degraded','Embeddings nativos no integrados','Ver modelos','Modelos');
+ else add('nomic','Nomic / memoria semántica','unknown','Integración informada; falta evidencia de recuperación','Ver laboratorio','Laboratorio');
+ const level=checks.some(c=>c.level==='blocked')?'blocked':checks.some(c=>c.level==='degraded')?'degraded':checks.some(c=>c.level==='unknown')?'unknown':'ok';
+ return {level,checks,issues:checks.filter(c=>c.level!=='ok'),heartbeat,label:{blocked:'Bloqueo',degraded:'Degradado',unknown:'Sin verificar',ok:'Operativo'}[level]};
+}
