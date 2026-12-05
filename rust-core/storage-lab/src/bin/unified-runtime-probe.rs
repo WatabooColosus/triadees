@@ -1,6 +1,6 @@
 use std::path::Path;
 use triade_core::{ontology::{Triple,Relation,Answer},hybrid::ResultKind,trainer::{Case,Expected,IndependentEvidence},ontology::Polarity};
-use triade_storage_lab::runtime::{Runtime,Grants};
+use triade_storage_lab::runtime::{Runtime,Grants,MessageKind};
 fn t(a:&str,b:&str)->Triple{Triple{subject:a.into(),relation:Relation::IsA,object:b.into()}}
 fn grants()->Grants<'static>{Grants{scope:"lab",query:true,learning:true,diagnostic:true}}
 fn main(){
@@ -21,11 +21,18 @@ fn main(){
             }
             assert!(r.query(g,"obs1","¿a es un tipo de b?").is_err());
             assert_eq!(r.missions(g).unwrap().len(),1);
+            assert!(r.stage_need(Grants{learning:false,..g},"r1",&t("a","b")).is_err());
+            r.stage_need(g,"r1",&t("a","b")).unwrap();
+            assert!(r.stage_need(g,"duplicate",&t("a","b")).is_err());
+            assert_eq!(r.message_state(g,"r1",MessageKind::LearningNeed).unwrap().as_deref(),Some("pending"));
         }
         "propose"=>{
             assert_eq!(r.missions(g).unwrap().len(),1);
             assert!(r.propose_target(Grants{learning:false,..g},"r1",&t("a","b"),"source",4).is_err());
+            assert!(r.propose_target(g,"wrong",&t("a","b"),"source",4).is_err());
             r.propose_target(g,"r1",&t("a","b"),"source",4).unwrap();
+            assert_eq!(r.message_state(g,"r1",MessageKind::LearningNeed).unwrap().as_deref(),Some("delivered"));
+            assert_eq!(r.message_state(g,"r1",MessageKind::CompetencyProposal).unwrap().as_deref(),Some("pending"));
             assert!(r.missions(g).unwrap().is_empty());
             assert_eq!(r.lesson_state(g,"r1").unwrap().as_deref(),Some("proposed"));
         }
@@ -40,6 +47,7 @@ fn main(){
         }
         "verify"=>{
             assert_eq!(r.lesson_state(g,"r1").unwrap().as_deref(),Some("reviewed"));
+            assert_eq!(r.message_state(g,"r1",MessageKind::CompetencyProposal).unwrap().as_deref(),Some("delivered"));
             let q=r.query(g,"post","¿a es un tipo de c?").unwrap();
             assert!(matches!(q.kind,ResultKind::Symbolic{answer:Answer::Supported(p),..} if p.len()==2));
             assert_eq!(q.model_calls,0);
@@ -49,7 +57,21 @@ fn main(){
             let mission=r.diagnostic(g).unwrap();
             assert!(mission>0);
             assert!(r.integrity(g).unwrap());
+            println!("NEURAL_INTERCONNECT_PASS need_delivered=1 proposal_delivered=1 duplicate_blocked=true production=false");
             println!("UNIFIED_RUNTIME_PASS learning_reviewed=1 transfer=true diagnostic_verified=true model_calls=0 production=false");
+        }
+        "interrupt"=>{
+            // Separate fresh fixture; abort after durable intent by supplying
+            // an invalid ontology timestamp. Never mark effect delivered.
+            assert!(r.propose_target(g,"r1",&t("a","b"),"source",1).is_err());
+            assert_eq!(r.message_state(g,"r1",MessageKind::LearningNeed).unwrap().as_deref(),Some("delivering"));
+            std::process::exit(77);
+        }
+        "recover"=>{
+            assert_eq!(r.message_state(g,"r1",MessageKind::LearningNeed).unwrap().as_deref(),Some("uncertain"));
+            assert_eq!(r.lesson_state(g,"r1").unwrap().as_deref(),Some("uncertain"));
+            assert!(r.propose_target(g,"r1",&t("a","b"),"source",4).is_err());
+            println!("NEURAL_RECOVERY_PASS uncertain=1 replayed=0 production=false");
         }
         _=>panic!("invalid phase"),
     }

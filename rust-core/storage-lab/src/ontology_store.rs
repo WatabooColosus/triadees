@@ -194,6 +194,10 @@ impl OntologyStore{
         }
         q.missions(&self.scope,&state.matrix).map_err(invalid)
     }
+    pub(crate) fn pending_handoff(&self,run:&str)->Result<Option<Envelope>>{
+        let (state,_)=replay(&self.conn,&self.scope)?;
+        Ok(state.pending.get(run).cloned())
+    }
     pub fn event_count(&self)->Result<i64>{Ok(replay(&self.conn,&self.scope)?.1)}
     pub fn integrity(&self)->Result<String>{Ok(self.conn.query_row("PRAGMA integrity_check",[],|r|r.get(0))?)}
 }

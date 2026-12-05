@@ -1,9 +1,9 @@
 //! Single scoped laboratory facade. Trusted adapter flags are not authentication.
 //! Cooperating callers only; no production data or automatic model execution.
-use crate::{Error,Result,Store,life::{Ledger,observe},physiology::Journal,ontology_store::OntologyStore};
+use crate::{Error,Result,Store,life::Ledger,physiology::Journal,ontology_store::OntologyStore};
 use rusqlite::{params,Connection,TransactionBehavior,OptionalExtension};
 use std::{path::Path,time::Duration};
-use triade_core::{adaptive::Planner,hybrid::{ResultRecord,ResultKind},ontology::{Triple,Relation,Polarity,Answer},
+use triade_core::{adaptive::Planner,hybrid::{ResultRecord,ResultKind},ontology::{Triple,Relation,Polarity},
     ontology_qualia::{Mission,Target,Action},trainer::{IndependentEvidence,Case}};
 
 const APP_ID:i32=0x5452554e;
@@ -13,12 +13,23 @@ CREATE TABLE observations(ref TEXT PRIMARY KEY, subject TEXT NOT NULL, relation 
 CREATE TABLE lessons(run TEXT PRIMARY KEY, subject TEXT NOT NULL, relation TEXT NOT NULL, object TEXT NOT NULL,
  state TEXT NOT NULL CHECK(state IN ('intent','proposed','assessment_intent','reviewed','rejected','uncertain')),
  receipt TEXT);
+CREATE TABLE neural_messages(
+ run TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('learning_need','competency_proposal')),
+ subject TEXT NOT NULL, relation TEXT NOT NULL, object TEXT NOT NULL, reference TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','delivering','delivered','uncertain')),
+ PRIMARY KEY(run,kind)
+);
+CREATE UNIQUE INDEX one_pending_need ON neural_messages(subject,relation,object)
+ WHERE kind='learning_need' AND state IN ('pending','delivering','uncertain');
 CREATE UNIQUE INDEX lesson_inflight ON lessons(subject,relation,object)
  WHERE state IN ('intent','proposed','assessment_intent','uncertain');
 ";
 fn valid(s:&str)->bool{!s.is_empty()&&s.len()<=96&&s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b':'|b'.'|b'_'|b'-'))}
 fn rel(r:Relation)->&'static str{match r{Relation::IsA=>"is-a",Relation::InstanceOf=>"instance-of",Relation::RelatedTo=>"related-to"}}
 fn parse(s:&str)->Result<Relation>{match s{"is-a"=>Ok(Relation::IsA),"instance-of"=>Ok(Relation::InstanceOf),"related-to"=>Ok(Relation::RelatedTo),_=>Err(Error::InvalidInput)}}
+#[derive(Clone,Copy)]
+pub enum MessageKind{LearningNeed,CompetencyProposal}
+impl MessageKind{fn key(self)->&'static str{match self{Self::LearningNeed=>"learning_need",Self::CompetencyProposal=>"competency_proposal"}}}
 #[derive(Clone,Copy)]
 pub struct Grants<'a>{pub scope:&'a str,pub query:bool,pub learning:bool,pub diagnostic:bool}
 pub struct Runtime{
@@ -39,14 +50,15 @@ impl Runtime{
         let count:i64=tx.query_row("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
         if app==0&&version==0&&count==0{
             tx.pragma_update(None,"application_id",APP_ID)?;
-            tx.pragma_update(None,"user_version",1)?;
+            tx.pragma_update(None,"user_version",2)?;
             tx.execute_batch(SCHEMA)?;
             tx.execute("INSERT INTO runtime_meta VALUES(1,?1)",[scope])?;
-        }else if app!=APP_ID||version!=1{return Err(Error::ForeignDatabase);}
+        }else if app!=APP_ID||version!=2{return Err(Error::ForeignDatabase);}
         let saved:String=tx.query_row("SELECT scope FROM runtime_meta WHERE id=1",[],|r|r.get(0))?;
         if saved!=scope{return Err(Error::NotOwner);}
         // An abandoned cross-database effect is never automatically replayed.
         tx.execute("UPDATE lessons SET state='uncertain' WHERE state IN ('intent','assessment_intent')",[])?;
+        tx.execute("UPDATE neural_messages SET state='uncertain' WHERE state='delivering'",[])?;
         tx.commit()?;
         conn.pragma_update(None,"journal_mode","WAL")?;
         conn.pragma_update(None,"synchronous","FULL")?;
@@ -97,6 +109,23 @@ impl Runtime{
         }
         Ok(filtered)
     }
+    /// Internal Qualia -> Creator mailbox. Stage only an actual current gap.
+    /// No packet or caller text can grant learning permission.
+    pub fn stage_need(&mut self,g:Grants<'_>,run:&str,t:&Triple)->Result<()>{
+        self.check(g,true)?;
+        if !valid(run)||!valid(&t.subject)||!valid(&t.object){return Err(Error::InvalidInput);}
+        let m=self.missions(g)?.into_iter().find(|m|m.action==Action::Research&&m.target==Target::Query(t.clone())).ok_or(Error::Conflict)?;
+        let reference=m.evidence_refs.first().ok_or(Error::Conflict)?;
+        let n:i64=self.conn.query_row("SELECT count(*) FROM neural_messages",[],|r|r.get(0))?;
+        if n>=256{return Err(Error::Conflict);}
+        self.conn.execute("INSERT INTO neural_messages VALUES(?1,'learning_need',?2,?3,?4,?5,'pending')",
+            params![run,t.subject,rel(t.relation),t.object,reference])?;
+        Ok(())
+    }
+    pub fn message_state(&self,g:Grants<'_>,run:&str,kind:MessageKind)->Result<Option<String>>{
+        self.check(g,false)?;
+        Ok(self.conn.query_row("SELECT state FROM neural_messages WHERE run=?1 AND kind=?2",params![run,kind.key()],|r|r.get(0)).optional()?)
+    }
     /// Explicitly authorized, bounded symbolic lesson proposal; not a scheduler.
     /// Source is a trusted adapter reference, not proof. No model call.
     pub fn propose_target(&mut self,g:Grants<'_>,run:&str,t:&Triple,source:&str,time:i64)->Result<String>{
@@ -107,20 +136,42 @@ impl Runtime{
         }
         let n:i64=self.conn.query_row("SELECT count(*) FROM lessons",[],|r|r.get(0))?;
         if n>=128{return Err(Error::Conflict);}
-        self.conn.execute("INSERT INTO lessons(run,subject,relation,object,state) VALUES(?1,?2,?3,?4,'intent')",
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("UPDATE neural_messages SET state='delivering' WHERE run=?1 AND kind='learning_need' AND subject=?2 AND relation=?3 AND object=?4 AND state='pending'",
+            params![run,t.subject,rel(t.relation),t.object])?!=1{return Err(Error::Conflict);}
+        tx.execute("INSERT INTO lessons(run,subject,relation,object,state) VALUES(?1,?2,?3,?4,'intent')",
             params![run,t.subject,rel(t.relation),t.object])?;
+        tx.commit()?;
         let raw=format!("H\t{}\t{}\t{}\tsupports",t.subject,rel(t.relation),t.object);
         let receipt=self.ontology.propose(run,source,time,&raw)?;
         if receipt!="proposed=1:concepts=0:duplicates=0"{return Err(Error::Conflict);}
-        if self.conn.execute("UPDATE lessons SET state='proposed',receipt=?1 WHERE run=?2 AND state='intent'",params![receipt,run])?!=1{return Err(Error::Conflict);}
+        let handoff=self.ontology.pending_handoff(run)?.ok_or(Error::Conflict)?;
+        use triade_core::packet::{Binding,Organ};
+        handoff.validate(&Binding{scope:&self.scope,run_id:run,producer:Organ::Creator,receiver:Organ::Trainer,now_ms:time as u64}).map_err(|_|Error::InvalidInput)?;
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("UPDATE lessons SET state='proposed',receipt=?1 WHERE run=?2 AND state='intent'",params![receipt,run])?!=1{return Err(Error::Conflict);}
+        if tx.execute("UPDATE neural_messages SET state='delivered' WHERE run=?1 AND kind='learning_need' AND state='delivering'",[run])?!=1{return Err(Error::Conflict);}
+        tx.execute("INSERT INTO neural_messages VALUES(?1,'competency_proposal',?2,?3,?4,?5,'pending')",
+            params![run,t.subject,rel(t.relation),t.object,handoff.packet_id])?;
+        tx.commit()?;
         Ok(receipt)
     }
     pub fn assess_from_trusted_adapter(&mut self,g:Grants<'_>,run:&str,time:i64,evidence:&[IndependentEvidence],cases:&[Case])->Result<String>{
         self.check(g,true)?;
-        if self.conn.execute("UPDATE lessons SET state='assessment_intent',receipt=NULL WHERE run=?1 AND state='proposed'",[run])?!=1{return Err(Error::Conflict);}
+        let handoff=self.ontology.pending_handoff(run)?.ok_or(Error::Conflict)?;
+        use triade_core::packet::{Binding,Organ};
+        if time<=0{return Err(Error::InvalidInput);}
+        handoff.validate(&Binding{scope:&self.scope,run_id:run,producer:Organ::Creator,receiver:Organ::Trainer,now_ms:time as u64}).map_err(|_|Error::InvalidInput)?;
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("UPDATE neural_messages SET state='delivering' WHERE run=?1 AND kind='competency_proposal' AND reference=?2 AND state='pending'",params![run,handoff.packet_id])?!=1{return Err(Error::Conflict);}
+        if tx.execute("UPDATE lessons SET state='assessment_intent',receipt=NULL WHERE run=?1 AND state='proposed'",[run])?!=1{return Err(Error::Conflict);}
+        tx.commit()?;
         let receipt=self.ontology.assess_from_trusted_adapter(run,time,evidence,cases)?;
         let state=if receipt.starts_with("ImprovedExperimental:"){"reviewed"}else{"rejected"};
-        if self.conn.execute("UPDATE lessons SET state=?1,receipt=?2 WHERE run=?3 AND state='assessment_intent'",params![state,receipt,run])?!=1{return Err(Error::Conflict);}
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("UPDATE lessons SET state=?1,receipt=?2 WHERE run=?3 AND state='assessment_intent'",params![state,receipt,run])?!=1{return Err(Error::Conflict);}
+        if tx.execute("UPDATE neural_messages SET state='delivered' WHERE run=?1 AND kind='competency_proposal' AND state='delivering'",[run])?!=1{return Err(Error::Conflict);}
+        tx.commit()?;
         Ok(receipt)
     }
     pub fn lesson_state(&self,g:Grants<'_>,run:&str)->Result<Option<String>>{
