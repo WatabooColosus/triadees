@@ -2,7 +2,7 @@ name: Triade OS dependency isolation
 on:
   push:
     branches: [android-os-convergence, android-runner-dependency-lab]
-    paths: ['.github/workflows/android-os-dependency-isolation.yml','android-os-full/verify_runner.py','triade/runtime/task_leases.py']
+    paths: ['.github/workflows/android-os-dependency-isolation.yml','android-os-full/verify_runner.py','triade/runtime/task_leases.py','triade/workers/__init__.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,6 +21,17 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Verify original task lease contracts with canonical dependencies
         run: python -m pytest -q tests/test_runtime_task_leases.py
+      - name: Check public worker imports preserve original classes
+        run: |
+          python - <<'PY'
+          import sys
+          import triade.workers as workers
+          assert 'triade.workers.worker_loop' not in sys.modules
+          from triade.workers import WorkerLoop, WorkerBackgroundService, WorkerScheduler, WorkerStateStore
+          from triade.workers.worker_loop import WorkerLoop as Original
+          assert WorkerLoop is Original
+          assert all(getattr(workers, cls.__name__) is cls for cls in (WorkerLoop, WorkerBackgroundService, WorkerScheduler, WorkerStateStore))
+          PY
       - name: Inventory desktop dependencies and execute without API framework
         shell: bash
         run: |
