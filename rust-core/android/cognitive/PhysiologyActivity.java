@@ -72,7 +72,7 @@ public final class PhysiologyActivity extends Activity{
         String state=PhysiologyService.state();
         PhysiologyService.Snapshot snap=PhysiologyService.snapshot();
         boolean ready=usable()&&snap!=null;
-        status.setText(state+" · "+(ready?"Pulso "+snap.cycle:"Sin lectura actual"));
+        status.setText(state+" · "+(ready?"Pulso "+snap.cycle:"Sin lectura actual")+(PhysiologyService.failure().isEmpty()?"":"\n"+PhysiologyService.failure()));
         status.setTextColor(ready&&"running".equals(state)?GREEN:MUTED);
         start.setEnabled("stopped".equals(state)||"failed".equals(state));stop.setEnabled(!"stopped".equals(state));
         learn.setEnabled(ready&&"running".equals(state));cancel.setEnabled(ready);send.setEnabled(ready);

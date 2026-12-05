@@ -19,7 +19,15 @@ final class CognitiveBridge {
         if(!canonical.getParentFile().equals(parent))throw new IOException("invalid root");
         root=canonical.getPath().getBytes(StandardCharsets.UTF_8);
     }
-    private static native long pulseNative(byte[] root,int op,long now,long ram,int thermal,int battery,int plugged,boolean low);
+    private native long pulseNative(byte[] root,int op,long now,long ram,int thermal,int battery,int plugged,boolean low);
+    /** Called synchronously by native code, never cached as a fake sample. */
+    private long[] platformReading(){
+        android.app.ActivityManager manager=context.getSystemService(android.app.ActivityManager.class);
+        if(manager==null)return null;
+        android.app.ActivityManager.MemoryInfo m=new android.app.ActivityManager.MemoryInfo();
+        manager.getMemoryInfo(m);
+        return new long[]{android.os.SystemClock.elapsedRealtime(),m.availMem/1024L};
+    }
     long pulse(int op){
         if(op!=1)return pulseNative(root,op,0,0,0,0,0,false);
         BloodResources.Sample s=new BloodResources.Sample(context);
@@ -39,7 +47,7 @@ final class CognitiveBridge {
         return bloodNative(root,model.getAbsolutePath().getBytes(StandardCharsets.UTF_8),reference.getBytes(StandardCharsets.UTF_8),input.getBytes(StandardCharsets.UTF_8),
             android.os.SystemClock.elapsedRealtime(),sample.time,sample.memory,forceMissing?-1:sample.thermal,sample.battery,sample.plugged,sample.low,true,true);
     }
-    private static native int callNative(byte[] root,int op,boolean authorized,byte[] ref,byte[] input);
+    private native int callNative(byte[] root,int op,boolean authorized,byte[] ref,byte[] input);
     synchronized int call(int op,boolean authorized,String reference,String input){
         if(!authorized)return -1;
         if(reference==null||input==null||reference.length()>96||input.length()>2048)return -2;

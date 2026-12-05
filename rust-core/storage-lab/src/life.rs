@@ -35,7 +35,27 @@ pub struct Reading {
     pub available_kib: i64,
 }
 
+// Scoped trusted platform adapter. Only the JNI thread invoking the
+// operation can supply it; no global fake readings or persistent override.
+type Observer=Box<dyn Fn()->Result<(i64,i64)>>;
+thread_local!{static PLATFORM:std::cell::RefCell<Option<Observer>>=std::cell::RefCell::new(None);}
+pub fn with_platform_observer<T>(observer:impl Fn()->Result<(i64,i64)>+'static,work:impl FnOnce()->T)->T{
+    struct Reset(Option<Observer>);
+    impl Drop for Reset{fn drop(&mut self){PLATFORM.with(|p|{p.replace(self.0.take());});}}
+    let old=PLATFORM.with(|p|p.replace(Some(Box::new(observer))));
+    let _reset=Reset(old);
+    work()
+}
+fn platform()->Option<Result<(i64,i64)>>{
+    PLATFORM.with(|p|p.borrow().as_ref().map(|read|read().and_then(|(now,available)|{
+        if now<0||available<=0{Err(Error::InvalidInput)}else{Ok((now,available))}
+    })))
+}
 fn uptime() -> Result<i64> {
+    if let Some(r)=platform(){return r.map(|v|v.0);}
+    proc_uptime()
+}
+fn proc_uptime() -> Result<i64> {
     let raw = fs::read_to_string("/proc/uptime").map_err(|_| Error::InvalidInput)?;
     let v: f64 = raw.split_whitespace().next().ok_or(Error::InvalidInput)?
         .parse().map_err(|_| Error::InvalidInput)?;
@@ -77,12 +97,14 @@ pub fn observe() -> Result<Reading> {
     let (start_ticks, alive) = proc_identity(pid)?;
     if !alive { return Err(Error::InvalidInput); }
     let status = fs::read_to_string("/proc/self/status").map_err(|_| Error::InvalidInput)?;
-    let memory = fs::read_to_string("/proc/meminfo").map_err(|_| Error::InvalidInput)?;
-    Ok(Reading {
-        pid, start_ticks, uptime_ms: uptime()?,
-        rss_kib: kib(&status,"VmRSS:")?,
-        available_kib: kib(&memory,"MemAvailable:")?,
-    })
+    let (uptime_ms,available_kib)=match platform(){
+        Some(r)=>r?,
+        None=>{
+            let memory=fs::read_to_string("/proc/meminfo").map_err(|_|Error::InvalidInput)?;
+            (proc_uptime()?,kib(&memory,"MemAvailable:")?)
+        }
+    };
+    Ok(Reading {pid,start_ticks,uptime_ms,rss_kib:kib(&status,"VmRSS:")?,available_kib})
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,10 +206,13 @@ impl Ledger {
 
     pub fn stop(&mut self) -> Result<()> {
         if self.writer.is_none() { return Err(Error::NotOwner); }
-        let r = observe()?;
+        // Clean shutdown needs actual process identity, not available RAM.
+        let pid=std::process::id();
+        let (start_ticks,alive)=proc_identity(pid)?;
+        if !alive{return Err(Error::NotOwner);}
         if self.conn.execute("UPDATE heartbeat SET state='stopped'
             WHERE id=1 AND pid=?1 AND start_ticks=?2 AND state='running'",
-            params![r.pid,r.start_ticks])? != 1 { return Err(Error::NotOwner); }
+            params![pid,start_ticks])? != 1 { return Err(Error::NotOwner); }
         self.writer.take();
         Ok(())
     }
@@ -222,6 +247,15 @@ mod tests {
         assert!(kib("VmRSS: 0 kB","VmRSS:").is_err());
         assert!(kib("VmRSS: 42 MB","VmRSS:").is_err());
         assert!(kib("Other: 42 kB","VmRSS:").is_err());
+    }
+    #[test]
+    fn trusted_platform_adapter_is_scoped_and_fails_closed(){
+        with_platform_observer(||Ok((12345,4096)),||{
+            let r=observe().unwrap();assert_eq!(r.uptime_ms,12345);assert_eq!(r.available_kib,4096);
+            assert!(with_platform_observer(||Err(Error::InvalidInput),observe).is_err());
+            assert_eq!(observe().unwrap().uptime_ms,12345);
+        });
+        assert!(platform().is_none());
     }
     #[test]
     fn refuse_foreign_database() {

@@ -13,12 +13,13 @@ public final class CognitiveInstrumentation extends Instrumentation {
     private void await(java.util.function.BooleanSupplier predicate,String label){
         long deadline=android.os.SystemClock.elapsedRealtime()+20000;
         while(!predicate.getAsBoolean()&&android.os.SystemClock.elapsedRealtime()<deadline)android.os.SystemClock.sleep(100);
-        if(!predicate.getAsBoolean())throw new IllegalStateException(label+" state="+PhysiologyService.state());
+        if(!predicate.getAsBoolean())throw new IllegalStateException(label+" state="+PhysiologyService.state()+" failure="+PhysiologyService.failure());
     }
     private void servicePhase(CognitiveBridge b,Bundle result)throws Exception{
         android.content.Intent intent=new android.content.Intent(getTargetContext(),PhysiologyActivity.class)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
         PhysiologyActivity activity=(PhysiologyActivity)startActivitySync(intent);
+        android.util.Log.i("TriadePhysiology","proc uptime readable="+new java.io.File("/proc/uptime").canRead()+" meminfo readable="+new java.io.File("/proc/meminfo").canRead());
         long old=b.pulse(3), interrupted=b.pulse(4);
         runOnMainSync(activity::startPulse);
         await(()->PhysiologyService.cycles()>=old+3,"heartbeat");

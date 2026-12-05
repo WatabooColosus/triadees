@@ -267,3 +267,25 @@ pub unsafe extern "C" fn triade_dashboard(root:*const u8,len:usize,out:*mut i64,
         0
     })).unwrap_or(-4)
 }
+
+// Android app SELinux can restrict global procfs. The Java adapter supplies
+// actual elapsedRealtime and ActivityManager memory each time Rust reads.
+// The opaque context is valid only for the synchronous call, on this thread.
+type PlatformRead=unsafe extern "C" fn(*mut std::ffi::c_void,*mut i64)->i32;
+fn platform_call<T>(ctx:*mut std::ffi::c_void,read:PlatformRead,work:impl FnOnce()->T)->T{
+    triade_storage_lab::life::with_platform_observer(move||{
+        let mut values=[-1i64;2];
+        if unsafe{read(ctx,values.as_mut_ptr())}!=0{return Err(triade_storage_lab::Error::InvalidInput);}
+        Ok((values[0],values[1]))
+    },work)
+}
+#[no_mangle]
+pub unsafe extern "C" fn triade_cognitive_call_android(root:*const u8,len:usize,op:i32,authorized:i32,
+    reference:*const u8,reference_len:usize,input:*const u8,input_len:usize,ctx:*mut std::ffi::c_void,read:PlatformRead)->i32{
+    catch_unwind(AssertUnwindSafe(||platform_call(ctx,read,||unsafe{triade_cognitive_call(root,len,op,authorized,reference,reference_len,input,input_len)}))).unwrap_or(-4)
+}
+#[no_mangle]
+pub unsafe extern "C" fn triade_cognitive_pulse_android(root:*const u8,len:usize,op:i32,now:i64,ram:i64,thermal:i32,battery:i32,plugged:i32,low:i32,resident:i32,
+    ctx:*mut std::ffi::c_void,read:PlatformRead)->i64{
+    catch_unwind(AssertUnwindSafe(||platform_call(ctx,read,||unsafe{triade_cognitive_pulse(root,len,op,now,ram,thermal,battery,plugged,low,resident)}))).unwrap_or(-4)
+}
