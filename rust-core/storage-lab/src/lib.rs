@@ -7,6 +7,7 @@ pub mod life;
 pub mod metabolism;
 pub mod ontology_store;
 pub mod physiology;
+pub mod runtime;
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;

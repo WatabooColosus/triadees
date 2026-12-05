@@ -1,0 +1,56 @@
+use std::path::Path;
+use triade_core::{ontology::{Triple,Relation,Answer},hybrid::ResultKind,trainer::{Case,Expected,IndependentEvidence},ontology::Polarity};
+use triade_storage_lab::runtime::{Runtime,Grants};
+fn t(a:&str,b:&str)->Triple{Triple{subject:a.into(),relation:Relation::IsA,object:b.into()}}
+fn grants()->Grants<'static>{Grants{scope:"lab",query:true,learning:true,diagnostic:true}}
+fn main(){
+    let a:Vec<String>=std::env::args().collect();assert_eq!(a.len(),3);
+    let root=Path::new(&a[1]);let g=grants();
+    let mut r=Runtime::open(root,"lab",g).unwrap();
+    match a[2].as_str(){
+        "observe"=>{
+            r.seed_from_trusted_adapter(g,"seed",&t("b","c"),"seed:source","seed:review",1).unwrap();
+            r.seed_from_trusted_adapter(g,"seed2",&t("d","e"),"seed:source2","seed:review2",2).unwrap();
+            r.seed_from_trusted_adapter(g,"seed3",&t("a","e"),"seed:source3","seed:review3",3).unwrap();
+            let deny=Grants{query:false,..g};
+            assert!(r.query(deny,"denied","¿a es un tipo de b?").is_err());
+            for id in ["obs1","obs2"]{
+                let q=r.query(g,id,"¿a es un tipo de b?").unwrap();
+                assert!(matches!(q.kind,ResultKind::Symbolic{answer:Answer::Unknown,..}));
+                assert_eq!(q.model_calls,0);
+            }
+            assert!(r.query(g,"obs1","¿a es un tipo de b?").is_err());
+            assert_eq!(r.missions(g).unwrap().len(),1);
+        }
+        "propose"=>{
+            assert_eq!(r.missions(g).unwrap().len(),1);
+            assert!(r.propose_target(Grants{learning:false,..g},"r1",&t("a","b"),"source",4).is_err());
+            r.propose_target(g,"r1",&t("a","b"),"source",4).unwrap();
+            assert!(r.missions(g).unwrap().is_empty());
+            assert_eq!(r.lesson_state(g,"r1").unwrap().as_deref(),Some("proposed"));
+        }
+        "assess"=>{
+            let evidence=[IndependentEvidence{claim_id:"r1:hyp:0".into(),triple:t("a","b"),polarity:Polarity::Supports,reference:"independent".into()}];
+            let cases=[Case{id:"direct".into(),query:t("a","b"),expected:Expected::Supported},
+                Case{id:"transfer".into(),query:t("a","c"),expected:Expected::Supported},
+                Case{id:"control".into(),query:t("a","d"),expected:Expected::Unknown}];
+            let receipt=r.assess_from_trusted_adapter(g,"r1",5,&evidence,&cases).unwrap();
+            assert!(receipt.starts_with("ImprovedExperimental:1/3/3"));
+            assert!(r.assess_from_trusted_adapter(g,"r1",5,&evidence,&cases).is_err());
+        }
+        "verify"=>{
+            assert_eq!(r.lesson_state(g,"r1").unwrap().as_deref(),Some("reviewed"));
+            let q=r.query(g,"post","¿a es un tipo de c?").unwrap();
+            assert!(matches!(q.kind,ResultKind::Symbolic{answer:Answer::Supported(p),..} if p.len()==2));
+            assert_eq!(q.model_calls,0);
+            assert!(r.missions(g).unwrap().is_empty());
+            assert!(r.integrity(g).unwrap());
+            assert!(Runtime::open(root,"lab",g).is_err());
+            let mission=r.diagnostic(g).unwrap();
+            assert!(mission>0);
+            assert!(r.integrity(g).unwrap());
+            println!("UNIFIED_RUNTIME_PASS learning_reviewed=1 transfer=true diagnostic_verified=true model_calls=0 production=false");
+        }
+        _=>panic!("invalid phase"),
+    }
+}

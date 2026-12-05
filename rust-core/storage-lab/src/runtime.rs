@@ -1,0 +1,142 @@
+//! Single scoped laboratory facade. Trusted adapter flags are not authentication.
+//! Cooperating callers only; no production data or automatic model execution.
+use crate::{Error,Result,Store,life::{Ledger,observe},physiology::Journal,ontology_store::OntologyStore};
+use rusqlite::{params,Connection,TransactionBehavior,OptionalExtension};
+use std::{path::Path,time::Duration};
+use triade_core::{adaptive::Planner,hybrid::{ResultRecord,ResultKind},ontology::{Triple,Relation,Polarity,Answer},
+    ontology_qualia::{Mission,Target,Action},trainer::{IndependentEvidence,Case}};
+
+const APP_ID:i32=0x5452554e;
+const SCHEMA:&str="
+CREATE TABLE runtime_meta(id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL);
+CREATE TABLE observations(ref TEXT PRIMARY KEY, subject TEXT NOT NULL, relation TEXT NOT NULL, object TEXT NOT NULL);
+CREATE TABLE lessons(run TEXT PRIMARY KEY, subject TEXT NOT NULL, relation TEXT NOT NULL, object TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('intent','proposed','assessment_intent','reviewed','rejected','uncertain')),
+ receipt TEXT);
+CREATE UNIQUE INDEX lesson_inflight ON lessons(subject,relation,object)
+ WHERE state IN ('intent','proposed','assessment_intent','uncertain');
+";
+fn valid(s:&str)->bool{!s.is_empty()&&s.len()<=96&&s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b':'|b'.'|b'_'|b'-'))}
+fn rel(r:Relation)->&'static str{match r{Relation::IsA=>"is-a",Relation::InstanceOf=>"instance-of",Relation::RelatedTo=>"related-to"}}
+fn parse(s:&str)->Result<Relation>{match s{"is-a"=>Ok(Relation::IsA),"instance-of"=>Ok(Relation::InstanceOf),"related-to"=>Ok(Relation::RelatedTo),_=>Err(Error::InvalidInput)}}
+#[derive(Clone,Copy)]
+pub struct Grants<'a>{pub scope:&'a str,pub query:bool,pub learning:bool,pub diagnostic:bool}
+pub struct Runtime{
+    scope:String, conn:Connection, _writer:Connection, ontology:OntologyStore,
+    life:Ledger, queue:Store, physiology:Journal, planner:Planner,
+}
+impl Runtime{
+    pub fn open(root:&Path,scope:&str,grants:Grants<'_>)->Result<Self>{
+        if !valid(scope)||scope!=grants.scope||!grants.query||!root.is_dir(){return Err(Error::NotOwner);}
+        let lock=Connection::open(root.join("runtime-writer.sqlite3"))?;
+        lock.busy_timeout(Duration::ZERO)?;
+        lock.execute_batch("BEGIN IMMEDIATE")?;
+        let mut conn=Connection::open(root.join("runtime.sqlite3"))?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let app:i32=tx.query_row("PRAGMA application_id",[],|r|r.get(0))?;
+        let version:i32=tx.query_row("PRAGMA user_version",[],|r|r.get(0))?;
+        let count:i64=tx.query_row("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
+        if app==0&&version==0&&count==0{
+            tx.pragma_update(None,"application_id",APP_ID)?;
+            tx.pragma_update(None,"user_version",1)?;
+            tx.execute_batch(SCHEMA)?;
+            tx.execute("INSERT INTO runtime_meta VALUES(1,?1)",[scope])?;
+        }else if app!=APP_ID||version!=1{return Err(Error::ForeignDatabase);}
+        let saved:String=tx.query_row("SELECT scope FROM runtime_meta WHERE id=1",[],|r|r.get(0))?;
+        if saved!=scope{return Err(Error::NotOwner);}
+        // An abandoned cross-database effect is never automatically replayed.
+        tx.execute("UPDATE lessons SET state='uncertain' WHERE state IN ('intent','assessment_intent')",[])?;
+        tx.commit()?;
+        conn.pragma_update(None,"journal_mode","WAL")?;
+        conn.pragma_update(None,"synchronous","FULL")?;
+        let ontology=OntologyStore::open(&root.join("ontology.sqlite3"),scope)?;
+        let life=Ledger::open(&root.join("life.sqlite3"))?;
+        let queue=Store::open(&root.join("queue.sqlite3"))?;
+        let physiology=Journal::open(&root.join("physiology.sqlite3"))?;
+        Ok(Self{scope:scope.into(),conn,_writer:lock,ontology,life,queue,physiology,planner:Planner::default()})
+    }
+    fn check(&self,g:Grants<'_>,learning:bool)->Result<()>{
+        if g.scope!=self.scope||!g.query||(learning&&!g.learning){Err(Error::NotOwner)}else{Ok(())}
+    }
+    pub fn seed_from_trusted_adapter(&mut self,g:Grants<'_>,key:&str,t:&Triple,source:&str,review:&str,time:i64)->Result<String>{
+        self.check(g,true)?;
+        self.ontology.seed_from_trusted_adapter(key,t,Polarity::Supports,source,review,time)
+    }
+    pub fn query(&mut self,g:Grants<'_>,reference:&str,input:&str)->Result<ResultRecord>{
+        self.check(g,false)?;
+        if !valid(reference){return Err(Error::InvalidInput);}
+        let duplicate:i64=self.conn.query_row("SELECT count(*) FROM observations WHERE ref=?1",[reference],|r|r.get(0))?;
+        let count:i64=self.conn.query_row("SELECT count(*) FROM observations",[],|r|r.get(0))?;
+        if duplicate!=0||count>=256{return Err(Error::Conflict);}
+        let r=self.ontology.symbolic_batch(&[input.to_owned()],true)?.pop().ok_or(Error::Conflict)?;
+        if let ResultKind::Symbolic{query,..}=&r.kind{
+            self.conn.execute("INSERT INTO observations VALUES(?1,?2,?3,?4)",
+                params![reference,query.subject,rel(query.relation),query.object])?;
+        }
+        Ok(r)
+    }
+    pub fn missions(&self,g:Grants<'_>)->Result<Vec<Mission>>{
+        self.check(g,false)?;
+        let mut stmt=self.conn.prepare("SELECT ref,subject,relation,object FROM observations ORDER BY rowid")?;
+        let mut rows=stmt.query([])?;let mut observations=Vec::new();
+        while let Some(r)=rows.next()?{
+            let relation:String=r.get(2)?;
+            observations.push((r.get(0)?,Triple{subject:r.get(1)?,relation:parse(&relation)?,object:r.get(3)?}));
+        }
+        let mut missions=self.ontology.qualia_missions(&observations)?;
+        // Suppress targets with a pending or uncertain cross-store effect.
+        let mut filtered=Vec::new();
+        for m in missions.drain(..){
+            if let Target::Query(t)=&m.target{
+                let n:i64=self.conn.query_row("SELECT count(*) FROM lessons WHERE subject=?1 AND relation=?2 AND object=?3 AND state IN ('intent','proposed','assessment_intent','uncertain')",
+                    params![t.subject,rel(t.relation),t.object],|r|r.get(0))?;
+                if n!=0{continue;}
+            }
+            filtered.push(m);
+        }
+        Ok(filtered)
+    }
+    /// Explicitly authorized, bounded symbolic lesson proposal; not a scheduler.
+    /// Source is a trusted adapter reference, not proof. No model call.
+    pub fn propose_target(&mut self,g:Grants<'_>,run:&str,t:&Triple,source:&str,time:i64)->Result<String>{
+        self.check(g,true)?;
+        if !valid(run)||!valid(&t.subject)||!valid(&t.object)||!valid(source){return Err(Error::InvalidInput);}
+        if !self.missions(g)?.iter().any(|m|m.action==Action::Research&&m.target==Target::Query(t.clone())){
+            return Err(Error::Conflict);
+        }
+        let n:i64=self.conn.query_row("SELECT count(*) FROM lessons",[],|r|r.get(0))?;
+        if n>=128{return Err(Error::Conflict);}
+        self.conn.execute("INSERT INTO lessons(run,subject,relation,object,state) VALUES(?1,?2,?3,?4,'intent')",
+            params![run,t.subject,rel(t.relation),t.object])?;
+        let raw=format!("H\t{}\t{}\t{}\tsupports",t.subject,rel(t.relation),t.object);
+        let receipt=self.ontology.propose(run,source,time,&raw)?;
+        if receipt!="proposed=1:concepts=0:duplicates=0"{return Err(Error::Conflict);}
+        if self.conn.execute("UPDATE lessons SET state='proposed',receipt=?1 WHERE run=?2 AND state='intent'",params![receipt,run])?!=1{return Err(Error::Conflict);}
+        Ok(receipt)
+    }
+    pub fn assess_from_trusted_adapter(&mut self,g:Grants<'_>,run:&str,time:i64,evidence:&[IndependentEvidence],cases:&[Case])->Result<String>{
+        self.check(g,true)?;
+        if self.conn.execute("UPDATE lessons SET state='assessment_intent',receipt=NULL WHERE run=?1 AND state='proposed'",[run])?!=1{return Err(Error::Conflict);}
+        let receipt=self.ontology.assess_from_trusted_adapter(run,time,evidence,cases)?;
+        let state=if receipt.starts_with("ImprovedExperimental:"){"reviewed"}else{"rejected"};
+        if self.conn.execute("UPDATE lessons SET state=?1,receipt=?2 WHERE run=?3 AND state='assessment_intent'",params![state,receipt,run])?!=1{return Err(Error::Conflict);}
+        Ok(receipt)
+    }
+    pub fn lesson_state(&self,g:Grants<'_>,run:&str)->Result<Option<String>>{
+        self.check(g,false)?;
+        Ok(self.conn.query_row("SELECT state FROM lessons WHERE run=?1",[run],|r|r.get(0)).optional()?)
+    }
+    pub fn diagnostic(&mut self,g:Grants<'_>)->Result<i64>{
+        self.check(g,false)?;
+        if !g.diagnostic{return Err(Error::NotOwner);}
+        self.physiology.recover(&mut self.life,&mut self.queue)?;
+        self.physiology.record_model_block(&mut self.planner)?;
+        self.physiology.diagnostic(&mut self.life,&mut self.queue,false)
+    }
+    pub fn integrity(&self,g:Grants<'_>)->Result<bool>{
+        self.check(g,false)?;
+        let own:String=self.conn.query_row("PRAGMA integrity_check",[],|r|r.get(0))?;
+        Ok(own=="ok"&&self.ontology.integrity()?=="ok"&&self.life.integrity()?=="ok"&&self.queue.integrity()?=="ok"&&self.physiology.integrity()?=="ok")
+    }
+}

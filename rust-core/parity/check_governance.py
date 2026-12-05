@@ -4,7 +4,6 @@ import sys
 
 from triade.core.contracts import IDENTITY_CORE_FORBIDDEN_EFFECTS, NEURON_STATUS_EFFECTS
 
-
 statuses = ("candidate", "experimental", "active_assistant", "trusted_worker",
             "stable", "rejected", "needs_changes")
 effects = ("observe", "diagnose", "propose_learning", "influence_plan",
