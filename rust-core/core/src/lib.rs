@@ -16,6 +16,7 @@ pub mod ontology;
 pub mod packet;
 pub mod qualia;
 pub mod task;
+pub mod trainer;
 
 pub const CONTRACT_VERSION: i32 = 1;
 

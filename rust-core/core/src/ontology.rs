@@ -115,6 +115,13 @@ impl Matrix {
         Ok(self.claims.values().any(|c| &c.triple == triple && c.polarity == polarity && !c.revoked))
     }
 
+    pub(crate) fn pending_claim(&self, scope: &str, key: &str) -> Result<(Triple, Polarity, String), Error> {
+        self.scope(scope)?;
+        let c = self.claims.get(key).ok_or(Error::UnknownClaim)?;
+        if c.revoked || c.reviewed.is_some() { return Err(Error::InvalidReview); }
+        Ok((c.triple.clone(), c.polarity, c.source.clone()))
+    }
+
     /// All new claims are hypotheses, including claims from a model.
     pub fn propose(&mut self, scope: &str, key: &str, triple: Triple,
                    polarity: Polarity, source: &str) -> Result<(), Error> {
