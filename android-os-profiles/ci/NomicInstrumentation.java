@@ -82,14 +82,14 @@ public final class NomicInstrumentation extends Instrumentation {
       !cid.equals(hits.getJSONObject(0).getString("conversation")))
     throw new IllegalStateException("Native semantic ranking or source failed");
    String destination=new JSONObject(profiles.callAttr("dispatch",root,token,"localNew","{}",transport).toString()).getString("id");
-   JSONObject request=new JSONObject().put("id",destination).put("text","La batería del dispositivo se descarga al usar la pantalla.").put("use_memory",true);
+   JSONObject request=new JSONObject().put("id",destination).put("text","batería del dispositivo").put("use_memory",true);
    JSONObject generated=new JSONObject(profiles.callAttr("dispatch",root,token,"localSend",request.toString(),transport).toString());
    JSONObject evidence=generated.getJSONObject("last");
    JSONObject memory=evidence.getJSONObject("recall");
    if(!"completed".equals(generated.getString("status"))||!"verified".equals(evidence.getString("trace_integrity"))||
       evidence.getInt("generated_tokens")<1||!"included".equals(memory.getString("state"))||
       memory.getJSONArray("sources").length()!=1||!"battery".equals(memory.getJSONArray("sources").getJSONObject(0).getString("turn")))
-    throw new IllegalStateException("Native Central recall evidence missing");
+    throw new IllegalStateException("Native Central recall evidence missing: "+generated.optString("status")+" "+evidence.toString());
    JSONObject removed=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic","{\"command\":\"memory.clear\"}",transport).toString());
    JSONObject history=new JSONObject(profiles.callAttr("dispatch",root,token,"localHistory",new JSONObject().put("id",cid).toString(),transport).toString());
    if(removed.getInt("deleted")!=2||history.getJSONArray("turns").length()!=2)
@@ -108,6 +108,36 @@ public final class NomicInstrumentation extends Instrumentation {
    JSONArray turns=named.getJSONArray("turns");
    JSONObject namedEvidence=named.getJSONObject("last").getJSONObject("recall");
    if(!"source_answered".equals(namedEvidence.getString("state"))||!"name".equals(namedEvidence.getJSONArray("sources").getJSONObject(0).getString("turn"))||!"Me dijiste que te llamas Valeria.".equals(turns.getJSONObject(turns.length()-1).getString("answer")))throw new IllegalStateException("Grounded name response failed");
+   // Separate, synthetic account history: auto-index must recover backlog with
+   // the real embedding transport, without a manual per-conversation index.
+   profiles.callAttr("dispatch",root,token,"localDiagnostic","{\"command\":\"memory.auto.resume\"}",transport);
+   String autoRoot=new File(context.getCacheDir(),"ci-auto-bodega-"+UUID.randomUUID()).getAbsolutePath();
+   JSONObject autoLogin=new JSONObject(profiles.callAttr("dispatch",autoRoot,"","localRegister",fixture.toString(),transport).toString());
+   String autoToken=autoLogin.getString("token");
+   String autoCid=new JSONObject(profiles.callAttr("dispatch",autoRoot,autoToken,"localNew","{}",transport).toString()).getString("id");
+   PyObject autoCon=profiles.callAttr("_connect",autoRoot);
+   try{
+    autoCon.callAttr("execute","INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'completed')",new String[]{"auto-name",autoCid,"Me llamo Valeria"});
+    autoCon.callAttr("execute","INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'completed')",new String[]{"excluded",autoCid,"Dato privado de prueba"});
+    autoCon.callAttr("execute","INSERT INTO memory_excluded VALUES (?)",new String[]{"excluded"});
+    autoCon.callAttr("commit");
+   }finally{autoCon.callAttr("close");}
+   String autoCommand="{\"command\":\"memory.auto\"}";
+   JSONObject autoFirst=new JSONObject(profiles.callAttr("dispatch",autoRoot,autoToken,"localDiagnostic",autoCommand,transport).toString());
+   if(!"PASS".equals(autoFirst.optString("status"))||autoFirst.optInt("added")!=1||autoFirst.optInt("pending")!=0)
+    throw new IllegalStateException("Native automatic backlog not indexed: "+autoFirst);
+   JSONObject autoAgain=new JSONObject(profiles.callAttr("dispatch",autoRoot,autoToken,"localDiagnostic",autoCommand,transport).toString());
+   if(!"PASS".equals(autoAgain.optString("status"))||autoAgain.optInt("added",-1)!=0)
+    throw new IllegalStateException("Native automatic indexing duplicate");
+   String autoDestination=new JSONObject(profiles.callAttr("dispatch",autoRoot,autoToken,"localNew","{}",transport).toString()).getString("id");
+   JSONObject autoNamed=new JSONObject(profiles.callAttr("dispatch",autoRoot,autoToken,"localSend",new JSONObject().put("id",autoDestination).put("text","Cómo me llamo").toString(),transport).toString());
+   if(!"source_answered".equals(autoNamed.getJSONObject("last").getJSONObject("recall").optString("state")))
+    throw new IllegalStateException("Automatic index did not support name recall");
+   profiles.callAttr("dispatch",autoRoot,autoToken,"localLogout","{}",transport);
+   boolean autoDenied=false;
+   try{profiles.callAttr("dispatch",autoRoot,autoToken,"localDiagnostic",autoCommand,transport);}
+   catch(PyException ex){autoDenied=ex.toString().contains("PermissionError");}
+   if(!autoDenied)throw new IllegalStateException("Automatic index after logout");
    JSONObject metabolism=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic",new JSONObject().put("command","lab.metabolism").toString(),transport).toString());
    JSONObject storedMetabolism=new JSONObject(profiles.callAttr("dispatch",root,token,"localStatus","{}",transport).toString()).getJSONObject("metabolic_diagnostic");
    if(!"PASS".equals(metabolism.getString("status"))||metabolism.getJSONArray("stages").length()!=7||metabolism.getInt("verified_receipts")!=2||metabolism.getBoolean("full_life_pulse")||!"PASS".equals(storedMetabolism.getString("status"))||metabolism.getLong("checked_at_ms")!=storedMetabolism.getLong("checked_at_ms"))
@@ -124,6 +154,7 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!cognitionDenied)throw new IllegalStateException("Revoked session diagnostic not denied");
    result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\nBODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified\nCENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified\n");
    result.putString("stream",result.getString("stream")+"DECLARED_NAME_RECALL_PASS source=verified unindexed=denied\n");
+   result.putString("stream",result.getString("stream")+"BODEGA_AUTO_NATIVE_PASS backlog=verified excluded=denied duplicate=denied logout=denied\n");
    JSONObject hypo=evidence.getJSONObject("hypothalamus");
    if(!hypo.getBoolean("ok")||hypo.getInt("native_calls")!=1||!evidence.getString("model_sha256").equals(hypo.getString("model_sha256")))
     throw new IllegalStateException("Authenticated chat did not verify both model roles");

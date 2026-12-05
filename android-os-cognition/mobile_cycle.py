@@ -244,6 +244,7 @@ def run_slice(
         # as a native response or save it to Bodega.
         if not output.model_ok or output.model_provider != "llama.cpp-android-jni":
             return dict(base, status="blocked", reason="native_generation_unverified")
+
         def normalized_words(value):
             value = unicodedata.normalize("NFKD", value.casefold())
             return re.findall(

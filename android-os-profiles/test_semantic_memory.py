@@ -224,7 +224,6 @@ class SemanticMemoryTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 op("", "localDiagnostic", command="memory.clear")
 
-
     def test_auto_index_backlog_privacy_pause_and_recovery(self):
         class AutoTransport(Transport):
             def metabolicSensors(self):
@@ -269,7 +268,7 @@ class SemanticMemoryTests(unittest.TestCase):
             self.assertEqual(
                 op(token, "localDiagnostic", command="memory.auto")["added"], 1
             )
-            hits = op(token, "localDiagnostic", command="memory.search", text="Valeria")[
-                "hits"
-            ]
+            hits = op(
+                token, "localDiagnostic", command="memory.search", text="Valeria"
+            )["hits"]
             self.assertEqual([h["question"] for h in hits], ["Me llamo Valeria"])

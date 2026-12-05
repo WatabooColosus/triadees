@@ -136,9 +136,7 @@ class MobileCycleTests(unittest.TestCase):
             raw["response"] = "¿Cuéntame sobre montañas?"
             return json.dumps(raw)
 
-        r = run_slice(
-            self.root, "Cuéntame sobre montañas", AndroidNativeProvider(echo)
-        )
+        r = run_slice(self.root, "Cuéntame sobre montañas", AndroidNativeProvider(echo))
         self.assertEqual(r["status"], "blocked")
         self.assertEqual(r["reason"], "response_echo")
         self.assertNotIn("response", r)
