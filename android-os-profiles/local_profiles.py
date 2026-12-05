@@ -226,13 +226,20 @@ def _send(root, token, ident, question, transport):
 def _diagnostic(root, command, transport):
     """Read-only diagnostics. No shell, arbitrary code, or conversational writes."""
     if command == "help":
-        return {"commands": ["help", "version", "doctor", "model.test"],
-                "shell": False, "scope": "authenticated local diagnostics"}
+        return {
+            "commands": ["help", "version", "doctor", "model.test"],
+            "shell": False,
+            "scope": "authenticated local diagnostics",
+        }
     if command == "version":
         import sys
 
-        return {"python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version,
-                "profile": "mobile_accounts_v1", "full_runner": False}
+        return {
+            "python": sys.version.split()[0],
+            "sqlite": sqlite3.sqlite_version,
+            "profile": "mobile_accounts_v1",
+            "full_runner": False,
+        }
     if command == "doctor":
         with closing(_connect(root)) as con:
             integrity = con.execute("PRAGMA quick_check").fetchone()[0]
