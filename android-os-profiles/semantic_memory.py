@@ -61,7 +61,8 @@ def index_batch(con, owner, cid, transport):
         "AND t.status='completed' AND NOT EXISTS (SELECT 1 FROM memory_excluded e "
         "WHERE e.turn=t.id) AND NOT EXISTS (SELECT 1 FROM semantic_turns s "
         "WHERE s.owner=c.owner AND s.turn=t.id AND s.model_sha=?) "
-        "ORDER BY t.rowid DESC LIMIT ?",
+        "AND length(CAST(t.question AS BLOB)) BETWEEN 1 AND 512 "
+        "AND length(trim(t.question))>0 ORDER BY t.rowid DESC LIMIT ?",
         (owner, cid, MODEL_SHA, min(BATCH, available)),
     ).fetchall()
     vectors = [
@@ -211,12 +212,24 @@ def auto_status(con, owner):
         "(SELECT 1 FROM memory_excluded e WHERE e.turn=t.id)",
         (owner,),
     ).fetchone()[0]
+    deferred = con.execute(
+        "SELECT count(*) FROM turns t JOIN conversations c ON c.id=t.conversation "
+        "WHERE c.owner=? AND t.status='completed' AND NOT EXISTS "
+        "(SELECT 1 FROM memory_excluded e WHERE e.turn=t.id) AND NOT EXISTS "
+        "(SELECT 1 FROM semantic_turns s WHERE s.owner=c.owner AND s.turn=t.id "
+        "AND s.model_sha=?) AND "
+        "(length(CAST(t.question AS BLOB)) NOT BETWEEN 1 AND 512 "
+        "OR length(trim(t.question))=0)",
+        (owner, MODEL_SHA),
+    ).fetchone()[0]
     indexed = count(con, owner)
     return {
         "enabled": setting is None or setting[0] == 1,
         "eligible": eligible,
         "indexed": indexed,
         "pending": max(0, eligible - indexed),
+        "deferred": deferred,
+        "indexable_pending": max(0, eligible - indexed - deferred),
         "capacity": CAP,
         "scope": "authenticated_foreground_idle",
     }
@@ -234,6 +247,12 @@ def auto_step(root, token, transport):
             return {**state, "status": "PAUSED", "reason": "index_paused"}
         if state["pending"] == 0:
             return {**state, "status": "PASS", "added": 0}
+        if state["indexable_pending"] == 0:
+            return {
+                **state,
+                "status": "BLOCKED",
+                "reason": "deferred_input_requires_segmentation",
+            }
         if state["indexed"] >= CAP:
             return {**state, "status": "BLOCKED", "reason": "index_capacity"}
         row = con.execute(
@@ -241,7 +260,9 @@ def auto_step(root, token, transport):
             "ON c.id=t.conversation WHERE c.owner=? AND t.status='completed' "
             "AND NOT EXISTS (SELECT 1 FROM memory_excluded e WHERE e.turn=t.id) "
             "AND NOT EXISTS (SELECT 1 FROM semantic_turns s WHERE s.owner=c.owner "
-            "AND s.turn=t.id AND s.model_sha=?) ORDER BY t.rowid LIMIT 1",
+            "AND s.turn=t.id AND s.model_sha=?) "
+            "AND length(CAST(t.question AS BLOB)) BETWEEN 1 AND 512 "
+            "AND length(trim(t.question))>0 ORDER BY t.rowid LIMIT 1",
             (owner, MODEL_SHA),
         ).fetchone()
     if row is None:

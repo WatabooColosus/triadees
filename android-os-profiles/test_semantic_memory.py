@@ -272,3 +272,51 @@ class SemanticMemoryTests(unittest.TestCase):
                 token, "localDiagnostic", command="memory.search", text="Valeria"
             )["hits"]
             self.assertEqual([h["question"] for h in hits], ["Me llamo Valeria"])
+
+    def test_auto_queue_defers_oversize_without_starving_short_turns(self):
+        class AutoTransport(Transport):
+            def metabolicSensors(self):
+                return json.dumps({"ram_available_mb": 4096, "thermal": 0})
+
+        with tempfile.TemporaryDirectory() as root:
+            transport = AutoTransport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            token = op(
+                "", "localRegister", username="queue", password="test-only-pass"
+            )["token"]
+            cid = op(token, "localNew")["id"]
+            with closing(_connect(root)) as con, con:
+                con.executemany(
+                    "INSERT INTO turns(id,conversation,question,status) "
+                    "VALUES (?,?,?,'completed')",
+                    [
+                        ("long", cid, "á" * 257),
+                        ("short", cid, "batería del dispositivo"),
+                    ],
+                )
+            state = op(token, "localStatus")["memory_auto"]
+            self.assertEqual(state["pending"], 2)
+            self.assertEqual(state["deferred"], 1)
+            self.assertEqual(state["indexable_pending"], 1)
+            step = op(token, "localDiagnostic", command="memory.auto")
+            self.assertEqual(step["added"], 1)
+            self.assertEqual(step["pending"], 1)
+            self.assertEqual(step["deferred"], 1)
+            step = op(token, "localDiagnostic", command="memory.auto")
+            self.assertEqual(step["status"], "BLOCKED")
+            self.assertEqual(step["reason"], "deferred_input_requires_segmentation")
+            self.assertEqual(
+                op(token, "localDiagnostic", command="memory.index", id=cid)["added"],
+                0,
+            )
+            self.assertEqual(len(op(token, "localHistory", id=cid)["turns"]), 2)
+            with closing(_connect(root)) as con:
+                self.assertEqual(
+                    [row[0] for row in con.execute("SELECT turn FROM semantic_turns")],
+                    ["short"],
+                )
