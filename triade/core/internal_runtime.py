@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from triade.core.contracts import utc_now
 from triade.core.learning_journal import build_learning_journal
 from triade.services.event_bus import build_context_from_events, publish_event
+
 if TYPE_CHECKING:
     from triade.services.supervisor import InternalRuntimeSupervisor
 

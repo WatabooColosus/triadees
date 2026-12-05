@@ -2,7 +2,7 @@ name: Triade OS dependency isolation
 on:
   push:
     branches: [android-os-convergence, android-runner-dependency-lab]
-    paths: ['.github/workflows/android-os-dependency-isolation.yml','android-os-full/verify_runner.py','triade/runtime/task_leases.py','triade/workers/__init__.py','triade/services/__init__.py','triade/core/internal_runtime.py','triade/services/supervisor.py']
+    paths: ['.github/workflows/android-os-dependency-isolation.yml','android-os-full/verify_runner.py','triade/runtime/task_leases.py','triade/workers/__init__.py','triade/services/__init__.py','triade/core/internal_runtime.py','triade/services/supervisor.py','triade/workers/background_service.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,7 +34,9 @@ jobs:
           assert InternalRuntimeSupervisor is OriginalSupervisor
           import triade.workers as workers
           assert 'triade.workers.worker_loop' not in sys.modules
-          from triade.workers import WorkerLoop, WorkerBackgroundService, WorkerScheduler, WorkerStateStore
+          from triade.workers import WorkerBackgroundService
+          assert 'triade.workers.worker_loop' not in sys.modules
+          from triade.workers import WorkerLoop, WorkerScheduler, WorkerStateStore
           from triade.workers.worker_loop import WorkerLoop as Original
           assert WorkerLoop is Original
           assert all(getattr(workers, cls.__name__) is cls for cls in (WorkerLoop, WorkerBackgroundService, WorkerScheduler, WorkerStateStore))

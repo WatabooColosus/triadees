@@ -12,7 +12,6 @@ from triade.runtime.live_heartbeat import LiveHeartbeat
 from .contracts import WorkerRunConfig
 from .state_store import WorkerStateStore
 from .task_queue import WorkerTaskQueue
-from .worker_loop import WorkerLoop
 
 
 def _slow_full_task_limit() -> int:
@@ -42,6 +41,8 @@ class WorkerBackgroundService:
     def run_once(
         self, *, dry_run: bool = False, task_timeout: float = 30.0
     ) -> dict[str, Any]:
+        from .worker_loop import WorkerLoop
+
         loop = WorkerLoop(
             db_path=self.db_path,
             runs_dir=self.runs_dir,
@@ -81,6 +82,8 @@ class WorkerBackgroundService:
         dry_run: bool = False,
         task_timeout: float = 30.0,
     ) -> dict[str, Any]:
+        from .worker_loop import WorkerLoop
+
         loop = WorkerLoop(
             db_path=self.db_path,
             runs_dir=self.runs_dir,
@@ -106,6 +109,8 @@ class WorkerBackgroundService:
         return loop.run(config)
 
     def stop(self) -> dict[str, Any]:
+        from .worker_loop import WorkerLoop
+
         return WorkerLoop(
             db_path=self.db_path,
             runs_dir=self.runs_dir,
