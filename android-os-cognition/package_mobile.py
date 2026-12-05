@@ -43,6 +43,12 @@ FILES = (
     "triade/memory/migrations/022_relational_modulation.sql",
     "triade/memory/schemas.sql",
     "triade/runtime/task_status.py",
+    "triade/runtime/task_leases.py",
+    "triade/runtime/event_scheduler.py",
+    "triade/runtime/wake_bus.py",
+    "triade/memory/migrations/009_runtime_resilience.sql",
+    "triade/memory/migrations/012_truthful_task_states.sql",
+    "triade/memory/migrations/013_lease_fencing.sql",
     "triade/models/__init__.py",
     "triade/models/model_provider.py",
     "triade/models/model_router.py",
@@ -73,7 +79,7 @@ def package(source, target):
     # task_status is pure Python; the desktop runtime package imports unrelated
     # task services eagerly. Those services are intentionally not included.
     (target / "triade/runtime/__init__.py").write_text(
-        '"""Mobile subset: task status constants only; desktop runtime unavailable."""\n',
+        '"""Mobile subset: metabolism and task queue; full workers unavailable."""\n',
         encoding="utf-8",
     )
     # Keep the canonical connection lifecycle unchanged. Native Android telemetry
@@ -95,7 +101,7 @@ def package(source, target):
     manifest["triade/runtime/__init__.py"] = {
         "source_sha256": sha(source / "triade/runtime/__init__.py"),
         "packaged_sha256": sha(target / "triade/runtime/__init__.py"),
-        "profile": "task_status_only",
+        "profile": "metabolism_queue_scheduler",
     }
     # The original heartbeat writer consumes an actual Android RAM reading.
     p = target / "triade/runtime/live_heartbeat.py"
@@ -121,6 +127,7 @@ def package(source, target):
         ("android-os-cognition/mobile_router.py", "mobile_router.py"),
         ("android-os-cognition/metabolic_probe.py", "metabolic_probe.py"),
         ("android-os-cognition/metabolic_continuity.py", "metabolic_continuity.py"),
+        ("android-os-cognition/metabolic_queue_probe.py", "metabolic_queue_probe.py"),
     ):
         dst = target / destination
         shutil.copy2(source / relative, dst)

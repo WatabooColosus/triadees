@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab]
     paths:
       - 'android-os-profiles/**'
       - '.github/workflows/android-integrated-nomic.yml'
@@ -154,6 +154,7 @@ jobs:
           grep -Fx 'MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved' <(tr -d '\r' < instrumentation.txt)
           grep -F 'ORIGINAL_METABOLISM_PASS ' instrumentation.txt
           grep -Fx 'METABOLIC_CONTINUITY_PASS cycles=2 recovery=verified exclusivity=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'METABOLIC_QUEUE_PASS receipt=verified task=completed artifact=verified' <(tr -d '\r' < instrumentation.txt)
       - uses: actions/upload-artifact@v4
         if: always()
         with:

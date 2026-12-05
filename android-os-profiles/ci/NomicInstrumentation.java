@@ -129,6 +129,10 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(continuity.getString("status"))||continuity.getInt("cycles")!=2||!continuity.getBoolean("exclusive_lock")||!continuity.getBoolean("interrupted_recovered")||!continuity.getBoolean("heartbeat_persisted")||continuity.getBoolean("continuous_service"))
     throw new IllegalStateException("Persistent metabolic continuity not certified");
    result.putString("stream",result.getString("stream")+"METABOLIC_CONTINUITY_PASS cycles=2 recovery=verified exclusivity=verified\n");
+   JSONObject queue=new JSONObject(Python.getInstance().getModule("metabolic_queue_probe").callAttr("run",context.getCacheDir().getAbsolutePath(),transport).toString());
+   if(!"PASS".equals(queue.getString("status"))||!queue.getBoolean("completed_with_artifact")||queue.getBoolean("full_worker_loop"))
+    throw new IllegalStateException("Metabolic mission verification failed");
+   result.putString("stream",result.getString("stream")+"METABOLIC_QUEUE_PASS receipt=verified task=completed artifact=verified\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);
