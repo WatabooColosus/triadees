@@ -2,6 +2,7 @@
 //! R1: portable contracts and bounded admission, not the Full runtime.
 
 pub mod adaptive;
+pub mod adaptive_qualia;
 pub mod capability;
 pub mod context;
 pub mod crystal;

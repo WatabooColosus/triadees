@@ -213,12 +213,23 @@ impl Central{
         }
         self.hypothalamus.integrate(lived,self.experience_entries()?,focus)
     }
+    /// Explicitly authorized evidence withdrawal; review state is recomputed
+    /// from the graph on next frame. No automatic reversal or re-promotion.
+    pub fn revoke_review(&mut self,g:Grants<'_>,admin:GovernanceGrant<'_>,run:&str,key:&str,reason:&str,time:i64)->Result<String>{
+        self.governance(g,admin)?;
+        self.hypothalamus.revoke_review(run,key,reason,time)
+    }
     pub fn missions(&self,g:Grants<'_>)->Result<Vec<Mission>>{
-        let mut missions=self.cognitive_frame(g,None)?.needs;
+        let frame=self.cognitive_frame(g,None)?;
+        let mut missions=frame.needs;
+        let adaptation=frame.adaptation;
         // Suppress targets with a pending or uncertain cross-store effect.
         let mut filtered=Vec::new();
         for m in missions.drain(..){
             if let Target::Query(t)=&m.target{
+                // Central does not dispatch ordinary research for a target
+                // requiring review of changed knowledge.
+                if m.action==Action::Research&&adaptation.requires_review(t){continue;}
                 let n:i64=self.conn.query_row("SELECT count(*) FROM lessons WHERE subject=?1 AND relation=?2 AND object=?3 AND state IN ('intent','proposed','assessment_intent','uncertain')",
                     params![t.subject,rel(t.relation),t.object],|r|r.get(0))?;
                 if n!=0{continue;}

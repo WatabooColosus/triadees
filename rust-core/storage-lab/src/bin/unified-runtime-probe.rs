@@ -3,6 +3,7 @@ use triade_storage_lab::neuron_registry::GovernanceGrant;
 use triade_core::governance::Status;
 use triade_core::crystal::{EpisodeKind,EpisodeOutcome};
 use triade_core::experience_ontology::{Change,Association};
+use triade_core::adaptive_qualia::{Action as AdaptiveAction,Target as AdaptiveTarget};
 use triade_core::{ontology::{Triple,Relation,Answer},hybrid::ResultKind,trainer::{Case,Expected,IndependentEvidence},ontology::Polarity};
 use triade_storage_lab::runtime::{Central as Runtime,Grants,MessageKind};
 fn t(a:&str,b:&str)->Triple{Triple{subject:a.into(),relation:Relation::IsA,object:b.into()}}
@@ -117,6 +118,12 @@ fn main(){
             assert!(graph.edges.iter().any(|e|e.association==Association::RecalledTopic("a".into())));
             assert_eq!(graph.edges.iter().filter(|e|e.association==Association::Mission("r1".into())).count(),3);
             assert_eq!(graph.deferred_conversations.len(),1);
+            assert_eq!(frame.adaptation.resolved_observations,2);
+            assert_eq!(frame.adaptation.resolved_targets,1);
+            assert_eq!(frame.adaptation.unsupported_targets,0);
+            assert!(frame.adaptation.advice.is_empty());
+            assert_eq!(frame.adaptation.pv14.get("humildad"),Some(0.5));
+            println!("QUALIA_ADAPTATION_LEARNED_PASS resolved_observations=2 resolved_targets=1 advice=0 production=false");
             println!("EXPERIENTIAL_ONTOLOGY_PASS resolved_gaps=2 mission_links=3 recalled_separate=true causal_claims=0 production=false");
             println!("CRYSTAL_EXPERIENCE_PASS queries=3 assessment=1 deliveries=2 diagnostic=true recalled=1 deferred=1 production=false");
             println!("NEURAL_INTERCONNECT_PASS need_delivered=1 proposal_delivered=1 duplicate_blocked=true production=false");
@@ -135,6 +142,33 @@ fn main(){
             assert!(!after.relevant_keys.contains(&"memory:memory:1".into()));
             println!("CRYSTAL_RECALL_WITHDRAWAL_PASS retained=true recalled=0 lived_unchanged=true production=false");
         }
+        "adapt-revoke"=>{
+            assert!(r.revoke_review(g,GovernanceGrant{authorized:false,..admin},"rev1","r1:hyp:0","review:withdrawn",6).is_err());
+            assert_eq!(r.revoke_review(g,admin,"rev1","r1:hyp:0","review:withdrawn",6).unwrap(),"revoked");
+            // Repeat a now-unsupported formerly proven query; ordinary
+            // research would be eligible by recurrence but Central blocks it.
+            let q=r.query(g,"post2","¿a es un tipo de c?").unwrap();
+            assert!(matches!(q.kind,ResultKind::Symbolic{answer:Answer::Unknown,..}));
+            let q=r.query(g,"conversation:2","¿Qué puedo hacer después?").unwrap();
+            assert!(matches!(q.kind,ResultKind::Deferred));
+        }
+        "adapt-verify"=>{
+            let frame=r.cognitive_frame(g,Some(&t("a","c"))).unwrap();
+            assert_eq!(frame.adaptation.resolved_observations,0);
+            assert_eq!(frame.adaptation.unsupported_targets,2);
+            assert_eq!(frame.adaptation.advice.len(),2);
+            assert_eq!(frame.adaptation.advice[0].action,AdaptiveAction::ReviewKnowledge);
+            assert_eq!(frame.adaptation.advice[0].target,AdaptiveTarget::Knowledge(t("a","c")));
+            assert_eq!(frame.adaptation.advice[1].action,AdaptiveAction::ImproveInterpretation);
+            assert!(frame.adaptation.pv14.get("humildad").unwrap()>0.5);
+            assert!(frame.needs.iter().any(|m|m.target==triade_core::ontology_qualia::Target::Query(t("a","c"))));
+            assert!(!r.missions(g).unwrap().iter().any(|m|m.target==triade_core::ontology_qualia::Target::Query(t("a","c"))));
+            assert!(r.stage_need(g,"repeat",&t("a","c"),).is_err());
+            let again=r.cognitive_frame(g,Some(&t("a","c"))).unwrap();
+            assert_eq!(again.adaptation.advice,frame.adaptation.advice);
+            assert_eq!(again.adaptation.pv14.get("humildad"),frame.adaptation.pv14.get("humildad"));
+            println!("QUALIA_ADAPTATION_REVIEW_PASS knowledge_review=1 interpreter_need=1 ordinary_research_blocked=true deterministic=true production=false");
+        }
         "interrupt"=>{
             // Separate fresh fixture; abort after durable intent by supplying
             // an invalid ontology timestamp. Never mark effect delivered.
@@ -148,6 +182,11 @@ fn main(){
             assert!(r.propose_target(g,"r1",&t("a","b"),"source",4).is_err());
             assert!(r.cognitive_frame(g,None).unwrap().history.episodes.iter().any(|e|e.kind==EpisodeKind::Delivery&&e.outcome==EpisodeOutcome::Uncertain));
             assert_eq!(r.cognitive_frame(g,None).unwrap().experiential_ontology.uncertain_deliveries.len(),1);
+            let frame=r.cognitive_frame(g,None).unwrap();
+            assert_eq!(frame.adaptation.advice[0].action,AdaptiveAction::ReconcileDelivery);
+            assert_eq!(frame.adaptation.advice[0].target,AdaptiveTarget::Mission("r1".into()));
+            assert!(frame.adaptation.pv14.get("paciencia").unwrap()>0.5);
+            println!("QUALIA_ADAPTATION_RECOVERY_PASS reconcile=1 replayed=0 production=false");
             println!("NEURAL_RECOVERY_PASS uncertain=1 replayed=0 production=false");
         }
         _=>panic!("invalid phase"),
