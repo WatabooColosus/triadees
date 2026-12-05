@@ -129,11 +129,11 @@ def review(root):
         match = RECEIPT.fullmatch(stdout.strip())
         outputs = re.findall(r"^BENCH_OUTPUT_HEX=([0-9a-f]+)$", log, re.MULTILINE)
         if match and len(outputs) == 1 and len(outputs[0]) <= 4096:
-            answer = (
-                bytes.fromhex(outputs[0]).decode("utf-8").lower().strip(" \r\n\t")
-            )
+            answer = bytes.fromhex(outputs[0]).decode("utf-8").lower().strip(" \r\n\t")
             answer = answer.rstrip(". \r\n\t")
-            actual_mode, valid, prompt, generated, elapsed, rss, requested = match.groups()
+            actual_mode, valid, prompt, generated, elapsed, rss, requested = (
+                match.groups()
+            )
             prompt, generated, elapsed, rss, requested = map(
                 int, (prompt, generated, elapsed, rss, requested)
             )

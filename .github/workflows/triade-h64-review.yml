@@ -5,6 +5,7 @@ on:
     paths:
       - 'rust-core/blood-lab/native/*physical_evidence.py'
       - '.github/workflows/triade-h64-review.yml'
+      - 'rust-core/core/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,8 +20,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install ruff
+      - run: python -m pip install ruff==0.17.6
       - run: ruff check rust-core/blood-lab/native/*physical_evidence.py && ruff format --check --diff rust-core/blood-lab/native/*physical_evidence.py
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --manifest-path rust-core/core/Cargo.toml --offline
       - working-directory: rust-core/blood-lab/native
         run: |
           python -m unittest -v test_review_physical_evidence
