@@ -1,0 +1,10 @@
+[package]
+name = "triade-model-store-lab"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+
+[workspace]
+
+[dependencies]
+sha2 = "=0.10.9"
