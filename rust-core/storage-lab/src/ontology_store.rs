@@ -194,6 +194,9 @@ impl OntologyStore{
         }
         q.missions(&self.scope,&state.matrix).map_err(invalid)
     }
+    pub(crate) fn assessment_entries(&self)->Result<Vec<(String,i64,Report)>>{
+        Ok(replay(&self.conn,&self.scope)?.0.assessments)
+    }
     pub(crate) fn assessment_reports(&self)->Result<Vec<Report>>{
         let (state,_)=replay(&self.conn,&self.scope)?;
         Ok(state.assessments.into_iter().map(|(_,_,r)|r).collect())

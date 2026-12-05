@@ -50,6 +50,13 @@ impl Journal {
         conn.pragma_update(None,"synchronous","FULL")?;
         Ok(Self{conn,_writer:lock})
     }
+    pub(crate) fn experience_entries(&self)->Result<Vec<(i64,String,String)>>{
+        let mut stmt=self.conn.prepare("SELECT id,kind,state FROM decisions ORDER BY id LIMIT 513")?;
+        let rows=stmt.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        let entries=rows.collect::<std::result::Result<Vec<_>,_>>()?;
+        if entries.len()>512{return Err(Error::Conflict);}
+        Ok(entries)
+    }
     pub fn count(&self,state:&str)->Result<i64>{
         Ok(self.conn.query_row("SELECT count(*) FROM decisions WHERE state=?1",[state],|r|r.get(0))?)
     }

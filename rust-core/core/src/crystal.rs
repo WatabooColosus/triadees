@@ -182,3 +182,42 @@ pub fn fuse_experiences(lived: Vec<LivedQuery>, assessments: &[crate::trainer::R
     let historical_conflict=lived.iter().filter(|e|e.outcome==ExperiencedOutcome::Conflict).count();
     Some(ExperienceFusion{lived,recalled_refs,reviewed_lessons,rolled_back_lessons,historical_unknown,historical_conflict})
 }
+
+/// Provenance-preserving experiential inventory. Recalled pointers are not
+/// independently verified observations, nor are they additional lived events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EpisodeKind { Query, ConversationDeferred, Assessment, NeuronOperation, Delivery, Diagnostic, MemoryReference }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EpisodeOutcome { Supported, Refuted, Unknown, Conflict, Budget, Unrecorded, Deferred, Improved, RolledBack, Observed, Registered, Suspended, Resumed, Delivered, Uncertain, Verified, Blocked, RecalledOnly }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Episode {
+    pub key:String,
+    pub reference:String,
+    pub kind:EpisodeKind,
+    pub outcome:EpisodeOutcome,
+    pub topics:Vec<String>,
+}
+#[derive(Clone,Debug)]
+pub struct IntegratedHistory {
+    pub episodes:Vec<Episode>,
+    pub lived_count:usize,
+    pub recalled_count:usize,
+    pub relevant_keys:Vec<String>,
+    pub uncertain_count:usize,
+}
+pub fn fuse_history(mut episodes:Vec<Episode>, focus:Option<&crate::ontology::Triple>)->Option<IntegratedHistory>{
+    use std::collections::BTreeSet;
+    let mut ids=BTreeSet::new();
+    if episodes.len()>4096||episodes.iter().any(|e|
+        e.key.is_empty()||e.key.len()>256||e.reference.is_empty()||e.reference.len()>256||
+        e.topics.len()>8||e.topics.iter().any(|t|t.is_empty()||t.len()>128)||
+        !ids.insert(e.key.as_str())||
+        ((e.kind==EpisodeKind::MemoryReference)!=(e.outcome==EpisodeOutcome::RecalledOnly))
+    ){return None;}
+    let recalled_count=episodes.iter().filter(|e|e.kind==EpisodeKind::MemoryReference).count();
+    let lived_count=episodes.len()-recalled_count;
+    let uncertain_count=episodes.iter().filter(|e|matches!(e.outcome,EpisodeOutcome::Uncertain|EpisodeOutcome::Conflict|EpisodeOutcome::Unrecorded)).count();
+    episodes.sort_by(|a,b|a.key.cmp(&b.key));
+    let relevant_keys=episodes.iter().filter(|e|focus.is_some_and(|f|e.topics.iter().any(|t|t==&f.subject||t==&f.object))).map(|e|e.key.clone()).collect();
+    Some(IntegratedHistory{episodes,lived_count,recalled_count,relevant_keys,uncertain_count})
+}

@@ -5,10 +5,14 @@ use crate::neuron_registry::{self,GovernanceGrant,Neuron};
 use triade_core::governance::Effect;
 use rusqlite::{params,Connection,TransactionBehavior,OptionalExtension};
 use std::{path::Path,time::Duration};
-use triade_core::{adaptive::Planner,hybrid::{ResultRecord,ResultKind},ontology::{Triple,Relation,Polarity,Answer},crystal::{LivedQuery,ExperiencedOutcome},
+use triade_core::{adaptive::Planner,hybrid::{ResultRecord,ResultKind},ontology::{Triple,Relation,Polarity,Answer},crystal::{LivedQuery,ExperiencedOutcome,Episode,EpisodeKind,EpisodeOutcome},
     ontology_qualia::{Mission,Target,Action},trainer::{IndependentEvidence,Case}};
 
 const APP_ID:i32=0x5452554e;
+const EXPERIENCE_SCHEMA:&str="
+CREATE TABLE deferred_conversations(ref TEXT PRIMARY KEY);
+CREATE TABLE recalled_memory(ref TEXT PRIMARY KEY, topic TEXT NOT NULL);
+";
 const SCHEMA:&str="
 CREATE TABLE runtime_meta(id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL);
 CREATE TABLE observations(ref TEXT PRIMARY KEY, subject TEXT NOT NULL, relation TEXT NOT NULL, object TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT 'unrecorded');
@@ -55,11 +59,12 @@ impl Central{
         let count:i64=tx.query_row("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
         if app==0&&version==0&&count==0{
             tx.pragma_update(None,"application_id",APP_ID)?;
-            tx.pragma_update(None,"user_version",4)?;
+            tx.pragma_update(None,"user_version",5)?;
             tx.execute_batch(SCHEMA)?;
+            tx.execute_batch(EXPERIENCE_SCHEMA)?;
             tx.execute_batch(neuron_registry::SCHEMA)?;
             tx.execute("INSERT INTO runtime_meta VALUES(1,?1)",[scope])?;
-        }else if app!=APP_ID||!matches!(version,2|3|4){return Err(Error::ForeignDatabase);}
+        }else if app!=APP_ID||!matches!(version,2|3|4|5){return Err(Error::ForeignDatabase);}
         let saved:String=tx.query_row("SELECT scope FROM runtime_meta WHERE id=1",[],|r|r.get(0))?;
         if saved!=scope{return Err(Error::NotOwner);}
         if version==2 {
@@ -69,6 +74,10 @@ impl Central{
         if matches!(version,2|3) {
             tx.execute_batch(neuron_registry::SCHEMA)?;
             tx.pragma_update(None,"user_version",4)?;
+        }
+        if matches!(version,2|3|4){
+            tx.execute_batch(EXPERIENCE_SCHEMA)?;
+            tx.pragma_update(None,"user_version",5)?;
         }
         // An abandoned cross-database effect is never automatically replayed.
         tx.execute("UPDATE lessons SET state='uncertain' WHERE state IN ('intent','assessment_intent')",[])?;
@@ -126,16 +135,66 @@ impl Central{
     pub fn query(&mut self,g:Grants<'_>,reference:&str,input:&str)->Result<ResultRecord>{
         self.check(g,false)?;
         if !valid(reference){return Err(Error::InvalidInput);}
-        let duplicate:i64=self.conn.query_row("SELECT count(*) FROM observations WHERE ref=?1",[reference],|r|r.get(0))?;
-        let count:i64=self.conn.query_row("SELECT count(*) FROM observations",[],|r|r.get(0))?;
+        let duplicate:i64=self.conn.query_row("SELECT (SELECT count(*) FROM observations WHERE ref=?1)+(SELECT count(*) FROM deferred_conversations WHERE ref=?1)",[reference],|r|r.get(0))?;
+        let count:i64=self.conn.query_row("SELECT (SELECT count(*) FROM observations)+(SELECT count(*) FROM deferred_conversations)",[],|r|r.get(0))?;
         if duplicate!=0||count>=256{return Err(Error::Conflict);}
         let r=self.hypothalamus.query(input)?;
         if let ResultKind::Symbolic{query,answer}=&r.kind{
             let outcome=match answer{Answer::Supported(_)=>"supported",Answer::Refuted(_)=>"refuted",Answer::Unknown=>"unknown",Answer::Conflict=>"conflict",Answer::BudgetExceeded=>"budget"};
             self.conn.execute("INSERT INTO observations VALUES(?1,?2,?3,?4,?5)",
                 params![reference,query.subject,rel(query.relation),query.object,outcome])?;
+        }else{
+            self.conn.execute("INSERT INTO deferred_conversations VALUES(?1)",[reference])?;
         }
         Ok(r)
+    }
+    /// Bodega adapter contract: scoped, explicit recall authorization.
+    /// A pointer only, never proof or a copied memory body.
+    pub fn recall_reference(&mut self,g:Grants<'_>,consent:bool,reference:&str,topic:&str)->Result<()>{
+        self.check(g,false)?;
+        if !consent{return Err(Error::NotOwner);}
+        if !valid(reference)||!valid(topic){return Err(Error::InvalidInput);}
+        let n:i64=self.conn.query_row("SELECT count(*) FROM recalled_memory",[],|r|r.get(0))?;
+        if n>=256{return Err(Error::Conflict);}
+        self.conn.execute("INSERT INTO recalled_memory VALUES(?1,?2)",params![reference,topic])?;
+        Ok(())
+    }
+    pub fn withdraw_recall(&mut self,g:Grants<'_>,reference:&str)->Result<bool>{
+        self.check(g,false)?;
+        Ok(self.conn.execute("DELETE FROM recalled_memory WHERE ref=?1",[reference])?==1)
+    }
+    fn experience_entries(&self)->Result<Vec<Episode>>{
+        let mut episodes=Vec::new();
+        let mut stmt=self.conn.prepare("SELECT ref FROM deferred_conversations ORDER BY ref")?;
+        for row in stmt.query_map([],|r|r.get::<_,String>(0))?{
+            let reference=row?;
+            episodes.push(Episode{key:format!("conversation:{reference}"),reference,kind:EpisodeKind::ConversationDeferred,outcome:EpisodeOutcome::Deferred,topics:vec![]});
+        }
+        let mut stmt=self.conn.prepare("SELECT seq,neuron,action,reference FROM neuron_audit ORDER BY seq")?;
+        let mut rows=stmt.query([])?;
+        while let Some(r)=rows.next()?{
+            let seq:i64=r.get(0)?;let neuron:String=r.get(1)?;let action:String=r.get(2)?;
+            let outcome=match action.as_str(){"register"=>EpisodeOutcome::Registered,"suspend"=>EpisodeOutcome::Suspended,"resume"=>EpisodeOutcome::Resumed,"observe"=>EpisodeOutcome::Observed,_=>return Err(Error::Conflict)};
+            episodes.push(Episode{key:format!("neuron:{seq}"),reference:r.get(3)?,kind:EpisodeKind::NeuronOperation,outcome,topics:vec![neuron]});
+        }
+        let mut stmt=self.conn.prepare("SELECT run,kind,subject,object,state,reference FROM neural_messages WHERE state IN ('delivered','uncertain') ORDER BY run,kind")?;
+        let mut rows=stmt.query([])?;
+        while let Some(r)=rows.next()?{
+            let run:String=r.get(0)?;let kind:String=r.get(1)?;let state:String=r.get(4)?;
+            episodes.push(Episode{key:format!("delivery:{run}:{kind}"),reference:r.get(5)?,kind:EpisodeKind::Delivery,
+                outcome:if state=="delivered"{EpisodeOutcome::Delivered}else{EpisodeOutcome::Uncertain},topics:vec![r.get(2)?,r.get(3)?]});
+        }
+        for (id,kind,state) in self.physiology.experience_entries()?{
+            let outcome=match state.as_str(){"verified"=>EpisodeOutcome::Verified,"blocked"=>EpisodeOutcome::Blocked,"uncertain"|"intent"=>EpisodeOutcome::Uncertain,_=>return Err(Error::Conflict)};
+            episodes.push(Episode{key:format!("diagnostic:{id}"),reference:format!("physiology:{id}"),kind:EpisodeKind::Diagnostic,outcome,topics:vec![kind]});
+        }
+        let mut stmt=self.conn.prepare("SELECT ref,topic FROM recalled_memory ORDER BY ref")?;
+        let mut rows=stmt.query([])?;
+        while let Some(r)=rows.next()?{
+            let reference:String=r.get(0)?;
+            episodes.push(Episode{key:format!("memory:{reference}"),reference,kind:EpisodeKind::MemoryReference,outcome:EpisodeOutcome::RecalledOnly,topics:vec![r.get(1)?]});
+        }
+        Ok(episodes)
     }
     pub fn cognitive_frame(&self,g:Grants<'_>,focus:Option<&Triple>)->Result<CognitiveFrame>{
         self.check(g,false)?;
@@ -152,7 +211,7 @@ impl Central{
             };
             lived.push(LivedQuery{reference:r.get(0)?,query:Triple{subject:r.get(1)?,relation:parse(&relation)?,object:r.get(3)?},outcome});
         }
-        self.hypothalamus.integrate(lived,focus)
+        self.hypothalamus.integrate(lived,self.experience_entries()?,focus)
     }
     pub fn missions(&self,g:Grants<'_>)->Result<Vec<Mission>>{
         let mut missions=self.cognitive_frame(g,None)?.needs;

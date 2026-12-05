@@ -3,11 +3,12 @@
 //! This adapter has no scheduler, grants or authority over neurons.
 use crate::{Error,Result,ontology_store::OntologyStore};
 use std::path::Path;
-use triade_core::{crystal::{ExperienceFusion,LivedQuery,fuse_experiences},hybrid::ResultRecord,
+use triade_core::{crystal::{ExperienceFusion,LivedQuery,fuse_experiences,Episode,EpisodeKind,EpisodeOutcome,IntegratedHistory,fuse_history,ExperiencedOutcome},hybrid::ResultRecord,
     ontology::{Triple,Polarity},ontology_qualia::Mission,packet::Envelope,trainer::{IndependentEvidence,Case}};
 pub struct CognitiveFrame {
     pub crystal:ExperienceFusion,
     pub needs:Vec<Mission>,
+    pub history:IntegratedHistory,
 }
 pub(crate) struct HypothalamicRuntime{ontology:OntologyStore}
 impl HypothalamicRuntime{
@@ -15,14 +16,28 @@ impl HypothalamicRuntime{
     pub(crate) fn query(&self,input:&str)->Result<ResultRecord>{
         self.ontology.symbolic_batch(&[input.into()],true)?.pop().ok_or(Error::Conflict)
     }
-    pub(crate) fn integrate(&self,lived:Vec<LivedQuery>,focus:Option<&Triple>)->Result<CognitiveFrame>{
-        let assessments=self.ontology.assessment_reports()?;
+    pub(crate) fn integrate(&self,lived:Vec<LivedQuery>,mut episodes:Vec<Episode>,focus:Option<&Triple>)->Result<CognitiveFrame>{
+        let entries=self.ontology.assessment_entries()?;
+        for (index,(run,_,r)) in entries.iter().enumerate(){
+            episodes.push(Episode{key:format!("assessment:{index}"),reference:run.clone(),kind:EpisodeKind::Assessment,
+                outcome:if r.outcome==triade_core::trainer::Outcome::ImprovedExperimental{EpisodeOutcome::Improved}else{EpisodeOutcome::RolledBack},topics:vec![]});
+        }
+        let assessments:Vec<_>=entries.into_iter().map(|(_,_,r)|r).collect();
+        for e in &lived{
+            let outcome=match e.outcome{
+                ExperiencedOutcome::Supported=>EpisodeOutcome::Supported,ExperiencedOutcome::Refuted=>EpisodeOutcome::Refuted,
+                ExperiencedOutcome::Unknown=>EpisodeOutcome::Unknown,ExperiencedOutcome::Conflict=>EpisodeOutcome::Conflict,
+                ExperiencedOutcome::BudgetExceeded=>EpisodeOutcome::Budget,ExperiencedOutcome::Unrecorded=>EpisodeOutcome::Unrecorded};
+            episodes.push(Episode{key:format!("query:{}",e.reference),reference:e.reference.clone(),kind:EpisodeKind::Query,outcome,
+                topics:vec![e.query.subject.clone(),e.query.object.clone()]});
+        }
+        let history=fuse_history(episodes,focus).ok_or(Error::InvalidInput)?;
         let crystal=fuse_experiences(lived,&assessments,focus).ok_or(Error::InvalidInput)?;
         let observations:Vec<_>=crystal.lived.iter().map(|e|(e.reference.clone(),e.query.clone())).collect();
         // Qualia receives the fused experience inventory and checks its needs
         // against CURRENT ontology, not the recorded historical answer.
         let needs=self.ontology.qualia_missions(&observations)?;
-        Ok(CognitiveFrame{crystal,needs})
+        Ok(CognitiveFrame{crystal,needs,history})
     }
     pub(crate) fn seed_from_trusted_adapter(&mut self,key:&str,t:&Triple,p:Polarity,source:&str,review:&str,time:i64)->Result<String>{
         self.ontology.seed_from_trusted_adapter(key,t,p,source,review,time)
