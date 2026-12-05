@@ -12,6 +12,7 @@ public final class Monitor extends Service {
  static volatile String snapshot="{}";
  static volatile long awakeUntil=0;
  private ScheduledExecutorService executor;
+ private ResidentOverlay overlay;
  static boolean requested(Context c){return c.getSharedPreferences("local_supervisor",0).getBoolean("enabled",false);}
  static void setRequested(Context c,boolean enabled){c.getSharedPreferences("local_supervisor",0).edit().putBoolean("enabled",enabled).commit();}
  static synchronized JSONArray recent(Context c){try{return new JSONArray(c.getSharedPreferences("local_supervisor",0).getString("history","[]"));}catch(Exception e){return new JSONArray();}}
@@ -27,6 +28,7 @@ public final class Monitor extends Service {
   n.createNotificationChannel(new NotificationChannel("triade_monitor","Supervisor Tríade",NotificationManager.IMPORTANCE_LOW));
   startForeground(11,notification("Iniciando observación de recursos"));
   running=true;
+  overlay=new ResidentOverlay(this);overlay.start();
   executor=Executors.newSingleThreadScheduledExecutor();
   executor.scheduleWithFixedDelay(()->{try{
    if(!requested(this)){stopSelf();return;}
@@ -44,9 +46,9 @@ public final class Monitor extends Service {
   }catch(Exception e){android.util.Log.w("TriadeSupervisor","Resource heartbeat failed");}},0,30,TimeUnit.SECONDS);
  }
  @Override public int onStartCommand(Intent intent,int flags,int startId){
-  if((intent!=null&&"STOP".equals(intent.getAction()))||!requested(this)){setRequested(this,false);stopSelf();return START_NOT_STICKY;}
+  if((intent!=null&&"STOP".equals(intent.getAction()))||!requested(this)){setRequested(this,false);ResidentOverlay.setRequested(this,false);stopSelf();return START_NOT_STICKY;}
   return START_STICKY;
  }
- @Override public void onDestroy(){running=false;awakeUntil=0;if(executor!=null)executor.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){running=false;awakeUntil=0;if(overlay!=null)overlay.close();if(executor!=null)executor.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
  @Override public IBinder onBind(Intent intent){return null;}
 }
