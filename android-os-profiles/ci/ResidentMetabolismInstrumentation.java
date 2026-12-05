@@ -77,6 +77,16 @@ public final class ResidentMetabolismInstrumentation {
        qualia.getBoolean("learning_ingested")||qualia.getBoolean("full_life_pulse"))
      throw new IllegalStateException("Resident Qualia not verified: "+qualia);
    }else if("PASS".equals(qualia.optString("status")))throw new IllegalStateException("Qualia accepted unverified mission");
+   JSONObject life=firstSnapshot.getJSONObject("life");
+   if("PASS".equals(qualia.optString("status"))){
+    if(!"PASS".equals(life.optString("status"))||
+       !qualia.optString("task_id").equals(life.optString("task_id"))||
+       !qualia.optString("evidence_ref").equals(life.optString("evidence_ref"))||
+       life.getInt("reflection_checks")!=1||life.getInt("observed_conversation_runs")!=0||
+       !life.getBoolean("protected_tables_unchanged")||life.getBoolean("continuous_runner"))
+     throw new IllegalStateException("Resident LifePulse not verified: "+life);
+   }else if("PASS".equals(life.optString("status")))throw new IllegalStateException("LifePulse accepted unverified Qualia");
+   android.util.Log.i("TriadeNomicCI","RESIDENT_LIFE_OBSERVATION "+life.toString());
    android.util.Log.i("TriadeNomicCI","RESIDENT_QUALIA_OBSERVATION "+qualia.toString());
    android.util.Log.i("TriadeNomicCI","GOVERNED_RESIDENT_MISSION "+mission.toString());
    int second=await("PASS",first,105000).getInt("cycle_id");
