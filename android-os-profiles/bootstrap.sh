@@ -14,7 +14,7 @@ if [ ! -f "$MODEL" ] || ! printf '%s  %s\n' "$SHA" "$MODEL" | sha256sum -c -; th
 fi
 cp app/src/main/assets/QWEN-LICENSE.txt app/src/main/assets/NOMIC-LICENSE.txt
 cat ../android-os-profiles/nomic_jni.cpp >> app/src/main/cpp/inference.cpp
-cp ../android-os-profiles/NomicProbe.java app/src/main/java/co/wataboo/triade/standalone/
+cp ../android-os-profiles/NomicProbe.java ../android-os-profiles/VerifiedModelStore.java app/src/main/java/co/wataboo/triade/standalone/
 python3 - <<'PY'
 from pathlib import Path
 
@@ -25,6 +25,14 @@ def replace(path, old, new):
     p.write_text(s.replace(old, new, 1))
 
 root = "app/src/main/java/co/wataboo/triade/standalone/"
+native = Path(root + "NativeInference.java")
+source = native.read_text()
+start = source.index(" private static File model(Context c)throws Exception{")
+end = source.index(" static JSONObject run(Context c", start)
+native.write_text(source[:start] + """ private static File model(Context c)throws Exception{
+  return VerifiedModelStore.acquire(c,VerifiedModelStore.Model.QWEN);
+ }
+""" + source[end:])
 replace(root + "NativeInference.java",
         " private static native byte[] generate(",
         " static native float[] embedNomic(String path,byte[] text);\n private static native byte[] generate(")

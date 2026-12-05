@@ -181,7 +181,9 @@ def run_slice(
             )
         hypo_evidence = {"ok": False, "provider": "rules"}
         selected_model = "qwen2.5:0.5b"
-        if model_hypothalamus and not MobileCentral._is_identity_or_capability_question(text):
+        if model_hypothalamus and not MobileCentral._is_identity_or_capability_question(
+            text
+        ):
             from mobile_router import shared_route
 
             routes = shared_route()
@@ -192,7 +194,7 @@ def run_slice(
                 system=(
                     'Analiza el mensaje. Devuelve solo JSON: {"intent":"analyze",'
                     '"tone":"neutral"}. Intent: conversation, analyze, memory o '
-                    'build_or_update. Tone: neutral, friendly, serious, concerned.'
+                    "build_or_update. Tone: neutral, friendly, serious, concerned."
                 ),
                 options={"num_predict": 64},
             )
@@ -201,7 +203,8 @@ def run_slice(
                 isinstance(parsed, dict)
                 and parsed.get("intent")
                 in {"conversation", "analyze", "memory", "build_or_update"}
-                and parsed.get("tone") in {"neutral", "friendly", "serious", "concerned"}
+                and parsed.get("tone")
+                in {"neutral", "friendly", "serious", "concerned"}
             )
             hypo_evidence = {
                 "ok": valid,

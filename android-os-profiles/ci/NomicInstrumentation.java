@@ -120,6 +120,8 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(routing.getString("status"))||routing.getInt("calls")!=2)
     throw new IllegalStateException("Shared model roles not certified");
    result.putString("stream",result.getString("stream")+"SHARED_MODEL_ROUTER_PASS sequential_calls=2\n");
+   VerifiedModelStore.certify(context);
+   result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);
    result.putString("stream",result.getString("stream")+"ANDROID_SAFE_VIEWPORT_PASS\n");
    finish(Activity.RESULT_OK,result);

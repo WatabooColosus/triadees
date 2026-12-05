@@ -78,7 +78,9 @@ class MobileCycleTests(unittest.TestCase):
         routes = r["model_routes"]
         self.assertEqual(routes["hypothalamus"]["selected_model"], "qwen2.5:0.5b")
         self.assertEqual(routes["central"]["selected_model"], "qwen2.5:0.5b")
-        self.assertEqual(routes["embedding"]["selected_model"], "nomic-embed-text-v2-moe")
+        self.assertEqual(
+            routes["embedding"]["selected_model"], "nomic-embed-text-v2-moe"
+        )
         self.assertTrue(routes["coder"]["fallback_used"])
 
     def test_explicit_recall_in_prompt(self):

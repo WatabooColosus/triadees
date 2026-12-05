@@ -338,9 +338,7 @@ def _send(root, token, ident, question, transport, use_memory=True):
         evidence["model_routes"] = result.get("model_routes", {})
         evidence["hypothalamus"]["native_calls"] = len(hypo_observed)
         if hypo_observed:
-            evidence["hypothalamus"]["elapsed_ms"] = hypo_observed[-1].get(
-                "elapsed_ms"
-            )
+            evidence["hypothalamus"]["elapsed_ms"] = hypo_observed[-1].get("elapsed_ms")
             evidence["hypothalamus"]["model_sha256"] = hypo_observed[-1].get(
                 "model_sha256"
             )

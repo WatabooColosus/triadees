@@ -30,26 +30,7 @@ final class NomicProbe {
   return hex(d.digest());
  }
  private static File model(Context c)throws Exception{
-  File folder=new File(c.getFilesDir(),"models");
-  if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("model directory");
-  File target=new File(folder,"nomic-v2.gguf");
-  if(target.isFile()&&target.length()<=LIMIT&&SHA.equals(digest(target)))return target;
-  if(folder.getUsableSpace()<LIMIT+64L*1048576)throw new IOException("Insufficient storage");
-  File temp=new File(folder,"nomic-v2.part");
-  try{
-   MessageDigest d=MessageDigest.getInstance("SHA-256");
-   try(InputStream in=c.getAssets().open("nomic.gguf");FileOutputStream out=new FileOutputStream(temp)){
-    byte[] buf=new byte[131072];long total=0;int n;
-    while((n=in.read(buf))!=-1){
-     total+=n;if(total>LIMIT)throw new IOException("embedding model size limit");
-     out.write(buf,0,n);d.update(buf,0,n);
-    }
-    out.getFD().sync();
-   }
-   if(!SHA.equals(hex(d.digest())))throw new SecurityException("Nomic SHA-256 mismatch");
-   Files.move(temp.toPath(),target.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
-   return target;
-  }finally{temp.delete();}
+  return VerifiedModelStore.acquire(c,VerifiedModelStore.Model.NOMIC);
  }
  private static float[] embed(Context c,File model,String text)throws Exception{
   ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
