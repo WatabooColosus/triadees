@@ -59,6 +59,17 @@ public final class ResidentMetabolismInstrumentation {
     activity.startForegroundService(new Intent(activity,Monitor.class));
    });
    int first=await("PASS",0,30000).getInt("cycle_id");
+   JSONObject firstSnapshot=new JSONObject(Monitor.snapshot);
+   JSONObject decision=firstSnapshot.getJSONObject("governor");
+   JSONObject mission=firstSnapshot.getJSONObject("mission");
+   if("PASS".equals(decision.optString("status"))){
+    if(!"PASS".equals(mission.optString("status"))||mission.optInt("cycle_id")!=first||
+       !mission.optString("artifact_sha256").matches("[0-9a-f]{64}")||
+       !"metabolic_ledger_verification".equals(mission.optString("scope")))
+     throw new IllegalStateException("Resident maintenance did not produce verified evidence: "+mission);
+   }else if(!"BLOCKED".equals(mission.optString("status"))||mission.has("task_id"))
+    throw new IllegalStateException("Maintenance ran without governor admission");
+   android.util.Log.i("TriadeNomicCI","GOVERNED_RESIDENT_MISSION "+mission.toString());
    int second=await("PASS",first,105000).getInt("cycle_id");
    JSONObject nativeDecision=new JSONObject(Monitor.snapshot).getJSONObject("governor");
    if(!"android_native_sensors".equals(nativeDecision.optString("source"))||

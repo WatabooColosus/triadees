@@ -26,3 +26,12 @@ test('resident metabolism requires fresh verified evidence and a running supervi
  assert.notEqual(level({...device,checks:{...device.checks,metabolic:{...device.checks.metabolic,observed_at_ms:now-151000}}}),'ok');
  assert.notEqual(level({...device,checks:{...device.checks,metabolic:{...device.checks.metabolic,verified_receipts:0}}}),'ok');
 });
+
+test('resident maintenance evidence never implies full worker runtime',()=>{
+ const now=Date.now();
+ const d={localAuthenticated:true,running:true,checks:{scope:'resource_heartbeat_only',timestamp:now,mission:{status:'PASS',scope:'metabolic_ledger_verification',source:'foreground_supervisor',observed_at_ms:now,artifact_sha256:'a'.repeat(64)}}};
+ const r=healthSummary(d,null,now);
+ assert.equal(r.checks.find(x=>x.id==='maintenance').level,'ok');
+ assert.equal(r.checks.find(x=>x.id==='runner').level,'degraded');
+ assert.notEqual(healthSummary({...d,running:false},null,now).checks.find(x=>x.id==='maintenance').level,'ok');
+});

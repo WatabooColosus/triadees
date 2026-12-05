@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from metabolic_continuity import tick
+from mobile_governor import admission
 
 from triade.db import sqlite3
 from triade.runtime.task_leases import AutonomousTaskStore
@@ -29,7 +30,10 @@ def _evidence(path, task_id, cycle_id, receipt):
         "sqlite": "ok",
         "foreign_keys_ok": True,
     }
-    if json.loads(raw) != expected:
+    try:
+        if json.loads(raw) != expected:
+            return None
+    except (ValueError, UnicodeError):
         return None
     return hashlib.sha256(raw).hexdigest()
 
@@ -133,6 +137,21 @@ def execute(directory, cycle_id):
             partial.unlink(missing_ok=True)
 
 
+def governed_execute(directory, cycle_id, reading):
+    decision = admission(reading)
+    if decision["status"] != "PASS":
+        return {
+            "status": "BLOCKED",
+            "reason": "governor:" + decision["reason"],
+            "scope": SCOPE,
+        }
+    return execute(directory, cycle_id)
+
+
+def governed_execute_json(directory, cycle_id, reading):
+    return json.dumps(governed_execute(directory, cycle_id, json.loads(str(reading))))
+
+
 def certify(cache, transport):
     with TemporaryDirectory(prefix="resident-mission-", dir=cache) as directory:
         root = Path(directory)
@@ -140,7 +159,21 @@ def certify(cache, transport):
         assert result["status"] == "PASS"
         cycle_id = result["cycle_id"]
         assert execute(root, cycle_id + 999)["status"] == "BLOCKED"
-        first = execute(root, cycle_id)
+        reading = {
+            "ramMiB": 3072,
+            "diskGiB": 10,
+            "thermal": 0,
+            "batteryPercent": 80,
+            "charging": False,
+            "cpuCount": 8,
+            "lowMemory": False,
+            "powerSave": False,
+        }
+        assert governed_execute(root, cycle_id, {**reading, "thermal": 3})[
+            "status"
+        ] == "BLOCKED"
+        assert not (root / "mission-artifacts").exists()
+        first = governed_execute(root, cycle_id, reading)
         assert first["status"] == "PASS" and not first["reused"], first
         second = execute(root, cycle_id)
         assert second["status"] == "PASS" and second["reused"], second

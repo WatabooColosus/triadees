@@ -40,6 +40,10 @@ export function healthSummary(device, ledger, now=Date.now()) {
  else if(metabolicPass)add('metabolism','Metabolismo','unknown','Laboratorio aprobado; sin ciclo residente reciente verificado','Ver evidencia','Laboratorio');
  else if(metabolic?.status==='BLOCKED')add('metabolism','Metabolismo','degraded','Prueba no aprobada: '+(metabolic.reason||'revisar evidencia'),'Repetir','Laboratorio');
  else add('metabolism','Metabolismo','unknown','Prueba original pendiente','Ejecutar prueba','Laboratorio');
+ const mission=device.checks?.mission;
+ if(heartbeat&&device.localAuthenticated===true&&fresh(mission?.observed_at_ms,360000)&&mission?.source==='foreground_supervisor'&&mission?.scope==='metabolic_ledger_verification'&&mission.status==='PASS'&&/^[0-9a-f]{64}$/.test(mission.artifact_sha256||''))add('maintenance','Mantenimiento residente','ok','Última misión verificada; no equivale a WorkerLoop Full','Consultar Supervisor','Supervisor');
+ else if(heartbeat&&mission?.status==='BLOCKED')add('maintenance','Mantenimiento residente','degraded','Misión no admitida o bloqueada por recursos','Consultar Supervisor','Supervisor');
+ else add('maintenance','Mantenimiento residente','unknown','Sin evidencia reciente de misión','Consultar Supervisor','Supervisor');
  if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner original no conectado en este perfil','Consultar misiones','Misiones');
  else add('runner','Runner Full','unknown','Conexión informada; falta certificación integral','Consultar misiones','Misiones');
  const nomic=ledger?.nomic_diagnostic;
