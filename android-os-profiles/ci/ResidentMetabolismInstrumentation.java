@@ -69,6 +69,15 @@ public final class ResidentMetabolismInstrumentation {
      throw new IllegalStateException("Resident maintenance did not produce verified evidence: "+mission);
    }else if(!"BLOCKED".equals(mission.optString("status"))||mission.has("task_id"))
     throw new IllegalStateException("Maintenance ran without governor admission");
+   JSONObject qualia=firstSnapshot.getJSONObject("qualia");
+   if("PASS".equals(mission.optString("status"))){
+    if(!"PASS".equals(qualia.optString("status"))||qualia.optInt("persisted_components")!=5||
+       !mission.optString("task_id").equals(qualia.optString("task_id"))||
+       !("sha256:"+mission.getString("artifact_sha256")).equals(qualia.optString("evidence_ref"))||
+       qualia.getBoolean("learning_ingested")||qualia.getBoolean("full_life_pulse"))
+     throw new IllegalStateException("Resident Qualia not verified: "+qualia);
+   }else if("PASS".equals(qualia.optString("status")))throw new IllegalStateException("Qualia accepted unverified mission");
+   android.util.Log.i("TriadeNomicCI","RESIDENT_QUALIA_OBSERVATION "+qualia.toString());
    android.util.Log.i("TriadeNomicCI","GOVERNED_RESIDENT_MISSION "+mission.toString());
    int second=await("PASS",first,105000).getInt("cycle_id");
    JSONObject nativeDecision=new JSONObject(Monitor.snapshot).getJSONObject("governor");

@@ -180,6 +180,7 @@ def package(source, target):
         ("android-os-cognition/resident_mission.py", "resident_mission.py"),
         ("android-os-cognition/mobile_governor.py", "mobile_governor.py"),
         ("android-os-cognition/qualia_probe.py", "qualia_probe.py"),
+        ("android-os-cognition/resident_qualia.py", "resident_qualia.py"),
         ("android-os-cognition/life_observation_probe.py", "life_observation_probe.py"),
         ("android-os-cognition/neuron_formation_probe.py", "neuron_formation_probe.py"),
     ):
