@@ -31,13 +31,19 @@ class Transport:
 class ProfileTests(unittest.TestCase):
     def test_account_and_history(self):
         with tempfile.TemporaryDirectory() as root:
+
             def op(token, name, **values):
-                return json.loads(dispatch(root, token, name, json.dumps(values), transport))
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
 
             transport = Transport()
             alice = op("", "localRegister", username="alice", password="passphrase-123")
             a = alice["token"]
-            self.assertIn("error", op("", "localLogin", username="alice", password="wrong-password"))
+            self.assertIn(
+                "error",
+                op("", "localLogin", username="alice", password="wrong-password"),
+            )
             cid = op(a, "localNew")["id"]
             result = op(a, "localSend", id=cid, text="Analiza el cielo azul.")
             self.assertEqual(result["status"], "completed", result)
@@ -48,21 +54,28 @@ class ProfileTests(unittest.TestCase):
             op(a, "localLogout")
             with self.assertRaises(PermissionError):
                 op(a, "localHistory", id=cid)
-            b = op("", "localRegister", username="bob", password="passphrase-456")["token"]
+            b = op("", "localRegister", username="bob", password="passphrase-456")[
+                "token"
+            ]
             self.assertEqual(op(b, "localList")["conversations"], [])
             with self.assertRaises(PermissionError):
                 op(b, "localHistory", id=cid)
-            a2 = op("", "localLogin", username="alice", password="passphrase-123")["token"]
+            a2 = op("", "localLogin", username="alice", password="passphrase-123")[
+                "token"
+            ]
             self.assertNotEqual(a, a2)
             self.assertEqual(len(op(a2, "localHistory", id=cid)["turns"]), 2)
             self.assertEqual(op(a2, "localStatus")["sqlite"], "ok")
 
     def test_failed_generation_is_not_template(self):
         with tempfile.TemporaryDirectory() as root:
+
             def op(token, name, **values):
                 return json.loads(dispatch(root, token, name, json.dumps(values), None))
 
-            a = op("", "localRegister", username="alice", password="passphrase-123")["token"]
+            a = op("", "localRegister", username="alice", password="passphrase-123")[
+                "token"
+            ]
             cid = op(a, "localNew")["id"]
             result = op(a, "localSend", id=cid, text="Analiza el cielo azul.")
             self.assertEqual(result["status"], "blocked")
