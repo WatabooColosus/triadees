@@ -4,6 +4,9 @@ on:
     branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab]
     paths:
       - 'android-os-profiles/**'
+      - 'android-os-cognition/**'
+      - 'triade/metabolism/**'
+      - 'triade/runtime/task_leases.py'
       - '.github/workflows/android-integrated-nomic.yml'
   workflow_dispatch:
 permissions:
@@ -79,6 +82,23 @@ jobs:
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-google-auth" -p test_google_profiles.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_semantic_memory.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v)
+          # Host fixture only: native telemetry and execution are certified in android-cpu.
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S - <<'PY'
+          import json, tempfile
+          from metabolic_continuity import certify
+          from metabolic_queue_probe import run
+          class Fixture:
+              def metabolicSensors(self):
+                  return json.dumps({"ram_available_mb": 4096, "thermal": 0})
+          with tempfile.TemporaryDirectory() as root:
+              continuity = json.loads(certify(root, Fixture()))
+              mission = json.loads(run(root, Fixture()))
+              assert continuity["status"] == mission["status"] == "PASS"
+              assert continuity["continuous_service"] is False
+              assert mission["full_worker_loop"] is False
+              print("METABOLIC_HOST_CONTRACT_PASS fixture_telemetry=true native_certification=false")
+          PY
+          )
           node --test ../android-os-profiles/health-policy.test.mjs
           npm install --no-audit --no-fund
           npm run build
