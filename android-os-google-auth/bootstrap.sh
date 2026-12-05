@@ -128,6 +128,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
  private void startLocalSupervisor(){
   runOnUiThread(()->{try{
    if(closed||isFinishing()||isDestroyed()||localToken.isEmpty())return;
+   Monitor.authorizeBodega(localToken);
    Monitor.setRequested(this,true);
    startForegroundService(new Intent(this,Monitor.class));
   }catch(RuntimeException e){Monitor.setRequested(this,false);reply("notice",error("Android no permitió iniciar el supervisor"));}});
@@ -267,6 +268,12 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
       AdminSessionVault.clear(MainActivity.this);
      }
      result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();'''),
+])
+# Serialize foreground profile requests against resident embeddings.
+edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
+    ('   io.execute(()->{localBusy=true;try{', '''   if("localLogout".equals(op))Monitor.revokeBodega();
+   io.execute(()->{localBusy=true;Monitor.profileLock.lock();try{'''),
+    ('    finally{localBusy=false;}});\n  }\n  private void legacyCall', '    finally{Monitor.profileLock.unlock();localBusy=false;}});\n  }\n  private void legacyCall'),
 ])
 p=Path("ui.jsx")
 s=p.read_text()

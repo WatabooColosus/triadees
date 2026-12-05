@@ -60,6 +60,8 @@ public final class ResidentMetabolismInstrumentation {
    });
    int first=await("PASS",0,30000).getInt("cycle_id");
    JSONObject firstSnapshot=new JSONObject(Monitor.snapshot);
+   if(!"PAUSED".equals(firstSnapshot.getJSONObject("bodega").optString("status")))
+    throw new IllegalStateException("Resident Bodega ran without profile token");
    JSONObject decision=firstSnapshot.getJSONObject("governor");
    JSONObject mission=firstSnapshot.getJSONObject("mission");
    if("PASS".equals(decision.optString("status"))){

@@ -6,7 +6,7 @@ import android.os.*;
 import java.util.concurrent.*;
 import org.json.*;
 
-/** User-authorized foreground resource heartbeat. No model generation or sensor recording. */
+/** User-authorized foreground heartbeat and bounded private Bodega indexing. */
 public final class Monitor extends Service {
  static volatile boolean running=false;
  static volatile String snapshot="{}";
@@ -19,11 +19,40 @@ public final class Monitor extends Service {
  private JSONObject mission=new JSONObject();
  private JSONObject qualia=new JSONObject();
  private JSONObject life=new JSONObject();
+ private JSONObject bodega=new JSONObject();
+ private static volatile String bodegaToken="";
+ static final java.util.concurrent.locks.ReentrantLock profileLock=new java.util.concurrent.locks.ReentrantLock(true);
+ static void authorizeBodega(String token){bodegaToken=token==null?"":token;}
+ static void revokeBodega(){bodegaToken="";snapshot="{}";}
+ public static final class BodegaPermit {
+  private final Monitor service;
+  private final String token;
+  BodegaPermit(Monitor service,String token){this.service=service;this.token=token;}
+  public boolean allowed(){return !token.isEmpty()&&token.equals(bodegaToken)&&authorizedInProcess&&running&&requested(service)&&!ResidentOverlay.appVisible&&!Thread.currentThread().isInterrupted();}
+ }
+ private JSONObject bodegaTick(JSONObject reading)throws JSONException{
+  String token=bodegaToken;
+  BodegaPermit permit=new BodegaPermit(this,token);
+  if(!permit.allowed())return new JSONObject().put("status","PAUSED").put("reason","foreground_or_session_unavailable");
+  if(profileLock.hasQueuedThreads()||!profileLock.tryLock())return new JSONObject().put("status","PAUSED").put("reason","interactive_priority");
+  try{
+   if(!permit.allowed())return new JSONObject().put("status","PAUSED").put("reason","authorization_changed");
+   if(!"PASS".equals(governorDecision(reading).optString("status")))
+    return new JSONObject().put("status","BLOCKED").put("reason","resource_governor");
+   String root=new java.io.File(getFilesDir(),"local-profiles-v1").getAbsolutePath();
+   Object transport=new co.wataboo.triade.standalone.ProviderTransport(getApplicationContext());
+   String raw=com.chaquo.python.Python.getInstance().getModule("semantic_memory").callAttr("resident_step_json",root,token,transport,permit).toString();
+   JSONObject result=new JSONObject(raw);
+   if(!permit.allowed())return new JSONObject().put("status","PAUSED").put("reason","authorization_changed");
+   return result.put("source","foreground_supervisor").put("observed_at_ms",System.currentTimeMillis());
+  }catch(Exception|LinkageError e){return new JSONObject().put("status","BLOCKED").put("reason",e.getClass().getSimpleName());}
+  finally{profileLock.unlock();}
+ }
  private long lastMissionAttempt=-300000L;
  private long lastMetabolicAttempt=-60000L;
  static boolean requested(Context c){return c.getSharedPreferences("local_supervisor",0).getBoolean("enabled",false);}
  static void setRequested(Context c,boolean enabled){
-  authorizedInProcess=enabled;
+  authorizedInProcess=enabled;if(!enabled)revokeBodega();
   c.getSharedPreferences("local_supervisor",0).edit().putBoolean("enabled",enabled).commit();
  }
  // Called only by the existing foreground supervisor. No chat, documents,
@@ -149,6 +178,9 @@ public final class Monitor extends Service {
    }
    if(!requested(this)||!running||Thread.currentThread().isInterrupted())return;
    if(!authorizedInProcess){metabolic=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");governor=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");}
+   bodega=bodegaTick(j);
+   if(!requested(this)||!running||Thread.currentThread().isInterrupted())return;
+   j.put("bodega",authorizedInProcess&&!bodegaToken.isEmpty()?bodega:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
    j.put("metabolic",metabolic);
    j.put("governor",governor);
    j.put("mission",authorizedInProcess?mission:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
@@ -162,6 +194,6 @@ public final class Monitor extends Service {
   if((intent!=null&&"STOP".equals(intent.getAction()))||!requested(this)){setRequested(this,false);ResidentOverlay.setRequested(this,false);stopSelf();return START_NOT_STICKY;}
   return START_STICKY;
  }
- @Override public void onDestroy(){running=false;authorizedInProcess=false;snapshot="{}";awakeUntil=0;if(overlay!=null)overlay.close();if(executor!=null)executor.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){running=false;authorizedInProcess=false;revokeBodega();awakeUntil=0;if(overlay!=null)overlay.close();if(executor!=null)executor.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
  @Override public IBinder onBind(Intent intent){return null;}
 }

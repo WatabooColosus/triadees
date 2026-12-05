@@ -235,12 +235,14 @@ def auto_status(con, owner):
     }
 
 
-def auto_step(root, token, transport):
+def auto_step(root, token, transport, permit=None):
     # No write transaction held during model execution. Revalidate owner,
     # consent and source text after embedding, before committing one vector.
     from local_profiles import _connect, _owner
 
     owner = _owner(root, token)
+    if permit is not None and not permit.allowed():
+        return {"status": "PAUSED", "reason": "authorization_changed"}
     with closing(_connect(root)) as con:
         state = auto_status(con, owner)
         if not state["enabled"]:
@@ -280,11 +282,17 @@ def auto_step(root, token, transport):
         or not 0 <= thermal < 3
     ):
         return {**state, "status": "BLOCKED", "reason": "resource_limits"}
+    if permit is not None and not permit.allowed():
+        return {"status": "PAUSED", "reason": "authorization_changed"}
     text = row["question"]
     vector = struct.pack("<768f", *embed(transport, "document", text))
     with closing(_connect(root)) as con, con:
         con.execute("BEGIN IMMEDIATE")
-        if _owner(root, token) != owner or not auto_status(con, owner)["enabled"]:
+        if (
+            (permit is not None and not permit.allowed())
+            or _owner(root, token) != owner
+            or not auto_status(con, owner)["enabled"]
+        ):
             return {"status": "PAUSED", "reason": "authorization_changed"}
         current = con.execute(
             "SELECT t.question FROM turns t JOIN conversations c "
@@ -302,3 +310,14 @@ def auto_step(root, token, transport):
         if added:
             con.execute("DELETE FROM semantic_observation WHERE owner=?", (owner,))
         return {**auto_status(con, owner), "status": "PASS", "added": added}
+
+
+def resident_step_json(root, token, transport, permit):
+    """One bounded, account-scoped step; no question text in service evidence."""
+    if permit is None or not permit.allowed():
+        return json.dumps({"status": "PAUSED", "reason": "authorization_changed"})
+    try:
+        result = auto_step(root, token, transport, permit)
+    except PermissionError:
+        result = {"status": "PAUSED", "reason": "session_revoked"}
+    return json.dumps({**result, "scope": "authenticated_resident_idle"})

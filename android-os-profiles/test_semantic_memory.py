@@ -320,3 +320,53 @@ class SemanticMemoryTests(unittest.TestCase):
                     [row[0] for row in con.execute("SELECT turn FROM semantic_turns")],
                     ["short"],
                 )
+
+    def test_resident_permit_revoked_during_embedding(self):
+        from semantic_memory import resident_step_json
+
+        class Permit:
+            active = True
+
+            def allowed(self):
+                return self.active
+
+        class AutoTransport(Transport):
+            def metabolicSensors(self):
+                return json.dumps({"ram_available_mb": 4096, "thermal": 0})
+
+            def nomicVector(self, role, text):
+                permit.active = False
+                return super().nomicVector(role, text)
+
+        with tempfile.TemporaryDirectory() as root:
+            permit = Permit()
+            transport = AutoTransport()
+            token = json.loads(
+                dispatch(
+                    root,
+                    "",
+                    "localRegister",
+                    json.dumps(
+                        {"username": "resident", "password": "test-only-pass"}
+                    ),
+                    transport,
+                )
+            )["token"]
+            cid = json.loads(dispatch(root, token, "localNew", "{}", transport))["id"]
+            with closing(_connect(root)) as con, con:
+                con.execute(
+                    "INSERT INTO turns(id,conversation,question,status) "
+                    "VALUES (?,?,?,'completed')",
+                    ("pending", cid, "batería"),
+                )
+            result = json.loads(resident_step_json(root, token, transport, permit))
+            self.assertEqual(result["status"], "PAUSED")
+            with closing(_connect(root)) as con:
+                self.assertEqual(
+                    con.execute("SELECT count(*) FROM semantic_turns").fetchone()[0],
+                    0,
+                )
+            self.assertEqual(
+                json.loads(resident_step_json(root, token, transport, permit))["status"],
+                "PAUSED",
+            )
