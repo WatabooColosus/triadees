@@ -30,7 +30,8 @@ public final class PhysiologyActivity extends Activity{
     private Button downloadModel,importModel,cancelModel;
     private TextView runnerResult,onboardingResult;
     private EditText subject,object,sourceRef;
-    private Button onboard,curriculum;
+    private Button onboard,curriculum,withdrawCurriculum;
+    private Spinner curriculumChoice;
     private TextView status,central,hypo,resources,missions,answer;
     private EditText query;
     private CheckBox allowBlood;
@@ -114,10 +115,18 @@ public final class PhysiologyActivity extends Activity{
             }
             startService(new Intent(this,PhysiologyService.class).setAction(PhysiologyService.ONBOARD).putExtra("proposal",a+"\t"+b+"\tuser-source:"+src));
         });
-        curriculum=button("curriculum","Evaluar currículo de geometría v1",v->new android.app.AlertDialog.Builder(this)
-            .setTitle("Formativa · geometría inicial")
-            .setMessage("Propuestas de OpenStax 10.4, contrastadas con definiciones de MathWorld. La evaluación local mide respuestas directas, transferencia y control. No se verifican nuevas fuentes en línea.")
-            .setNegativeButton("Cancelar",null).setPositiveButton("Evaluar",(d,k)->action(PhysiologyService.CURRICULUM)).show());
+        curriculumChoice=new Spinner(this);
+        curriculumChoice.setTag("curriculumChoice");
+        curriculumChoice.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Geometría v1","Conjuntos numéricos v1"}));
+        body.addView(curriculumChoice);
+        curriculum=button("curriculum","Evaluar currículo seleccionado",v->new android.app.AlertDialog.Builder(this)
+            .setTitle("Formativa · currículo revisado")
+            .setMessage("Currículo fijo de OpenStax y MathWorld. Se evalúan relaciones directas, transferencia y control. No se verifican nuevas fuentes en línea.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Evaluar",(d,k)->catalogAction(PhysiologyService.CURRICULUM)).show());
+        withdrawCurriculum=button("withdrawCurriculum","Retirar primera relación del currículo",v->new android.app.AlertDialog.Builder(this)
+            .setTitle("Retirar evidencia")
+            .setMessage("Se retirará la primera relación revisada del currículo seleccionado. No se borra el historial de evaluación.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Retirar",(d,k)->catalogAction(PhysiologyService.WITHDRAW_CURRICULUM)).show());
         onboardingResult=section("onboardingResult","ENTREGA A FORMATIVA");
         body=pages[1];central=section("central","CENTRAL · RED NEURONAL");
         body.addView(text("Conversación cognitiva local",16,GREEN));
@@ -172,6 +181,10 @@ public final class PhysiologyActivity extends Activity{
         EditText field=new EditText(this);field.setTag(tag);field.setSingleLine(true);field.setHint(hint);
         field.setTextColor(FG);field.setHintTextColor(MUTED);field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(64)});
         body.addView(field);return field;
+    }
+    private void catalogAction(String action){
+        if(usable()&&!PhysiologyService.onboardingPending())
+            startService(new Intent(this,PhysiologyService.class).setAction(action).putExtra("catalog",curriculumChoice.getSelectedItemPosition()==0?"geometry-v1":"numbers-v1"));
     }
     private void openSettings(String action,boolean packageUri){
         if(!LocalIdentity.unlocked(this))return;
@@ -238,7 +251,7 @@ public final class PhysiologyActivity extends Activity{
         minimize.setEnabled(ready);
         start.setEnabled(authenticated&&("stopped".equals(state)||"failed".equals(state)));stop.setEnabled(authenticated&&!"stopped".equals(state));
         learn.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.queryPending());cancel.setEnabled(ready&&!PhysiologyService.queryPending());send.setEnabled(ready&&!PhysiologyService.queryPending());allowBlood.setEnabled(ready&&!PhysiologyService.queryPending());diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending()&&!PhysiologyService.queryPending());
-        onboard.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());curriculum.setEnabled(onboard.isEnabled());
+        onboard.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());curriculum.setEnabled(onboard.isEnabled());withdrawCurriculum.setEnabled(onboard.isEnabled());
         onboardingResult.setText(ready?PhysiologyService.onboardingResult():"Sin lectura actual");
         if(!ready){
             central.setText("Sin lectura actual");hypo.setText("Sin lectura actual");missions.setText("Sin lectura actual");resources.setText("Sin lectura actual");answer.setText(authenticated&&PhysiologyService.queryPending()?"Interpretación en curso":"Sin consulta disponible");route.setText(authenticated&&PhysiologyService.queryPending()?"Blood · interpretación":"Sin lectura actual");runnerResult.setText("Sin lectura actual");return;

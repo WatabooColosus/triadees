@@ -7,7 +7,7 @@ use triade_core::{ontology::{Triple,Relation,Polarity,Answer},hybrid::ResultKind
 fn t(a:&str,b:&str)->Triple{Triple{subject:a.into(),relation:Relation::IsA,object:b.into()}}
 fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
     let scope="android-cognitive-lab";
-    let g=Grants{scope,query:true,learning:matches!(op,1|3|4|6|18|19),diagnostic:op==9};
+    let g=Grants{scope,query:true,learning:matches!(op,1|3|4|6|18|19|20),diagnostic:op==9};
     let admin=GovernanceGrant{scope,authorized:true};
     if op==10{return resident_requests(Path::new(root));}
     if op==12||op==14{
@@ -42,11 +42,12 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
     }
     // Diagnostic operation is explicitly resident-only; never creates a
     // temporary Central merely to execute this effect.
-    with_central(Path::new(root),g,matches!(op,9|18|19),|c|match op{
+    with_central(Path::new(root),g,matches!(op,9|18|19|20),|c|match op{
         19=>{
-            let receipt=c.teach_geometry_v1(g).map_err(|_|())?;
+            let receipt=c.teach_curriculum(g,if input.is_empty(){"geometry-v1"}else{input}).map_err(|_|())?;
             if receipt.starts_with("ImprovedExperimental:1/4/4:transfer=1/2:reviewed=2:regressions=0:model_calls=0"){Ok(1)}else{Ok(0)}
         }
+        20=>{c.withdraw_curriculum_edge(g,admin,input).map_err(|_|())?;Ok(0)}
         18=>{
             let fields:Vec<_>=input.split('\t').collect();
             let [subject,object,source]=fields.as_slice() else{return Err(());};
@@ -121,7 +122,7 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
 pub unsafe extern "C" fn triade_cognitive_call(root:*const u8,root_len:usize,op:i32,authorized:i32,
     reference:*const u8,reference_len:usize,input:*const u8,input_len:usize)->i32{
     if authorized!=1{return -1;}
-    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=19).contains(&op){return -2;}
+    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=20).contains(&op){return -2;}
     catch_unwind(AssertUnwindSafe(||{
         let decode=|p:*const u8,n:usize|->Result<String,()>{
             let b=unsafe{std::slice::from_raw_parts(p,n)};

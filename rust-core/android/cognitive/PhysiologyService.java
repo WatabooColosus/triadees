@@ -13,6 +13,7 @@ public final class PhysiologyService extends Service{
     private static volatile boolean presenceVisible;
     static boolean presenceVisible(){return presenceVisible;}
     static void presenceChanged(boolean visible){presenceVisible=visible;}
+    static final String WITHDRAW_CURRICULUM="co.wataboo.triade.cognitivelab.WITHDRAW_CURRICULUM";
     static final String CURRICULUM="co.wataboo.triade.cognitivelab.CURRICULUM";
     static final String ONBOARD="co.wataboo.triade.cognitivelab.ONBOARD";
     private static volatile boolean onboardingPending;
@@ -79,16 +80,21 @@ public final class PhysiologyService extends Service{
             if(SHOW_PRESENCE.equals(intent.getAction()))presence.show();else presence.hide();
             return START_NOT_STICKY;
         }
-        if(intent!=null&&CURRICULUM.equals(intent.getAction())){
+        if(intent!=null&&(CURRICULUM.equals(intent.getAction())||WITHDRAW_CURRICULUM.equals(intent.getAction()))){
             if(!active){stopSelf();return START_NOT_STICKY;}
             if(onboardingPending||diagnosticPending||queryPending)return START_NOT_STICKY;
             final long session=LocalIdentity.session(this);
             if(session==0)return START_NOT_STICKY;
-            onboardingPending=true;onboardingResult="Formativa · evaluando currículo";
+            final boolean withdraw=WITHDRAW_CURRICULUM.equals(intent.getAction());
+            final String catalogId=intent.getStringExtra("catalog");
+            final String id=catalogId==null?"geometry-v1":catalogId;
+            if(!id.equals("geometry-v1")&&!id.equals("numbers-v1"))return START_NOT_STICKY;
+            onboardingPending=true;onboardingResult=withdraw?"Retirando evidencia":"Formativa · evaluando currículo";
             worker.post(()->{
                 try{
                     if(!active||!opened||LocalIdentity.session(this)!=session){onboardingResult="No autorizado";return;}
-                    int code=bridge.call(19,true,"","");
+                    int code=bridge.call(withdraw?20:19,true,"",id);
+                    if(withdraw){onboardingResult=code==0?"Primera relación retirada · las deducciones se recalculan":"Retirada no confirmada · código "+code;return;}
                     onboardingResult=code==1?"Currículo evaluado · 1/4 → 4/4 · transferencia 1 · 2 relaciones revisadas":"Sin mejora nueva verificada · código "+code;
                 }finally{onboardingPending=false;}
             });

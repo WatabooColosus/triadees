@@ -8,6 +8,7 @@ pub mod metabolism;
 pub mod ontology_store;
 pub mod physiology;
 pub mod runtime;
+mod curriculum_catalog;
 pub mod neuron_registry;
 pub mod hypothalamic_runtime;
 

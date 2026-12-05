@@ -257,10 +257,17 @@ public final class CognitiveInstrumentation extends Instrumentation {
         runOnMainSync(a::startPulse);
         await(()->"running".equals(PhysiologyService.state())&&PhysiologyService.snapshot()!=null,"curriculum reopen");
         eq(b.call(2,true,"curriculum:retained","¿cuadrado es una clase de cuadrilatero?"),11);
+        runOnMainSync(()->getTargetContext().startService(new android.content.Intent(getTargetContext(),PhysiologyService.class).setAction(PhysiologyService.CURRICULUM).putExtra("catalog","numbers-v1")));
+        await(()->!PhysiologyService.onboardingPending()&&visible(a,"onboardingResult").startsWith("Currículo evaluado"),"numbers assessment");
+        eq(b.call(2,true,"numbers:transfer","¿entero es un tipo de real?"),11);
+        runOnMainSync(()->getTargetContext().startService(new android.content.Intent(getTargetContext(),PhysiologyService.class).setAction(PhysiologyService.WITHDRAW_CURRICULUM).putExtra("catalog","numbers-v1")));
+        await(()->visible(a,"onboardingResult").startsWith("Primera relación retirada"),"withdrawal");
+        eq(b.call(2,true,"numbers:withdrawn","¿entero es un tipo de real?"),10);
+        eq(b.call(2,true,"numbers:remaining","¿racional es un tipo de real?"),11);
         runOnMainSync(a::stopPulse);
         await(()->"stopped".equals(PhysiologyService.state()),"curriculum final stop");
         runOnMainSync(a::finish);
-        result.putString("central","FORMATIVE_CURRICULUM_PASS baseline=1/4 post=4/4 transfer=1 reviewed=2 regressions=0 retained=true model_calls=0 runtime_web=false production=false");
+        result.putString("central","FORMATIVE_CURRICULUM_PASS baseline=1/4 post=4/4 transfer=1 reviewed=2 regressions=0 retained=true model_calls=0 runtime_web=false production=false\nCURRICULUM_CATALOG_PASS curricula=2 transfer=true withdrawal=true remaining_edge=true production=false");
     }
     @Override public void onStart(){
         Bundle result=new Bundle();
