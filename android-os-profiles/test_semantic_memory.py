@@ -223,3 +223,53 @@ class SemanticMemoryTests(unittest.TestCase):
             self.assertEqual(len(op(a, "localHistory", id=cid)["turns"]), 3)
             with self.assertRaises(PermissionError):
                 op("", "localDiagnostic", command="memory.clear")
+
+
+    def test_auto_index_backlog_privacy_pause_and_recovery(self):
+        class AutoTransport(Transport):
+            def metabolicSensors(self):
+                return json.dumps({"ram_available_mb": 4096, "thermal": 0})
+
+        with tempfile.TemporaryDirectory() as root:
+            transport = AutoTransport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            token = op(
+                "", "localRegister", username="automatic", password="test-only-pass"
+            )["token"]
+            cid = op(token, "localNew")["id"]
+            op(token, "localSend", id=cid, text="Me llamo Valeria")
+            op(token, "localSend", id=cid, text="Privado", use_memory=False)
+            state = op(token, "localStatus")["memory_auto"]
+            self.assertEqual(state["pending"], 1)
+            self.assertEqual(
+                op(token, "localDiagnostic", command="memory.auto")["added"], 1
+            )
+            self.assertEqual(
+                op(token, "localDiagnostic", command="memory.auto")["added"], 0
+            )
+            self.assertEqual(
+                op(token, "localDiagnostic", command="memory.index", id=cid)["added"],
+                0,
+            )
+            op(token, "localDiagnostic", command="memory.clear")
+            self.assertEqual(
+                op(token, "localDiagnostic", command="memory.auto")["status"], "PAUSED"
+            )
+            op(token, "localLogout")
+            token = op(
+                "", "localLogin", username="automatic", password="test-only-pass"
+            )["token"]
+            self.assertFalse(op(token, "localStatus")["memory_auto"]["enabled"])
+            op(token, "localDiagnostic", command="memory.auto.resume")
+            self.assertEqual(
+                op(token, "localDiagnostic", command="memory.auto")["added"], 1
+            )
+            hits = op(token, "localDiagnostic", command="memory.search", text="Valeria")[
+                "hits"
+            ]
+            self.assertEqual([h["question"] for h in hits], ["Me llamo Valeria"])

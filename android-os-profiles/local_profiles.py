@@ -46,6 +46,11 @@ def _connect(root):
             turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
             model_sha TEXT NOT NULL, text_sha TEXT NOT NULL, vector BLOB NOT NULL,
             PRIMARY KEY(owner,turn,model_sha));
+        CREATE TABLE IF NOT EXISTS memory_excluded(
+            turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS memory_auto_settings(
+            owner TEXT PRIMARY KEY REFERENCES accounts(id), enabled INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS memory_auto_migrations(name TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS semantic_observation(
             owner TEXT PRIMARY KEY REFERENCES accounts(id),
             evidence TEXT NOT NULL);
@@ -61,6 +66,22 @@ def _connect(root):
         CREATE TABLE IF NOT EXISTS auth_attempts(
             name TEXT PRIMARY KEY, failed INTEGER NOT NULL, locked_until INTEGER NOT NULL);
     """)
+    # V127 recorded explicit recall opt-out in evidence, not a separate field.
+    # Preserve known opt-outs during migration, including prior manual vectors.
+    with con:
+        if con.execute(
+            "INSERT OR IGNORE INTO memory_auto_migrations VALUES ('privacy_v1')"
+        ).rowcount:
+            con.execute(
+                "INSERT OR IGNORE INTO memory_excluded SELECT id FROM turns "
+                "WHERE CASE WHEN json_valid(evidence) THEN "
+                "json_extract(evidence,'$.recall.state')='not_requested' ELSE 0 END"
+            )
+            con.execute(
+                "DELETE FROM semantic_turns WHERE turn IN "
+                "(SELECT turn FROM memory_excluded)"
+            )
+            con.execute("DELETE FROM semantic_observation")
     return con
 
 
@@ -201,6 +222,8 @@ def _send(root, token, ident, question, transport, use_memory=True):
             "INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'pending')",
             (turn, ident, question),
         )
+        if use_memory is not True:
+            con.execute("INSERT INTO memory_excluded VALUES (?)", (turn,))
     observed = []
     recall = []
     recall_state = "not_requested"
@@ -527,12 +550,31 @@ def dispatch(root, token, op, raw, transport=None):
             )
         elif op == "localDiagnostic":
             command = args.get("command")
-            if command in {"memory.index", "memory.search", "memory.clear"}:
+            if command == "memory.auto":
+                import semantic_memory
+
+                try:
+                    result = semantic_memory.auto_step(root, token, transport)
+                except Exception as exc:  # noqa: BLE001
+                    result = {"status": "BLOCKED", "reason": type(exc).__name__}
+            elif command == "memory.auto.resume":
+                with closing(_connect(root)) as con, con:
+                    con.execute(
+                        "INSERT OR REPLACE INTO memory_auto_settings VALUES (?,1)",
+                        (owner,),
+                    )
+                result = {"status": "PASS", "enabled": True}
+            elif command in {"memory.index", "memory.search", "memory.clear"}:
                 import semantic_memory
 
                 with closing(_connect(root)) as con, con:
                     if command == "memory.clear":
                         result = semantic_memory.clear(con, owner)
+                        con.execute(
+                            "INSERT OR REPLACE INTO memory_auto_settings VALUES (?,0)",
+                            (owner,),
+                        )
+                        result["auto_enabled"] = False
                     elif command == "memory.index":
                         con.execute("BEGIN IMMEDIATE")
                         result = semantic_memory.index_batch(
@@ -669,7 +711,10 @@ def dispatch(root, token, op, raw, transport=None):
                         "SELECT evidence FROM semantic_observation WHERE owner=?",
                         (owner,),
                     ).fetchone()
+                    import semantic_memory
+
                     result = {
+                        "memory_auto": semantic_memory.auto_status(con, owner),
                         "cognitive_diagnostic": (
                             json.loads(cognition[0]) if cognition else None
                         ),

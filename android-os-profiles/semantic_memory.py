@@ -1,6 +1,6 @@
-"""Explicit per-account semantic search over user-authored completed turns.
+"""Per-account semantic search and bounded auto-indexing of user-authored turns.
 
-No generated answers indexed, no implicit retrieval into prompts, no network.
+No generated answers indexed, no network, no index of explicitly excluded turns.
 """
 
 import hashlib
@@ -9,6 +9,7 @@ import math
 import re
 import struct
 import unicodedata
+from contextlib import closing
 
 MODEL_SHA = "b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22"
 DIM = 768
@@ -57,7 +58,8 @@ def index_batch(con, owner, cid, transport):
     rows = con.execute(
         "SELECT t.id,t.question FROM turns t JOIN conversations c "
         "ON c.id=t.conversation WHERE c.owner=? AND c.id=? "
-        "AND t.status='completed' AND NOT EXISTS (SELECT 1 FROM semantic_turns s "
+        "AND t.status='completed' AND NOT EXISTS (SELECT 1 FROM memory_excluded e "
+        "WHERE e.turn=t.id) AND NOT EXISTS (SELECT 1 FROM semantic_turns s "
         "WHERE s.owner=c.owner AND s.turn=t.id AND s.model_sha=?) "
         "ORDER BY t.rowid DESC LIMIT ?",
         (owner, cid, MODEL_SHA, min(BATCH, available)),
@@ -132,6 +134,7 @@ def lookup_declared_name(con, owner):
         "SELECT s.turn,s.text_sha,t.question,c.id FROM semantic_turns s "
         "JOIN turns t ON t.id=s.turn JOIN conversations c ON c.id=t.conversation "
         "WHERE s.owner=? AND c.owner=? AND s.model_sha=? AND t.status='completed' "
+        "AND NOT EXISTS (SELECT 1 FROM memory_excluded e WHERE e.turn=t.id) "
         "ORDER BY t.rowid DESC LIMIT ?",
         (owner, owner, MODEL_SHA, CAP),
     ).fetchall()
@@ -164,7 +167,8 @@ def search(con, owner, text, transport):
     rows = con.execute(
         "SELECT s.turn,s.text_sha,s.vector,t.question,c.id,c.title FROM semantic_turns s "
         "JOIN turns t ON t.id=s.turn JOIN conversations c ON c.id=t.conversation "
-        "WHERE s.owner=? AND c.owner=? AND s.model_sha=? AND t.status='completed' LIMIT ?",
+        "WHERE s.owner=? AND c.owner=? AND s.model_sha=? AND t.status='completed' "
+        "AND NOT EXISTS (SELECT 1 FROM memory_excluded e WHERE e.turn=t.id) LIMIT ?",
         (owner, owner, MODEL_SHA, CAP),
     ).fetchall()
     hits = []
@@ -195,3 +199,85 @@ def search(con, owner, text, transport):
 def clear(con, owner):
     deleted = con.execute("DELETE FROM semantic_turns WHERE owner=?", (owner,)).rowcount
     return {"status": "PASS", "deleted": deleted}
+
+
+def auto_status(con, owner):
+    setting = con.execute(
+        "SELECT enabled FROM memory_auto_settings WHERE owner=?", (owner,)
+    ).fetchone()
+    eligible = con.execute(
+        "SELECT count(*) FROM turns t JOIN conversations c ON c.id=t.conversation "
+        "WHERE c.owner=? AND t.status='completed' AND NOT EXISTS "
+        "(SELECT 1 FROM memory_excluded e WHERE e.turn=t.id)",
+        (owner,),
+    ).fetchone()[0]
+    indexed = count(con, owner)
+    return {
+        "enabled": setting is None or setting[0] == 1,
+        "eligible": eligible,
+        "indexed": indexed,
+        "pending": max(0, eligible - indexed),
+        "capacity": CAP,
+        "scope": "authenticated_foreground_idle",
+    }
+
+
+def auto_step(root, token, transport):
+    # No write transaction held during model execution. Revalidate owner,
+    # consent and source text after embedding, before committing one vector.
+    from local_profiles import _connect, _owner
+
+    owner = _owner(root, token)
+    with closing(_connect(root)) as con:
+        state = auto_status(con, owner)
+        if not state["enabled"]:
+            return {**state, "status": "PAUSED", "reason": "index_paused"}
+        if state["pending"] == 0:
+            return {**state, "status": "PASS", "added": 0}
+        if state["indexed"] >= CAP:
+            return {**state, "status": "BLOCKED", "reason": "index_capacity"}
+        row = con.execute(
+            "SELECT t.id,t.question FROM turns t JOIN conversations c "
+            "ON c.id=t.conversation WHERE c.owner=? AND t.status='completed' "
+            "AND NOT EXISTS (SELECT 1 FROM memory_excluded e WHERE e.turn=t.id) "
+            "AND NOT EXISTS (SELECT 1 FROM semantic_turns s WHERE s.owner=c.owner "
+            "AND s.turn=t.id AND s.model_sha=?) ORDER BY t.rowid LIMIT 1",
+            (owner, MODEL_SHA),
+        ).fetchone()
+    if row is None:
+        return {**state, "status": "BLOCKED", "reason": "pending_unavailable"}
+    if not callable(getattr(transport, "metabolicSensors", None)):
+        return {**state, "status": "BLOCKED", "reason": "telemetry_unavailable"}
+    reading = json.loads(str(transport.metabolicSensors()))
+    ram = reading.get("ram_available_mb")
+    thermal = reading.get("thermal")
+    if (
+        not isinstance(ram, (int, float))
+        or not math.isfinite(ram)
+        or ram < 1536
+        or type(thermal) is not int
+        or not 0 <= thermal < 3
+    ):
+        return {**state, "status": "BLOCKED", "reason": "resource_limits"}
+    text = row["question"]
+    vector = struct.pack("<768f", *embed(transport, "document", text))
+    with closing(_connect(root)) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        if _owner(root, token) != owner or not auto_status(con, owner)["enabled"]:
+            return {"status": "PAUSED", "reason": "authorization_changed"}
+        current = con.execute(
+            "SELECT t.question FROM turns t JOIN conversations c "
+            "ON c.id=t.conversation WHERE c.owner=? AND t.id=? "
+            "AND t.status='completed' AND NOT EXISTS "
+            "(SELECT 1 FROM memory_excluded e WHERE e.turn=t.id)",
+            (owner, row["id"]),
+        ).fetchone()
+        if current is None or current[0] != text or count(con, owner) >= CAP:
+            return {"status": "BLOCKED", "reason": "source_changed_or_capacity"}
+        added = con.execute(
+            "INSERT OR IGNORE INTO semantic_turns VALUES (?,?,?,?,?)",
+            (owner, row["id"], MODEL_SHA, digest(text), vector),
+        ).rowcount
+        if added:
+            con.execute("DELETE FROM semantic_observation WHERE owner=?", (owner,))
+        return {**auto_status(con, owner), "status": "PASS", "added": added}

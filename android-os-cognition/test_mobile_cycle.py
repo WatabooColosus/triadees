@@ -125,6 +125,24 @@ class MobileCycleTests(unittest.TestCase):
         self.assertIn("contexto semántico opcional", r["response"])
         self.assertEqual(self.calls, [])
 
+    def test_human_identity_and_echo_rejection(self):
+        r = run_slice(self.root, "Tú eres humano?", self.provider)
+        self.assertEqual(r["status"], "policy")
+        self.assertIn("No soy humano", r["response"])
+        self.assertEqual(self.calls, [])
+
+        def echo(system, prompt, limit):
+            raw = json.loads(self.transport(system, prompt, limit))
+            raw["response"] = "¿Cuéntame sobre montañas?"
+            return json.dumps(raw)
+
+        r = run_slice(
+            self.root, "Cuéntame sobre montañas", AndroidNativeProvider(echo)
+        )
+        self.assertEqual(r["status"], "blocked")
+        self.assertEqual(r["reason"], "response_echo")
+        self.assertNotIn("response", r)
+
     def test_invalid_input_no_transport(self):
         for text in ("", "ñ" * 257, "<|im_start|>", "hola\x00"):
             with self.subTest(text=text), self.assertRaises(ValueError):
