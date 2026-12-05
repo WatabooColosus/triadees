@@ -32,3 +32,8 @@ The second import diagnostic located the remaining eager worker dependency in
 snapshot is requested. No receipt validators are removed or weakened. The
 original education lifecycle test job passed; native teaching and native
 Full Runner remain separate gates.
+
+The third import diagnostic reached `triade.core.context_engine`; defer the
+worker dependency until a living-context snapshot actually requests it.
+The original Runner and education jobs still passed independently. This is
+import isolation, not a substitute for an operational native worker engine.

@@ -20,6 +20,7 @@ assert WorkerStateStore is CanonicalStore
 assert 'triade.workers.worker_loop' not in sys.modules
 assert 'triade.workers.background_service' not in sys.modules
 from triade.services.supervisor import InternalRuntimeSupervisor
+from triade.core.context_engine import build_living_context_for_chat
 assert 'triade.workers.worker_loop' not in sys.modules
 assert 'triade.workers.background_service' not in sys.modules
 from triade.workers import WorkerLoop, WorkerBackgroundService

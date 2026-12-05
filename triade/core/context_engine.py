@@ -21,7 +21,6 @@ from triade.models.hardware_profile import HardwareProfiler
 from triade.models.model_router import ModelRouter
 from triade.models.ollama_client import OllamaClient
 from triade.qualia.bus import QualiaBus
-from triade.workers.background_service import WorkerBackgroundService
 
 
 def _latest_dict(items: list[Any]) -> dict[str, Any] | None:
@@ -36,6 +35,8 @@ def build_living_context_for_chat(
     limit: int = 10,
 ) -> dict[str, Any]:
     """Construye el contexto vivo interno para chat y API."""
+    # Inspect the actual worker service only when building a living snapshot.
+    from triade.workers.background_service import WorkerBackgroundService
 
     db_path = Path(db_path)
     runs_dir = Path(runs_dir)

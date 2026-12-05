@@ -2,7 +2,7 @@ name: Triade OS original Full Runner readiness
 on:
   push:
     branches: [android-os-convergence, android-full-functional-lab, android-neuron-teaching-lab]
-    paths: ['android-os-full/**','triade/services/supervisor.py','triade/workers/**','triade/neurons/**','tests/test_worker_lazy_imports.py','.github/workflows/android-os-full-readiness.yml']
+    paths: ['android-os-full/**','triade/services/supervisor.py','triade/core/context_engine.py','triade/workers/**','triade/neurons/**','tests/test_worker_lazy_imports.py','.github/workflows/android-os-full-readiness.yml']
   workflow_dispatch:
 permissions:
   contents: read
