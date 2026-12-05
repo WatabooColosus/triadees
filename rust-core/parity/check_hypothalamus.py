@@ -5,8 +5,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
 from triade.core.contracts import InputPacket
 from triade.core.hypothalamus import Hypothalamus
+
 
 def main():
     cases = [" ".join(parts) for parts in itertools.product(

@@ -1,7 +1,9 @@
 """Original neuron status/effect matrix projection."""
 import subprocess
 import sys
-from triade.core.contracts import NEURON_STATUS_EFFECTS, IDENTITY_CORE_FORBIDDEN_EFFECTS
+
+from triade.core.contracts import IDENTITY_CORE_FORBIDDEN_EFFECTS, NEURON_STATUS_EFFECTS
+
 
 statuses = ("candidate", "experimental", "active_assistant", "trusted_worker",
             "stable", "rejected", "needs_changes")
