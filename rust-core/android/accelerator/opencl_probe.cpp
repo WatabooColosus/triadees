@@ -1,0 +1,104 @@
+// One-shot OpenCL public loader probe. No model, no vendor path bypass.
+#define CL_TARGET_OPENCL_VERSION 120
+#include <CL/cl.h>
+#include <dlfcn.h>
+#include <cstdio>
+#include <cstring>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+struct Api {
+    void* lib=nullptr;
+#define FN(n) decltype(&n) n=nullptr
+    FN(clGetPlatformIDs); FN(clGetDeviceIDs); FN(clGetDeviceInfo);
+    FN(clCreateContext); FN(clCreateCommandQueue); FN(clCreateProgramWithSource);
+    FN(clBuildProgram); FN(clCreateKernel); FN(clCreateBuffer);
+    FN(clSetKernelArg); FN(clEnqueueNDRangeKernel); FN(clEnqueueReadBuffer);
+    FN(clReleaseMemObject); FN(clReleaseKernel); FN(clReleaseProgram);
+    FN(clReleaseCommandQueue); FN(clReleaseContext);
+#undef FN
+    bool open(){
+#ifdef __ANDROID__
+        lib=dlopen("libOpenCL.so",RTLD_NOW|RTLD_LOCAL);
+#else
+        lib=dlopen("libOpenCL.so.1",RTLD_NOW|RTLD_LOCAL);
+#endif
+        if(!lib)return false;
+#define LOAD(n) n=reinterpret_cast<decltype(n)>(dlsym(lib,#n));if(!n)return false
+        LOAD(clGetPlatformIDs);LOAD(clGetDeviceIDs);LOAD(clGetDeviceInfo);
+        LOAD(clCreateContext);LOAD(clCreateCommandQueue);LOAD(clCreateProgramWithSource);
+        LOAD(clBuildProgram);LOAD(clCreateKernel);LOAD(clCreateBuffer);
+        LOAD(clSetKernelArg);LOAD(clEnqueueNDRangeKernel);LOAD(clEnqueueReadBuffer);
+        LOAD(clReleaseMemObject);LOAD(clReleaseKernel);LOAD(clReleaseProgram);
+        LOAD(clReleaseCommandQueue);LOAD(clReleaseContext);
+#undef LOAD
+        return true;
+    }
+    ~Api(){if(lib)dlclose(lib);}
+};
+struct Objects {
+    Api& a; cl_context ctx=nullptr;cl_command_queue queue=nullptr;
+    cl_program program=nullptr;cl_kernel kernel=nullptr;cl_mem buffer=nullptr;
+    ~Objects(){if(buffer)a.clReleaseMemObject(buffer);if(kernel)a.clReleaseKernel(kernel);
+        if(program)a.clReleaseProgram(program);if(queue)a.clReleaseCommandQueue(queue);
+        if(ctx)a.clReleaseContext(ctx);}
+};
+static std::string info(Api& a,cl_device_id d,cl_device_info key){
+    char s[256]={};size_t n=0;
+    if(a.clGetDeviceInfo(d,key,sizeof(s),s,&n)!=CL_SUCCESS||n==0||n>sizeof(s)||s[n-1]!=0)return "unknown";
+    std::string result(s);
+    for(char& c:result)if(c<32||c>126||c=='"')c='_';
+    return result;
+}
+static int run(bool cpu_test){
+    Api a;
+    if(!a.open()){std::puts("OPENCL_NOT_VERIFIED reason=loader_or_symbols");return 2;}
+    cl_uint np=0;
+    if(a.clGetPlatformIDs(0,nullptr,&np)!=CL_SUCCESS||np==0||np>32){std::puts("OPENCL_NOT_VERIFIED reason=platform");return 3;}
+    std::vector<cl_platform_id> platforms(np);
+    if(a.clGetPlatformIDs(np,platforms.data(),nullptr)!=CL_SUCCESS)return 3;
+    const cl_device_type requested=cpu_test?CL_DEVICE_TYPE_CPU:CL_DEVICE_TYPE_GPU;
+    cl_device_id dev=nullptr;
+    for(auto platform:platforms){
+        if(a.clGetDeviceIDs(platform,requested,1,&dev,nullptr)==CL_SUCCESS&&dev)break;
+        dev=nullptr;
+    }
+    if(!dev){std::puts("OPENCL_NOT_VERIFIED reason=requested_device_absent");return 4;}
+    cl_device_type actual=0;cl_bool available=CL_FALSE,compiler=CL_FALSE;
+    if(a.clGetDeviceInfo(dev,CL_DEVICE_TYPE,sizeof(actual),&actual,nullptr)!=CL_SUCCESS||
+       !(actual&requested)||a.clGetDeviceInfo(dev,CL_DEVICE_AVAILABLE,sizeof(available),&available,nullptr)!=CL_SUCCESS||
+       a.clGetDeviceInfo(dev,CL_DEVICE_COMPILER_AVAILABLE,sizeof(compiler),&compiler,nullptr)!=CL_SUCCESS||
+       !available||!compiler){std::puts("OPENCL_NOT_VERIFIED reason=device_capability");return 5;}
+    Objects o{a};cl_int err=0;
+    o.ctx=a.clCreateContext(nullptr,1,&dev,nullptr,nullptr,&err);
+    if(!o.ctx||err!=CL_SUCCESS)return 6;
+    o.queue=a.clCreateCommandQueue(o.ctx,dev,0,&err);
+    if(!o.queue||err!=CL_SUCCESS)return 6;
+    const char* source="__kernel void sums(__global int* out,int x,int y){uint i=get_global_id(0);out[i]=x+y+(int)i;}";
+    o.program=a.clCreateProgramWithSource(o.ctx,1,&source,nullptr,&err);
+    if(!o.program||err!=CL_SUCCESS||a.clBuildProgram(o.program,1,&dev,"-cl-std=CL1.2",nullptr,nullptr)!=CL_SUCCESS)return 7;
+    o.kernel=a.clCreateKernel(o.program,"sums",&err);
+    if(!o.kernel||err!=CL_SUCCESS)return 7;
+    cl_int values[64]={},x=20,y=22;
+    o.buffer=a.clCreateBuffer(o.ctx,CL_MEM_WRITE_ONLY,sizeof(values),nullptr,&err);
+    if(!o.buffer||err!=CL_SUCCESS)return 8;
+    if(a.clSetKernelArg(o.kernel,0,sizeof(o.buffer),&o.buffer)!=CL_SUCCESS||
+       a.clSetKernelArg(o.kernel,1,sizeof(x),&x)!=CL_SUCCESS||
+       a.clSetKernelArg(o.kernel,2,sizeof(y),&y)!=CL_SUCCESS)return 8;
+    size_t count=64;
+    if(a.clEnqueueNDRangeKernel(o.queue,o.kernel,1,nullptr,&count,nullptr,0,nullptr,nullptr)!=CL_SUCCESS||
+       a.clEnqueueReadBuffer(o.queue,o.buffer,CL_TRUE,0,sizeof(values),values,0,nullptr,nullptr)!=CL_SUCCESS)return 9;
+    for(int j=0;j<64;++j)if(values[j]!=42+j){std::puts("OPENCL_NOT_VERIFIED reason=incorrect_compute");return 10;}
+    std::printf("OPENCL_COMPUTE_PASS device_type=%s vectors=64 first=%d last=%d name=\"%s\" vendor=\"%s\" driver=\"%s\" version=\"%s\" inference=false\n",
+        cpu_test?"CPU":"GPU",values[0],values[63],info(a,dev,CL_DEVICE_NAME).c_str(),info(a,dev,CL_DEVICE_VENDOR).c_str(),
+        info(a,dev,CL_DRIVER_VERSION).c_str(),info(a,dev,CL_DEVICE_VERSION).c_str());
+    return 0;
+}
+int main(int argc,char** argv){
+    if(argc==1)return run(false);
+#ifndef __ANDROID__
+    if(argc==2&&std::strcmp(argv[1],"--cpu-test")==0)return run(true);
+#endif
+    return 1;
+}

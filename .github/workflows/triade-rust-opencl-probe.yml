@@ -1,0 +1,65 @@
+name: Tríade OpenCL compute probe
+on:
+  push:
+    branches: [triade-rust-opencl-probe-lab]
+    paths: ['rust-core/**','.github/workflows/triade-rust-opencl-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Retrieve pinned headers and software runtime
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y pocl-opencl-icd ocl-icd-libopencl1
+          sdkmanager 'ndk;28.2.13676358'
+          mkdir -p target/opencl-probe/{headers,dist}
+          git -C target/opencl-probe/headers init -q
+          git -C target/opencl-probe/headers fetch --depth=1 https://github.com/KhronosGroup/OpenCL-Headers.git 669be0b6da0d23988025586045d9514d5a893bcd
+          git -C target/opencl-probe/headers checkout --detach FETCH_HEAD
+          test "$(git -C target/opencl-probe/headers rev-parse HEAD)" = 669be0b6da0d23988025586045d9514d5a893bcd
+      - name: Real software OpenCL calculation and no-GPU rejection
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -I target/opencl-probe/headers android/accelerator/opencl_probe.cpp -ldl -o target/opencl-probe/host
+          ICD=$(find /etc/OpenCL/vendors -iname '*pocl*.icd' -print -quit)
+          test -n "$ICD"
+          export OCL_ICD_VENDORS="$ICD"
+          timeout 60 target/opencl-probe/host --cpu-test | tee target/opencl-probe/dist/host-cpu.txt
+          grep -F 'OPENCL_COMPUTE_PASS device_type=CPU vectors=64 first=42 last=105' target/opencl-probe/dist/host-cpu.txt
+          set +e
+          timeout 60 target/opencl-probe/host > target/opencl-probe/dist/host-gpu.txt
+          rc=$?
+          set -e
+          test "$rc" = 4
+          grep -Fx 'OPENCL_NOT_VERIFIED reason=requested_device_absent' target/opencl-probe/dist/host-gpu.txt
+      - name: Cross-build Android ARM64 using only NDK and headers
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          D=target/opencl-probe/dist
+          "$NDK/aarch64-linux-android28-clang++" -std=c++17 -O2 -Wall -Wextra -Werror -static-libstdc++ -Wl,-z,max-page-size=16384 -I target/opencl-probe/headers android/accelerator/opencl_probe.cpp -ldl -o "$D/triade_opencl_probe"
+          "$NDK/llvm-readelf" -h -lW -d "$D/triade_opencl_probe" > "$D/elf.txt"
+          grep -E 'Machine: +AArch64' "$D/elf.txt"
+          grep -F '/system/bin/linker64' "$D/elf.txt"
+          if grep -E 'NEEDED.*(libOpenCL|libstdc\\+\\+|libc\\+\\+_shared)' "$D/elf.txt"; then exit 1; fi
+          python3 -c 'import pathlib; s=pathlib.Path("target/opencl-probe/dist/elf.txt").read_text().splitlines(); loads=[l.split() for l in s if l.strip().startswith("LOAD ")]; assert loads and all(int(l[-1],16)>=16384 for l in loads)'
+          cp target/opencl-probe/headers/LICENSE "$D/LICENSE-OpenCL-Headers"
+          (cd "$D" && sha256sum triade_opencl_probe > SHA256SUMS.txt)
+          echo 'OPENCL_PROBE_BUILD_PASS host_cpu=true android_runtime=false physical_gpu=false inference=false production=false' | tee "$D/result.txt"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: triade-opencl-probe-arm64-crossbuilt
+          path: rust-core/target/opencl-probe/dist/
