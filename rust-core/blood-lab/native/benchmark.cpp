@@ -7,18 +7,32 @@
 #include <string>
 #include <sys/resource.h>
 extern "C" int32_t triade_llama_benchmark_v1(const char*,const char*,const char*,int32_t,uint8_t*,size_t,int32_t*,int32_t) noexcept;
+extern "C" int32_t triade_llama_profile_v1(const char*,const char*,const char*,int32_t,uint8_t*,size_t,int32_t*,int32_t,int32_t) noexcept;
 int main(int argc,char** argv){
-    if(argc!=3||(std::strcmp(argv[2],"cpu")&&std::strcmp(argv[2],"vulkan")))return 2;
-    const bool gpu=std::strcmp(argv[2],"vulkan")==0;
+    if(argc!=3)return 2;
+    const std::string mode=argv[2];
+    int32_t layers=0,compatibility=0;
+    if(mode=="cpu"){}
+    else if(mode=="vulkan")layers=-1;
+    else if(mode=="safe-all"){layers=-1;compatibility=1;}
+    else if(mode=="safe-4"){layers=4;compatibility=1;}
+    else if(mode=="safe-12"){layers=12;compatibility=1;}
+    else if(mode=="cpu-no-fa"){compatibility=1;}
+    else return 2;
     std::array<uint8_t,65536> out{};
     std::array<int32_t,5> stats{};
     const auto start=std::chrono::steady_clock::now();
-    int n=triade_llama_benchmark_v1(argv[1],"Answer with one English color word.",
-        "What is the color of a clear daytime sky?",16,out.data(),out.size(),stats.data(),gpu?1:0);
+    int n=triade_llama_profile_v1(argv[1],"Answer with one English color word.",
+        "What is the color of a clear daytime sky?",16,out.data(),out.size(),stats.data(),layers,compatibility);
     long long ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
     if(n<=0||size_t(n)>out.size()||stats[0]<1||stats[1]<1||stats[1]>16||stats[2]!=2||stats[4]!=1024){
         std::fprintf(stderr,"BENCH_FAILED mode=%s code=%d\n",argv[2],n);return 3;
     }
+    // Fixed public benchmark prompt, never user conversation. Hex preserves
+    // the actual bytes even on an incorrect response without log injection.
+    std::fprintf(stderr,"BENCH_OUTPUT_HEX=");
+    for(int j=0;j<n;++j)std::fprintf(stderr,"%02x",unsigned(out[j]));
+    std::fprintf(stderr,"\n");
     std::string answer(reinterpret_cast<char*>(out.data()),n);
     for(char& ch:answer)if(ch>='A'&&ch<='Z')ch=char(ch-'A'+'a');
     size_t first=answer.find_first_not_of(" \r\n\t"),last=answer.find_last_not_of(" \r\n\t.");

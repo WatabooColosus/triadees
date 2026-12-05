@@ -1,0 +1,55 @@
+name: Tríade GPU compatibility matrix
+on:
+  push:
+    branches: [triade-rust-gpu-compatibility-profiles]
+    paths: ['rust-core/**','.github/workflows/triade-rust-gpu-compatibility-profiles.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Vulkan software backend and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev vulkan-tools mesa-vulkan-drivers glslc spirv-headers ninja-build
+      - name: Exact source and model
+        run: |
+          set -euo pipefail
+          mkdir -p blood-lab/vendor/llama.cpp target/backend-bench
+          git -C blood-lab/vendor/llama.cpp init -q
+          git -C blood-lab/vendor/llama.cpp fetch --depth=1 https://github.com/ggml-org/llama.cpp.git 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          git -C blood-lab/vendor/llama.cpp checkout --detach FETCH_HEAD
+          test "$(git -C blood-lab/vendor/llama.cpp rev-parse HEAD)" = 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o target/backend-bench/qwen.gguf
+          printf '%s  %s\n' 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db target/backend-bench/qwen.gguf | sha256sum -c -
+      - name: Build isolated benchmark
+        run: |
+          cmake -G Ninja -S blood-lab/native -B target/backend-bench/build -DCMAKE_BUILD_TYPE=Release -DTRIADE_VULKAN_BENCH=ON
+          cmake --build target/backend-bench/build --target triade_backend_bench --parallel 2
+      - name: Emulator-style compatibility matrix (software Vulkan only)
+        run: |
+          set -euo pipefail
+          ICD=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -n "$ICD"
+          export VK_ICD_FILENAMES="$ICD"
+          export GGML_VK_VISIBLE_DEVICES=0
+          vulkaninfo --summary > target/backend-bench/device.txt 2>&1
+          grep -Ei 'llvmpipe|lavapipe' target/backend-bench/device.txt
+          python3 blood-lab/native/profile_matrix.py target/backend-bench
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpu-profile-matrix-evidence
+          path: |
+            rust-core/target/backend-bench/*.txt
+            rust-core/target/backend-bench/*.log
+            rust-core/target/backend-bench/*.json

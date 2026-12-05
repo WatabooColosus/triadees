@@ -55,7 +55,7 @@ static void fill(llama_batch_ext *b, const llama_token *tokens, int count, llama
 
 static int32_t generate_impl(
     const char *path, const char *system, const char *prompt,
-    int32_t max_tokens, uint8_t *out, size_t capacity, int32_t *stats, bool retain, bool benchmark_gpu=false) noexcept {
+    int32_t max_tokens, uint8_t *out, size_t capacity, int32_t *stats, bool retain, int32_t benchmark_layers=0, bool compatibility=false) noexcept {
     try {
         std::unique_lock<std::mutex> lock(gate, std::try_to_lock);
         if (!lock.owns_lock()) return -2;
@@ -75,7 +75,7 @@ static int32_t generate_impl(
         // Explicit device selection: CPU benchmark uses no accelerator,
         // Vulkan benchmark may not silently select another backend.
         ggml_backend_dev_t devices[2]={nullptr,nullptr};
-        if(benchmark_gpu){
+        if(benchmark_layers!=0){
             if(retain)return -1;
             for(size_t index=0;index<ggml_backend_dev_count();++index){
                 auto dev=ggml_backend_dev_get(index);
@@ -83,11 +83,11 @@ static int32_t generate_impl(
                 if(reg&&std::string(ggml_backend_reg_name(reg))=="Vulkan"){devices[0]=dev;break;}
             }
             if(!devices[0])return -9;
-            mp.n_gpu_layers=-1;
+            mp.n_gpu_layers=benchmark_layers;
         }
         mp.devices=devices;
 #else
-        if(benchmark_gpu)return -9;
+        if(benchmark_layers!=0)return -9;
 #endif
         // Move ownership out while decoding. On every error the local
         // RAII owner frees the model; only a successful call can restore it.
@@ -119,6 +119,9 @@ static int32_t generate_impl(
         if (llama_tokenize(vocab, formatted.data(), written, tokens.data(), n, false, true) != n)
             return -4;
         auto cp = llama_context_default_params();
+#ifdef TRIADE_VULKAN_BENCH
+        if(compatibility)cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_DISABLED;
+#endif
         cp.n_ctx = 1024; cp.n_batch = 512; cp.n_ubatch = 128;
         cp.n_threads = 2; cp.n_threads_batch = 2;
         auto deadline = Clock::now() + std::chrono::seconds(120);
@@ -149,7 +152,7 @@ static int32_t generate_impl(
         }
         if (generated < 1 || answer.empty()) return -6;
         std::memcpy(out, answer.data(), answer.size());
-        stats[0] = n; stats[1] = generated; stats[2] = 2; stats[3] = benchmark_gpu ? -1 : 0; stats[4] = 1024;
+        stats[0] = n; stats[1] = generated; stats[2] = 2; stats[3] = benchmark_layers; stats[4] = 1024;
         // Destroy objects referencing model before making it idle.
         batch.reset();sampler.reset();ctx.reset();
         if(retain){cached_path=path;cached=std::move(model);idle_since=Clock::now();}
@@ -169,6 +172,10 @@ extern "C" int32_t triade_llama_generate_resident_v1(const char* p,const char* s
 #ifdef TRIADE_VULKAN_BENCH
 extern "C" int32_t triade_llama_benchmark_v1(const char* p,const char* s,const char* q,int32_t n,uint8_t* o,size_t c,int32_t* st,int32_t gpu) noexcept {
     if(gpu!=0&&gpu!=1)return -1;
-    return generate_impl(p,s,q,n,o,c,st,false,gpu==1);
+    return generate_impl(p,s,q,n,o,c,st,false,gpu==1?-1:0);
+}
+extern "C" int32_t triade_llama_profile_v1(const char* p,const char* s,const char* q,int32_t n,uint8_t* o,size_t c,int32_t* st,int32_t layers,int32_t compatibility) noexcept {
+    if((layers< -1||layers>24)||(compatibility!=0&&compatibility!=1))return -1;
+    return generate_impl(p,s,q,n,o,c,st,false,layers,compatibility==1);
 }
 #endif
