@@ -96,6 +96,12 @@ public final class NomicInstrumentation extends Instrumentation {
     throw new IllegalStateException("Index deletion altered conversation");
    profiles.callAttr("dispatch",root,token,"localLogout","{}",transport);
    result.putString("stream","\nNOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768\nBODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified\nCENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified\n");
+   JSONObject queue=new JSONObject(Python.getInstance().getModule("scheduler_probe").callAttr("run",context.getCacheDir().getAbsolutePath()).toString());
+   if(!"PASS".equals(queue.getString("status"))||!queue.getBoolean("lease_recovered")||
+      !queue.getBoolean("stale_worker_rejected")||!queue.getBoolean("missing_artifact_rejected")||
+      !queue.getBoolean("persisted_completion")||queue.getBoolean("full_worker_loop"))
+    throw new IllegalStateException("Scheduler or queue evidence invalid");
+   result.putString("stream",result.getString("stream")+"ORIGINAL_SCHEDULER_QUEUE_PASS "+queue.toString()+"\n");
    SafeViewportInstrumentation.check(this);
    result.putString("stream",result.getString("stream")+"ANDROID_SAFE_VIEWPORT_PASS\n");
    finish(Activity.RESULT_OK,result);

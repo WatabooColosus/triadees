@@ -29,6 +29,12 @@ FILES = (
     "triade/memory/migrations/022_relational_modulation.sql",
     "triade/memory/schemas.sql",
     "triade/runtime/task_status.py",
+    "triade/runtime/task_leases.py",
+    "triade/runtime/event_scheduler.py",
+    "triade/runtime/wake_bus.py",
+    "triade/memory/migrations/009_runtime_resilience.sql",
+    "triade/memory/migrations/012_truthful_task_states.sql",
+    "triade/memory/migrations/013_lease_fencing.sql",
     "triade/models/__init__.py",
     "triade/models/model_provider.py",
 )
@@ -57,7 +63,7 @@ def package(source, target):
     # task_status is pure Python; the desktop runtime package imports unrelated
     # task services eagerly. Those services are intentionally not included.
     (target / "triade/runtime/__init__.py").write_text(
-        '"""Mobile subset: task status constants only; desktop runtime unavailable."""\n',
+        '"""Mobile subset: task queue and event scheduler; full workers unavailable."""\n',
         encoding="utf-8",
     )
     # Keep the canonical connection lifecycle unchanged. Native Android telemetry
@@ -79,7 +85,7 @@ def package(source, target):
     manifest["triade/runtime/__init__.py"] = {
         "source_sha256": sha(source / "triade/runtime/__init__.py"),
         "packaged_sha256": sha(target / "triade/runtime/__init__.py"),
-        "profile": "task_status_only",
+        "profile": "task_queue_and_event_scheduler",
     }
     for relative, destination in (
         (
@@ -88,6 +94,7 @@ def package(source, target):
         ),
         ("android-os-cognition/mobile_cycle.py", "mobile_cycle.py"),
         ("android-os-cognition/cycle_probe.py", "cycle_probe.py"),
+        ("android-os-cognition/scheduler_probe.py", "scheduler_probe.py"),
     ):
         dst = target / destination
         shutil.copy2(source / relative, dst)
