@@ -143,9 +143,7 @@ class ProfileTests(unittest.TestCase):
         )
         self.assertIn("sábado 05/12/2026", reply)
         self.assertIn("No puedo comprobar el clima", reply)
-        self.assertEqual(
-            source, "android_device_clock+external_weather_unavailable"
-        )
+        self.assertEqual(source, "android_device_clock+external_weather_unavailable")
         reply, source = _device_answer("¿Y estás viva?", None)
         self.assertIn("no soy un organismo vivo", reply)
         self.assertEqual(source, "operational_identity")
@@ -153,6 +151,22 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(source, "device_clock_unavailable")
         self.assertNotIn("2026", reply)
         self.assertEqual(_device_answer("Explica la memoria", None), (None, None))
+
+    def test_device_resources_are_measured(self):
+        from local_profiles import _device_answer
+
+        class Sensors:
+            def metabolicSensors(self):
+                return json.dumps({"ram_available_mb": 3072, "thermal": 2})
+
+        reply, source = _device_answer("¿Cuánta RAM libre tienes?", Sensors())
+        self.assertEqual(source, "android_resource_sensors")
+        self.assertIn("3072 MiB", reply)
+        self.assertIn("moderado", reply)
+        self.assertEqual(
+            _device_answer("¿Cómo están tus recursos?", None)[1],
+            "resources_unavailable",
+        )
 
     def test_failed_generation_is_not_template(self):
         with tempfile.TemporaryDirectory() as root:

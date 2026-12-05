@@ -230,11 +230,53 @@ def _device_answer(question, transport):
         "eres consciente",
     }:
         return (
-            "Estoy operativa como sistema informático, no soy un organismo vivo. "
-            "Mis ciclos y registros muestran actividad del software, "
-            "no prueban conciencia.",
+            (
+                "Estoy operativa como sistema informático, no soy un organismo vivo. "
+                "Mis ciclos y registros muestran actividad del software, "
+                "no prueban conciencia."
+            ),
             "operational_identity",
         )
+    if normalized in {
+        "cuanta ram tienes",
+        "cuanta ram libre tienes",
+        "cuanta memoria ram tienes disponible",
+        "cuanta memoria ram hay disponible",
+        "como estan tus recursos",
+        "cual es tu estado termico",
+        "que recursos tienes disponibles",
+    }:
+        import math
+
+        try:
+            reading = json.loads(str(transport.metabolicSensors()))
+            ram, thermal = reading["ram_available_mb"], reading["thermal"]
+            if (
+                type(ram) not in (int, float)
+                or not math.isfinite(ram)
+                or ram < 0
+                or type(thermal) is not int
+                or thermal not in range(-1, 7)
+            ):
+                raise ValueError("invalid resource measurement")
+            thermal_labels = {
+                -1: "sin medición",
+                0: "normal",
+                1: "leve",
+                2: "moderado",
+                3: "severo",
+                4: "crítico",
+                5: "emergencia",
+                6: "apagado térmico",
+            }
+            answer = (
+                f"Android informa {ram:.0f} MiB de RAM disponible. "
+                f"Estado térmico: {thermal_labels[thermal]}. "
+                "Es una lectura actual del sistema, no mi consumo exclusivo."
+            )
+            return answer, "android_resource_sensors"
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            return "No pude comprobar los recursos actuales.", "resources_unavailable"
     if not date_request and not weather:
         return None, None
     parts = []
@@ -251,7 +293,15 @@ def _device_answer(question, transport):
                 r"[A-Za-z0-9_+./:-]{1,80}", zone
             ):
                 raise ValueError("invalid time zone")
-            days = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+            days = (
+                "lunes",
+                "martes",
+                "miércoles",
+                "jueves",
+                "viernes",
+                "sábado",
+                "domingo",
+            )
             parts.append(
                 f"Según el reloj del dispositivo: {days[dt.weekday()]} "
                 f"{dt:%d/%m/%Y}, {dt:%H:%M} ({zone})."
