@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from hybrid_reasoning import parse_tokens
+
 from triade.models.ollama_client import EmbeddingResult, ModelResult
 
 MODEL_NAME = "stories260K-lab"
