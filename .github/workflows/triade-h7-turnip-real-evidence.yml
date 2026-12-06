@@ -1,0 +1,78 @@
+name: H7.3G.2 review exact Mesa build artifact
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful H7.3F run ID
+        required: true
+        type: string
+      source_sha:
+        description: Independently reviewed H7.3F commit SHA
+        required: true
+        type: string
+      artifact_sha:
+        description: Independently obtained GitHub artifact SHA256 (64 hex)
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      RUN_ID: ${{ inputs.source_run }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      ARTIFACT_SHA: ${{ inputs.artifact_sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify repository, exact run and immutable artifact identity
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$ARTIFACT_SHA" =~ ^[0-9a-f]{64}$ ]]
+          test "$GITHUB_REPOSITORY" = WatabooColosus/triadees
+          mkdir -p target/mesa-actual-review
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > /tmp/mesa-run.json
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" > /tmp/mesa-artifacts.json
+          python3 - <<'PY'
+          import json, os
+          r=json.load(open('/tmp/mesa-run.json'))
+          assert r['id']==int(os.environ['RUN_ID'])
+          assert r['head_sha']==os.environ['SOURCE_SHA']
+          assert r['head_branch']=='triade-h7-turnip-mesa-build-lab'
+          assert r['head_repository']['full_name']==os.environ['GITHUB_REPOSITORY']
+          assert r['path']=='.github/workflows/triade-h7-turnip-mesa-build.yml'
+          assert r['event']=='push' and r['status']=='completed' and r['conclusion']=='success'
+          artifacts=[a for page in json.load(open('/tmp/mesa-artifacts.json')) for a in page['artifacts'] if a['name']=='h7-mesa-build-audit-evidence' and not a['expired']]
+          assert len(artifacts)==1
+          a=artifacts[0]
+          assert a['digest']=='sha256:'+os.environ['ARTIFACT_SHA']
+          assert 0<a['size_in_bytes']<=64*1024*1024
+          assert a['workflow_run']['id']==r['id']
+          assert a['workflow_run']['head_sha']==r['head_sha']
+          with open('/tmp/mesa-id','w') as f: f.write(str(a['id']))
+          with open('/tmp/mesa-size','w') as f: f.write(str(a['size_in_bytes']))
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$(cat /tmp/mesa-id)/zip" > /tmp/mesa-evidence.zip
+          test "$(stat -c %s /tmp/mesa-evidence.zip)" = "$(cat /tmp/mesa-size)"
+          python3 rust-core/tools/turnip-provenance/review_build.py /tmp/mesa-evidence.zip "$ARTIFACT_SHA" | tee target/mesa-actual-review/review.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open('target/mesa-actual-review/review.json'))
+          assert d['evidence_consistency']=='PASS'
+          assert d['binary_independently_verified'] is False and d['load_authorized'] is False
+          PY
+          cp /tmp/mesa-run.json target/mesa-actual-review/source-run.json
+          echo 'H7_MESA_REAL_EVIDENCE_CONSISTENCY_PASS binary_verified=false load=false physical=false production=false' > target/mesa-actual-review/result.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-mesa-actual-evidence-review
+          path: target/mesa-actual-review/
+          if-no-files-found: error
