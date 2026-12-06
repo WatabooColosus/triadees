@@ -73,7 +73,9 @@ def generate(worker, model, prompt):
 
 
 def hybrid_query(ontology, graph_path, subject, target, recall, worker, model):
-    if not all(isinstance(x, str) and IDENTIFIER.fullmatch(x) for x in (subject, target)):
+    if not all(
+        isinstance(x, str) and IDENTIFIER.fullmatch(x) for x in (subject, target)
+    ):
         raise ValueError("query")
     graph = Path(graph_path).read_bytes()
     if len(graph) > 32768:
