@@ -1,0 +1,30 @@
+name: H7.3F.9.2 ELF precheck self-test
+on:
+  push:
+    branches: [triade-h7-elf-admission-lab]
+    paths: ['tools/h7_elf_admission_precheck.py', '.github/workflows/triade-h7-elf-precheck.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  self-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parser self-test and host ELF rejection
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tools/h7_elf_admission_precheck.py
+          python3 tools/h7_elf_admission_precheck.py --self-test
+          mkdir -p evidence /tmp/empty-ndk
+          if python3 tools/h7_elf_admission_precheck.py --readelf /usr/bin/readelf --ndk-libdir /tmp/empty-ndk --elf /bin/true --report evidence/rejected-host.json; then
+            echo 'Unexpected admission of host ELF'
+            exit 1
+          fi
+          python3 -c "import json; r=json.load(open('evidence/rejected-host.json')); assert r['status']=='STATIC_PRECHECK_BLOCKED' and r['load_authorized'] is False and 'NOT_AARCH64' in r['issues']"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-elf-precheck-evidence
+          path: evidence/
