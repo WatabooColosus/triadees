@@ -30,9 +30,7 @@ class UpgradeTest(unittest.TestCase):
         )
         for candidate, result in cases:
             with self.subTest(result=result):
-                self.assertEqual(
-                    compare(old, candidate, migration_tested=True), result
-                )
+                self.assertEqual(compare(old, candidate, migration_tested=True), result)
 
 
 if __name__ == "__main__":

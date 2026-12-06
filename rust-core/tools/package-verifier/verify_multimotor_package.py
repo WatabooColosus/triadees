@@ -130,7 +130,9 @@ def verify(archive, expected, tools):
         require(cert(signer) == prior_cert, "signer mismatch")
         badging = command(tools / "aapt2", "dump", "badging", apk)
         require("package: name='" + PACKAGE + "'" in badging, "wrong package")
-        versions = re.findall(r"^package:.*\bversionCode='([0-9]+)'", badging, re.M)
+        versions = re.findall(
+            r"^package:.*\bversionCode='([0-9]+)'", badging, re.MULTILINE
+        )
         require(len(versions) == 1, "missing or ambiguous version code")
         version = int(versions[0])
         require(0 < version <= 2100000000, "invalid version code")
