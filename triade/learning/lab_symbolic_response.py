@@ -36,7 +36,8 @@ def try_symbolic_response(
         os.getenv("TRIADE_LAB_SYMBOLIC_RESPONSE") != "1"
         or os.getenv("TRIADE_RUNTIME_SCOPE") != "test"
         or packet.source != "test"
-        or safety.status != "ok"
+        or safety.status != "approved"
+        or safety.human_approval_required
         or not neural_learning_routing_enabled()
         or len(injection.injected_ids) != 1
         or injection.decision is None
