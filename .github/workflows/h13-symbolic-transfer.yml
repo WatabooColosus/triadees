@@ -2,7 +2,7 @@ name: H13.15 verified symbolic transfer and native output comparison
 on:
   push:
     branches: [triade-h13-symbolic-transfer]
-    paths: ['.github/workflows/h13-symbolic-transfer.yml']
+    paths: ['.github/workflows/h13-symbolic-transfer.yml', 'triade/learning/symbolic_transfer.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -54,6 +54,7 @@ jobs:
           from triade.core.neuron_formation_pipeline import form_candidate
           from triade.learning.knowledge_probe import build_transfer_probe
           from triade.learning.retrieval import LearningRetriever
+          from triade.learning.symbolic_transfer import execute_symbolic_transfer
           from triade.neurons.curriculum import admission_curriculum
           records=[]
           with tempfile.TemporaryDirectory(prefix="h13-symbolic-") as d:
@@ -80,28 +81,14 @@ jobs:
               assert curriculum["cases"]==original["cases"]
               def execute(question, input_value, arm, run_id):
                   retriever=LearningRetriever(db,allowed_states=frozenset() if arm!="treatment" else frozenset({"internally_checked"}))
-                  decision=retriever.retrieve_decision(question,run_id=run_id,only_candidate_ids={"fixture"})
-                  retriever.persist_decision(decision)
-                  result={"run_id":run_id,"arm":arm,"input_value":input_value,"injected_ids":decision.injected_ids,"passed":False,"status":"UNKNOWN"}
-                  if len(decision.matches)!=1:
+                  result=execute_symbolic_transfer(retriever,query=question,candidate_id="fixture",run_id=run_id)
+                  result.update({"arm":arm,"input_value":input_value,"passed":False})
+                  if result["status"]!="COMPUTED_UNVERIFIED":
                       return result
-                  match=decision.matches[0]
-                  probe=build_transfer_probe(db,match.candidate_id,input_value)
-                  if probe is None or not probe.production_eligible:
-                      return {**result,"status":"SOURCE_UNVERIFIED"}
-                  assert hashlib.sha256(match.content.encode()).hexdigest()==match.content_hash
-                  # A narrow grammar extracts an expression from authorized data;
-                  # neither the expected value nor the test fixture's rule is passed in.
-                  expressions=re.findall(pattern,match.content)
-                  if len(expressions)!=1:
-                      return {**result,"status":"AMBIGUOUS"}
-                  expression=expressions[0].strip()
-                  names={n.id for n in ast.walk(ast.parse(expression,mode="eval")) if isinstance(n,ast.Name)}
-                  if len(names)!=1:
-                      return {**result,"status":"UNSUPPORTED"}
-                  value=evaluate_integer_expression(expression,{next(iter(names)):input_value})
-                  passed=str(value)==probe.expected and probe.evaluator(json.dumps({"expression":expression}))
-                  return {**result,"status":"VERIFIED" if passed else "MISMATCH","passed":passed,"value":value,"candidate_hash":match.content_hash,"causal_use":retriever.confirm_causal_use(decision,match.candidate_id,evaluator_confirmed=passed)}
+                  probe=build_transfer_probe(db,"fixture",input_value)
+                  assert probe is not None and probe.production_eligible
+                  passed=str(result["value"])==probe.expected and probe.evaluator(json.dumps({"expression":result["expression"]}))
+                  return {**result,"status":"VERIFIED" if passed else "MISMATCH","passed":passed,"causal_use":passed and "fixture" in result["injected_ids"]}
               for split,arms in (("training",("treatment",)),("held_out",("baseline","treatment","negative_control"))):
                   for case in curriculum["cases"][split]:
                       for arm in arms:
@@ -111,15 +98,18 @@ jobs:
               assert scores=={"baseline":0.0,"treatment":1.0,"negative_control":0.0},records
               assert sum(x["passed"] for x in records if x["split"]=="training")==2
               assert all(x["causal_use"] for x in records if x["arm"]=="treatment")
+              case=curriculum["cases"]["held_out"][0]
+              ambiguous=execute_symbolic_transfer(LearningRetriever(db),query=case["question"]+" units=999",candidate_id="fixture",run_id="ambiguous-input")
+              assert ambiguous["status"]=="UNBOUND_QUERY" and "value" not in ambiguous
               with sqlite3.connect(source) as conn:
                   conn.execute("ALTER TABLE records ADD COLUMN extra INTEGER")
               case=curriculum["cases"]["held_out"][0]
               assert execute(case["question"],case["input_value"],"treatment","tampered-source")["status"]=="SOURCE_UNVERIFIED"
               with sqlite3.connect(db) as conn:
                   assert conn.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
-                  assert conn.execute("SELECT COUNT(*) FROM learning_retrieval_decisions").fetchone()[0]==18
+                  assert conn.execute("SELECT COUNT(*) FROM learning_retrieval_decisions").fetchone()[0]==19
               Path("evidence/symbolic-measurements.json").write_text(json.dumps(records,indent=2))
-              result={"symbolic_transfer":"PASS","native_held_out_scores":json.loads(Path("evidence/qwen-result.json").read_text())["held_out_scores"],"symbolic_held_out_scores":scores,"verified_source_required":True,"source_mutation_rejected":True,"native_inference_executed_here":False,"actual_admission_executed":False,"model_weights_changed":False,"activated":False,"production":False}
+              result={"symbolic_transfer":"PASS","reusable_executor":True,"ambiguous_input_rejected":True,"native_held_out_scores":json.loads(Path("evidence/qwen-result.json").read_text())["held_out_scores"],"symbolic_held_out_scores":scores,"verified_source_required":True,"source_mutation_rejected":True,"native_inference_executed_here":False,"actual_admission_executed":False,"model_weights_changed":False,"activated":False,"production":False}
               Path("evidence/result.json").write_text(json.dumps(result,indent=2))
               print(json.dumps(result,indent=2))
           PY
