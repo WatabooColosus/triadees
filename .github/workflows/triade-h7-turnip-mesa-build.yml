@@ -118,7 +118,7 @@ jobs:
           test "${#FOUND[@]}" -eq 1
           LIB="${FOUND[0]}"
           test -f "$LIB" && test ! -L "$LIB"
-          printf "%s\n" "staged-installation" > "$E/binary-stage.txt"
+          printf "%s\n" "staged-installation" > "$PWD/target/mesa-install-evidence/binary-stage.txt"
           "$NDK/llvm-readelf" -h -l -d -Ws "$LIB" > "$E/elf.txt"
           DIGEST=$(sha256sum "$LIB" | cut -d ' ' -f 1)
           echo "$DIGEST" > "$E/driver-sha256.txt"
