@@ -777,7 +777,11 @@ class TriadeRunner:
             from triade.learning.lab_symbolic_response import try_symbolic_response
 
             output = try_symbolic_response(
-                self.db_path, input_packet, knowledge_injection, safety
+                self.db_path,
+                input_packet,
+                knowledge_injection,
+                safety,
+                native_reporter=getattr(self, "_lab_native_reporter", None),
             )
             if output is None:
                 output = self.central.respond(
@@ -1263,6 +1267,7 @@ class TriadeRunner:
                     "symbolic_certification_id",
                     "symbolic_neuron_id",
                     "symbolic_model_inference",
+                    "symbolic_native_report",
                 )
                 if key in output.memory_diff
             }
