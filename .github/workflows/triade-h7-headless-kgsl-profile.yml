@@ -1,4 +1,4 @@
-name: H7.3F.9.1g scoped public poll fence wait audit
+name: H7.3F.9.1h public NDK sync merge link audit
 on:
   push:
     branches: [triade-h7-ndk-dependency-lab]
@@ -236,9 +236,23 @@ jobs:
           NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
           "$NDK/aarch64-linux-android34-clang++" -std=c++17 -Wall -Wextra -Werror -I"$INC" -c /tmp/triade-sync-test.cc -o /tmp/triade-sync-test.o
           printf '%s\n' 'host pipe contract PASS; NDK ARM64 compile PASS; real GPU fence NOT_RUN' > evidence/sync-wait-contract.txt
+          # sync_merge is public NDK API since 26; API 34 must resolve it from
+          # the NDK stub, not a private platform library or a fake implementation.
+          cat > /tmp/triade-sync-merge-probe.c <<'EOF'
+          #include <android/sync.h>
+          int main(int argc, char **argv) {
+             (void)argv;
+             return sync_merge("triade-probe", argc, argc);
+          }
+          EOF
+          "$NDK/aarch64-linux-android34-clang" -Wall -Wextra -Werror /tmp/triade-sync-merge-probe.c -lsync -o /tmp/triade-sync-merge-probe
+          "$NDK/llvm-readelf" -h -d -Ws /tmp/triade-sync-merge-probe > evidence/sync-merge-ndk-probe.txt
+          grep -F 'libsync.so' evidence/sync-merge-ndk-probe.txt
+          grep -E 'UND[[:space:]]+sync_merge(@|[[:space:]]|$)' evidence/sync-merge-ndk-probe.txt
+          printf '%s\n' 'public NDK link PASS; real fence merge NOT_RUN' > evidence/sync-merge-contract.txt
           cp /tmp/android.cross /tmp/android-headless.cross
-          sed -i '/^c_link_args = /s/]$/, '"'"'-llog'"'"']/' /tmp/android-headless.cross
-          sed -i '/^cpp_link_args = /s/]$/, '"'"'-llog'"'"']/' /tmp/android-headless.cross
+          sed -i '/^c_link_args = /s/]$/, '"'"'-llog', '-lsync'"'"']/' /tmp/android-headless.cross
+          sed -i '/^cpp_link_args = /s/]$/, '"'"'-llog', '-lsync'"'"']/' /tmp/android-headless.cross
           printf '\nc_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27, \x27-I/tmp/triade-declarations\x27]\ncpp_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27, \x27-I/tmp/triade-declarations\x27]\n' >> /tmp/android-headless.cross
           cp /tmp/android-headless.cross evidence/headless-cross.txt
           COMMON=(--cross-file /tmp/android-headless.cross --wrap-mode=nodownload --buildtype=release -Dplatform-sdk-version=34 -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Degl=disabled -Dglx=disabled -Dllvm=disabled -Dbuild-tests=false -Dexpat=disabled)
