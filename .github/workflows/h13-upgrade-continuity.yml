@@ -1,0 +1,115 @@
+name: H13.57 cross-version local identity and Bodega continuity
+on:
+  push:
+    branches: [triade-h13-upgrade-continuity]
+    paths: ['.github/workflows/h13-upgrade-continuity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  continuity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 68fb45f499f88194837bae8fef18583294d235e7
+          path: prior
+          sparse-checkout: |
+            android-os-profiles/local_profiles.py
+            android-os-google-auth/google_profiles.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Seed prior schema and reopen with candidate in a separate process
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          ROOT="$(mktemp -d)"
+          trap 'rm -rf "$ROOT"' EXIT
+          export ROOT
+          cat > "$ROOT/seed.py" <<'PY'
+          import hashlib,json,os,sqlite3
+          from pathlib import Path
+          import google_profiles as g
+          import local_profiles as l
+          root=Path(os.environ["ROOT"])
+          db=root/"files/local-profiles-v1"
+          email="compile-admin@example.test"
+          admin=hashlib.sha256(email.encode()).hexdigest()
+          project="triadeos-b1df1"
+          session=json.loads(g.enroll_admin_json(db,project,"fixture-uid","fixture-sub",email,"fixture-password-123",admin))
+          token=session["token"]
+          ident=json.loads(l.dispatch(db,token,"localNew",'{"title":"Continuidad"}'))["id"]
+          owner=l._owner(db,token)
+          ticket=json.loads(g.remember_admin_json(db,token,project,admin))["ticket"]
+          with sqlite3.connect(db/"profiles.sqlite3") as c:
+              c.execute("INSERT INTO turns(id,conversation,question,answer,status,provenance,evidence) VALUES (?,?,?,?,?,?,?)",("fixture-completed",ident,"¿Qué aprendimos?","La memoria permanece.","completed","policy",'{"scope":"fixture"}'))
+              c.execute("INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,?)",("fixture-pending",ident,"Turno sin terminar","pending"))
+              # A second account is a synthetic isolation sentinel.
+              c.execute("INSERT INTO accounts(id,name,salt,password_hash) VALUES (?,?,?,?)",("other","other",bytes(32),bytes(32)))
+              c.execute("INSERT INTO conversations(id,owner,title) VALUES (?,?,?)",("other-conv","other","Privada"))
+              c.execute("INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,?)",("other-turn","other-conv","No divulgar","pending"))
+              assert c.execute("PRAGMA integrity_check").fetchone()==("ok",)
+          files=root/"files"
+          (files/"documents").mkdir()
+          (files/"documents/fixture.txt").write_text("Documento sintético; no datos reales.")
+          (files/"models").mkdir()
+          (files/"models/qwen.gguf").write_bytes(b"GGUFfixture-only")
+          expected={"owner":owner,"id":ident,"ticket":ticket,"admin":admin,"project":project,
+                    "document_sha":hashlib.sha256((files/"documents/fixture.txt").read_bytes()).hexdigest(),
+                    "model_sha":hashlib.sha256((files/"models/qwen.gguf").read_bytes()).hexdigest()}
+          (root/"fixture.json").write_text(json.dumps(expected))
+          print("Prior source: account, continuity ticket, completed and pending turns, isolation and storage sentinels seeded.")
+          PY
+          cat > "$ROOT/verify.py" <<'PY'
+          import hashlib,json,os,sqlite3
+          from pathlib import Path
+          import google_profiles as g
+          import local_profiles as l
+          root=Path(os.environ["ROOT"])
+          expected=json.loads((root/"fixture.json").read_text())
+          db=root/"files/local-profiles-v1"
+          assert not l._SESSIONS
+          session=json.loads(g.resume_admin_json(db,expected["ticket"],expected["project"],expected["admin"]))
+          token=session["token"]
+          assert l._owner(db,token)==expected["owner"]
+          history=json.loads(l.dispatch(db,token,"localHistory",json.dumps({"id":expected["id"]})))["turns"]
+          rows={r["id"]:r for r in history}
+          assert len(rows)==2
+          assert rows["fixture-completed"]["question"]=="¿Qué aprendimos?"
+          assert rows["fixture-completed"]["answer"]=="La memoria permanece."
+          assert rows["fixture-completed"]["status"]=="completed"
+          assert rows["fixture-pending"]["status"]=="interrupted" and rows["fixture-pending"]["answer"] is None
+          conversations=json.loads(l.dispatch(db,token,"localList","{}"))["conversations"]
+          assert [r["id"] for r in conversations]==[expected["id"]]
+          try:
+              l.dispatch(db,token,"localHistory",'{"id":"other-conv"}')
+          except PermissionError:
+              pass
+          else:
+              raise AssertionError("cross-account read")
+          with sqlite3.connect(db/"profiles.sqlite3") as c:
+              assert c.execute("PRAGMA integrity_check").fetchone()==("ok",)
+              assert c.execute("PRAGMA foreign_key_check").fetchall()==[]
+              assert c.execute("SELECT status FROM turns WHERE id='other-turn'").fetchone()==("pending",)
+          files=root/"files"
+          assert hashlib.sha256((files/"documents/fixture.txt").read_bytes()).hexdigest()==expected["document_sha"]
+          assert hashlib.sha256((files/"models/qwen.gguf").read_bytes()).hexdigest()==expected["model_sha"]
+          print("PASS: prior identity resumed, completed turn exact, interrupted turn not replayed, account isolation, SQLite integrity, storage sentinels intact")
+          PY
+          PYTHONPATH="$PWD/prior/android-os-profiles:$PWD/prior/android-os-google-auth" python "$ROOT/seed.py"
+          PYTHONPATH="$PWD/android-os-profiles:$PWD/android-os-google-auth" python "$ROOT/verify.py" | tee evidence/tests.txt
+          printf '%s\n' '{"cross_source_process_continuity":"PASS","prior_commit":"68fb45f499f88194837bae8fef18583294d235e7","fixture_only":true,"actual_v129_upgrade":false,"android_keystore_tested":false,"apk_install_tested":false,"physical_test":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-upgrade-continuity-evidence
+          path: evidence/
+          if-no-files-found: warn
