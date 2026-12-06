@@ -65,7 +65,12 @@ public final class OpenClRuntimeInstrumentation extends Instrumentation {
         Bundle report = new Bundle();
         try {
             Context c = getTargetContext();
-            require(!java.util.Arrays.asList(android.os.Build.SUPPORTED_ABIS).contains("arm64-v8a"), "negative x86 fixture only");
+            String arch=System.getProperty("os.arch","");
+            android.util.Log.i("TriadeH7", "fixture process arch="+arch+" supported="+
+                java.util.Arrays.toString(android.os.Build.SUPPORTED_ABIS));
+            require("x86_64".equals(arch)||"amd64".equals(arch), "negative x86 process only: "+arch);
+            require(!OpenClProcessAbi.nativeArm64(arch,android.os.Process.is64Bit(),
+                android.os.Build.SUPPORTED_ABIS), "translated ABI must not authorize OpenCL");
             require(BloodResources.verify(new java.io.File(c.getFilesDir(),"qwen.gguf")), "verified staged model");
             Bundle denied = trial(c, IsolatedOpenClRuntimeService.class, 105);
             require("opencl-safe-12".equals(denied.getString("backend")), "backend");

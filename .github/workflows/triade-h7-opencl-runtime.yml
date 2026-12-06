@@ -23,6 +23,11 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v4
+      - name: Host regression for translated ABI
+        run: |
+          set -euo pipefail
+          javac --release 8 -d /tmp/h7-abi android/diagnostic/OpenClProcessAbi.java android/diagnostic/OpenClProcessAbiTest.java
+          java -cp /tmp/h7-abi co.wataboo.triade.cognitivelab.OpenClProcessAbiTest
       - name: Build Java-only x86 negative fixture
         run: |
           set -euo pipefail
@@ -30,7 +35,7 @@ jobs:
           mkdir -p target/h7-runtime/{classes,dex}
           JAR="$ANDROID_HOME/platforms/android-35/android.jar"
           BT="$ANDROID_HOME/build-tools/35.0.0"
-          javac --release 8 -cp "$JAR" -d target/h7-runtime/classes android/diagnostic/{InferenceLease,InferenceResourcePolicy,IsolatedInferenceBridge,IsolatedInferenceService,IsolatedVulkanBridge,IsolatedVulkanService,IsolatedOpenClRuntimeService,IsolatedOpenClBridge,MotorTelemetry,MotorTelemetryReader,LeaseOwnerFixture,OpenClRuntimeInstrumentation}.java android/cognitive/BloodResources.java
+          javac --release 8 -cp "$JAR" -d target/h7-runtime/classes android/diagnostic/{InferenceLease,InferenceResourcePolicy,IsolatedInferenceBridge,IsolatedInferenceService,IsolatedVulkanBridge,IsolatedVulkanService,IsolatedOpenClRuntimeService,IsolatedOpenClBridge,OpenClProcessAbi,MotorTelemetry,MotorTelemetryReader,LeaseOwnerFixture,OpenClRuntimeInstrumentation}.java android/cognitive/BloodResources.java
           jar cf target/h7-runtime/classes.jar -C target/h7-runtime/classes .
           "$BT/d8" --lib "$JAR" --min-api 29 --output target/h7-runtime/dex target/h7-runtime/classes.jar
           "$BT/aapt2" link -I "$JAR" --manifest android/diagnostic/OpenClRuntimeManifest.xml -o target/h7-runtime/unsigned.apk
