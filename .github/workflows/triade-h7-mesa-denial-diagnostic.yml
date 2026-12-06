@@ -1,0 +1,52 @@
+name: H7.3F.2 inspect rejected Mesa dynamic metadata
+on:
+  push:
+    branches: [triade-h7-turnip-mesa-build-lab]
+    paths: ['.github/workflows/triade-h7-mesa-denial-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Read exact rejected build evidence without extraction
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = WatabooColosus/triadees
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15967519662" > /tmp/artifact.json
+          python3 - <<'PY'
+          import json
+          a=json.load(open('/tmp/artifact.json'))
+          assert a['id']==15967519662 and not a['expired']
+          assert a['workflow_run']['id']==47602619047
+          assert a['workflow_run']['head_sha']=='263e3db7463fecc14336ba319fd7c2c43ef5f271'
+          assert a['size_in_bytes']==839135
+          assert a['digest']=='sha256:774002677ebddac50db128ff25be63ca81e3b61c8cc051ad9762c48b48fe3cd8'
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15967519662/zip" > /tmp/denied.zip
+          echo '774002677ebddac50db128ff25be63ca81e3b61c8cc051ad9762c48b48fe3cd8  /tmp/denied.zip' | sha256sum -c
+          mkdir -p evidence
+          python3 - <<'PY' | tee evidence/dynamic-diagnostic.txt
+          import zipfile,re
+          with zipfile.ZipFile('/tmp/denied.zip') as z:
+              assert z.namelist().count('elf.txt')==1
+              assert z.getinfo('elf.txt').file_size<=32*1024*1024
+              s=z.read('elf.txt').decode('utf-8')
+              rows=[line for line in s.splitlines() if re.match(r'^\s*0x[0-9a-fA-F]+\s+\([A-Z0-9_]+\)',line)]
+              assert 0<len(rows)<=128
+              for line in rows: print(line)
+              print('driver_sha256:',z.read('driver-sha256.txt').decode().strip())
+              print('driver_size:',z.read('driver-size.txt').decode().strip())
+              print('DIAGNOSTIC_ONLY load=false physical=false production=false')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-mesa-denied-dynamic-diagnostic
+          path: evidence/
+          if-no-files-found: error
