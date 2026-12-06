@@ -1,0 +1,114 @@
+name: H6.4 collector reviewer comparison contract
+on:
+  push:
+    branches: [triade-h64-vulkan-service-lab]
+    paths:
+      - 'rust-core/blood-lab/native/collect_physical_evidence.sh'
+      - 'rust-core/blood-lab/native/*physical_evidence.py'
+      - '.github/workflows/triade-h64-comparison.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collector-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax and synthetic positive/negative paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_file=rust-core/blood-lab/native/collect_physical_evidence.sh
+          sh -n "$source_file"
+          temp=$(mktemp -d)
+          trap 'rm -rf "$temp"' EXIT
+          mkdir "$temp/bin" "$temp/bundle"
+          cp "$source_file" "$temp/bundle/"
+          cat > "$temp/bin/uname" <<'EOF'
+          #!/bin/sh
+          echo aarch64
+          EOF
+          cat > "$temp/bin/getprop" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            ro.build.version.sdk) echo 35;;
+            *) echo SYNTHETIC_FIXTURE;;
+          esac
+          EOF
+          cat > "$temp/bin/sha256sum" <<'EOF'
+          #!/bin/sh
+          if [ "$1" = -c ]; then
+            if [ "$2" = - ]; then cat >/dev/null; fi
+            exit "${FIXTURE_HASH_RC:-0}"
+          fi
+          printf '%064d  %s\n' 0 "$1"
+          EOF
+          cat > "$temp/bundle/triade_backend_bench" <<'EOF'
+          #!/bin/sh
+          case "$3" in
+            color) answer=626c7565;;
+            arithmetic) answer=34;;
+            classification) answer=61;;
+            spanish) answer=63616c69656e7465;;
+            *) exit 2;;
+          esac
+          case "$2" in
+            cpu) layers=0; elapsed=1000;;
+            safe-all) layers=-1; elapsed=700;;
+            safe-12) layers=12; elapsed=700;;
+            *) exit 2;;
+          esac
+          if [ "$layers" -ne 0 ]; then
+            echo 'load_tensors: offloaded 12/25 layers to GPU' >&2
+            echo 'load_tensors: Vulkan0 model buffer size = 128.25 MiB' >&2
+          fi
+          echo "BENCH_OUTPUT_HEX=$answer" >&2
+          echo "BENCH mode=$2 valid=1 prompt_tokens=12 generated_tokens=1 elapsed_ms=$elapsed peak_rss_kib=512000 requested_gpu_layers=$layers"
+          exit "${FIXTURE_BENCH_RC:-0}"
+          EOF
+          chmod +x "$temp/bin/"* "$temp/bundle/triade_backend_bench"
+          export PATH="$temp/bin:$PATH"
+          touch "$temp/model.gguf" "$temp/bundle/SHA256SUMS.txt"
+          script="$temp/bundle/collect_physical_evidence.sh"
+          printf 'RUN\n%.0s' {1..12} | sh "$script" "$temp/model.gguf" cpu "$temp/complete"
+          grep -Fx COLLECTION_COMPLETE_UNREVIEWED "$temp/complete/status.txt"
+          test "$(wc -l < "$temp/complete/trials.tsv")" -eq 13
+          test "$(find "$temp/complete" -name '*.log' | wc -l)" -eq 12
+          grep -Fx route_approved=false "$temp/complete/metadata.txt"
+          if printf 'STOP\n' | sh "$script" "$temp/model.gguf" cpu "$temp/stopped"; then exit 1; fi
+          grep -Fx OPERATOR_STOPPED "$temp/stopped/status.txt"
+          if printf 'RUN\n' | FIXTURE_BENCH_RC=5 sh "$script" "$temp/model.gguf" safe-all "$temp/failed"; then exit 1; fi
+          grep -Fx TRIAL_FAILED "$temp/failed/status.txt"
+          grep -Fx $'color\t0\t5' "$temp/failed/trials.tsv"
+          test -s "$temp/failed/color-0.log"
+          if FIXTURE_HASH_RC=1 sh "$script" "$temp/model.gguf" cpu "$temp/badhash"; then exit 1; fi
+          test ! -e "$temp/badhash"
+          if sh "$script" "$temp/model.gguf" cpu "$temp/complete"; then exit 1; fi
+          grep -Fx COLLECTION_COMPLETE_UNREVIEWED "$temp/complete/status.txt"
+          echo H64_COLLECTOR_FIXTURE_PASS synthetic=true physical=false production=false
+          printf 'RUN\n%.0s' {1..12} | sh "$script" "$temp/model.gguf" safe-12 "$temp/gpu"
+          python3 rust-core/blood-lab/native/review_physical_evidence.py "$temp/complete" > "$temp/cpu.json"
+          python3 rust-core/blood-lab/native/review_physical_evidence.py "$temp/gpu" > "$temp/gpu.json"
+          python3 rust-core/blood-lab/native/compare_physical_evidence.py "$temp/complete" "$temp/gpu" > "$temp/compare.json"
+          python3 - "$temp/compare.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as f:
+              r = json.load(f)
+          assert r["reported_identity_match"] and r["all_cases_faster"]
+          assert len(r["cases"]) == 4
+          assert all(v["latency_reduction_pct"] == 30 for v in r["cases"].values())
+          assert not any(r[k] for k in ("physical_attested", "route_approved", "journal_import_allowed", "energy_measured"))
+          PY
+          sed -i 's/build_id=SYNTHETIC_FIXTURE/build_id=OTHER/' "$temp/gpu/metadata.txt"
+          if python3 rust-core/blood-lab/native/compare_physical_evidence.py "$temp/complete" "$temp/gpu"; then exit 1; fi
+          echo 'H64_COMPARISON_CONTRACT_PASS collector=true reviewer=true synthetic=true physical=false production=false'
+      - name: Review regressions
+        working-directory: rust-core/blood-lab/native
+        run: python -m unittest -v test_review_physical_evidence

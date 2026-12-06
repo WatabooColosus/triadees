@@ -49,7 +49,7 @@ class ReviewTests(unittest.TestCase):
                 self.write(
                     prefix + ".txt",
                     f"BENCH mode={mode} valid=1 prompt_tokens=12 generated_tokens=1 "
-                    f"elapsed_ms=600 peak_rss_kib=512000 requested_gpu_layers={-1 if gpu else 0}\n",
+                    f"elapsed_ms=600 peak_rss_kib=512000 requested_gpu_layers={12 if mode == 'safe-12' else -1 if gpu else 0}\n",
                 )
                 self.write(
                     prefix + ".log",
@@ -75,6 +75,17 @@ class ReviewTests(unittest.TestCase):
         self.fixture("safe-all")
         self.assertTrue(review(self.root)["structural_semantic_pass"])
         self.write("color-0.log", "BENCH_OUTPUT_HEX=626c7565\n")
+        self.assertFalse(review(self.root)["structural_semantic_pass"])
+
+    def test_partial_profile_limit(self):
+        self.fixture("safe-12")
+        self.assertTrue(review(self.root)["structural_semantic_pass"])
+        self.write(
+            "color-0.log",
+            "BENCH_OUTPUT_HEX=626c7565\n"
+            "offloaded 13/20 layers to GPU\n"
+            "Vulkan0 model buffer size = 12.0 MiB\n",
+        )
         self.assertFalse(review(self.root)["structural_semantic_pass"])
 
     def test_wrong_answer_even_with_valid_flag(self):

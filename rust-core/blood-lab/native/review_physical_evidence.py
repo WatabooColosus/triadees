@@ -139,15 +139,17 @@ def review(root):
             )
             layer_pairs = re.findall(r"offloaded (\d+)/(\d+) layers to GPU", log)
             buffers = re.findall(
-                r"Vulkan\d+ model buffer size =\s*([0-9.]+)\s*MiB",
+                r"Vulkan\d+ model buffer size\s*=\s*([0-9.]+)\s*MiB",
                 log,
                 re.IGNORECASE,
             )
             gpu = (
                 bool(layer_pairs)
+                and len(layer_pairs) == 1
                 and all(0 < int(n) <= int(total) for n, total in layer_pairs)
-                and bool(buffers)
-                and all(math.isfinite(float(v)) and float(v) > 0 for v in buffers)
+                and (mode != "safe-12" or int(layer_pairs[0][0]) <= 12)
+                and len(buffers) == 1
+                and all(math.isfinite(float(v)) and 0 < float(v) <= 65536 for v in buffers)
             )
             cpu = not buffers and all(int(n) == 0 for n, _ in layer_pairs)
             row.update(
@@ -160,7 +162,7 @@ def review(root):
                     and actual_mode == mode
                     and requested == MODES[mode]
                     and answer in EXPECTED[case]
-                    and 1 <= prompt <= 1024
+                    and 1 <= prompt <= 512
                     and 1 <= generated <= 16
                     and 1 <= elapsed <= 180000
                     and 1 <= rss <= 65536 * 1024
@@ -182,6 +184,7 @@ def review(root):
     return {
         "schema": "h64-review-v1",
         "mode": mode,
+        "metadata": metadata,
         "collection_status": status,
         "structural_semantic_pass": complete,
         "physical_attested": False,
