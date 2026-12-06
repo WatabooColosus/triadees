@@ -1,0 +1,137 @@
+name: H13.40 measured backend selection using canonical Rust admission
+on:
+  push:
+    branches: [triade-h13-measured-backend-selection]
+    paths: ['.github/workflows/h13-measured-backend-selection.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  selection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify previously certified resource policy
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api "repos/$GH_REPO/actions/runs/47674633264" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/artifacts/15998686138/zip" > policy.zip
+          echo '98e9d19f7ea0bc19d0503b7cd68076204cf023740dd429a7f3dc5edefc14122a  policy.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("policy.zip") as z:
+              def get(name):
+                  files=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==name]
+                  assert len(files)==1 and files[0].file_size<2000000
+                  return z.read(files[0])
+              r=json.loads(get("result.json"))
+              assert r["policy_unit_tests"]=="PASS" and r["android_cross_compile"]=="PASS"
+              sums=dict((n.strip(),h) for h,n in (l.split(maxsplit=1) for l in get("SHA256SUMS").decode().splitlines()))
+              data=get("policy.rs")
+              assert hashlib.sha256(data).hexdigest()==sums["policy.rs"]
+              Path("evidence/policy.rs").write_bytes(data)
+          PY
+      - name: Test measured ranking without bypassing admission
+        run: |
+          set -euo pipefail
+          cat > evidence/measured.rs <<'RS'
+          #![forbid(unsafe_code)]
+          #[allow(dead_code)]
+          mod policy;
+          use policy::{admission,Backend,Capability,Reason,Request};
+          #[derive(Clone,Copy,Debug)]
+          pub struct Measurement {
+              pub backend: Backend,
+              pub model_sha: [u8;32],
+              pub workload_sha: [u8;32],
+              pub device_session: u64,
+              pub driver_epoch: u64,
+              pub times_ms: [u64;3],
+              pub all_outputs_verified: bool,
+          }
+          fn median(m: Measurement)->Option<u64>{
+              if !m.all_outputs_verified || m.times_ms.iter().any(|&t|t==0||t>120000){return None}
+              let mut t=m.times_ms;
+              t.sort_unstable();
+              Some(t[1])
+          }
+          fn unique_admitted(cs:&[Capability], b:Backend,r:Request)->bool{
+              let mut items=cs.iter().filter(|c|c.backend==b);
+              matches!(items.next(),Some(c) if admission(*c,r)==Reason::Admitted)
+                  && items.next().is_none()
+          }
+          fn unique_measurement(ms:&[Measurement],b:Backend)->Option<Measurement>{
+              let mut items=ms.iter().filter(|m|m.backend==b);
+              let first=*items.next()?;
+              if items.next().is_some(){None}else{Some(first)}
+          }
+          pub fn choose(cs:&[Capability],r:Request,ms:&[Measurement])->Option<Backend>{
+              // Optional acceleration never overrides the canonical safety policy.
+              // CPU is the conservative fallback only if independently admitted.
+              if !unique_admitted(cs,Backend::Cpu,r){return None}
+              if !unique_admitted(cs,Backend::SystemVulkan,r){return Some(Backend::Cpu)}
+              let pair=unique_measurement(ms,Backend::Cpu).zip(unique_measurement(ms,Backend::SystemVulkan));
+              if let Some((cpu,gpu))=pair{
+                  if cpu.model_sha==gpu.model_sha && cpu.workload_sha==gpu.workload_sha
+                      && cpu.device_session!=0 && cpu.device_session==gpu.device_session
+                      && cpu.driver_epoch==r.epoch && gpu.driver_epoch==r.epoch
+                      && r.battery_pct.is_some_and(|p|p<=100&&(p>=25||r.charging)){
+                      if let (Some(c),Some(g))=(median(cpu),median(gpu)){
+                          // A provisional 15% wall-time improvement, not a claim about energy.
+                          if g*100<=c*85{return Some(Backend::SystemVulkan)}
+                      }
+                  }
+              }
+              Some(Backend::Cpu)
+          }
+          #[cfg(test)]
+          mod tests{
+              use super::*;
+              use policy::{Proof,Thermal};
+              fn c(backend:Backend)->Capability{Capability{backend,available:true,proof:Proof::PhysicalVerified,healthy:true,free_mib:Some(2048),epoch:7}}
+              fn r()->Request{Request{working_mib:768,reserve_mib:1024,thermal:Thermal::Normal,battery_pct:Some(80),charging:false,epoch:7}}
+              fn m(backend:Backend,times_ms:[u64;3])->Measurement{Measurement{backend,model_sha:[1;32],workload_sha:[2;32],device_session:3,driver_epoch:7,times_ms,all_outputs_verified:true}}
+              fn cs()->[Capability;2]{[c(Backend::Cpu),c(Backend::SystemVulkan)]}
+              fn ms()->[Measurement;2]{[m(Backend::Cpu,[100,105,110]),m(Backend::SystemVulkan,[60,65,70])]}
+              #[test]fn clear_gain(){assert_eq!(choose(&cs(),r(),&ms()),Some(Backend::SystemVulkan))}
+              #[test]fn no_data(){assert_eq!(choose(&cs(),r(),&[]),Some(Backend::Cpu))}
+              #[test]fn slow_gpu(){let mut x=ms();x[1].times_ms=[100,105,110];assert_eq!(choose(&cs(),r(),&x),Some(Backend::Cpu))}
+              #[test]fn modest_gain(){let mut x=ms();x[1].times_ms=[90,94,96];assert_eq!(choose(&cs(),r(),&x),Some(Backend::Cpu))}
+              #[test]fn model_mismatch(){let mut x=ms();x[1].model_sha=[3;32];assert_eq!(choose(&cs(),r(),&x),Some(Backend::Cpu))}
+              #[test]fn workload_mismatch(){let mut x=ms();x[1].workload_sha=[3;32];assert_eq!(choose(&cs(),r(),&x),Some(Backend::Cpu))}
+              #[test]fn stale_epoch(){let mut x=ms();x[1].driver_epoch=6;assert_eq!(choose(&cs(),r(),&x),Some(Backend::Cpu))}
+              #[test]fn different_session(){let mut x=ms();x[1].device_session=4;assert_eq!(choose(&cs(),r(),&x),Some(Backend::Cpu))}
+              #[test]fn wrong_output(){let mut x=ms();x[1].all_outputs_verified=false;assert_eq!(choose(&cs(),r(),&x),Some(Backend::Cpu))}
+              #[test]fn invalid_time(){let mut x=ms();x[1].times_ms=[0,60,70];assert_eq!(choose(&cs(),r(),&x),Some(Backend::Cpu))}
+              #[test]fn duplicate_measurements(){let x=ms();assert_eq!(choose(&cs(),r(),&[x[0],x[1],x[1]]),Some(Backend::Cpu))}
+              #[test]fn build_only(){let mut x=cs();x[1].proof=Proof::BuildOnly;assert_eq!(choose(&x,r(),&ms()),Some(Backend::Cpu))}
+              #[test]fn gpu_low_ram(){let mut x=cs();x[1].free_mib=Some(1700);assert_eq!(choose(&x,r(),&ms()),Some(Backend::Cpu))}
+              #[test]fn hot(){let mut q=r();q.thermal=Thermal::Severe;assert_eq!(choose(&cs(),q,&ms()),None)}
+              #[test]fn moderate(){let mut q=r();q.thermal=Thermal::Moderate;assert_eq!(choose(&cs(),q,&ms()),Some(Backend::Cpu))}
+              #[test]fn battery_reserve(){let mut q=r();q.battery_pct=Some(23);assert_eq!(choose(&cs(),q,&ms()),Some(Backend::Cpu))}
+              #[test]fn no_cpu_proof(){let mut x=cs();x[0].proof=Proof::BuildOnly;assert_eq!(choose(&x,r(),&ms()),None)}
+              #[test]fn experimental_kgsl_blocked(){assert_eq!(choose(&[c(Backend::ExperimentalKgsl)],r(),&ms()),None)}
+          }
+          RS
+          rustup toolchain install 1.90.0 --profile minimal
+          rustc +1.90.0 --edition=2021 --test -D warnings evidence/measured.rs -o /tmp/measured-tests
+          /tmp/measured-tests | tee evidence/tests.txt
+          rustup target add --toolchain 1.90.0 aarch64-linux-android
+          rustc +1.90.0 --edition=2021 --crate-type rlib -D warnings --target aarch64-linux-android evidence/measured.rs -o evidence/libmeasured.rlib
+          printf '%s\n' '{"measured_selection_tests":"PASS","android_rlib":"PASS","fixture_measurements":true,"physical_cpu":false,"physical_gpu":false,"runtime_wired":false,"npu_selection":false,"energy_measured":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum policy.rs measured.rs libmeasured.rlib tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-measured-backend-selection
+          path: evidence/
+          if-no-files-found: warn
