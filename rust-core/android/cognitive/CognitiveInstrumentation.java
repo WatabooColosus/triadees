@@ -335,6 +335,32 @@ public final class CognitiveInstrumentation extends Instrumentation {
         runOnMainSync(a::finish);
         result.putString("central","H64_MOTOR_UI_PASS controls=true empty_save_denied=true cancel=true inference_run=false production=false");
     }
+    private void motorDraftPhase(Bundle result)throws Exception{
+        android.content.Context c=getTargetContext();
+        DiagnosticDraft.delete(c);
+        String installation=LocalIdentity.installation(c);
+        DiagnosticBatchWire wire=new DiagnosticBatchWire(false,installation);
+        wire.completed(0,1,new long[]{0,12,1,100,512000,0},new byte[]{98,108,117,101});
+        String ref="lab-observation:"+java.util.UUID.randomUUID();
+        new DiagnosticDraft(ref,"ready",wire.checkpoint()).save(c);
+        LocalIdentity.lock();
+        try{DiagnosticBatchRecorder.restore(c);throw new AssertionError("locked restore");}
+        catch(IllegalStateException expected){}
+        LocalIdentity.acceptDeviceCredential(c);
+        DiagnosticBatchRecorder resumed=DiagnosticBatchRecorder.restore(c);
+        if(resumed.count()!=1||!resumed.canContinue())throw new IllegalStateException("ready restore");
+        resumed.pause();
+        new DiagnosticDraft(ref,"inflight",wire.checkpoint()).save(c);
+        DiagnosticBatchRecorder stopped=DiagnosticBatchRecorder.restore(c);
+        if(stopped.count()!=1||stopped.canContinue()||!stopped.canCommit()||!stopped.interrupted())throw new IllegalStateException("inflight recovery");
+        stopped.pause();
+        new DiagnosticDraft(ref,"committing",wire.checkpoint()).save(c);
+        DiagnosticBatchRecorder frozen=DiagnosticBatchRecorder.restore(c);
+        if(frozen.canContinue()||frozen.canCommit()||!frozen.frozen())throw new IllegalStateException("uncertain commit");
+        frozen.discard();
+        if(DiagnosticDraft.exists(c))throw new IllegalStateException("discard");
+        result.putString("central","H64_MOTOR_DRAFT_PASS restored=true locked_denied=true interrupted_no_replay=true commit_frozen=true synthetic=true production=false");
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
@@ -342,6 +368,7 @@ public final class CognitiveInstrumentation extends Instrumentation {
             if(!phase.equals("identity"))LocalIdentity.acceptDeviceCredential(getTargetContext());
             eq(b.call(1,false,"",""),-1);
             switch(phase){
+                case "motor-draft":motorDraftPhase(result);break;
                 case "motor-ui":motorUiPhase(result);break;
                 case "motor-ingress":case "motor-ingress-recover":motorIngressPhase(b,result);break;
                 case "identity":{

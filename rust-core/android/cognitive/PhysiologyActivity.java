@@ -24,7 +24,7 @@ public final class PhysiologyActivity extends Activity{
     private TextView presenceStatus,modelStatus,hardwareStatus,permissionStatus,hardwareAdvice;
     private Button reviewHardware,reviewTools,launchTool,probeGpu,probeOpencl;
     private TextView gpuStatus,motorLearningStatus,motorLabStatus;
-    private Button motorCpu,motorVulkan,motorNext,motorSave,motorCancel;
+    private Button motorCpu,motorVulkan,motorNext,motorSave,motorCancel,motorResume;
     private DiagnosticBatchRecorder motorBatch;
     private boolean motorCommit;
     private long motorGeneration;
@@ -75,7 +75,7 @@ public final class PhysiologyActivity extends Activity{
         body=authPanel;
         identityStatus=section("identityStatus","IDENTIDAD LOCAL · TRÍADE");
         unlockButton=button("unlock","Desbloquear con credencial del dispositivo",v->requestCredential());
-        lockButton=button("lock","Bloquear acceso",v->{LocalIdentity.lock();cancelMotorBatch();toolGeneration++;if(gpuClient!=null)gpuClient.cancel();query.setText("");ModelProvisioner.cancel();render();});
+        lockButton=button("lock","Bloquear acceso",v->{LocalIdentity.lock();pauseMotorBatch();toolGeneration++;if(gpuClient!=null)gpuClient.cancel();query.setText("");ModelProvisioner.cancel();render();});
         organism=new LinearLayout(this);organism.setOrientation(LinearLayout.VERTICAL);
         root.addView(organism,new LinearLayout.LayoutParams(-1,0,1));body=organism;
         TextView header=text("TRÍADE  /  OS",25,FG);header.setTypeface(null,Typeface.BOLD);body.addView(header);
@@ -179,10 +179,11 @@ public final class PhysiologyActivity extends Activity{
         motorLabStatus.setText("Sin lote · no certificado físicamente");
         motorCpu=button("motorCpu","Nuevo lote CPU",v->newMotorBatch(false));
         motorVulkan=button("motorVulkan","Nuevo lote Vulkan safe-12",v->newMotorBatch(true));
+        motorResume=button("motorResume","Recuperar borrador local",v->resumeMotorBatch());
         motorNext=button("motorNext","Autorizar siguiente ensayo",v->nextMotorTrial());
         motorSave=button("motorSave","Guardar observaciones en Cristal",v->saveMotorBatch());
         motorCancel=button("motorCancel","Descartar lote no guardado",v->cancelMotorBatch());
-        body.addView(text("12 ensayos por lote: 4 tareas × 3 repeticiones. Cada ensayo requiere autorización. Puedes guardar un lote parcial, que no certifica el motor. Cierra el lote antes de salir; la sesión local expira. Vulkan solo en ARM64 compatible. No se activa GPU para conversar.",13,MUTED));
+        body.addView(text("12 ensayos por lote: 4 tareas × 3 repeticiones. Cada ensayo requiere autorización. Puedes guardar un lote parcial, que no certifica el motor. Los ensayos confirmados se conservan como borrador privado. Recupera el borrador tras autenticarte. Un ensayo interrumpido no se repite automáticamente. Vulkan solo en ARM64 compatible. No se activa GPU para conversar.",13,MUTED));
         hardwareAdvice=section("hardwareAdvice","QUALIA · REVISIÓN DE RECURSOS");
         reviewHardware=button("reviewHardware","Evaluar capacidades con Qualia",v->action(PhysiologyService.HARDWARE_REVIEW));
         toolsStatus=section("toolsStatus","QUALIA · HERRAMIENTAS DEL SISTEMA");
@@ -234,11 +235,20 @@ public final class PhysiologyActivity extends Activity{
             &&new java.io.File(getApplicationInfo().nativeLibraryDir,"libtriade_isolated_vulkan.so").isFile();
     }
     private void newMotorBatch(boolean gpu){
-        if(!motorReady()||motorBatch!=null||motorCommit||(gpu&&!vulkanInstalled()))return;
+        if(!motorReady()||motorBatch!=null||motorCommit||DiagnosticDraft.exists(this)||(gpu&&!vulkanInstalled()))return;
         try{
             motorBatch=new DiagnosticBatchRecorder(this,gpu);
             motorLabStatus.setText((gpu?"Vulkan safe-12":"CPU")+" · 0/12 · listo");
-        }catch(RuntimeException failure){motorLabStatus.setText("No se pudo abrir el lote");}
+        }catch(Exception failure){motorLabStatus.setText("No se pudo abrir el lote");}
+        render();
+    }
+    private void resumeMotorBatch(){
+        if(!usable()||motorBatch!=null||motorCommit||!DiagnosticDraft.exists(this))return;
+        try{
+            motorBatch=DiagnosticBatchRecorder.restore(this);
+            motorLabStatus.setText((motorBatch.vulkan()?"Vulkan":"CPU")+" · "+motorBatch.count()+"/12 · "+
+                (motorBatch.frozen()?"Registro incierto: no repetir ni ampliar":motorBatch.interrupted()?"Ensayo interrumpido: guardar prefijo o descartar":"Borrador recuperado"));
+        }catch(Exception failure){motorLabStatus.setText("Borrador no verificable · descartar explícitamente");}
         render();
     }
     private void nextMotorTrial(){
@@ -277,10 +287,17 @@ public final class PhysiologyActivity extends Activity{
         })){motorCommit=false;motorLabStatus.setText("Registro no iniciado");}
         render();
     }
+    private void pauseMotorBatch(){
+        motorGeneration++;
+        DiagnosticBatchRecorder batch=motorBatch;motorBatch=null;
+        if(batch!=null)batch.pause();
+        if(motorLabStatus!=null&&DiagnosticDraft.exists(this))motorLabStatus.setText("Borrador local · recupera tras autenticarte");
+    }
     private void cancelMotorBatch(){
         motorGeneration++;
         DiagnosticBatchRecorder batch=motorBatch;motorBatch=null;
-        if(batch!=null)batch.cancel();
+        if(motorCommit)return;
+        if(batch!=null)batch.discard();else DiagnosticDraft.delete(this);
         if(motorLabStatus!=null)motorLabStatus.setText(motorCommit?"Registro ya iniciado · resultado no confirmado en pantalla":"Sin lote · observaciones no guardadas descartadas");
     }
     private void beginGpuProbe(boolean opencl){
@@ -401,12 +418,13 @@ public final class PhysiologyActivity extends Activity{
         String state=PhysiologyService.state();
         PhysiologyService.Snapshot snap=PhysiologyService.snapshot();
         boolean ready=usable()&&snap!=null;
-        if(motorBatch!=null&&!motorBatch.valid())cancelMotorBatch();
-        motorCpu.setEnabled(motorReady()&&motorBatch==null&&!motorCommit);
+        if(motorBatch!=null&&!motorBatch.valid())pauseMotorBatch();
+        motorCpu.setEnabled(motorReady()&&motorBatch==null&&!motorCommit&&!DiagnosticDraft.exists(this));
         motorVulkan.setEnabled(motorCpu.isEnabled()&&vulkanInstalled());
         motorNext.setEnabled(motorReady()&&motorBatch!=null&&motorBatch.canContinue()&&!motorCommit);
         motorSave.setEnabled(ready&&motorBatch!=null&&motorBatch.canCommit()&&!motorCommit);
-        motorCancel.setEnabled(motorBatch!=null&&!motorCommit);
+        motorResume.setEnabled(ready&&motorBatch==null&&!motorCommit&&DiagnosticDraft.exists(this));
+        motorCancel.setEnabled(ready&&!motorCommit&&(motorBatch!=null||DiagnosticDraft.exists(this)));
         textIfChanged(status,state+" · "+(ready?"Pulso "+snap.cycle:"Sin lectura actual")+(PhysiologyService.failure().isEmpty()?"":"\n"+PhysiologyService.failure()));
         status.setTextColor(ready&&"running".equals(state)?GREEN:MUTED);
         textIfChanged(modelStatus,ModelProvisioner.status());
@@ -441,7 +459,7 @@ public final class PhysiologyActivity extends Activity{
     }
     private final Runnable refresh=new Runnable(){public void run(){render();main.postDelayed(this,500);}};
     @Override protected void onResume(){super.onResume();nextCapabilityRead=0;main.removeCallbacks(refresh);main.post(refresh);}
-    @Override protected void onPause(){cancelMotorBatch();toolGeneration++;if(gpuClient!=null)gpuClient.cancel();main.removeCallbacks(refresh);super.onPause();}
+    @Override protected void onPause(){pauseMotorBatch();toolGeneration++;if(gpuClient!=null)gpuClient.cancel();main.removeCallbacks(refresh);super.onPause();}
     void startPulse(){
         if(!LocalIdentity.unlocked(this))return;
         if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
@@ -449,5 +467,5 @@ public final class PhysiologyActivity extends Activity{
         }
         startForegroundService(new Intent(this,PhysiologyService.class));
     }
-    void stopPulse(){if(!LocalIdentity.unlocked(this))return;cancelMotorBatch();toolGeneration++;if(gpuClient!=null)gpuClient.cancel();stopService(new Intent(this,PhysiologyService.class));}
+    void stopPulse(){if(!LocalIdentity.unlocked(this))return;pauseMotorBatch();toolGeneration++;if(gpuClient!=null)gpuClient.cancel();stopService(new Intent(this,PhysiologyService.class));}
 }
