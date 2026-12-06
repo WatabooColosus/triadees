@@ -1,0 +1,125 @@
+name: H13.83 coordinated cognitive runtime and supervisor recovery
+on:
+  push:
+    branches: [triade-h13-v129-integral-convergence]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  convergence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Build host probes and verify full learning and recovery sequences
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          mkdir -p evidence
+          cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml --bin unified-runtime-probe --bin supervisor-recovery-probe
+          base=rust-core/storage-lab/target/release
+          root="$(mktemp -d)"
+          mkdir "$root/normal" "$root/interrupted" "$root/supervisor"
+          {
+            for phase in observe propose assess verify experience-retention adapt-revoke adapt-verify; do
+              "$base/unified-runtime-probe" "$root/normal" "$phase"
+            done
+            "$base/unified-runtime-probe" "$root/interrupted" observe
+            rc=0
+            "$base/unified-runtime-probe" "$root/interrupted" interrupt || rc=$?
+            test "$rc" = 77
+            "$base/unified-runtime-probe" "$root/interrupted" recover
+            rc=0
+            "$base/supervisor-recovery-probe" "$root/supervisor/life.db" "$root/supervisor/queue.db" interrupt || rc=$?
+            test "$rc" = 77
+            for phase in recover verify; do
+              "$base/supervisor-recovery-probe" "$root/supervisor/life.db" "$root/supervisor/queue.db" "$phase"
+            done
+          } | tee evidence/host.txt
+      - name: Cross compile both coordinated runtime probes
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android28-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android28-clang"
+          export CC_aarch64_linux_android="$NDK/aarch64-linux-android28-clang"
+          export CC_x86_64_linux_android="$NDK/x86_64-linux-android28-clang"
+          export AR_aarch64_linux_android="$NDK/llvm-ar"
+          export AR_x86_64_linux_android="$NDK/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          for arch in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml --target "$arch" --bin unified-runtime-probe --bin supervisor-recovery-probe
+            for bin in unified-runtime-probe supervisor-recovery-probe; do
+              exe="rust-core/storage-lab/target/$arch/release/$bin"
+              "$NDK/llvm-readelf" -h -lW -d "$exe" > "evidence/$arch-$bin.elf.txt"
+              sha256sum "$exe" >> evidence/native.sha256
+            done
+          done
+      - name: Prepare Android integration and evidence checks
+        run: |
+          set -euo pipefail
+          cat > /tmp/triade-h1383.sh <<'SH'
+          set -euo pipefail
+          base=rust-core/storage-lab/target/x86_64-linux-android/release
+          remote="/data/local/tmp/triade-h1383-$(date +%s)-$$"
+          adb shell "mkdir -m 700 '$remote' && mkdir -m 700 '$remote/normal' '$remote/interrupted' '$remote/supervisor'"
+          for bin in unified-runtime-probe supervisor-recovery-probe; do
+            adb push "$base/$bin" "$remote/$bin"
+            adb shell "chmod 700 '$remote/$bin'"
+            expected="$(sha256sum "$base/$bin" | cut -d' ' -f1)"
+            actual="$(adb shell "sha256sum '$remote/$bin'" | tr -d '\r' | cut -d' ' -f1)"
+            test "$expected" = "$actual"
+          done
+          adb shell getprop ro.product.cpu.abi | tr -d '\r' | tee evidence/android-abi.txt
+          grep -Fx x86_64 evidence/android-abi.txt
+          {
+            for phase in observe propose assess verify experience-retention adapt-revoke adapt-verify; do
+              adb shell "'$remote/unified-runtime-probe' '$remote/normal' '$phase'"
+            done
+            adb shell "'$remote/unified-runtime-probe' '$remote/interrupted' observe"
+            rc=0
+            adb shell "'$remote/unified-runtime-probe' '$remote/interrupted' interrupt" || rc=$?
+            test "$rc" = 77
+            adb shell "'$remote/unified-runtime-probe' '$remote/interrupted' recover"
+            rc=0
+            adb shell "'$remote/supervisor-recovery-probe' '$remote/supervisor/life.db' '$remote/supervisor/queue.db' interrupt" || rc=$?
+            test "$rc" = 77
+            for phase in recover verify; do
+              adb shell "'$remote/supervisor-recovery-probe' '$remote/supervisor/life.db' '$remote/supervisor/queue.db' '$phase'"
+            done
+          } | tr -d '\r' | tee evidence/android.txt
+          for log in evidence/host.txt evidence/android.txt; do
+            for marker in CENTRAL_NEURON_GOVERNANCE_PASS CENTRAL_HYPOTHALAMUS_PASS QUALIA_ADAPTATION_LEARNED_PASS EXPERIENTIAL_ONTOLOGY_PASS CRYSTAL_EXPERIENCE_PASS NEURAL_INTERCONNECT_PASS UNIFIED_RUNTIME_PASS CRYSTAL_RECALL_WITHDRAWAL_PASS COGNITIVE_CYCLE_PASS QUALIA_ADAPTATION_REVIEW_PASS QUALIA_ADAPTATION_RECOVERY_PASS NEURAL_RECOVERY_PASS SUPERVISOR_RECONCILE_PASS SUPERVISOR_RECOVERY_PASS; do
+              grep -E "^$marker " "$log"
+            done
+          done
+          printf '%s\n' '{"scope":"native_shell_lab","coordinated_cognitive_runtime":true,"neural_interconnect":true,"persistent_experience":true,"bounded_diagnostic":true,"supervisor_recovery_separate_fixture":true,"uncertain_effects_replayed":false,"android_x86_64_execution":true,"arm64_cross_compile":true,"actual_model_inference":false,"physical_test":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum *.txt *.sha256 result.json > SHA256SUMS)
+          SH
+          bash -n /tmp/triade-h1383.sh
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-triade-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android x86_64 coordinated runtime and supervisor recovery
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash /tmp/triade-h1383.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-83-integral-evidence
+          path: evidence/
+          if-no-files-found: warn
