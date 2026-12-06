@@ -445,6 +445,47 @@ public final class CognitiveInstrumentation extends Instrumentation {
                 case "onboarding":onboardingPhase(b,result);break;
                 case "conversation":conversationPhase(b,result);break;
                 case "presence":presencePhase(b,result);break;
+                case "observability":{
+                    if(PhysiologyActivity.fresh(0,100)||PhysiologyActivity.fresh(101,100)||PhysiologyActivity.fresh(100,6101)
+                        ||!PhysiologyActivity.fresh(100,6100))throw new IllegalStateException("freshness boundaries");
+                    eq(b.call(1,true,"",""),0);
+                    PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                    await(()->visible(a,"creatorDetail").equals("Sin lectura actual"),"no stopped counters");
+                    runOnMainSync(a::startPulse);
+                    await(()->visible(a,"central").contains("Neuronas registradas: 2")&&visible(a,"supervisorDetail").contains("Lectura cognitiva vigente"),"fresh resident view");
+                    for(String tag:new String[]{"creatorDetail","trainerDetail","crystalDetail","qualiaDetail","bloodDetail"}){
+                        if(visible(a,tag).equals("Sin lectura actual"))throw new IllegalStateException("missing "+tag);
+                    }
+                    if(!visible(a,"bloodDetail").contains("Cargas: 0 · reutilizaciones: 0"))throw new IllegalStateException("native counters");
+                    runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("nav:1").performClick());
+                    runOnMainSync(()->{
+                        ((android.widget.EditText)a.findViewById(android.R.id.content).findViewWithTag("query")).setText("¿Perro es un tipo de animal?");
+                        a.findViewById(android.R.id.content).findViewWithTag("send").performClick();
+                    });
+                    await(()->visible(a,"answer").equals("Sustentado en la ontología"),"real query");
+                    await(()->visible(a,"crystalDetail").contains("Experiencias registradas: 1"),"experience from query");
+                    for(int page=0;page<5;page++){
+                        final int k=page;
+                        runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("nav:"+k).performClick());
+                        android.os.SystemClock.sleep(400);
+                        android.graphics.Bitmap shot=getUiAutomation().takeScreenshot();
+                        if(shot==null)throw new IllegalStateException("no screenshot");
+                        try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(getTargetContext().getFilesDir(),"h1388-"+page+".png"))){
+                            if(!shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out))throw new IllegalStateException("screenshot");
+                        }finally{shot.recycle();}
+                    }
+                    long cycle=PhysiologyService.cycles();
+                    runOnMainSync(()->a.findViewById(android.R.id.content).findViewWithTag("lock").performClick());
+                    await(()->visible(a,"creatorDetail").equals("Sin lectura actual")&&visible(a,"answer").equals("Sin consulta disponible")&&visible(a,"supervisorDetail").equals("Acceso bloqueado"),"lock clears sensitive counters");
+                    await(()->PhysiologyService.cycles()>cycle,"pulse survives lock");
+                    LocalIdentity.acceptDeviceCredential(getTargetContext());
+                    await(()->visible(a,"central").contains("Neuronas registradas: 2"),"reauthentication restores fresh view");
+                    runOnMainSync(a::stopPulse);
+                    await(()->"stopped".equals(PhysiologyService.state())&&visible(a,"bloodDetail").equals("Sin lectura actual"),"stop clears view");
+                    runOnMainSync(a::finish);
+                    result.putString("central","H1388_OBSERVABILITY_PASS real_counts=true freshness_boundary=true pages=5 lock_clears=true pulse_retained=true stopped_clears=true production=false");
+                    break;
+                }
                 case "dashboard":dashboardPhase(b,result);break;
                 case "education":educationPhase(b,result);break;
                 case "service-clean":

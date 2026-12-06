@@ -41,6 +41,7 @@ public final class PhysiologyActivity extends Activity{
     private Button onboard,curriculum,withdrawCurriculum;
     private Spinner curriculumChoice;
     private TextView status,central,hypo,resources,missions,answer;
+    private TextView supervisor,creator,trainer,crystal,qualia,bloodDetails;
     private EditText query;
     private CheckBox allowBlood;
     private TextView route;
@@ -89,6 +90,7 @@ public final class PhysiologyActivity extends Activity{
         for(int k=0;k<pages.length;k++){pages[k]=new LinearLayout(this);pages[k].setOrientation(LinearLayout.VERTICAL);pages[k].setTag("page:"+k);stack.addView(pages[k]);}
         body=pages[0];
         body.addView(text("Organismo local · control de sesión",19,GREEN));
+        supervisor=section("supervisorDetail","SUPERVISOR · VIGENCIA Y RECUPERACIÓN");
         start=button("start","Activar organismo",v->startPulse());
         stop=button("stop","Detener organismo",v->stopPulse());
         presenceStatus=section("presenceStatus","PRESENCIA FLOTANTE");
@@ -106,6 +108,8 @@ public final class PhysiologyActivity extends Activity{
         body.addView(text("El indicador requiere permiso de superposición. Tras concederlo, vuelve y actívalo. Mantén pulsado Ω para ocultarlo.",13,MUTED));
         body=pages[3];
         missions=section("missions","CREADORA · FORMATIVA · RUNNER");
+        creator=section("creatorDetail","CREADORA · HIPÓTESIS");
+        trainer=section("trainerDetail","FORMATIVA · REVISIÓN");
         learn=button("learn","Autorizar 2 pasos educativos",v->action(PhysiologyService.EDUCATE));
         cancel=button("cancel","Cancelar autorización educativa",v->action(PhysiologyService.CANCEL_EDUCATION));
         diagnostic=button("diagnostic","Ejecutar diagnóstico de Runner",v->action(PhysiologyService.DIAGNOSTIC));
@@ -150,7 +154,10 @@ public final class PhysiologyActivity extends Activity{
         });
         answer=section("answer","RESULTADO");route=section("queryRoute","RUTA COGNITIVA");
         body=pages[2];hypo=section("hypo","HIPOTÁLAMO · CRISTAL / ONTOLOGÍA / QUALIA");
+        crystal=section("crystalDetail","CRISTAL · EXPERIENCIA");
+        qualia=section("qualiaDetail","QUALIA · ADAPTACIÓN");
         body=pages[4];resources=section("resources","METABOLISMO · BLOOD");
+        bloodDetails=section("bloodDetail","BLOOD · RESIDENCIA Y REUTILIZACIÓN");
         modelStatus=section("modelStatus","MODELO QWEN · ADQUISICIÓN");
         downloadModel=button("downloadModel","Descargar modelo verificado",v->new android.app.AlertDialog.Builder(this)
             .setTitle("Descargar Qwen 2.5 0.5B")
@@ -306,7 +313,11 @@ public final class PhysiologyActivity extends Activity{
     @Override public void onBackPressed(){if(selected!=0)showPage(0);else super.onBackPressed();}
     private boolean usable(){
         String s=PhysiologyService.state();PhysiologyService.Snapshot snap=PhysiologyService.snapshot();
-        return LocalIdentity.unlocked(this)&&snap!=null&&SystemClock.elapsedRealtime()-snap.at<=6000&&("running".equals(s)||"resource_limited".equals(s)||"education_blocked".equals(s));
+        return LocalIdentity.unlocked(this)&&snap!=null&&fresh(snap.at,SystemClock.elapsedRealtime())&&("running".equals(s)||"resource_limited".equals(s)||"education_blocked".equals(s));
+    }
+    static boolean fresh(long at,long now){return at>0&&now>=at&&now-at<=6000;}
+    private void clearOrganDetails(){
+        for(TextView v:new TextView[]{creator,trainer,crystal,qualia,bloodDetails})textIfChanged(v,"Sin lectura actual");
     }
     private void action(String action){if(usable())startService(new Intent(this,PhysiologyService.class).setAction(action));}
     private String number(long n,String suffix){return n<0?"Desconocido":n+suffix;}
@@ -330,6 +341,13 @@ public final class PhysiologyActivity extends Activity{
         boolean ready=usable()&&snap!=null;
         textIfChanged(status,state+" · "+(ready?"Pulso "+snap.cycle:"Sin lectura actual")+(PhysiologyService.failure().isEmpty()?"":"\n"+PhysiologyService.failure()));
         status.setTextColor(ready&&"running".equals(state)?GREEN:MUTED);
+        long now=SystemClock.elapsedRealtime(),pulseAt=PhysiologyService.lastPulseAt();
+        boolean live=authenticated&&fresh(pulseAt,now)&&!("stopped".equals(state)||"stopping".equals(state)||"failed".equals(state));
+        textIfChanged(supervisor,!authenticated?"Acceso bloqueado":!live?"Sin pulso vigente":
+            "Pulso "+PhysiologyService.cycles()+" · edad "+(now-pulseAt)+" ms\n"+
+            (ready?"Lectura cognitiva vigente · edad "+(now-snap.at)+" ms\nInterrupciones registradas: "+number(snap.interruptions,""):
+            "Lectura cognitiva no disponible · no se reutilizan contadores antiguos"));
+        if(!authenticated){textIfChanged(hardwareStatus,"Sin lectura actual");textIfChanged(permissionStatus,"Sin lectura actual");textIfChanged(gpuStatus,"Sin lectura actual");textIfChanged(toolsStatus,"Sin lectura actual");}
         textIfChanged(modelStatus,ModelProvisioner.status());
         downloadModel.setEnabled(ready&&!ModelProvisioner.busy());
         importModel.setEnabled(ready&&!ModelProvisioner.busy());
@@ -350,9 +368,15 @@ public final class PhysiologyActivity extends Activity{
         onboard.setEnabled(ready&&!PhysiologyService.onboardingPending()&&!PhysiologyService.queryPending()&&!PhysiologyService.diagnosticPending());if(GpuProbeClient.busy()||gpuAdmission)onboard.setEnabled(false);curriculum.setEnabled(onboard.isEnabled());withdrawCurriculum.setEnabled(onboard.isEnabled());
         textIfChanged(onboardingResult,ready?PhysiologyService.onboardingResult():"Sin lectura actual");
         if(!ready){
+            clearOrganDetails();
             textIfChanged(central,"Sin lectura actual");textIfChanged(hypo,"Sin lectura actual");textIfChanged(missions,"Sin lectura actual");textIfChanged(resources,"Sin lectura actual");textIfChanged(answer,authenticated&&PhysiologyService.queryPending()?"Interpretación en curso":"Sin consulta disponible");textIfChanged(route,authenticated&&PhysiologyService.queryPending()?"Blood · interpretación":"Sin lectura actual");textIfChanged(runnerResult,"Sin lectura actual");return;
         }
         long[] d=snap.values;BloodResources.Sample m=snap.resources;
+        textIfChanged(creator,"Necesidades pendientes de asignación: "+d[8]+"\nHipótesis pendientes: "+d[9]+"\nLos contadores no prueban ejecución actual.");
+        textIfChanged(trainer,"Lecciones revisadas: "+d[10]+"\nPresupuesto educativo: "+d[17]+"\nLa revisión no equivale a conocimiento universal.");
+        textIfChanged(crystal,"Experiencias registradas: "+d[3]+"\nRecuerdos autorizados: "+d[4]+"\nRelaciones experienciales: "+d[5]);
+        textIfChanged(qualia,"Necesidades: "+d[6]+"\nRecomendaciones: "+d[7]+"\nObjetivos sin sustento: "+d[14]+"\nConsejos, no permisos de ejecución.");
+        textIfChanged(bloodDetails,"Modelo: "+(snap.blood==1?"Residente":snap.blood==0?"Sin modelo":"No verificado")+"\nCargas: "+number(snap.loads,"")+" · reutilizaciones: "+number(snap.reuses,"")+"\nRegistros Blood: "+d[13]+"\nInferencia GPU física: no certificada");
         textIfChanged(central,"Neuronas registradas: "+d[1]+" · activas: "+d[2]+"\nSolicitudes procesadas: "+d[16]);
         textIfChanged(hypo,"Experiencias: "+d[3]+" · recuerdos: "+d[4]+"\nRelaciones experienciales: "+d[5]+"\nNecesidades: "+d[6]+" · recomendaciones: "+d[7]+"\nIncertidumbres: "+d[11]+" · objetivos sin sustento: "+d[14]+"\nPV14 humildad (peso funcional): "+d[15]+"/100");
         textIfChanged(missions,"Necesidades asignadas: "+d[8]+"\nHipótesis pendientes: "+d[9]+" · lecciones revisadas: "+d[10]+"\nRunner diagnósticos verificados: "+d[12]+"\nPresupuesto educativo: "+d[17]+"\n"+PhysiologyService.actionResult());

@@ -37,14 +37,15 @@ public final class PhysiologyService extends Service{
     private CognitiveBridge bridge;
     private volatile boolean active;
     private boolean opened;
-    private static volatile long cycles;
+    private static volatile long cycles,lastPulseAt;
+    static long lastPulseAt(){return lastPulseAt;}
     private static volatile String state="stopped";
     private static volatile String failure="";
     static String failure(){return failure;}
     static final class Snapshot{
-        final long at,cycle;final long[] values;final BloodResources.Sample resources;final int blood;
-        Snapshot(long cycle,long[] values,BloodResources.Sample resources,int blood){
-            this.at=SystemClock.elapsedRealtime();this.cycle=cycle;this.values=values;this.resources=resources;this.blood=blood;
+        final long at,cycle;final long[] values;final BloodResources.Sample resources;final int blood,loads,reuses;final long interruptions;
+        Snapshot(long cycle,long[] values,BloodResources.Sample resources,int blood,int loads,int reuses,long interruptions){
+            this.at=SystemClock.elapsedRealtime();this.cycle=cycle;this.values=values.clone();this.resources=resources;this.blood=blood;this.loads=loads;this.reuses=reuses;this.interruptions=interruptions;
         }
     }
     private static volatile Snapshot snapshot;
@@ -74,7 +75,7 @@ public final class PhysiologyService extends Service{
             .setContentText("Laboratorio activo · sin inferencia automática")
             .setOngoing(true).addAction(new Notification.Action.Builder(null,"Detener",pi).build()).build();
         startForeground(613,notification);
-        state="starting";hardwareAdvice="Sin revisión solicitada";failure="";cycles=0;snapshot=null;queryResult="Sin consulta";queryRoute="Sin ruta";queryPending=false;actionResult="Sin acción";diagnosticPending=false;diagnosticResult="Sin diagnóstico solicitado en esta sesión";onboardingPending=false;onboardingResult="Sin hipótesis enviada";
+        state="starting";hardwareAdvice="Sin revisión solicitada";failure="";cycles=0;lastPulseAt=0;snapshot=null;queryResult="Sin consulta";queryRoute="Sin ruta";queryPending=false;actionResult="Sin acción";diagnosticPending=false;diagnosticResult="Sin diagnóstico solicitado en esta sesión";onboardingPending=false;onboardingResult="Sin hipótesis enviada";
         thread=new HandlerThread("triade-pulse");thread.start();worker=new Handler(thread.getLooper());
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
@@ -229,7 +230,7 @@ public final class PhysiologyService extends Service{
                 bridge=new CognitiveBridge(getApplicationContext());
                 long cycle=bridge.pulse(0);
                 if(cycle<=0)throw new IllegalStateException("pulse open "+cycle);
-                opened=true;cycles=cycle;state="running";worker.post(tick);
+                opened=true;cycles=cycle;lastPulseAt=SystemClock.elapsedRealtime();state="running";worker.post(tick);
             }catch(Throwable error){fail(error);}
         });
         return START_NOT_STICKY;
@@ -241,10 +242,10 @@ public final class PhysiologyService extends Service{
                 long policy=bridge.pulse(1);
                 long cycle=bridge.pulse(3);
                 if(policy<0||cycle<=cycles)throw new IllegalStateException("pulse");
-                cycles=cycle;state=policy==0?"running":policy==2?"central_busy":policy==3?"education_blocked":"resource_limited";
+                cycles=cycle;lastPulseAt=SystemClock.elapsedRealtime();state=policy==0?"running":policy==2?"central_busy":policy==3?"education_blocked":"resource_limited";
                 long[] data=bridge.dashboard();
                 snapshot=data!=null&&data.length==18&&data[0]==1?
-                    new Snapshot(cycle,data,new BloodResources.Sample(getApplicationContext()),CognitiveBridge.residentControl(0)):null;
+                    new Snapshot(cycle,data,new BloodResources.Sample(getApplicationContext()),CognitiveBridge.residentControl(0),CognitiveBridge.residentControl(2),CognitiveBridge.residentControl(3),bridge.pulse(4)):null;
                 if(active)worker.postDelayed(this,2000);
             }catch(Throwable e){fail(e);}
         }
