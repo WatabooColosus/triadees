@@ -1,0 +1,76 @@
+name: H13.60 real GGUF migration and provider recovery
+on:
+  push:
+    branches: [triade-h13-real-model-recovery]
+    paths: ['.github/workflows/h13-real-model-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify actual pinned model and reuse with no network or duplicate copy
+        run: |
+          set -euo pipefail
+          mkdir -p classes evidence work/models
+          curl --fail --location --retry 2 --max-time 600 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf' -o work/models/qwen.gguf
+          echo '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  work/models/qwen.gguf' | sha256sum -c
+          test "$(stat -c '%s' work/models/qwen.gguf)" = 491400032
+          cat > /tmp/RealRecovery.java <<'JAVA'
+          package co.wataboo.triade;
+          import java.nio.file.*;
+          public class RealRecovery {
+              public static void main(String[] args)throws Exception{
+                  Path root=Paths.get(args[0]).toRealPath();
+                  Path old=root.resolve("models/qwen.gguf"),target=root.resolve("native-models/qwen.gguf");
+                  NativeModelStore store=new NativeModelStore(root.toFile());
+                  if(store.verified())throw new AssertionError("unexpected Bodega");
+                  NativeModelLifecycle life=new NativeModelLifecycle(store);
+                  NativeModelLifecycle.Outcome o=life.request(NativeModelStore.MODEL_ID,true,false,
+                      ()->{throw new AssertionError("unexpected sensors");},
+                      offset->{throw new AssertionError("unexpected model download");},()->false);
+                  if(!"legacy_linked_verified".equals(o.reason)||o.inferenceAuthorized)throw new AssertionError(o.reason);
+                  if(!Files.isSameFile(old,target)||!store.verified()||Files.size(target)!=491400032L)throw new AssertionError("bad reuse");
+                  if(!"already_verified".equals(store.reuseLegacy()))throw new AssertionError("bad repeated request");
+                  System.out.println("PASS: real 491400032 byte GGUF reused offline via same inode; no model load authorized");
+              }
+          }
+          JAVA
+          cat > /tmp/RealResolver.java <<'JAVA'
+          package co.wataboo.triade.standalone;
+          import java.nio.file.*;
+          public class RealResolver {
+              public static void main(String[] args)throws Exception{
+                  Path root=Paths.get(args[0]).toRealPath();
+                  Path old=root.resolve("models/qwen.gguf"),target=root.resolve("native-models/qwen.gguf");
+                  java.io.File selected=NativeModelResolver.verifiedBodega(root.toFile());
+                  if(selected==null||!Files.isSameFile(old,selected.toPath())||!"bodega_verified".equals(NativeModelResolver.storageSource(root.toFile(),selected)))throw new AssertionError("provider selection");
+                  Files.delete(target);
+                  Files.write(target,new byte[]{71,71,85,70});
+                  if(NativeModelResolver.verifiedBodega(root.toFile())!=null)throw new AssertionError("truncated model accepted");
+                  if(Files.size(old)!=491400032L)throw new AssertionError("old recovery path damaged");
+                  Files.delete(target);Files.createLink(target,old);
+                  if(NativeModelResolver.verifiedBodega(root.toFile())==null)throw new AssertionError("recovery");
+                  System.out.println("PASS: fresh process resolves verified real GGUF, rejects truncated candidate, retains original");
+              }
+          }
+          JAVA
+          javac -d classes android-os-google-auth/NativeModelStore.java android-os-google-auth/NativeModelLifecycle.java android-os-google-auth/NativeModelResolver.java /tmp/RealRecovery.java /tmp/RealResolver.java
+          java -cp classes co.wataboo.triade.RealRecovery work | tee evidence/reuse.txt
+          java -cp classes co.wataboo.triade.standalone.RealResolver work | tee evidence/provider.txt
+          stat -c '%i %h %s %b %n' work/models/qwen.gguf work/native-models/qwen.gguf | tee evidence/inode.txt
+          test "$(stat -c '%i' work/models/qwen.gguf)" = "$(stat -c '%i' work/native-models/qwen.gguf)"
+          sha256sum work/models/qwen.gguf work/native-models/qwen.gguf > evidence/model-sha256.txt
+          printf '%s\n' '{"real_model_bytes":491400032,"host_recovery":"PASS","same_inode":true,"provider_selection":"PASS","host_process_restart":true,"acquisition_network_calls":0,"native_inference_tested":false,"android_physical_test":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum reuse.txt provider.txt inode.txt model-sha256.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-real-model-recovery
+          path: evidence/
+          if-no-files-found: warn
