@@ -10,7 +10,7 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
-/** Private model store. Import only; does not download, load or authorize inference. */
+/** Private model store. Explicit import and acquisition; never loads or authorizes inference. */
 final class NativeModelStore {
  static final String MODEL_ID="qwen2.5-0.5b-instruct-q4_k_m";
  static final String SHA256="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db";
@@ -63,6 +63,17 @@ final class NativeModelStore {
   return count==expectedSize&&expectedHash.equals(hex(d.digest()));
  }
  synchronized boolean verified()throws IOException{return verify(target());}
+
+ /** Diagnostic snapshot only. Verification hashes the full stored file. */
+ synchronized String storageState()throws IOException{
+  if(verified())return "stored_verified";
+  if(Files.exists(target().toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS))return "stored_invalid";
+  File partial=new File(directory,"qwen.download");
+  if(Files.isSymbolicLink(partial.toPath())||(partial.exists()&&!partial.isFile()))return "staging_invalid";
+  if(partial.length()>expectedSize)return "staging_invalid";
+  return partial.length()>0?"staging_partial":"missing";
+ }
+
 
  interface Cancellation{boolean cancelled();}
 
