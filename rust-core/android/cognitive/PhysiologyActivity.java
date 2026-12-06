@@ -24,7 +24,7 @@ public final class PhysiologyActivity extends Activity{
     private TextView presenceStatus,modelStatus,hardwareStatus,permissionStatus,hardwareAdvice;
     private Button reviewHardware,reviewTools,launchTool,probeGpu,probeOpencl;
     private TextView gpuStatus,motorLearningStatus,motorLabStatus;
-    private Button motorCpu,motorVulkan,motorNext,motorSave,motorCancel,motorResume;
+    private Button motorCpu,motorVulkan,motorNext,motorSave,motorCancel,motorResume,motorReconcile;
     private DiagnosticBatchRecorder motorBatch;
     private boolean motorCommit;
     private long motorGeneration;
@@ -180,6 +180,7 @@ public final class PhysiologyActivity extends Activity{
         motorCpu=button("motorCpu","Nuevo lote CPU",v->newMotorBatch(false));
         motorVulkan=button("motorVulkan","Nuevo lote Vulkan safe-12",v->newMotorBatch(true));
         motorResume=button("motorResume","Recuperar borrador local",v->resumeMotorBatch());
+        motorReconcile=button("motorReconcile","Verificar registro incierto",v->reconcileMotorBatch());
         motorNext=button("motorNext","Autorizar siguiente ensayo",v->nextMotorTrial());
         motorSave=button("motorSave","Guardar observaciones en Cristal",v->saveMotorBatch());
         motorCancel=button("motorCancel","Descartar lote no guardado",v->cancelMotorBatch());
@@ -273,6 +274,22 @@ public final class PhysiologyActivity extends Activity{
                 render();
             }).show();
     }
+    private void reconcileMotorBatch(){
+        if(!usable()||motorBatch==null||!motorBatch.canReconcile()||motorCommit)return;
+        final DiagnosticBatchRecorder batch=motorBatch;
+        final long generation=motorGeneration;
+        motorCommit=true;
+        if(!batch.reconcile(code->{
+            motorCommit=false;
+            if(motorBatch!=batch||generation!=motorGeneration||isDestroyed())return;
+            if(code==1){motorBatch=null;motorLabStatus.setText("Resumen ya guardado · borrador cerrado");}
+            else if(code==0)motorLabStatus.setText("Registro ausente · puedes guardar el prefijo sin repetir ensayos");
+            else if(code==2)motorLabStatus.setText("Conflicto de referencia · no sobrescribir");
+            else motorLabStatus.setText("Reconciliación no confirmada · lote congelado");
+            render();
+        })){motorCommit=false;}
+        render();
+    }
     private void saveMotorBatch(){
         if(motorBatch==null||!motorBatch.canCommit()||!usable()||motorCommit)return;
         final DiagnosticBatchRecorder batch=motorBatch;
@@ -296,7 +313,7 @@ public final class PhysiologyActivity extends Activity{
     private void cancelMotorBatch(){
         motorGeneration++;
         DiagnosticBatchRecorder batch=motorBatch;motorBatch=null;
-        if(motorCommit)return;
+        if(motorCommit||DiagnosticBatchRecorder.journalBusy())return;
         if(batch!=null)batch.discard();else DiagnosticDraft.delete(this);
         if(motorLabStatus!=null)motorLabStatus.setText(motorCommit?"Registro ya iniciado · resultado no confirmado en pantalla":"Sin lote · observaciones no guardadas descartadas");
     }
@@ -419,12 +436,13 @@ public final class PhysiologyActivity extends Activity{
         PhysiologyService.Snapshot snap=PhysiologyService.snapshot();
         boolean ready=usable()&&snap!=null;
         if(motorBatch!=null&&!motorBatch.valid())pauseMotorBatch();
-        motorCpu.setEnabled(motorReady()&&motorBatch==null&&!motorCommit&&!DiagnosticDraft.exists(this));
+        motorCpu.setEnabled(motorReady()&&motorBatch==null&&!motorCommit&&!DiagnosticBatchRecorder.journalBusy()&&!DiagnosticDraft.exists(this));
         motorVulkan.setEnabled(motorCpu.isEnabled()&&vulkanInstalled());
         motorNext.setEnabled(motorReady()&&motorBatch!=null&&motorBatch.canContinue()&&!motorCommit);
         motorSave.setEnabled(ready&&motorBatch!=null&&motorBatch.canCommit()&&!motorCommit);
-        motorResume.setEnabled(ready&&motorBatch==null&&!motorCommit&&DiagnosticDraft.exists(this));
-        motorCancel.setEnabled(ready&&!motorCommit&&(motorBatch!=null||DiagnosticDraft.exists(this)));
+        motorResume.setEnabled(ready&&motorBatch==null&&!motorCommit&&!DiagnosticBatchRecorder.journalBusy()&&DiagnosticDraft.exists(this));
+        motorReconcile.setEnabled(ready&&motorBatch!=null&&motorBatch.canReconcile()&&!motorCommit);
+        motorCancel.setEnabled(ready&&!motorCommit&&!DiagnosticBatchRecorder.journalBusy()&&(motorBatch!=null||DiagnosticDraft.exists(this)));
         textIfChanged(status,state+" · "+(ready?"Pulso "+snap.cycle:"Sin lectura actual")+(PhysiologyService.failure().isEmpty()?"":"\n"+PhysiologyService.failure()));
         status.setTextColor(ready&&"running".equals(state)?GREEN:MUTED);
         textIfChanged(modelStatus,ModelProvisioner.status());

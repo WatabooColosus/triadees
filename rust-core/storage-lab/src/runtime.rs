@@ -546,6 +546,15 @@ impl Central{
         }
         self.engine_evidence.append(reference,batch)
     }
+    /// Read-only reconciliation of a frozen laboratory draft.
+    pub fn reconcile_lab_observations(&self,g:Grants<'_>,reference:&str,
+        collector:triade_core::engine_observation::LabCollector)->Result<i32>{
+        self.check(g,false)?;
+        if !g.diagnostic{return Err(Error::NotOwner);}
+        if !reference.starts_with("lab-observation:"){return Err(Error::InvalidInput);}
+        let batch=collector.finish(1).map_err(|_|Error::InvalidInput)?;
+        self.engine_evidence.reconcile_summary(reference,batch)
+    }
     /// Creator/Trainer lab evaluation of four existing journal receipts.
     /// Read-only: no dispatch, persistence of hypothesis, or route promotion.
     pub fn assess_engine_learning(&self,g:Grants<'_>,discovery_cpu:&str,discovery_gpu:&str,
@@ -715,6 +724,26 @@ mod certification_tests{
         assert_eq!(central.engine_evidence_count(g()).unwrap(),4);
         assert!(central.integrity(g()).unwrap());
         println!("H64_MOTOR_MEMORY_PASS proposal=true assessment=true restart=true synthetic=true production=false");
+    }
+
+    #[test]
+    fn motor_reconciliation_checks_saved_summary_without_writes(){
+        use triade_core::diagnostic_wire::decode;
+        let root=Temp::new();
+        let mut c=Central::open(&root.0,"lab",g()).unwrap();
+        let reference="lab-observation:reconcile";
+        let wire="h64-v1\tcpu\tfixture\nC\t1\t0,12,1,100,512000,0\t626c7565";
+        let different="h64-v1\tcpu\tfixture\nC\t1\t0,12,1,101,512000,0\t626c7565";
+        assert_eq!(c.reconcile_lab_observations(g(),reference,decode(wire).unwrap()).unwrap(),0);
+        c.record_lab_observations(g(),reference,decode(wire).unwrap(),9).unwrap();
+        drop(c);
+        let c=Central::open(&root.0,"lab",g()).unwrap();
+        assert_eq!(c.reconcile_lab_observations(g(),reference,decode(wire).unwrap()).unwrap(),1);
+        assert_eq!(c.reconcile_lab_observations(g(),reference,decode(different).unwrap()).unwrap(),2);
+        assert!(c.reconcile_lab_observations(Grants{diagnostic:false,..g()},reference,decode(wire).unwrap()).is_err());
+        assert_eq!(c.engine_evidence_count(g()).unwrap(),1);
+        assert!(c.integrity(g()).unwrap());
+        println!("H64_RECONCILIATION_PASS absent=true match=true conflict=true restart=true no_write=true");
     }
 
     #[test]

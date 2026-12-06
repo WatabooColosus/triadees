@@ -256,6 +256,18 @@ impl EvidenceJournal{
     pub(crate) fn learning_assessment(&self,id:&str)->Result<Option<Assessment>>{
         replay(&self.conn)?;verify_learning(&self.conn)?;get_assessment(&self.conn,id)
     }
+    /// 0 absent, 1 canonical summary matches, 2 reference conflict.
+    /// Compare the durable representation, not raw worker output.
+    pub(crate) fn reconcile_summary(&self,reference:&str,mut candidate:Batch)->Result<i32>{
+        use rusqlite::OptionalExtension;
+        if !label(reference)||candidate.key.context.environment!=Environment::SoftwareLab{return Err(Error::InvalidInput);}
+        replay(&self.conn)?;verify_learning(&self.conn)?;
+        let saved:Option<String>=self.conn.query_row("SELECT payload FROM receipts WHERE ref=?1",[reference],|r|r.get(0)).optional()?;
+        let Some(saved)=saved else{return Ok(0);};
+        let existing=decode(&saved)?;
+        candidate.observed_at_ms=existing.observed_at_ms;
+        Ok(if encode(&candidate)==saved{1}else{2})
+    }
     pub(crate) fn receipt(&self,reference:&str)->Result<Batch>{
         if !label(reference){return Err(Error::InvalidInput);}
         replay(&self.conn)?;

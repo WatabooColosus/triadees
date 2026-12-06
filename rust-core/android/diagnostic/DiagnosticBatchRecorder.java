@@ -11,11 +11,13 @@ final class DiagnosticBatchRecorder {
     private final long session;
     private final String reference;
     private boolean pending,closed,committing,interrupted,frozen;
+    private static volatile boolean journalBusy;
+    static boolean journalBusy(){return journalBusy;}
     int count(){return wire.count();}
     boolean pending(){return pending||committing;}
     boolean valid(){return !closed&&LocalIdentity.session(context)==session;}
     boolean canContinue(){return valid()&&!pending()&&!interrupted&&!frozen&&wire.canContinue();}
-    boolean canCommit(){return valid()&&!pending()&&!frozen&&wire.count()>0;}
+    boolean canCommit(){return valid()&&!pending()&&!journalBusy&&!frozen&&wire.count()>0;}
     boolean vulkan(){return vulkan;}
     boolean interrupted(){return interrupted;}
     boolean frozen(){return frozen;}
@@ -24,7 +26,7 @@ final class DiagnosticBatchRecorder {
     }
     DiagnosticBatchRecorder(Context c,boolean gpu)throws java.io.IOException{
         context=c.getApplicationContext();session=LocalIdentity.session(context);
-        if(session==0||DiagnosticDraft.exists(context))throw new IllegalStateException("locked or draft exists");
+        if(session==0||journalBusy||DiagnosticDraft.exists(context))throw new IllegalStateException("locked or draft exists");
         vulkan=gpu;client=new DiagnosticReceiptClient(context);
         wire=new DiagnosticBatchWire(gpu,LocalIdentity.installation(context));
         reference="lab-observation:"+java.util.UUID.randomUUID();
@@ -40,7 +42,7 @@ final class DiagnosticBatchRecorder {
         if(interrupted)checkpoint("interrupted");
     }
     static DiagnosticBatchRecorder restore(Context c)throws java.io.IOException{
-        if(!LocalIdentity.unlocked(c))throw new IllegalStateException("locked");
+        if(journalBusy||!LocalIdentity.unlocked(c))throw new IllegalStateException("locked");
         return new DiagnosticBatchRecorder(c,DiagnosticDraft.load(c));
     }
     boolean next(boolean consent,DiagnosticReceiptClient.Result result){
@@ -80,7 +82,7 @@ final class DiagnosticBatchRecorder {
         if(!canCommit()||result==null)return false;
         final String payload=wire.snapshot();
         try{checkpoint("committing");}catch(java.io.IOException e){return false;}
-        committing=true;frozen=true;
+        committing=true;frozen=true;journalBusy=true;
         android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
         new Thread(()->{
             int code=-3;
@@ -88,7 +90,7 @@ final class DiagnosticBatchRecorder {
             catch(Exception ignored){}
             final int status=code;
             main.post(()->{
-                committing=false;
+                committing=false;journalBusy=false;
                 if(status==0){closed=true;DiagnosticDraft.delete(context);}
                 // Nonzero or process loss: freeze. Never append after an uncertain commit.
                 result.accept(status);
@@ -96,9 +98,36 @@ final class DiagnosticBatchRecorder {
         },"motor-journal-commit").start();
         return true;
     }
+    boolean canReconcile(){return valid()&&!pending()&&!journalBusy&&frozen&&wire.count()>0;}
+    boolean reconcile(java.util.function.IntConsumer result){
+        if(!canReconcile()||result==null)return false;
+        final String payload=wire.snapshot();
+        committing=true;journalBusy=true;
+        android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
+        new Thread(()->{
+            int code=-3;
+            try{code=new CognitiveBridge(context).reconcileDiagnosticBatch(session,reference,payload);}
+            catch(Exception ignored){}
+            final int status=code;
+            main.post(()->{
+                committing=false;journalBusy=false;
+                if(!closed&&LocalIdentity.session(context)==session){
+                    if(status==1){closed=true;DiagnosticDraft.delete(context);}
+                    else if(status==0){
+                        // No saved summary. Only allow explicit save of the known
+                        // prefix; never resume dispatch after uncertain commit.
+                        try{checkpoint("interrupted");frozen=false;interrupted=true;}
+                        catch(java.io.IOException e){result.accept(-3);return;}
+                    }
+                }
+                result.accept(status);
+            });
+        },"motor-journal-reconcile").start();
+        return true;
+    }
     void pause(){closed=true;client.cancel();}
     void discard(){
-        if(committing)throw new IllegalStateException("commit active");
+        if(committing||journalBusy)throw new IllegalStateException("commit active");
         pause();DiagnosticDraft.delete(context);
     }
 }

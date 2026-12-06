@@ -301,9 +301,12 @@ public final class CognitiveInstrumentation extends Instrumentation {
             wire.completed(0,data.getInt("monitor_samples"),data.getLongArray("metrics"),data.getByteArray("output"));
             eq(b.recordDiagnosticBatch(session,"lab-observation:ci-cpu-ingress",wire.snapshot()),0);
             eq(b.diagnosticCount(),before+1);
+            eq(b.reconcileDiagnosticBatch(session,"lab-observation:ci-cpu-ingress",wire.snapshot()),1);
+            eq(b.reconcileDiagnosticBatch(session,"lab-observation:absent",wire.snapshot()),0);
             eq(b.recordDiagnosticBatch(session,"lab-observation:ci-cpu-ingress",wire.snapshot()),-3);
             LocalIdentity.lock();
             eq(b.recordDiagnosticBatch(session,"lab-observation:denied",wire.snapshot()),-1);
+            eq(b.reconcileDiagnosticBatch(session,"lab-observation:ci-cpu-ingress",wire.snapshot()),-1);
             LocalIdentity.acceptDeviceCredential(c);
             result.putString("central","H64_RESIDENT_INGRESS_PASS native_cpu=true partial=true duplicate_denied=true revoked_denied=true physical=false production=false");
         }else{
