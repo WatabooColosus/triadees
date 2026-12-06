@@ -1,0 +1,152 @@
+name: H7.3F.11.1 unified Android diagnostic bundle
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-android-diagnostic-bundle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Pin certified build artifacts and assemble read-only diagnostic bundle
+        run: |
+          set -euo pipefail
+          mkdir -p bundle/bin bundle/integration-only evidence
+          cat > evidence/sources.tsv <<'TSV'
+          47673564497 15997821467 e10b2b36ce44c190fa209e00eb1bfbd348ea55bd78a25fe6b64dd44ba8c86f92 triade-vulkan-system-probe
+          47673760890 15997936769 4c9da379f264b456fba02a9def424148f62be97f0a8fa6b1e296c664474eee6a triade-vulkan-matrix-probe
+          47674024549 15997747987 6cc394473a2ecfc7fe3993a5bbc66cdfd17b0badfc8d8d520fa28aea4098e016 triade-vulkan-int8-probe
+          47674172270 15998505570 e81cd926a52bc5ec12143a2ae3ec9d5045a678c527c661f321f9c0b18133a2d3 triade-vulkan-int4-probe
+          47674290239 15997958591 b17bc04dc273eac966dfbe744af52be8e08b70ff8028b281a2ff4f0b86fb2cd5 triade-vulkan-multilayer-probe
+          47674456726 15998461291 d90ace8733b16111d01702c6d9421f2ef06e90c0d0bb116d148a7493b4909725 triade-vulkan-rust-bridge-probe
+          47675261080 15998008737 08c9a706e24eb1332e8f46d4081c6736d27dd3f126b6e4df70c030b1e48d0ba2 triade-hardware-inventory
+          47675349589 15998960912 c99b7d659ddcf5ac04a812d9da8a00f85d9e490300452c97a0886b09300db74c libtriade_telemetry_bridge.so
+          TSV
+          while read -r run id hash name; do
+            gh api "repos/$GH_REPO/actions/runs/$run" | jq -e '.conclusion == "success"' >/dev/null
+            gh api "repos/$GH_REPO/actions/artifacts/$id" | jq -e --argjson r "$run" --arg h "sha256:$hash" '.workflow_run.id == $r and .digest == $h and .expired == false' >/dev/null
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$id.zip"
+            echo "$hash  $id.zip" | sha256sum -c
+          done < evidence/sources.tsv
+          python3 - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          root=Path('bundle')
+          records=[]
+          def read(z,name):
+              entries=[i for i in z.infolist() if i.filename.rsplit('/',1)[-1]==name]
+              assert len(entries)==1 and 0<entries[0].file_size<=32*1024*1024,name
+              return z.read(entries[0])
+          for line in Path('evidence/sources.tsv').read_text().splitlines():
+              run,aid,digest,name=line.split()
+              with zipfile.ZipFile(aid+'.zip') as z:
+                  report=json.loads(read(z,'result.json'))
+                  assert report['android_cross_compile']=='PASS'
+                  expected=dict((filename.strip().lstrip('*'),sha) for sha,filename in (s.split(maxsplit=1) for s in read(z,'SHA256SUMS').decode().splitlines()))
+                  files=[name] if not name.endswith('.so') else [name,'android-admission.jar']
+                  for filename in files:
+                      data=read(z,filename)
+                      sha=hashlib.sha256(data).hexdigest()
+                      assert expected[filename]==sha,filename
+                      path=root/('integration-only' if name.endswith('.so') else 'bin')/filename
+                      path.write_bytes(data)
+                      records.append({'path':str(path.relative_to(root)),'sha256':sha,'run':int(run),'artifact':int(aid),'archive_sha256':digest,'source_result':report})
+          (root/'provenance.json').write_text(json.dumps({'schema':'TRIADE_LAB_BUNDLE_V1','physical_certified':False,'production':False,'files':records},indent=2)+'\n')
+          PY
+          for f in bundle/bin/*; do
+            readelf -h -l -d "$f" > "evidence/$(basename "$f").elf.txt"
+            grep -F AArch64 "evidence/$(basename "$f").elf.txt"
+            grep -F libvulkan.so "evidence/$(basename "$f").elf.txt"
+          done
+          readelf -h bundle/integration-only/libtriade_telemetry_bridge.so | grep -F AArch64
+          chmod 700 bundle/bin/*
+      - name: Create bounded device runner and instructions
+        run: |
+          set -euo pipefail
+          cat > bundle/run-lab.sh <<'SH'
+          #!/system/bin/sh
+          set -eu
+          cd "$(dirname "$0")"
+          [ "$(uname -m)" = aarch64 ] || { echo 'Unsupported architecture'; exit 2; }
+          command -v timeout >/dev/null || { echo 'timeout required'; exit 2; }
+          command -v sha256sum >/dev/null || { echo 'sha256sum required'; exit 2; }
+          sha256sum -c SHA256SUMS || exit 3
+          out=$(mktemp -d "$PWD/report.XXXXXXXX") || exit 4
+          umask 077
+          printf 'probe\texit\tstatus\n' > "$out/results.tsv"
+          getprop ro.build.version.sdk > "$out/android-sdk.txt"
+          run() {
+            name=$1
+            marker=$2
+            rc=0
+            timeout 30s "./bin/$name" > "$out/$name.stdout" 2> "$out/$name.stderr" || rc=$?
+            status=FAIL
+            if [ "$rc" -eq 0 ]; then
+              if [ "$marker" = INVENTORY ]; then
+                status=DETECTION_ONLY
+              elif grep -Fx "$marker" "$out/$name.stdout" >/dev/null; then
+                status=COMPUTE_PASS_REVIEW_REQUIRED
+              fi
+            fi
+            printf '%s\t%s\t%s\n' "$name" "$rc" "$status" >> "$out/results.tsv"
+            [ "$status" != FAIL ]
+          }
+          failed=0
+          run triade-hardware-inventory INVENTORY || failed=1
+          if [ "$failed" -eq 0 ]; then
+            run triade-vulkan-system-probe 'VECTOR_COMPUTE_PASS 256/256' || failed=1
+          fi
+          if [ "$failed" -eq 0 ]; then
+            run triade-vulkan-matrix-probe 'MATRIX_COMPUTE_PASS 256/256' || failed=1
+          fi
+          if [ "$failed" -eq 0 ]; then
+            run triade-vulkan-int8-probe 'INT8_DENSE_PASS 1024/1024' || failed=1
+          fi
+          if [ "$failed" -eq 0 ]; then
+            run triade-vulkan-int4-probe 'INT4_DENSE_PASS 1024/1024' || failed=1
+          fi
+          if [ "$failed" -eq 0 ]; then
+            run triade-vulkan-multilayer-probe 'MULTILAYER_PASS 2048/2048' || failed=1
+          fi
+          if [ "$failed" -eq 0 ]; then
+            run triade-vulkan-rust-bridge-probe 'RUST_VULKAN_BRIDGE_PASS 2048/2048' || failed=1
+          fi
+          printf '%s\n' 'physical_certified=false' 'production_admission=false' 'jni_executed=false' > "$out/scope.txt"
+          cat "$out/results.tsv"
+          printf 'Report: %s\n' "$out"
+          exit "$failed"
+          SH
+          chmod 700 bundle/run-lab.sh
+          cat > bundle/LEEME.txt <<'TXT'
+          TRIADE - Agencia Digital Wataboo - laboratorio experimental ARM64.
+          Android API 34 o posterior. No requiere root. No instala APK ni cambia el driver.
+          Usar una carpeta nueva en /data/local/tmp mediante ADB autorizado.
+          Desde el PC, extraer el archivo tar.gz, luego:
+            adb push triade-android-lab /data/local/tmp/triade-h7-lab
+            adb shell 'cd /data/local/tmp/triade-h7-lab && sh run-lab.sh'
+          No ejecutar sobre /sdcard (puede estar montado noexec).
+          En Termux es posible copiar a HOME y probar, pero su namespace puede limitar Vulkan/NNAPI.
+          Revisar temperatura, carga y detener si hay inestabilidad. El runner para en el primer fallo.
+          El informe identifica resultados y controlador observado; un PASS no certifica hardware por si solo.
+          integration-only contiene JNI/JAR para una futura app de laboratorio: no los ejecuta el script.
+          No se incluye Turnip/KGSL experimental. No se modifica V129 ni se activa produccion.
+          No recopila identificadores personales; revisar el informe antes de compartirlo.
+          TXT
+          (cd bundle && find bin integration-only -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum run-lab.sh LEEME.txt provenance.json >> SHA256SUMS)
+          sh -n bundle/run-lab.sh
+          (cd bundle && sha256sum -c SHA256SUMS)
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --transform='s,^bundle,triade-android-lab,' -cf - bundle | gzip -n > evidence/triade-android-lab.tar.gz
+          (cd evidence && sha256sum triade-android-lab.tar.gz > BUNDLE.sha256)
+          printf '%s\n' '{"bundle_assembled":true,"input_hashes_verified":true,"android_runtime":false,"jni_runtime_android":false,"physical_certified":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: h7-android-diagnostic-bundle
+          path: evidence/
+          if-no-files-found: error
