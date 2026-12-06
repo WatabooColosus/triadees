@@ -17,9 +17,7 @@ from triade.db import sqlite3
 from triade.learning.knowledge_probe import _schema_provenance
 from triade.learning.retrieval import LearningRetriever
 
-_EQUATION = re.compile(
-    r"\b([a-zA-Z_]\w*)\s*=\s*([a-zA-Z0-9_()+*%/\s-]+)\."
-)
+_EQUATION = re.compile(r"\b([a-zA-Z_]\w*)\s*=\s*([a-zA-Z0-9_()+*%/\s-]+)\.")
 
 
 def execute_symbolic_transfer(
