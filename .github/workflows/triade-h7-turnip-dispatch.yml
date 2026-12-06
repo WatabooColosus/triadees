@@ -1,0 +1,42 @@
+name: H7.3B explicit Turnip dispatch contract
+on:
+  push:
+    branches: [triade-h7-turnip-dispatch-lab]
+    paths: ['rust-core/android/accelerator/turnip_observation*','.github/workflows/triade-h7-turnip-dispatch.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Host synthetic dispatch regression
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev
+          cd rust-core/android/accelerator
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror turnip_observation.cpp turnip_observation_test.cpp -o /tmp/turnip-observation
+          /tmp/turnip-observation
+      - name: ARM64 compile and no implicit Vulkan dependency
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p target/turnip-contract
+          "$NDK/aarch64-linux-android29-clang++" -std=c++17 -O2 -Wall -Wextra -Werror -shared -fPIC -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--no-undefined rust-core/android/accelerator/turnip_observation.cpp -o target/turnip-contract/libtriade_turnip_observation.so
+          "$NDK/llvm-readelf" -h -d -Ws target/turnip-contract/libtriade_turnip_observation.so > target/turnip-contract/elf.txt
+          grep -F AArch64 target/turnip-contract/elf.txt
+          if grep -E 'NEEDED.*libvulkan\.so|UND.* vk[A-Z]' target/turnip-contract/elf.txt; then exit 1; fi
+          echo 'H7_TURNIP_DISPATCH_ARM64_PASS compile_only=true physical=false' > target/turnip-contract/result.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-turnip-dispatch-evidence
+          path: target/turnip-contract/*.txt
+          if-no-files-found: error
