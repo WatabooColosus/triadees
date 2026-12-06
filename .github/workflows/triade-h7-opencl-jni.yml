@@ -1,0 +1,64 @@
+name: H7.2E isolated OpenCL JNI cross-build
+on:
+  push:
+    branches: [triade-h7-opencl-jni-lab]
+    paths: ['rust-core/android/accelerator/opencl*','rust-core/android/diagnostic/*opencl*','rust-core/android/diagnostic/IsolatedOpenClBridge.java','.github/workflows/triade-h7-opencl-jni.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Retrieve pinned build and headers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          mkdir -p target/h7-opencl-jni/{dist,headers,llama}
+          gh api repos/WatabooColosus/triadees/actions/artifacts/15964848319/zip > target/h7-opencl-jni/engine.zip
+          printf '%s  %s\n' 5694ecaac95e123ee88faceb1f790dbe10f9bf127fae6ab75fa3a17f552dadb4 target/h7-opencl-jni/engine.zip | sha256sum -c -
+          unzip -p target/h7-opencl-jni/engine.zip libtriade_llama_opencl_bridge.so > target/h7-opencl-jni/dist/libtriade_llama_opencl_bridge.so
+          pin() {
+            git -C "$1" init -q
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          pin target/h7-opencl-jni/headers https://github.com/KhronosGroup/OpenCL-Headers.git 669be0b6da0d23988025586045d9514d5a893bcd
+          pin target/h7-opencl-jni/llama https://github.com/ggml-org/llama.cpp.git 8b8de44c287ae2390adbb7a6d7e251f514602c43
+      - name: Compile native identity and isolated JNI
+        run: |
+          set -euo pipefail
+          ROOT="$PWD/target/h7-opencl-jni"
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK/aarch64-linux-android28-clang++" -std=c++17 -O2 -shared -fPIC -Wall -Wextra -Werror -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--no-undefined -Wl,--allow-shlib-undefined -DTRIADE_OPENCL_IDENTITY -I "$ROOT/headers" -I "$ROOT/llama/include" -I "$ROOT/llama/ggml/include" android/accelerator/opencl_probe.cpp android/diagnostic/opencl_observation.cpp android/diagnostic/isolated_opencl_jni.cpp -L"$ROOT/dist" -ltriade_llama_opencl_bridge -ldl -o "$ROOT/dist/libtriade_isolated_opencl.so"
+          "$NDK/llvm-readelf" -h -d -Ws "$ROOT/dist/libtriade_isolated_opencl.so" > "$ROOT/dist/jni-elf.txt"
+          grep -F 'AArch64' "$ROOT/dist/jni-elf.txt"
+          grep -F 'Java_co_wataboo_triade_cognitivelab_IsolatedOpenClBridge_runCase' "$ROOT/dist/jni-elf.txt"
+          grep -F '[libtriade_llama_opencl_bridge.so]' "$ROOT/dist/jni-elf.txt"
+          if grep -E 'NEEDED.*lib(triade_llama_bridge|triade_llama_vulkan_bridge|vulkan|OpenCL)\.so' "$ROOT/dist/jni-elf.txt"; then exit 1; fi
+          javac --release 8 -d /tmp/h7-opencl-java android/diagnostic/IsolatedOpenClBridge.java
+          git rev-parse HEAD > "$ROOT/dist/source-revision.txt"
+          (cd "$ROOT/dist" && sha256sum libtriade_llama_opencl_bridge.so libtriade_isolated_opencl.so source-revision.txt > SHA256SUMS.txt)
+          echo 'H7_OPENCL_JNI_BUILD_PASS arm64=true compile_only=true physical=false production=false' > "$ROOT/dist/result.txt"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-opencl-jni-crossbuilt-only
+          path: rust-core/target/h7-opencl-jni/dist/
+          if-no-files-found: error

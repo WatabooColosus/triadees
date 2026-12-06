@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "opencl_identity.h"
 
 struct Api {
     void* lib=nullptr;
@@ -58,7 +59,14 @@ static std::string info(Api& a,cl_device_id d,cl_device_info key){
 static void emit(std::string* receipt,const char* value){
     if(receipt){*receipt=value;}else{std::puts(value);}
 }
-static int run(bool cpu_test,std::string* receipt=nullptr){
+static bool exact_info(Api& a,cl_device_id d,cl_device_info key,std::string& result){
+    char s[256]={};size_t n=0;
+    if(a.clGetDeviceInfo(d,key,sizeof(s),s,&n)!=CL_SUCCESS||n<2||n>sizeof(s)||s[n-1]!=0)return false;
+    for(size_t i=0;i<n-1;++i)if(static_cast<unsigned char>(s[i])<32||static_cast<unsigned char>(s[i])>126)return false;
+    result.assign(s,n-1);
+    return result!="unknown";
+}
+static int run(bool cpu_test,std::string* receipt=nullptr,triade::diagnostic::OpenClIdentity* identity=nullptr){
     Api a;
     if(!a.open()){emit(receipt,"OPENCL_NOT_VERIFIED reason=loader_or_symbols");return 2;}
     cl_uint np=0;
@@ -68,8 +76,16 @@ static int run(bool cpu_test,std::string* receipt=nullptr){
     const cl_device_type requested=cpu_test?CL_DEVICE_TYPE_CPU:CL_DEVICE_TYPE_GPU;
     cl_device_id dev=nullptr;
     for(auto platform:platforms){
-        if(a.clGetDeviceIDs(platform,requested,1,&dev,nullptr)==CL_SUCCESS&&dev)break;
-        dev=nullptr;
+        if(identity){
+            cl_uint count=0;
+            const auto code=a.clGetDeviceIDs(platform,CL_DEVICE_TYPE_GPU,0,nullptr,&count);
+            if(code==CL_DEVICE_NOT_FOUND)continue;
+            if(code!=CL_SUCCESS||count!=1||dev)return 4;
+            if(a.clGetDeviceIDs(platform,CL_DEVICE_TYPE_GPU,1,&dev,nullptr)!=CL_SUCCESS||!dev)return 4;
+        }else{
+            if(a.clGetDeviceIDs(platform,requested,1,&dev,nullptr)==CL_SUCCESS&&dev)break;
+            dev=nullptr;
+        }
     }
     if(!dev){emit(receipt,"OPENCL_NOT_VERIFIED reason=requested_device_absent");return 4;}
     cl_device_type actual=0;cl_bool available=CL_FALSE,compiler=CL_FALSE;
@@ -77,6 +93,10 @@ static int run(bool cpu_test,std::string* receipt=nullptr){
        !(actual&requested)||a.clGetDeviceInfo(dev,CL_DEVICE_AVAILABLE,sizeof(available),&available,nullptr)!=CL_SUCCESS||
        a.clGetDeviceInfo(dev,CL_DEVICE_COMPILER_AVAILABLE,sizeof(compiler),&compiler,nullptr)!=CL_SUCCESS||
        !available||!compiler){emit(receipt,"OPENCL_NOT_VERIFIED reason=device_capability");return 5;}
+    if(identity&&(actual!=CL_DEVICE_TYPE_GPU||
+        !exact_info(a,dev,CL_DEVICE_NAME,identity->device)||
+        !exact_info(a,dev,CL_DRIVER_VERSION,identity->driver)||
+        identity->device.find("Adreno")==std::string::npos))return 5;
     Objects o{a};cl_int err=0;
     o.ctx=a.clCreateContext(nullptr,1,&dev,nullptr,nullptr,&err);
     if(!o.ctx||err!=CL_SUCCESS)return 6;
@@ -105,7 +125,18 @@ static int run(bool cpu_test,std::string* receipt=nullptr){
     emit(receipt,result);
     return 0;
 }
-#ifdef TRIADE_OPENCL_JNI
+#ifdef TRIADE_OPENCL_IDENTITY
+bool triade::diagnostic::preflight_opencl(OpenClIdentity& result) noexcept {
+    result={};
+    try{
+        OpenClIdentity observed;
+        std::string receipt;
+        if(run(false,&receipt,&observed)!=0)return false;
+        result=std::move(observed);
+        return true;
+    }catch(...){return false;}
+}
+#elif defined(TRIADE_OPENCL_JNI)
 #include <jni.h>
 extern "C" JNIEXPORT jstring JNICALL
 Java_co_wataboo_triade_cognitivelab_GpuProbeService_openclProbe(JNIEnv* env,jclass){
