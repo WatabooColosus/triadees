@@ -1,0 +1,112 @@
+name: H7.3F.9.3 independent exact KGSL binary and weak imports review
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-kgsl-binary-independent-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  binary-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_RUN: '47671723051'
+      SOURCE_ARTIFACT: '15996338450'
+      SOURCE_SHA: '3ec51fae1b38885e35f82e0fb1a01e48f2f1f0dd'
+      ZIP_SHA: 'd4bc8e8cc6a34adedda202e8c16c3c527f3cea9796a659191f6ad9b9143a9a96'
+      ELF_SHA: '49f1919c93ea33284e872899d45568bc4ce99674b0d5be9c34f218fbbf267a1b'
+    steps:
+      - name: Verify immutable source and artifact identity
+        run: |
+          set -euo pipefail
+          mkdir review
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > review/run.json
+          gh api "repos/$GH_REPO/actions/artifacts/$SOURCE_ARTIFACT" > review/artifact.json
+          jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .conclusion == "success" and .head_branch == "triade-h7-ndk-dependency-lab"' review/run.json
+          jq -e --arg sha "$SOURCE_SHA" --arg digest "sha256:$ZIP_SHA" --argjson run "$SOURCE_RUN" '.workflow_run.id == $run and .workflow_run.head_sha == $sha and .digest == $digest and .expired == false and .name == "h7-kgsl-binary-audit-only"' review/artifact.json
+          gh api "repos/$GH_REPO/actions/artifacts/$SOURCE_ARTIFACT/zip" > binary.zip
+          echo "$ZIP_SHA  binary.zip" | sha256sum -c | tee review/archive-check.txt
+      - name: Inspect exact ELF using host GNU readelf without executing it
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, zipfile
+          from pathlib import Path
+          out = Path('review')
+          with zipfile.ZipFile('binary.zip') as z:
+              def read_one(name, limit):
+                  entries = [i for i in z.infolist() if i.filename.rsplit('/',1)[-1] == name]
+                  assert len(entries) == 1 and 0 < entries[0].file_size <= limit
+                  return z.read(entries[0])
+              binary = read_one('libvulkan_freedreno.so', 64_000_000)
+              prior = json.loads(read_one('strict-static-admission.json', 2_000_000))
+              manifest = read_one('SHA256SUMS', 4096).decode().split()
+          digest = hashlib.sha256(binary).hexdigest()
+          assert digest == os.environ['ELF_SHA'] == prior['sha256']
+          assert manifest == [digest, 'libvulkan_freedreno.so']
+          assert prior['status'] == 'STATIC_PASS_RUNTIME_NOT_RUN'
+          assert all(prior['checks'].values())
+          assert all(prior[k] is False for k in ('load_authorized','physical','production'))
+          p = Path('audit-input.so')
+          p.write_bytes(binary)
+          def inspect(name, *args):
+              s = subprocess.check_output(['readelf', *args, str(p)], text=True, timeout=60)
+              (out/name).write_text(s)
+              return s
+          hdr = inspect('header.txt','-hW')
+          ph = inspect('segments.txt','-lW')
+          dyn = inspect('dynamic.txt','-dW')
+          syms = inspect('dynsym.txt','--dyn-syms','-W')
+          rel = inspect('relocations.txt','-rW')
+          rows = [s.split() for s in syms.splitlines() if re.match(r'^\s*\d+:',s)]
+          strong = [r[7] for r in rows if len(r)>=8 and r[4]=='GLOBAL' and r[6]=='UND']
+          weak = {r[7] for r in rows if len(r)>=8 and r[4]=='WEAK' and r[6]=='UND'}
+          exports = {r[7].split('@')[0] for r in rows if len(r)>=8 and r[4] in ('GLOBAL','WEAK') and r[5] in ('DEFAULT','PROTECTED') and r[6]!='UND'}
+          previous_weak = set(prior['unresolved_weak_imports_for_review'])
+          # Version notation may differ between GNU and LLVM; compare exact symbol identity.
+          norm = lambda s: s.replace('@@','@')
+          weak_norm = {norm(s) for s in weak}
+          prior_norm = {norm(s) for s in previous_weak}
+          deps = sorted(set(re.findall(r'Shared library: \[([^\]]+)\]',dyn)))
+          loads = [s.split() for s in ph.splitlines() if re.match(r'^\s*LOAD\s+',s)]
+          stack = [s.split() for s in ph.splitlines() if re.match(r'^\s*GNU_STACK\s+',s)]
+          def segment_ok(r):
+              off, va, align = int(r[1],16), int(r[2],16), int(r[-1],16)
+              flags = ''.join(r[6:-1])
+              return align>=16384 and align&(align-1)==0 and (va-off)%align==0 and not ('W' in flags and 'E' in flags)
+          relocation_tokens = {norm(t) for line in rel.splitlines() for t in line.split()}
+          referenced = sorted(s for s in prior_norm if s in relocation_tokens)
+          checks = {
+              'exact_binary_sha256': True,
+              'arm64_elf64_dyn': all(x in hdr for x in ('ELF64','little endian','AArch64','DYN')),
+              'dependency_identity': deps == sorted(prior['dependencies']) and set(deps) <= {'libc.so','libdl.so','liblog.so','libm.so','libsync.so','libz.so'},
+              'load_segments': bool(loads) and all(segment_ok(r) for r in loads),
+              'non_executable_stack': len(stack)==1 and 'E' not in ''.join(stack[0][6:-1]),
+              'no_textrel_rpath': not re.search(r'\((?:TEXTREL|RPATH|RUNPATH)\)|\bTEXTREL\b',dyn),
+              'icd_exports': {'vk_icdGetInstanceProcAddr','vk_icdNegotiateLoaderICDInterfaceVersion'} <= exports,
+              'strong_import_count_matches': len(strong)==prior['strong_import_count'],
+              'prior_weak_imports_present': prior_norm <= weak_norm,
+          }
+          passed = all(checks.values())
+          report = {'status':'EXACT_BINARY_STATIC_REVIEW_PASS_WEAK_RUNTIME_REVIEW_REQUIRED' if passed else 'EXACT_BINARY_STATIC_REVIEW_FAIL',
+                    'checks':checks,'sha256':digest,'strong_import_count':len(strong),'weak_import_count':len(weak),
+                    'prior_unresolved_weak_count':len(prior_norm),'prior_unresolved_weak_with_relocation_count':len(referenced),
+                    'prior_unresolved_weak_with_relocation':referenced,
+                    'prior_unresolved_weak_without_identified_relocation':sorted(prior_norm-set(referenced)),
+                    'missing_prior_weak_imports':sorted(prior_norm-weak_norm),
+                    'weak_import_semantics_verified':False,'runtime_executed':False,'physical':False,'load_authorized':False,'production':False}
+          (out/'result.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps({k:v for k,v in report.items() if not isinstance(v,list)},indent=2))
+          raise SystemExit(0 if passed else 1)
+          PY
+      - name: Preserve independent binary review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h7-kgsl-independent-binary-review
+          path: review/
+          if-no-files-found: error
