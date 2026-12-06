@@ -1,0 +1,93 @@
+name: H7.3F pinned Mesa ARM64 build and offline audit
+on:
+  push:
+    branches: [triade-h7-turnip-mesa-build-lab]
+    paths: ['.github/workflows/triade-h7-turnip-mesa-build.yml','docs/TRIADE_H7_MESA_BUILD.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      MESA_VERSION: '25.3.6'
+      MESA_SHA256: '59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206'
+      NDK_VERSION: '28.2.13676358'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Prepare host tools and exact release
+        run: |
+          set -euo pipefail
+          mkdir -p target/mesa-evidence
+          E="$PWD/target/mesa-evidence"
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build python3-mako python3-packaging python3-yaml python3-ply flex bison glslang-tools pkg-config
+          sdkmanager "ndk;$NDK_VERSION"
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 "https://archive.mesa3d.org/mesa-$MESA_VERSION.tar.xz" -o /tmp/mesa-release.tar.xz
+          echo "$MESA_SHA256  /tmp/mesa-release.tar.xz" | sha256sum -c | tee "$E/source-check.txt"
+          mkdir -p /tmp/triade-mesa-source
+          tar -xJf /tmp/mesa-release.tar.xz -C /tmp/triade-mesa-source --strip-components=1 --no-same-owner --no-same-permissions
+          test "$(cat /tmp/triade-mesa-source/VERSION)" = "$MESA_VERSION"
+          cd /tmp/triade-mesa-source
+          find . -type f \( -iname '*license*' -o -iname 'copying*' -o -iname '*copyright*' \) -print0 | sort -z | xargs -0 -r sha256sum > "$E/license-file-hashes.txt"
+          test -s "$E/license-file-hashes.txt"
+          dpkg-query -W > "$E/host-packages.txt"
+          meson --version > "$E/meson-version.txt"
+      - name: Cross-build unmodified KGSL Vulkan driver
+        run: |
+          set -euo pipefail
+          E="$PWD/target/mesa-evidence"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK/aarch64-linux-android34-clang" --version > "$E/compiler.txt"
+          mkdir -p /tmp/triade-empty-pkgconfig
+          cat > /tmp/triade-android.cross <<EOF
+          [binaries]
+          c = '$NDK/aarch64-linux-android34-clang'
+          cpp = ['$NDK/aarch64-linux-android34-clang++', '-static-libstdc++']
+          ar = '$NDK/llvm-ar'
+          strip = '$NDK/llvm-strip'
+          c_ld = 'lld'
+          cpp_ld = 'lld'
+          pkg-config = '/usr/bin/pkg-config'
+          [properties]
+          needs_exe_wrapper = true
+          pkg_config_libdir = '/tmp/triade-empty-pkgconfig'
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8'
+          endian = 'little'
+          [built-in options]
+          c_link_args = ['-Wl,-z,max-page-size=16384']
+          cpp_link_args = ['-Wl,-z,max-page-size=16384']
+          EOF
+          cp /tmp/triade-android.cross "$E/cross.txt"
+          meson setup /tmp/triade-mesa-build /tmp/triade-mesa-source --cross-file /tmp/triade-android.cross --wrap-mode=nodownload --buildtype=release -Dplatforms=android -Dplatform-sdk-version=34 -Dandroid-stub=true -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Degl=disabled -Dglx=disabled -Dllvm=disabled -Dbuild-tests=false -Dexpat=disabled 2>&1 | tee "$E/configure.txt"
+          meson introspect /tmp/triade-mesa-build --buildoptions > "$E/build-options.json"
+          meson compile -C /tmp/triade-mesa-build -j 2 2>&1 | tee "$E/build.txt"
+      - name: Inspect exact driver bytes without execution
+        run: |
+          set -euo pipefail
+          E="$PWD/target/mesa-evidence"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LIB=/tmp/triade-mesa-build/src/freedreno/vulkan/libvulkan_freedreno.so
+          test -f "$LIB" && test ! -L "$LIB"
+          "$NDK/llvm-readelf" -h -l -d -Ws "$LIB" > "$E/elf.txt"
+          DIGEST=$(sha256sum "$LIB" | cut -d ' ' -f 1)
+          echo "$DIGEST" > "$E/driver-sha256.txt"
+          stat -c %s "$LIB" > "$E/driver-size.txt"
+          cd rust-core/tools/turnip-provenance
+          python3 -m unittest -v test_audit_driver test_audit_dynamic
+          python3 audit_dynamic.py "$DIGEST" "$LIB" | tee "$E/dependency-audit.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["audit_only"] and not d["load_authorized"] and not d["physical"]' "$E/dependency-audit.json"
+          echo 'H7_MESA_BUILD_AUDIT_PASS source_archive_pinned=true license_review=false load=false physical=false production=false' > "$E/result.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-mesa-build-audit-evidence
+          path: target/mesa-evidence/
+          if-no-files-found: error
