@@ -39,10 +39,13 @@ public final class Monitor extends Service {
    j.put("ramMiB",m.availMem/1048576).put("lowMemory",m.lowMemory).put("processPssMiB",Debug.getPss()/1024.0);
    PowerManager p=getSystemService(PowerManager.class);
    j.put("powerSave",p.isPowerSaveMode());int t=Build.VERSION.SDK_INT>=29?p.getCurrentThermalStatus():-1;j.put("thermal",t);
-   j.put("admission",m.lowMemory||m.availMem<1536L*1048576||t>=3?"blocked":"resource_limits_ok");
-   j.put("scope","resource_heartbeat_only");
+   NativeModelLifecycle.Observation o=NativeModelLifecycle.observe();
+   String health=NativeHealth.classify(m.lowMemory,m.availMem/1048576,t,o.phase,o.ageMillis());
+   j.put("admission",t<0||m.lowMemory||m.availMem<1536L*1048576||t>=3?"blocked":"resource_limits_ok");
+   j.put("nativeHealth",health).put("nativeModelMetabolism",HardwareAudit.nativeModelObservation());
+   j.put("scope","resource_heartbeat_only").put("inferenceAuthorized",false);
    snapshot=j.toString();record(this,j);
-   n.notify(11,notification("RAM libre "+j.optLong("ramMiB")+" MiB · "+(j.optString("admission").equals("blocked")?"Límite preventivo":"Vigilancia activa")));
+   n.notify(11,notification("RAM libre "+j.optLong("ramMiB")+" MiB · "+NativeHealth.label(health)));
   }catch(Exception e){android.util.Log.w("TriadeSupervisor","Resource heartbeat failed");}},0,30,TimeUnit.SECONDS);
  }
  @Override public int onStartCommand(Intent intent,int flags,int startId){

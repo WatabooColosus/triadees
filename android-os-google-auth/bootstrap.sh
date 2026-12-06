@@ -33,6 +33,9 @@ cp ../android-os-google-auth/google_profiles.py app/src/main/python/
 cp ../android-os-google-auth/Monitor.java app/src/main/java/co/wataboo/triade/Monitor.java
 cp ../android-os-google-auth/ResidentOverlay.java app/src/main/java/co/wataboo/triade/ResidentOverlay.java
 cp ../android-os-google-auth/HardwareAudit.java app/src/main/java/co/wataboo/triade/HardwareAudit.java
+for source in NativeModelStore NativeModelLifecycle NativeModelResources NativeModelHttps NativeHealth; do
+ cp "../android-os-google-auth/$source.java" "app/src/main/java/co/wataboo/triade/$source.java"
+done
 cp ../android-os-google-auth/DocumentInbox.java app/src/main/java/co/wataboo/triade/DocumentInbox.java
 python3 - <<'PY'
 from pathlib import Path

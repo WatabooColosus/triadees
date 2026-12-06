@@ -58,8 +58,12 @@ final class ResidentOverlay {
    JSONObject s=new JSONObject(Monitor.snapshot);
    long age=SystemClock.elapsedRealtime()-s.optLong("elapsed",-1);
    if(age>=0&&age<90000){
-    if("blocked".equals(s.optString("admission"))){color=Color.rgb(255,113,132);label="Límite de recursos";}
-    else {color=Color.rgb(234,187,98);label="Perfil parcial; Runner Full pendiente";}
+    String health=s.optString("nativeHealth","unknown");
+    label=NativeHealth.label(health);
+    if("blocked".equals(s.optString("admission"))||"blocked".equals(health))color=Color.rgb(255,113,132);
+    else if("acquiring".equals(health))color=Color.rgb(95,175,255);
+    else if("unknown".equals(health))color=Color.rgb(145,161,182);
+    else color=Color.rgb(234,187,98);
    }
   }catch(Exception ignored){}
   GradientDrawable bg=new GradientDrawable();

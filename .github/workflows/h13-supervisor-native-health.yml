@@ -1,0 +1,71 @@
+name: H13.52 Android supervisor and resident indicator
+on:
+  push:
+    branches: [triade-h13-android-runtime-readiness]
+    paths: ['.github/workflows/h13-supervisor-native-health.yml','android-os-google-auth/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v4
+      - name: Test health presentation and compile actual Android components
+        run: |
+          set -euo pipefail
+          mkdir -p classes evidence
+          cat > /tmp/HealthTest.java <<'JAVA'
+          package co.wataboo.triade;
+          public class HealthTest{
+              static void check(boolean low,long ram,int thermal,String phase,long age,String expected){
+                  String actual=NativeHealth.classify(low,ram,thermal,phase,age);
+                  if(!expected.equals(actual))throw new AssertionError(actual+" != "+expected);
+                  if(NativeHealth.label(actual).isEmpty())throw new AssertionError("label");
+              }
+              public static void main(String[] args){
+                  check(false,4096,0,"acquiring",100,"acquiring");
+                  check(false,4096,0,"acquiring",6000,"partial");
+                  check(false,4096,0,"stored_verified",0,"partial");
+                  check(false,4096,0,"unknown",0,"partial");
+                  check(true,4096,0,"acquiring",0,"blocked");
+                  check(false,1024,0,"acquiring",0,"blocked");
+                  check(false,4096,3,"acquiring",0,"blocked");
+                  check(false,4096,-1,"acquiring",0,"unknown");
+                  check(false,4096,1,"acquiring",0,"deferred");
+                  check(false,4096,0,"interrupted",0,"interrupted");
+                  check(false,4096,0,"checking",0,"checking");
+                  check(false,4096,0,"deferred",0,"deferred");
+                  System.out.println("12/12 indicator cases; no full-health claim");
+              }
+          }
+          JAVA
+          javac -d classes android-os-google-auth/NativeHealth.java /tmp/HealthTest.java
+          java -cp classes co.wataboo.triade.HealthTest | tee evidence/tests.txt
+          sdkmanager 'platforms;android-34'
+          JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          # Only the surrounding app entry point and generated resource ID are
+          # stubs. Compile the real Supervisor, overlay and native model classes.
+          mkdir -p stubs/co/wataboo/triade
+          printf '%s\n' 'package co.wataboo.triade; public class MainActivity extends android.app.Activity {}' > stubs/co/wataboo/triade/MainActivity.java
+          printf '%s\n' 'package co.wataboo.triade; public final class R { public static final class drawable {public static final int logo=1;} }' > stubs/co/wataboo/triade/R.java
+          javac -source 8 -target 8 -Xlint:-options -cp "$JAR" -d classes stubs/co/wataboo/triade/*.java android-os-google-auth/{Monitor,ResidentOverlay,HardwareAudit,NativeModelStore,NativeModelLifecycle,NativeModelResources,NativeModelHttps,NativeHealth}.java
+          bash -n android-os-google-auth/bootstrap.sh
+          python - <<'PY'
+          from pathlib import Path
+          s=Path("android-os-google-auth/bootstrap.sh").read_text()
+          assert "for source in NativeModelStore NativeModelLifecycle NativeModelResources NativeModelHttps NativeHealth; do" in s
+          assert "nativeModelMetabolism" in Path("android-os-google-auth/Monitor.java").read_text()
+          assert "nativeHealth" in Path("android-os-google-auth/ResidentOverlay.java").read_text()
+          PY
+          cp android-os-google-auth/{Monitor,ResidentOverlay,HardwareAudit,NativeHealth}.java evidence/
+          printf '%s\n' '{"indicator_cases":12,"actual_supervisor_sdk_compile":true,"actual_overlay_sdk_compile":true,"bootstrap_syntax":true,"physical_overlay_test":false,"full_apk_build":false,"inference_authorized":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum *.java tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-supervisor-native-health
+          path: evidence/
+          if-no-files-found: warn
