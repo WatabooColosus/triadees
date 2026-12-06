@@ -609,6 +609,25 @@ mod certification_tests{
     impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
 
     #[test]
+    fn diagnostic_receipt_projects_to_cognition(){
+        use triade_core::diagnostic_receipt::{Backend,DiagnosticBatch};
+        use triade_core::adaptive_qualia::{Action as AdviceAction,Target as AdviceTarget};
+        let root=Temp::new();
+        let mut central=Central::open(&root.0,"lab",g()).unwrap();
+        let mut batch=DiagnosticBatch::new(Backend::VulkanSafe12,"fixture".into());
+        batch.completed(0,0,&[0,12,1,700,512000,12,12,25,1048576],b"blue",1).unwrap();
+        batch.worker_lost(0,1,true).unwrap();
+        central.record_lab_observations(g(),"lab-observation:jni-fixture",batch.into_collector(),10).unwrap();
+        drop(central);
+        let central=Central::open(&root.0,"lab",g()).unwrap();
+        let frame=central.cognitive_frame(g(),None).unwrap();
+        assert!(frame.history.episodes.iter().any(|e|e.reference=="lab-observation:jni-fixture"&&e.outcome==EpisodeOutcome::Uncertain));
+        assert!(frame.adaptation.advice.iter().any(|a|a.action==AdviceAction::ReviewEngineEvidence&&a.target==AdviceTarget::EngineReceipt("lab-observation:jni-fixture".into())));
+        assert!(central.integrity(g()).unwrap());
+        println!("H64_JNI_RECEIPT_PROJECTION_PASS restart=true crystal=true qualia=true synthetic=true physical=false production=false");
+    }
+
+    #[test]
     fn lab_observations_project_without_physical_authority(){
         use triade_core::engine_evidence::{Context,Engine,Environment,Key,Reject};
         use triade_core::engine_observation::{LabCollector,Observation,Exit};

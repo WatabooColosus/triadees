@@ -1,0 +1,24 @@
+name: H6.4 diagnostic receipt cognitive projection
+on:
+  push:
+    branches: [triade-h64-contention-lab]
+    paths: ['rust-core/core/**','rust-core/storage-lab/**','.github/workflows/triade-h64-receipt-projection.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  projection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --manifest-path rust-core/core/Cargo.toml --offline
+      - name: Persist and recover a typed diagnostic receipt
+        run: |
+          set -euo pipefail
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml diagnostic_receipt_projects_to_cognition -- --nocapture | tee /tmp/h64-jni-projection.txt
+          grep -Fx 'H64_JNI_RECEIPT_PROJECTION_PASS restart=true crystal=true qualia=true synthetic=true physical=false production=false' /tmp/h64-jni-projection.txt
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml lab_observations_project_without_physical_authority
