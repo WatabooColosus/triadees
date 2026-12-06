@@ -1,0 +1,94 @@
+name: H13.48 resumable model acquisition
+on:
+  push:
+    branches: [triade-h13-android-runtime-readiness]
+    paths: ['.github/workflows/h13-resumable-model.yml','android-os-google-auth/NativeModelStore.java','android-os-google-auth/NativeModelHttps.java']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acquisition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v4
+      - name: Exercise actual acquisition with deterministic transport
+        run: |
+          set -euo pipefail
+          mkdir -p classes evidence
+          cat > /tmp/AcquisitionTest.java <<'JAVA'
+          package co.wataboo.triade;
+          import java.io.*;
+          import java.nio.file.*;
+          import java.security.MessageDigest;
+          import java.net.URL;
+          public class AcquisitionTest {
+              static final byte[] GOOD={71,71,85,70,1,2,3,4};
+              static final byte[] HALF={71,71,85,70};
+              static final byte[] TAIL={1,2,3,4};
+              static int pass=0;
+              static void check(boolean ok){if(!ok)throw new AssertionError();pass++;}
+              static String hash(byte[] data)throws Exception{
+                  StringBuilder s=new StringBuilder();
+                  for(byte b:MessageDigest.getInstance("SHA-256").digest(data))s.append(String.format("%02x",b&255));
+                  return s.toString();
+              }
+              static NativeModelStore.DownloadResponse r(int code,long length,String range,byte[] data){
+                  return new NativeModelStore.DownloadResponse(code,length,range,"identity",new ByteArrayInputStream(data),null);
+              }
+              interface Action{void run()throws Exception;}
+              static void deny(Action a)throws Exception{
+                  try{a.run();}catch(IOException expected){pass++;return;}
+                  throw new AssertionError("invalid acquisition accepted");
+              }
+              public static void main(String[] args)throws Exception{
+                  Path root=Files.createTempDirectory("native-acquisition");
+                  NativeModelStore s=new NativeModelStore(root.toFile(),8,hash(GOOD));
+                  Path dir=root.resolve("native-models"),partial=dir.resolve("qwen.download"),model=dir.resolve("qwen.gguf");
+                  deny(()->s.acquire(o->{check(o==0);return r(200,8,null,HALF);},()->false));
+                  check(Files.size(partial)==4&&!s.verified());
+                  deny(()->s.acquire(o->{check(o==4);return r(206,4,"bytes 3-6/8",TAIL);},()->false));
+                  check(Files.size(partial)==4);
+                  check(s.acquire(o->{check(o==4);return r(206,4,"bytes 4-7/8",TAIL);},()->false).equals("download_verified"));
+                  check(s.verified()&&!Files.exists(partial));
+                  check(s.acquire(o->{throw new AssertionError("network used for existing model");},()->false).equals("already_verified"));
+                  Files.delete(model);Files.write(partial,HALF);
+                  check(s.acquire(o->{check(o==4);return r(200,8,null,GOOD);},()->false).equals("download_verified"));
+                  check(s.verified());
+                  Files.delete(model);Files.write(partial,GOOD);
+                  check(s.acquire(o->{throw new AssertionError("network used for completed staging");},()->false).equals("recovered_verified"));
+                  check(s.verified());
+                  Files.delete(model);byte[] bad=GOOD.clone();bad[7]=9;
+                  deny(()->s.acquire(o->r(200,8,null,bad),()->false));
+                  check(!s.verified()&&!Files.exists(partial));
+                  deny(()->s.acquire(o->r(200,9,null,new byte[9]),()->false));
+                  deny(()->s.acquire(o->r(200,-1,null,new byte[9]),()->false));
+                  check(!s.verified());
+                  deny(()->s.acquire(o->{throw new AssertionError("network on cancellation");},()->true));
+                  try(java.io.RandomAccessFile f=new java.io.RandomAccessFile(dir.resolve("download.lock").toFile(),"rw");java.nio.channels.FileLock lock=f.getChannel().lock()){
+                      deny(()->s.acquire(o->{throw new AssertionError("network on contention");},()->false));
+                  }
+                  check(NativeModelHttps.allowed(new URL(NativeModelStore.URL)));
+                  check(NativeModelHttps.allowed(new URL("https://cas-bridge.xethub.hf.co/example")));
+                  check(!NativeModelHttps.allowed(new URL("http://huggingface.co/example")));
+                  check(!NativeModelHttps.allowed(new URL("https://huggingface.co.evil.example/example")));
+                  check(!NativeModelHttps.allowed(new URL("https://user@huggingface.co/example")));
+                  check(!NativeModelHttps.allowed(new URL("https://huggingface.co:444/example")));
+                  System.out.println("PASS assertions="+pass);
+              }
+          }
+          JAVA
+          javac -d classes android-os-google-auth/NativeModelStore.java android-os-google-auth/NativeModelHttps.java /tmp/AcquisitionTest.java
+          java -cp classes co.wataboo.triade.AcquisitionTest | tee evidence/tests.txt
+          sdkmanager 'platforms;android-34'
+          javac -source 8 -target 8 -Xlint:-options -cp "$ANDROID_HOME/platforms/android-34/android.jar" -d classes android-os-google-auth/NativeModelStore.java android-os-google-auth/NativeModelHttps.java
+          cp android-os-google-auth/NativeModelStore.java android-os-google-auth/NativeModelHttps.java evidence/
+          printf '%s\n' '{"resumable_fixture_tests":"PASS","android_sdk_compile":"PASS","live_network":false,"physical_device":false,"ui_wired":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum NativeModelStore.java NativeModelHttps.java tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-resumable-model
+          path: evidence/
+          if-no-files-found: warn
