@@ -1,4 +1,4 @@
-name: H7.3F.9.1i structured NDK link arguments audit
+name: H7.3F.9.2 strict static ELF admission audit
 on:
   push:
     branches: [triade-h7-ndk-dependency-lab]
@@ -310,6 +310,100 @@ jobs:
           report={'profile':'android-arm64-api34-kgsl-no-platform-trace-audit','private_cpu_trace_disabled':True,'remaining_known_blocked_libraries':blocked,'remaining_known_unresolved_imports':remaining,'dependencies':deps,'status':'KNOWN_BLOCKERS_REMAIN' if blocked or remaining else 'KNOWN_BLOCKERS_ABSENT_REVIEW_REQUIRED','strict_admission_performed':False,'audit_only':True,'load_authorized':False,'physical':False,'production':False}
           Path('evidence/result.json').write_text(json.dumps(report,indent=2)+'\n')
           print(json.dumps(report))
+          PY
+      - name: Strict static ELF admission audit (no runtime loading)
+        run: |
+          set -euo pipefail
+          NDKROOT="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64"
+          python3 - "$NDKROOT" <<'PY'
+          import hashlib, json, re, subprocess, sys
+          from pathlib import Path
+          libs = list(Path('/tmp/headless-install').rglob('libvulkan_freedreno.so'))
+          assert len(libs)==1 and libs[0].is_file()
+          lib, ndk = libs[0], Path(sys.argv[1])
+          ev = Path('evidence')
+          reader = ndk / 'bin/llvm-readelf'
+          stubs = ndk / 'sysroot/usr/lib/aarch64-linux-android/34'
+          def readelf(path, *opts):
+              return subprocess.check_output([str(reader), *opts, str(path)], text=True)
+          def symbols(txt):
+              out = []
+              for line in txt.splitlines():
+                  fields = line.split()
+                  if len(fields) >= 8 and re.fullmatch(r'\d+:', fields[0]):
+                      out.append((fields[4], fields[5], fields[6], fields[7]))
+              return out
+          def identity(name):
+              base, sep, ver = name.partition('@')
+              return base, ver.lstrip('@') if sep else ''
+          def exports(txt):
+              result = set()
+              for bind, vis, index, name in symbols(txt):
+                  if index != 'UND' and bind in ('GLOBAL','WEAK','UNIQUE') and vis in ('DEFAULT','PROTECTED'):
+                      base, ver = identity(name)
+                      result.add((base,ver))
+                      if '@@' in name:
+                          result.add((base,''))
+              return result
+          assert identity('foo@@LIBC') == ('foo','LIBC')
+          assert identity('foo@LIBC') == ('foo','LIBC')
+          assert exports('1: 0000 0 FUNC GLOBAL DEFAULT 1 foo@@LIBC') == {('foo','LIBC'),('foo','')}
+          hdr = readelf(lib,'-h')
+          ph = readelf(lib,'-lW')
+          dyn = readelf(lib,'-dW')
+          syms = readelf(lib,'--dyn-syms','--wide')
+          (ev/'strict-dynsym.txt').write_text(syms)
+          (ev/'strict-program-headers.txt').write_text(ph)
+          loads = []
+          for line in ph.splitlines():
+              fields = line.split()
+              if fields and fields[0] == 'LOAD':
+                  offset, addr, align = int(fields[1],16), int(fields[2],16), int(fields[-1],16)
+                  flags = ''.join(fields[6:-1])
+                  loads.append({'offset':offset,'vaddr':addr,'align':align,'flags':flags,
+                                'pass':align>=16384 and align&(align-1)==0 and (addr-offset)%align==0})
+          deps = sorted(set(re.findall(r'Shared library: \[([^\]]+)\]',dyn)))
+          allowed = {'libc.so','libdl.so','liblog.so','libm.so','libsync.so','libz.so'}
+          unexpected = sorted(set(deps)-allowed)
+          provided = set()
+          missing_stubs = []
+          for dep in deps:
+              if dep not in allowed:
+                  continue
+              stub = stubs/dep
+              if not stub.is_file():
+                  missing_stubs.append(dep)
+                  continue
+              stub_text = readelf(stub,'--dyn-syms','--wide')
+              (ev/('api34-'+dep+'.dynsym.txt')).write_text(stub_text)
+              provided.update(exports(stub_text))
+          rows = symbols(syms)
+          strong = [name for bind,vis,idx,name in rows if idx=='UND' and bind=='GLOBAL' and name]
+          weak = [name for bind,vis,idx,name in rows if idx=='UND' and bind=='WEAK' and name]
+          unresolved = sorted({name for name in strong if identity(name) not in provided})
+          unresolved_weak = sorted({name for name in weak if identity(name) not in provided})
+          driver_exports = {name for name,ver in exports(syms)}
+          required = {'vk_icdGetInstanceProcAddr','vk_icdNegotiateLoaderICDInterfaceVersion'}
+          checks = {
+              'elf64_little_endian_aarch64_dyn': all(x in hdr for x in ('ELF64','little endian','AArch64','DYN')),
+              'load_segments_16k': bool(loads) and all(x['pass'] for x in loads),
+              'public_dependency_allowlist': bool(deps) and not unexpected and not missing_stubs,
+              'strong_imports_resolved_in_api34_ndk_stubs': bool(strong) and not unresolved,
+              'icd_entrypoints_exported': required <= driver_exports,
+              'no_textrel_or_rpath': not re.search(r'\((?:TEXTREL|RPATH|RUNPATH)\)|\bTEXTREL\b',dyn),
+              'no_writable_executable_load_segment': not any('W' in x['flags'] and 'E' in x['flags'] for x in loads),
+          }
+          passed = all(checks.values())
+          report = {'status':'STATIC_PASS_RUNTIME_NOT_RUN' if passed else 'STATIC_FAIL',
+                    'checks':checks,'sha256':hashlib.sha256(lib.read_bytes()).hexdigest(),
+                    'dependencies':deps,'unexpected_dependencies':unexpected,'missing_ndk_stubs':missing_stubs,
+                    'load_segments':loads,'strong_import_count':len(strong),'unresolved_strong_imports':unresolved,
+                    'unresolved_weak_imports_for_review':unresolved_weak,'missing_icd_exports':sorted(required-driver_exports),
+                    'strict_static_audit_performed':True,'load_authorized':False,'physical':False,'production':False}
+          (ev/'strict-static-admission.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report,indent=2))
+          if not passed:
+              raise SystemExit('Static admission failed; no loading authorized')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
