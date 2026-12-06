@@ -1,0 +1,132 @@
+name: H7.2F OpenCL runtime package and ABI denial
+on:
+  push:
+    branches: [triade-h7-opencl-runtime-lab]
+    paths: ['rust-core/android/diagnostic/**','.github/workflows/triade-h7-opencl-runtime.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Build Java-only x86 negative fixture
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          mkdir -p target/h7-runtime/{classes,dex}
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          javac --release 8 -cp "$JAR" -d target/h7-runtime/classes android/diagnostic/{InferenceLease,InferenceResourcePolicy,IsolatedInferenceBridge,IsolatedInferenceService,IsolatedVulkanBridge,IsolatedVulkanService,IsolatedOpenClRuntimeService,IsolatedOpenClBridge,MotorTelemetry,MotorTelemetryReader,LeaseOwnerFixture,OpenClRuntimeInstrumentation}.java android/cognitive/BloodResources.java
+          jar cf target/h7-runtime/classes.jar -C target/h7-runtime/classes .
+          "$BT/d8" --lib "$JAR" --min-api 29 --output target/h7-runtime/dex target/h7-runtime/classes.jar
+          "$BT/aapt2" link -I "$JAR" --manifest android/diagnostic/OpenClRuntimeManifest.xml -o target/h7-runtime/unsigned.apk
+          cd target/h7-runtime
+          zip -j unsigned.apk dex/classes.dex
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore lab.jks -storepass android -keypass android -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=CI Shared Lease Fixture' -noprompt
+          "$BT/apksigner" sign --ks lab.jks --ks-pass pass:android --key-pass pass:android --out fixture.apk aligned.apk
+          "$BT/apksigner" verify fixture.apk
+          unzip -Z1 fixture.apk > entries.txt
+          if grep -Ei '\.so$|\.gguf$' entries.txt; then exit 1; fi
+      - name: Build separate ARM64 fixture from exact JNI artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd target/h7-runtime
+          gh api repos/WatabooColosus/triadees/actions/artifacts/15965541151/zip > native.zip
+          printf '%s  %s\n' a951498b046750f6cb8677eb83c6562b7b21fdd12662b4c87ce28880bee3093b native.zip | sha256sum -c -
+          mkdir -p lib/arm64-v8a
+          unzip -p native.zip libtriade_llama_opencl_bridge.so > lib/arm64-v8a/libtriade_llama_opencl_bridge.so
+          unzip -p native.zip libtriade_isolated_opencl.so > lib/arm64-v8a/libtriade_isolated_opencl.so
+          test -s lib/arm64-v8a/libtriade_llama_opencl_bridge.so
+          test -s lib/arm64-v8a/libtriade_isolated_opencl.so
+          cp unsigned.apk arm64-unsigned.apk
+          zip -r arm64-unsigned.apk lib
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/zipalign" -f 4 arm64-unsigned.apk arm64-aligned.apk
+          "$BT/apksigner" sign --ks lab.jks --ks-pass pass:android --key-pass pass:android --out opencl-arm64-fixture.apk arm64-aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs opencl-arm64-fixture.apk > arm64-signature.txt
+          unzip -Z1 opencl-arm64-fixture.apk > arm64-entries.txt
+          grep -Fx 'lib/arm64-v8a/libtriade_llama_opencl_bridge.so' arm64-entries.txt
+          grep -Fx 'lib/arm64-v8a/libtriade_isolated_opencl.so' arm64-entries.txt
+          if grep -Ei 'libOpenCL\.so|\.gguf$|\.jks in actual Android
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name h64lease --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd h64lease -memory 6144 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > target/h7-runtime/emulator.log 2>&1 &
+          trap 'adb logcat -d > target/h7-runtime/logcat.txt || true; adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb install target/h7-runtime/fixture.apk
+          adb shell dumpsys battery set level 80
+          adb shell dumpsys battery set ac 1
+          curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o target/h7-runtime/qwen.gguf
+          printf '%s  %s\n' 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db target/h7-runtime/qwen.gguf | sha256sum -c -
+          P=co.wataboo.triade.h7runtimefixture
+          adb shell run-as "$P" mkdir -p files
+          adb shell -T "run-as $P sh -c 'cat > files/qwen.gguf'" < target/h7-runtime/qwen.gguf
+          timeout 210 adb shell am instrument -w -r co.wataboo.triade.h7runtimefixture/co.wataboo.triade.cognitivelab.OpenClRuntimeInstrumentation | tr -d '\r' | tee target/h7-runtime/result.txt
+          grep -Fx 'H7_OPENCL_RUNTIME_NEGATIVE_PASS abi_denied=true monitored=true lease_recovered=true native_inference=false physical=false production=false' target/h7-runtime/result.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/h7-runtime/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-opencl-runtime-evidence
+          path: |
+            rust-core/target/h7-runtime/*.txt
+            rust-core/target/h7-runtime/emulator.log
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-opencl-arm64-runtime-fixture
+          path: |
+            rust-core/target/h7-runtime/opencl-arm64-fixture.apk
+            rust-core/target/h7-runtime/arm64-SHA256SUMS.txt
+            rust-core/target/h7-runtime/arm64-signature.txt
+          if-no-files-found: error
+ arm64-entries.txt; then exit 1; fi
+          sha256sum opencl-arm64-fixture.apk > arm64-SHA256SUMS.txt
+      - name: Execute monitored ABI denial in actual Android
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name h64lease --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd h64lease -memory 6144 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > target/h7-runtime/emulator.log 2>&1 &
+          trap 'adb logcat -d > target/h7-runtime/logcat.txt || true; adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb install target/h7-runtime/fixture.apk
+          timeout 210 adb shell am instrument -w -r co.wataboo.triade.h7runtimefixture/co.wataboo.triade.cognitivelab.OpenClRuntimeInstrumentation | tr -d '\r' | tee target/h7-runtime/result.txt
+          grep -Fx 'H7_OPENCL_RUNTIME_NEGATIVE_PASS abi_denied=true monitored=true lease_recovered=true native_inference=false physical=false production=false' target/h7-runtime/result.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/h7-runtime/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-opencl-runtime-evidence
+          path: |
+            rust-core/target/h7-runtime/*.txt
+            rust-core/target/h7-runtime/emulator.log
