@@ -1,4 +1,4 @@
-name: H13.18 isolated Formativa coordinator symbolic training
+name: H13.20 isolated Formativa full symbolic admission certification
 on:
   push:
     branches: [triade-h13-symbolic-transfer]
@@ -22,7 +22,7 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           python -m pip check
-      - name: Execute real admission and training in a disposable database
+      - name: Execute actual admission training independent certification and idempotent activation
         run: |
           set -euo pipefail
           mkdir -p evidence
@@ -109,9 +109,37 @@ jobs:
               with sqlite3.connect(db) as conn:
                   assert conn.execute("SELECT status FROM neurons WHERE id=?",(formed["neuron_id"],)).fetchone()[0]=="candidate"
                   assert conn.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
-              result={"scope":"disposable_test_database","actual_coordinator_request":True,"actual_coordinator_form":True,"actual_coordinator_train":True,"fixture_state_setup":True,"pre_admission_scores":{k:v.aggregate_score for k,v in arms.items()},"training_passed":sum(x["passed"] for x in trained["results"]),"training_total":len(trained["results"]),"held_out_executed":False,"competence_certified":False,"activated":False,"native_inference_used":False,"production":False}
+              # The real coordinator decides whether to activate; the adapter
+              # cannot promote itself or inspect the independent oracle.
+              certified=coordinator.certify(admission["event_id"],correlation_id="h13-symbolic-fixture",generate=generate)
+              assert certified["status"]=="certified",certified
+              assert certified["scores"]=={"baseline":0.0,"treatment":1.0,"negative_control":0.0},certified
+              assert certified["competence_certified"] is True and certified["activated"] is True
+              assert certified["stable_memory_written"] is False
+              assert certified["llm_calls"]==15 and len(calls)==17
+              assert all(len(cases)==5 for cases in certified["arms"].values())
+              assert all(x["passed"] and cid in x["injected_ids"] and not x["error"] for x in certified["arms"]["treatment"])
+              assert all(not x["passed"] and not x["injected_ids"] and not x["error"] for arm in ("baseline","negative_control") for x in certified["arms"][arm])
+              evidence=bridge.require_improvement(certified["evidence_id"])
+              assert evidence["regression_report_id"]==certified["regression_report_id"]
+              assert evidence["regression_report"]["decision"]=="pass"
+              with sqlite3.connect(db) as conn:
+                  assert conn.execute("SELECT status FROM neurons WHERE id=?",(formed["neuron_id"],)).fetchone()[0]=="active"
+                  assert conn.execute("SELECT COUNT(*) FROM neuron_education_events WHERE event_type='domain_neuron_activated' AND neuron_id=?",(formed["neuron_id"],)).fetchone()[0]==1
+                  assert conn.execute("SELECT status FROM learning_queue WHERE candidate_id=?",(cid,)).fetchone()[0]=="evidence_verified"
+                  assert conn.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+              def forbidden_retry(*args):
+                  raise AssertionError("certified admission must not execute again")
+              repeated=coordinator.certify(admission["event_id"],correlation_id="h13-symbolic-fixture",generate=forbidden_retry)
+              assert repeated["evaluation_id"]==certified["evaluation_id"]
+              assert repeated["status"]=="certified" and len(calls)==17
+              with sqlite3.connect(db) as conn:
+                  assert conn.execute("SELECT COUNT(*) FROM neuron_education_events WHERE event_type='domain_neuron_activated' AND neuron_id=?",(formed["neuron_id"],)).fetchone()[0]==1
+              result={"scope":"disposable_test_database","actual_coordinator_request":True,"actual_coordinator_form":True,"actual_coordinator_train":True,"actual_coordinator_certify":True,"fixture_state_setup":True,"pre_admission_scores":{k:v.aggregate_score for k,v in arms.items()},"training_passed":sum(x["passed"] for x in trained["results"]),"training_total":len(trained["results"]),"held_out_scores":certified["scores"],"held_out_cases_per_arm":5,"regression_gate":"pass","competence_certified":True,"activated_in_disposable_database":True,"stable_memory_written":False,"idempotent_certification":True,"native_inference_used":False,"model_weights_changed":False,"production":False}
               Path("evidence/result.json").write_text(json.dumps(result,indent=2))
               Path("evidence/training.json").write_text(json.dumps(trained,indent=2))
+              Path("evidence/certification.json").write_text(json.dumps(certified,indent=2))
+              Path("evidence/regression-evidence.json").write_text(json.dumps(evidence,indent=2))
               Path("evidence/calls.json").write_text(json.dumps(calls,indent=2))
               print(json.dumps(result,indent=2))
           PY
@@ -119,6 +147,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: h13-formativa-symbolic
+          name: h13-formativa-symbolic-certified
           path: evidence/
           if-no-files-found: warn
