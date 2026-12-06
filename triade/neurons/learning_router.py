@@ -456,14 +456,15 @@ class NeuralLearningRouter:
             rows = conn.execute(
                 f"""SELECT a.*,n.name neuron_name,n.mission,n.domain
                 FROM neuron_learning_assignments a JOIN neurons n ON n.id=a.neuron_id
-                WHERE a.status IN ({marks}){filter_sql}
+                WHERE a.status IN ({marks})
+                  AND n.status IN ('experimental','active','stable'){filter_sql}
                 ORDER BY a.updated_at DESC""",
                 params,
             ).fetchall()
         return [dict(row) for row in rows]
 
     def has_learning_neurons(self) -> bool:
-        """Indica si la base contiene destinos reales para el contrato opt-in."""
+        """Keep opt-in routing enforced after previously assigned neurons retire."""
         with self._connect() as conn:
             if not conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='neurons'"
@@ -471,7 +472,9 @@ class NeuralLearningRouter:
                 return False
             return bool(
                 conn.execute(
-                    "SELECT 1 FROM neurons WHERE status IN ('experimental','active','stable') LIMIT 1"
+                    "SELECT 1 FROM neurons WHERE status IN ('experimental','active','stable') "
+                    "OR EXISTS (SELECT 1 FROM neuron_learning_assignments a "
+                    "WHERE a.neuron_id=neurons.id) LIMIT 1"
                 ).fetchone()
             )
 
