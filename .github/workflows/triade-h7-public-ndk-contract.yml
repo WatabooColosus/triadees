@@ -1,0 +1,160 @@
+name: H7.3F.8.1 candidate property and fence contracts
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/triade-h7-public-ndk-contract.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Test bounded property fallback and poll error semantics
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          cat > /tmp/contract.c <<'EOF'
+          #include <errno.h>
+          #include <poll.h>
+          #include <stddef.h>
+          #include <string.h>
+          #include <time.h>
+          #include <stdint.h>
+          #define _VALUE_CAP 92
+          typedef int (*getter_t)(const char *, char *);
+          /* Candidate internal interface: never export private Android names. */
+          int triade_property(getter_t getter, const char *key, char *out,
+                              size_t cap, const char *fallback) {
+              if (!getter || !key || !out || cap < _VALUE_CAP) {
+                  errno = EINVAL; return -1;
+              }
+              out[0] = 0;
+              int n = getter(key, out);
+              if (n < 0 || n >= _VALUE_CAP) {
+                  out[0] = 0; errno = EINVAL; return -1;
+              }
+              if (n == 0 && fallback) {
+                  size_t len = strnlen(fallback, _VALUE_CAP - 1);
+                  memcpy(out, fallback, len);
+                  out[len] = 0;
+                  return (int)len;
+              }
+              out[n] = 0;
+              return n;
+          }
+          static int64_t monotonic_ms(void) {
+              struct timespec t;
+              if (clock_gettime(CLOCK_MONOTONIC, &t)) return -1;
+              return (int64_t)t.tv_sec * 1000 + (t.tv_nsec + 999999) / 1000000;
+          }
+          /* Poll candidate: no fake success on invalid/error/hangup events.
+             This is not yet verified on Android sync_file fences. */
+          int triade_fence_wait(int fd, int timeout) {
+              if (fd < 0 || timeout < -1) { errno = EINVAL; return -1; }
+              int64_t start = timeout < 0 ? 0 : monotonic_ms();
+              if (start < 0) return -1;
+              int64_t deadline = start + (timeout < 0 ? 0 : timeout);
+              for (;;) {
+                  struct pollfd p = { .fd = fd, .events = POLLIN };
+                  int n = poll(&p, 1, timeout);
+                  if (n > 0) {
+                      if (p.revents & (POLLERR | POLLNVAL | POLLHUP)) {
+                          errno = EINVAL; return -1;
+                      }
+                      if (p.revents & POLLIN) return 0;
+                      errno = EIO; return -1;
+                  }
+                  if (n == 0) { errno = ETIME; return -1; }
+                  if (errno != EINTR && errno != EAGAIN) return -1;
+                  if (timeout >= 0) {
+                      int64_t now = monotonic_ms();
+                      if (now < 0) return -1;
+                      if (now >= deadline) { errno = ETIME; return -1; }
+                      timeout = (int)(deadline - now);
+                  }
+              }
+          }
+          #ifdef __ANDROID__
+          #include <sys/system_properties.h>
+          _Static_assert(PROP_VALUE_MAX == _VALUE_CAP, "property buffer ABI");
+          int triade_android_property(const char *key, char *out,
+                                      size_t cap, const char *fallback) {
+              return triade_property(__system_property_get, key, out, cap, fallback);
+          }
+          #endif
+          #ifdef HOST_TEST
+          #include <assert.h>
+          #include <stdio.h>
+          #include <unistd.h>
+          #include <signal.h>
+          #include <sys/time.h>
+          static int get_fake(const char *key, char *out) {
+              if (!strcmp(key,"present")) { memcpy(out,"actual",7); return 6; }
+              if (!strcmp(key,"bad")) return _VALUE_CAP;
+              out[0] = 0; return 0;
+          }
+          static void interrupted(int sig) { (void)sig; }
+          int main(void) {
+              char v[_VALUE_CAP], big[150];
+              memset(big,'x',sizeof big); big[149]=0;
+              assert(triade_property(get_fake,"present",v,sizeof v,"default")==6 && !strcmp(v,"actual"));
+              assert(triade_property(get_fake,"missing",v,sizeof v,"fallback")==8 && !strcmp(v,"fallback"));
+              assert(triade_property(get_fake,"missing",v,sizeof v,0)==0 && !v[0]);
+              assert(triade_property(get_fake,"missing",v,sizeof v,big)==91 && v[91]==0);
+              assert(triade_property(get_fake,"missing",v,10,0)==-1 && errno==EINVAL);
+              assert(triade_property(get_fake,"bad",v,sizeof v,0)==-1 && errno==EINVAL && !v[0]);
+              assert(triade_fence_wait(-1,0)==-1 && errno==EINVAL);
+              int f[2]; assert(pipe(f)==0);
+              assert(triade_fence_wait(f[0],-2)==-1 && errno==EINVAL);
+              assert(triade_fence_wait(f[0],0)==-1 && errno==ETIME);
+              assert(write(f[1],"x",1)==1);
+              assert(triade_fence_wait(f[0],0)==0);
+              char c; assert(read(f[0],&c,1)==1);
+              struct sigaction sa={0}; sa.sa_handler=interrupted;
+              assert(sigaction(SIGALRM,&sa,0)==0);
+              struct itimerval timer={{0,10000},{0,10000}};
+              assert(setitimer(ITIMER_REAL,&timer,0)==0);
+              int64_t start=monotonic_ms();
+              assert(triade_fence_wait(f[0],60)==-1 && errno==ETIME);
+              int64_t elapsed=monotonic_ms()-start;
+              assert(elapsed>=45 && elapsed<1000);
+              memset(&timer,0,sizeof timer); assert(setitimer(ITIMER_REAL,&timer,0)==0);
+              assert(close(f[1])==0);
+              assert(triade_fence_wait(f[0],0)==-1 && errno==EINVAL);
+              assert(close(f[0])==0);
+              assert(triade_fence_wait(f[0],0)==-1 && errno==EINVAL);
+              puts("HOST_CONTRACT_PASS property=6 fence=7 pipe_not_sync_file=true");
+              return 0;
+          }
+          #endif
+          EOF
+          cp /tmp/contract.c evidence/contract.c
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -DHOST_TEST -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all /tmp/contract.c -o /tmp/contract-test
+          timeout 5 /tmp/contract-test | tee evidence/host-tests.txt
+          sdkmanager "ndk;28.2.13676358"
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64"
+          "$NDK/bin/aarch64-linux-android34-clang" -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Wno-deprecated-declarations -fPIC -shared -Wl,--no-undefined -Wl,-z,max-page-size=16384 /tmp/contract.c -o /tmp/contract.so
+          "$NDK/bin/llvm-readelf" -h -d -Ws /tmp/contract.so > evidence/elf.txt
+          sha256sum /tmp/contract.so > evidence/sha256.txt
+          python3 - <<'PY'
+          import json,re
+          from pathlib import Path
+          t=Path('evidence/elf.txt').read_text()
+          assert 'AArch64' in t
+          deps=sorted(set(re.findall(r'Shared library: \[([^\]]+)\]',t)))
+          assert 'libc.so' in deps and set(deps)<={'libc.so','libdl.so','libm.so'}
+          for symbol in ('__system_property_get','poll','clock_gettime'):
+              assert re.search(r'\bUND\s+'+re.escape(symbol)+r'(?:@|\s|$)',t),symbol
+          result={'status':'CANDIDATE_HOST_CONTRACT_AND_CROSS_LINK_ONLY','dependencies':deps,'property_tests':6,'fence_pipe_tests':7,'sync_file_tested':False,'mesa_patched':False,'audit_only':True,'load_authorized':False,'physical':False,'production':False}
+          Path('evidence/result.json').write_text(json.dumps(result,indent=2)+'\n')
+          print(json.dumps(result))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-public-ndk-contract-evidence
+          path: evidence/
+          if-no-files-found: error
