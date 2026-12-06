@@ -1,0 +1,170 @@
+name: H7.3F.10.7 Android public telemetry contract
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-android-telemetry.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  telemetry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Generate public Android collector and portable contract
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/src/triade/telemetry evidence/classes
+          sdkmanager 'platforms;android-34'
+          cat > evidence/src/triade/telemetry/Telemetry.java <<'JAVA'
+          package triade.telemetry;
+          public final class Telemetry {
+              private Telemetry() {}
+              // Fixed positional v1 contract. Unknown values remain unknown.
+              public static String encode(long elapsed, long bytes, boolean low,
+                      int level, int scale, int plugged, int thermal) {
+                  if (elapsed < 0) throw new IllegalArgumentException("clock");
+                  long mib = bytes < 0 ? -1 : bytes / 1048576L;
+                  int pct = level < 0 || scale <= 0 || level > scale ? -1 :
+                      (int)((100L * level) / scale);
+                  int charging = plugged < 0 ? -1 : plugged == 0 ? 0 : 1;
+                  int t = thermal < 0 || thermal > 6 ? -1 : thermal;
+                  return "TRIADE_TELEMETRY_V1,"+elapsed+","+mib+","+(low?1:0)+","+
+                      pct+","+charging+","+t;
+              }
+          }
+          JAVA
+          cat > evidence/src/triade/telemetry/AndroidCollector.java <<'JAVA'
+          package triade.telemetry;
+          import android.app.ActivityManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.IntentFilter;
+          import android.os.BatteryManager;
+          import android.os.Build;
+          import android.os.PowerManager;
+          import android.os.SystemClock;
+          public final class AndroidCollector {
+              private AndroidCollector() {}
+              public static String collect(Context context) {
+                  // Capture the start time so a slow read cannot look artificially fresh.
+                  long elapsed = SystemClock.elapsedRealtime();
+                  long bytes = -1;
+                  boolean low = true;
+                  int level = -1, scale = -1, plugged = -1, thermal = -1;
+                  try {
+                      ActivityManager am = context.getSystemService(ActivityManager.class);
+                      if (am != null) {
+                          ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+                          am.getMemoryInfo(info);
+                          bytes = info.availMem;
+                          low = info.lowMemory;
+                      }
+                  } catch (RuntimeException ignored) { bytes = -1; low = true; }
+                  try {
+                      Intent battery = context.registerReceiver(null,
+                          new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                      if (battery != null) {
+                          level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);
+                          scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE,-1);
+                          plugged = battery.getIntExtra(BatteryManager.EXTRA_PLUGGED,-1);
+                      }
+                  } catch (RuntimeException ignored) { level = scale = plugged = -1; }
+                  try {
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          PowerManager pm = context.getSystemService(PowerManager.class);
+                          if (pm != null) thermal = pm.getCurrentThermalStatus();
+                      }
+                  } catch (RuntimeException ignored) { thermal = -1; }
+                  return Telemetry.encode(elapsed, bytes, low, level, scale, plugged, thermal);
+              }
+          }
+          JAVA
+          cat > evidence/src/triade/telemetry/ContractTest.java <<'JAVA'
+          package triade.telemetry;
+          public final class ContractTest {
+              public static void main(String[] args) {
+                  String ok = Telemetry.encode(1000,2048L*1048576,false,80,100,0,0);
+                  String unknown = Telemetry.encode(1000,-1,true,-1,-1,-1,-1);
+                  String low = Telemetry.encode(1000,100L*1048576,true,10,100,1,3);
+                  if (!ok.equals("TRIADE_TELEMETRY_V1,1000,2048,0,80,0,0")) throw new AssertionError(ok);
+                  if (!unknown.equals("TRIADE_TELEMETRY_V1,1000,-1,1,-1,-1,-1")) throw new AssertionError(unknown);
+                  if (!low.equals("TRIADE_TELEMETRY_V1,1000,100,1,10,1,3")) throw new AssertionError(low);
+                  if (!Telemetry.encode(0,0,false,101,100,-1,7).equals("TRIADE_TELEMETRY_V1,0,0,0,-1,-1,-1")) throw new AssertionError("invalid ranges");
+                  System.out.println(ok);
+                  System.out.println(unknown);
+                  System.out.println(low);
+              }
+          }
+          JAVA
+          javac --release 8 -d evidence/classes evidence/src/triade/telemetry/Telemetry.java evidence/src/triade/telemetry/ContractTest.java
+          java -cp evidence/classes triade.telemetry.ContractTest > evidence/java-fixtures.txt
+          javac -source 8 -target 8 -Xlint:-options -cp "$ANDROID_HOME/platforms/android-34/android.jar:evidence/classes" -d evidence/classes evidence/src/triade/telemetry/AndroidCollector.java
+          jar cf evidence/android-telemetry.jar -C evidence/classes triade/telemetry/Telemetry.class -C evidence/classes triade/telemetry/AndroidCollector.class
+      - name: Test Rust decoder against Java contract
+        run: |
+          set -euo pipefail
+          cat > evidence/telemetry.rs <<'RS'
+          #![forbid(unsafe_code)]
+          #[derive(Debug,PartialEq,Eq)]
+          pub enum Thermal { Normal, Moderate, Severe, Unknown }
+          #[derive(Debug,PartialEq,Eq)]
+          pub struct Snapshot {
+              pub elapsed_ms:u64, pub available_mib:Option<u64>,
+              pub low_memory:bool, pub battery_pct:Option<u8>,
+              pub plugged:Option<bool>, pub thermal:Thermal,
+          }
+          #[derive(Debug,PartialEq,Eq)]
+          pub enum Error { Format, Range, Stale }
+          fn boolean(s:&str)->Result<bool,Error>{match s{"0"=>Ok(false),"1"=>Ok(true),_=>Err(Error::Range)}}
+          fn optional(s:&str,max:u64)->Result<Option<u64>,Error>{
+              if s=="-1"{return Ok(None);}
+              let n=s.parse::<u64>().map_err(|_|Error::Range)?;
+              if n>max{return Err(Error::Range);}
+              Ok(Some(n))
+          }
+          pub fn decode(input:&str,now_elapsed_ms:u64)->Result<Snapshot,Error>{
+              if input.len()>200{return Err(Error::Format);}
+              let p:Vec<_>=input.split(',').collect();
+              if p.len()!=7 || p[0]!="TRIADE_TELEMETRY_V1"{return Err(Error::Format);}
+              let elapsed=p[1].parse::<u64>().map_err(|_|Error::Range)?;
+              if now_elapsed_ms.checked_sub(elapsed).filter(|age|*age<=5000).is_none(){return Err(Error::Stale);}
+              let memory=optional(p[2],i64::MAX as u64/1048576)?;
+              let low=boolean(p[3])?;
+              let battery=optional(p[4],100)?.map(|v|v as u8);
+              let plugged=optional(p[5],1)?.map(|v|v==1);
+              let thermal=match p[6]{"0"=>Thermal::Normal,"1"|"2"=>Thermal::Moderate,"3"|"4"|"5"|"6"=>Thermal::Severe,"-1"=>Thermal::Unknown,_=>return Err(Error::Range)};
+              Ok(Snapshot{elapsed_ms:elapsed,available_mib:memory,low_memory:low,battery_pct:battery,plugged,thermal})
+          }
+          // Device-global memory is only an upper bound, not GPU heap availability.
+          pub fn device_memory_budget(s:&Snapshot)->Option<u64>{
+              if s.low_memory{return None;} s.available_mib
+          }
+          #[cfg(test)]
+          mod tests{
+              use super::*;
+              const OK:&str="TRIADE_TELEMETRY_V1,1000,2048,0,80,0,0";
+              #[test]fn java_fixture(){let v=include_str!("java-fixtures.txt").lines().collect::<Vec<_>>();assert_eq!(v.len(),3);let s=decode(v[0],1001).unwrap();assert_eq!(device_memory_budget(&s),Some(2048));assert_eq!(s.battery_pct,Some(80));assert_eq!(s.thermal,Thermal::Normal);let u=decode(v[1],1001).unwrap();assert_eq!(u.available_mib,None);assert_eq!(u.plugged,None);assert_eq!(u.thermal,Thermal::Unknown);let l=decode(v[2],1001).unwrap();assert_eq!(device_memory_budget(&l),None);assert_eq!(l.thermal,Thermal::Severe);}
+              #[test]fn stale(){assert_eq!(decode(OK,6001),Err(Error::Stale));}
+              #[test]fn future(){assert_eq!(decode(OK,999),Err(Error::Stale));}
+              #[test]fn boundary(){assert!(decode(OK,6000).is_ok());}
+              #[test]fn malformed(){assert_eq!(decode("bad",1000),Err(Error::Format));}
+              #[test]fn battery_range(){assert_eq!(decode(&OK.replace(",80,",",101,"),1000),Err(Error::Range));}
+              #[test]fn thermal_range(){assert_eq!(decode("TRIADE_TELEMETRY_V1,1000,2048,0,80,0,7",1000),Err(Error::Range));}
+              #[test]fn low_memory(){assert_eq!(device_memory_budget(&decode("TRIADE_TELEMETRY_V1,1000,2048,1,80,0,0",1000).unwrap()),None);}
+              #[test]fn moderate(){assert_eq!(decode("TRIADE_TELEMETRY_V1,1000,2048,0,80,0,1",1000).unwrap().thermal,Thermal::Moderate);}
+          }
+          RS
+          rustc --edition=2021 -D warnings --test evidence/telemetry.rs -o /tmp/telemetry-tests
+          /tmp/telemetry-tests | tee evidence/rust-tests.txt
+          rustup target add aarch64-linux-android
+          rustc --edition=2021 -D warnings --target aarch64-linux-android --crate-type rlib evidence/telemetry.rs -o evidence/libtriade_telemetry.rlib
+          (cd evidence && sha256sum android-telemetry.jar libtriade_telemetry.rlib telemetry.rs > SHA256SUMS)
+          printf '%s\n' '{"java_contract_tests":"PASS","rust_decoder_tests":"PASS","android_java_compile":"PASS","android_rust_cross_compile":"PASS","live_android":false,"jni_wired":false,"governor_wired":false,"gpu_memory_measured":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-android-telemetry
+          path: evidence/
+          if-no-files-found: error
