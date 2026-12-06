@@ -1,0 +1,19 @@
+name: H7.4B NPU per-case and quarantine regression
+on:
+  push:
+    branches: [triade-h7-npu-case-evidence-lab]
+    paths: ['rust-core/core/**','docs/TRIADE_H7_NPU_CASE_EVIDENCE.md','.github/workflows/triade-h7-npu-cases.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --offline --manifest-path rust-core/core/Cargo.toml
+      - run: echo 'H7_NPU_CASES_REGRESSION_PASS synthetic=true physical=false production=false'
