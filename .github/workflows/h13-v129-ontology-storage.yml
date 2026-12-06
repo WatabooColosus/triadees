@@ -28,12 +28,14 @@ jobs:
       - name: Seed a synthetic V129 profile and record exact database state
         run: |
           set -euo pipefail
-          PYTHONPATH="$PWD/fixture/mobile:$PWD/android-os-profiles" python - <<'PY'
+          PYTHONPATH="$PWD/fixture/mobile:$PWD/android-os-profiles" python -P -S - <<'PY'
           import json,sqlite3,hashlib
           from pathlib import Path
           from contextlib import closing
           from local_profiles import dispatch
+          from triade.models import android_native_provider
           from test_profiles import Transport
+          assert Path(android_native_provider.__file__).resolve().is_relative_to(Path("fixture/mobile").resolve())
           root=str(Path("fixture/profiles").resolve())
           transport=Transport()
           def op(token,name,**values):
@@ -85,7 +87,7 @@ jobs:
       - name: Recover original profile in a new process after ontology experiments
         run: |
           set -euo pipefail
-          PYTHONPATH="$PWD/fixture/mobile:$PWD/android-os-profiles" python - <<'PY'
+          PYTHONPATH="$PWD/fixture/mobile:$PWD/android-os-profiles" python -P -S - <<'PY'
           import json
           from pathlib import Path
           from local_profiles import dispatch
