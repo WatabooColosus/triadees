@@ -546,6 +546,17 @@ impl Central{
         }
         self.engine_evidence.append(reference,batch)
     }
+    pub fn attach_motor_telemetry(&mut self,g:Grants<'_>,reference:&str,payload:&str)->Result<usize>{
+        self.check(g,false)?;
+        if !g.diagnostic{return Err(Error::NotOwner);}
+        if !reference.starts_with("lab-observation:"){return Err(Error::InvalidInput);}
+        self.engine_evidence.attach_telemetry(reference,payload)
+    }
+    pub fn motor_telemetry_count(&self,g:Grants<'_>,reference:&str)->Result<usize>{
+        self.check(g,false)?;
+        if !g.diagnostic{return Err(Error::NotOwner);}
+        self.engine_evidence.telemetry_count(reference)
+    }
     /// Read-only reconciliation of a frozen laboratory draft.
     pub fn reconcile_lab_observations(&self,g:Grants<'_>,reference:&str,
         collector:triade_core::engine_observation::LabCollector)->Result<i32>{
@@ -724,6 +735,27 @@ mod certification_tests{
         assert_eq!(central.engine_evidence_count(g()).unwrap(),4);
         assert!(central.integrity(g()).unwrap());
         println!("H64_MOTOR_MEMORY_PASS proposal=true assessment=true restart=true synthetic=true production=false");
+    }
+
+    #[test]
+    fn metabolic_memory_attaches_only_to_existing_trial(){
+        use triade_core::diagnostic_wire::decode;
+        let root=Temp::new();let mut c=Central::open(&root.0,"lab",g()).unwrap();
+        let r="lab-observation:metabolic";
+        let payload="metabolic-v1\n0:2,1000,1000,2048,0,1,1,300,320,320,80,80,0,0,-1,10,1";
+        assert!(c.attach_motor_telemetry(g(),r,payload).is_err());
+        c.record_lab_observations(g(),r,decode("h64-v1\tcpu\tfixture\nC\t1\t0,12,1,100,512000,0\t626c7565").unwrap(),9).unwrap();
+        assert!(c.attach_motor_telemetry(Grants{diagnostic:false,..g()},r,payload).is_err());
+        assert_eq!(c.attach_motor_telemetry(g(),r,payload).unwrap(),1);
+        assert_eq!(c.attach_motor_telemetry(g(),r,payload).unwrap(),1);
+        assert!(c.attach_motor_telemetry(g(),r,&payload.replace("2048","2049")).is_err());
+        assert!(c.attach_motor_telemetry(g(),r,&payload.replace("\n0:","\n1:")).is_err());
+        drop(c);
+        let c=Central::open(&root.0,"lab",g()).unwrap();
+        assert_eq!(c.motor_telemetry_count(g(),r).unwrap(),1);
+        assert_eq!(c.engine_evidence_count(g()).unwrap(),1);
+        assert!(c.integrity(g()).unwrap());
+        println!("H64_METABOLIC_MEMORY_PASS restart=true exact_attachment=true idempotent=true physical=false");
     }
 
     #[test]

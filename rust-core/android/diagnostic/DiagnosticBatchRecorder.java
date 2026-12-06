@@ -10,6 +10,7 @@ final class DiagnosticBatchRecorder {
     private final boolean vulkan;
     private final long session;
     private final String reference;
+    private final StringBuilder metabolic=new StringBuilder("metabolic-v1");
     private boolean pending,closed,committing,interrupted,frozen;
     private static volatile boolean journalBusy;
     static boolean journalBusy(){return journalBusy;}
@@ -22,7 +23,7 @@ final class DiagnosticBatchRecorder {
     boolean interrupted(){return interrupted;}
     boolean frozen(){return frozen;}
     private void checkpoint(String state)throws java.io.IOException{
-        new DiagnosticDraft(reference,state,wire.checkpoint()).save(context);
+        new DiagnosticDraft(reference,state,wire.checkpoint()+"\n@telemetry\n"+metabolic).save(context);
     }
     DiagnosticBatchRecorder(Context c,boolean gpu)throws java.io.IOException{
         context=c.getApplicationContext();session=LocalIdentity.session(context);
@@ -35,7 +36,13 @@ final class DiagnosticBatchRecorder {
     private DiagnosticBatchRecorder(Context c,DiagnosticDraft saved)throws java.io.IOException{
         context=c.getApplicationContext();session=LocalIdentity.session(context);
         if(session==0)throw new IllegalStateException("locked");
-        wire=DiagnosticBatchWire.restore(saved.payload,LocalIdentity.installation(context));
+        String[] parts=saved.payload.split("\n@telemetry\n",-1);
+        if(parts.length>2)throw new IllegalArgumentException("draft sections");
+        wire=DiagnosticBatchWire.restore(parts[0],LocalIdentity.installation(context));
+        if(parts.length==2){
+            if(!parts[1].startsWith("metabolic-v1")||parts[1].length()>2048)throw new IllegalArgumentException("telemetry draft");
+            metabolic.setLength(0);metabolic.append(parts[1]);
+        }
         vulkan=wire.gpu();client=new DiagnosticReceiptClient(context);reference=saved.reference;
         interrupted="inflight".equals(saved.state)||"interrupted".equals(saved.state);
         frozen="committing".equals(saved.state);
@@ -57,8 +64,18 @@ final class DiagnosticBatchRecorder {
             try{
                 if("CORRELATED_LAB_RECEIPT".equals(transport)&&receipt!=null){
                     String status=receipt.getString("status","");
-                    if("COMPLETED".equals(status))wire.completed(receipt.getInt("case"),receipt.getInt("monitor_samples"),
-                        receipt.getLongArray("metrics"),receipt.getByteArray("output"));
+                    if("COMPLETED".equals(status)){
+                        int slot=wire.count();
+                        wire.completed(receipt.getInt("case"),receipt.getInt("monitor_samples"),
+                            receipt.getLongArray("metrics"),receipt.getByteArray("output"));
+                        long[] a=receipt.getLongArray("device_telemetry_v1");
+                        if(MotorTelemetry.valid(a)){
+                            StringBuilder line=new StringBuilder("\n"+slot+":");
+                            for(int i=0;i<a.length;i++){if(i>0)line.append(',');line.append(a[i]);}
+                            if(metabolic.length()+line.length()>2048)throw new IllegalStateException("telemetry bounds");
+                            metabolic.append(line);
+                        }
+                    }
                     else if("NATIVE_FAILED".equals(status))wire.workerLost(false);
                     else if("FAILED".equals(status)||"BLOCKED".equals(status))interrupted=true;
                 }else if("TIMEOUT".equals(transport)||"PROCESS_EXIT".equals(transport)){
@@ -80,13 +97,14 @@ final class DiagnosticBatchRecorder {
     }
     boolean commit(java.util.function.IntConsumer result){
         if(!canCommit()||result==null)return false;
-        final String payload=wire.snapshot();
+        final String payload=wire.snapshot(),observations=metabolic.toString();
         try{checkpoint("committing");}catch(java.io.IOException e){return false;}
         committing=true;frozen=true;journalBusy=true;
         android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
         new Thread(()->{
             int code=-3;
-            try{code=new CognitiveBridge(context).recordDiagnosticBatch(session,reference,payload);}
+            try{CognitiveBridge b=new CognitiveBridge(context);code=b.recordDiagnosticBatch(session,reference,payload);
+                if(code==0&&!observations.equals("metabolic-v1")&&b.attachMotorTelemetry(session,reference,observations)<=0)code=-3;}
             catch(Exception ignored){}
             final int status=code;
             main.post(()->{
@@ -101,12 +119,13 @@ final class DiagnosticBatchRecorder {
     boolean canReconcile(){return valid()&&!pending()&&!journalBusy&&frozen&&wire.count()>0;}
     boolean reconcile(java.util.function.IntConsumer result){
         if(!canReconcile()||result==null)return false;
-        final String payload=wire.snapshot();
+        final String payload=wire.snapshot(),observations=metabolic.toString();
         committing=true;journalBusy=true;
         android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
         new Thread(()->{
             int code=-3;
-            try{code=new CognitiveBridge(context).reconcileDiagnosticBatch(session,reference,payload);}
+            try{CognitiveBridge b=new CognitiveBridge(context);code=b.reconcileDiagnosticBatch(session,reference,payload);
+                if(code==1&&!observations.equals("metabolic-v1")&&b.attachMotorTelemetry(session,reference,observations)<=0)code=-3;}
             catch(Exception ignored){}
             final int status=code;
             main.post(()->{

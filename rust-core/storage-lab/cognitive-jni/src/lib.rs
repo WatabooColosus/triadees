@@ -9,6 +9,12 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
     let scope="android-cognitive-lab";
     let g=Grants{scope,query:true,learning:matches!(op,1|3|4|6|18|19|20),diagnostic:op==9};
     let admin=GovernanceGrant{scope,authorized:true};
+    if op==28{
+        let g=Grants{scope,query:true,learning:false,diagnostic:true};
+        return with_central(Path::new(root),g,true,|c|{
+            i32::try_from(c.attach_motor_telemetry(g,reference,input).map_err(|_|())?).map_err(|_|())
+        });
+    }
     if op==27{
         let collector=triade_core::diagnostic_wire::decode(input).map_err(|_|())?;
         let g=Grants{scope,query:true,learning:false,diagnostic:true};
@@ -183,7 +189,7 @@ fn dispatch(root:&str,op:i32,reference:&str,input:&str)->Result<i32,()>{
 pub unsafe extern "C" fn triade_cognitive_call(root:*const u8,root_len:usize,op:i32,authorized:i32,
     reference:*const u8,reference_len:usize,input:*const u8,input_len:usize)->i32{
     if authorized!=1{return -1;}
-    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=27).contains(&op){return -2;}
+    if root.is_null()||reference.is_null()||input.is_null()||root_len==0||root_len>1024||reference_len>96||input_len>2048||!(1..=28).contains(&op){return -2;}
     catch_unwind(AssertUnwindSafe(||{
         let decode=|p:*const u8,n:usize|->Result<String,()>{
             let b=unsafe{std::slice::from_raw_parts(p,n)};

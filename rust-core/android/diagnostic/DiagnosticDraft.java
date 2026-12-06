@@ -11,7 +11,7 @@ final class DiagnosticDraft {
     DiagnosticDraft(String reference,String state,String payload){
         if(reference==null||!reference.matches("lab-observation:[a-f0-9-]{36}")||
             !("ready".equals(state)||"inflight".equals(state)||"interrupted".equals(state)||"committing".equals(state))||
-            payload==null||payload.length()>2048||!StandardCharsets.US_ASCII.newEncoder().canEncode(payload))
+            payload==null||payload.length()>4120||!StandardCharsets.US_ASCII.newEncoder().canEncode(payload))
             throw new IllegalArgumentException("draft");
         this.reference=reference;this.state=state;this.payload=payload;
     }
@@ -20,7 +20,7 @@ final class DiagnosticDraft {
     static DiagnosticDraft load(Context c)throws IOException{
         AtomicFile f=file(c);
         try(FileInputStream input=f.openRead()){
-            byte[] buffer=new byte[2304];int n=0,read;
+            byte[] buffer=new byte[4352];int n=0,read;
             while(n<buffer.length&&(read=input.read(buffer,n,buffer.length-n))>0)n+=read;
             if(n==buffer.length)throw new IOException("draft bounds");
             String s=new String(buffer,0,n,StandardCharsets.US_ASCII);

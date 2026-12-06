@@ -124,6 +124,50 @@ fn verify_learning(conn:&Connection)->Result<()>{
     Ok(())
 }
 
+
+const METABOLIC_SCHEMA:&str="
+CREATE TABLE motor_telemetry(
+ ref TEXT PRIMARY KEY REFERENCES receipts(ref),
+ payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB)) BETWEEN 1 AND 2048)
+);
+";
+/// Versioned optional device-wide summaries, indexed by exact trial slot.
+fn validate_telemetry(payload:&str,batch:&Batch)->Result<usize>{
+    if payload.len()>2048||!payload.is_ascii()||batch.key.context.environment!=Environment::SoftwareLab||batch.stage!=Stage::Inference{return Err(Error::InvalidInput);}
+    let mut lines=payload.split('\n');
+    if lines.next()!=Some("metabolic-v1"){return Err(Error::InvalidInput);}
+    let mut previous=None;let mut count=0;
+    for line in lines{
+        let (slot,values)=line.split_once(':').ok_or(Error::InvalidInput)?;
+        let i:usize=num(slot)?;
+        if i.to_string()!=slot||i>=batch.trials.len()||i>=12||previous.is_some_and(|p|i<=p){return Err(Error::InvalidInput);}
+        let trial=&batch.trials[i];
+        if usize::from(trial.case)*3+usize::from(trial.repetition)!=i||!matches!(trial.outcome,Outcome::Correct|Outcome::Incorrect){return Err(Error::InvalidInput);}
+        let a:Vec<i64>=values.split(',').map(num).collect::<Result<_>>()?;
+        if a.len()!=17||a.iter().map(|v|v.to_string()).collect::<Vec<_>>().join(",")!=values{return Err(Error::InvalidInput);}
+        let between=|v:i64,lo:i64,hi:i64|v>=lo&&v<=hi;
+        if !between(a[0],2,192)||!between(a[1],1,190000)||!between(a[2],1,5000.min(a[1]))||!between(a[3],0,1048576)
+            ||!between(a[4],0,6)||!between(a[6],0,6)||!between(a[5],a[4].max(a[6]),6)
+            ||!((a[7]==-1&&a[8]==-1&&a[9]==-1)||(between(a[7],0,1000)&&between(a[9],0,1000)&&between(a[8],a[7].max(a[9]),1000)))
+            ||!between(a[10],0,100)||!between(a[11],0,100)||!between(a[12],0,1)||!between(a[13],0,1)||!between(a[16],0,1)
+            ||(a[16]==1&&(a[12]!=0||a[13]!=0))||(a[16]==0&&(a[14]!=-1||a[15]!=-1))
+            ||!between(a[14],-1,1_000_000_000_000)||!between(a[15],-1,100_000_000){return Err(Error::InvalidInput);}
+        previous=Some(i);count+=1;
+    }
+    if count==0{return Err(Error::InvalidInput);}
+    Ok(count)
+}
+fn verify_metabolic(conn:&Connection)->Result<()>{
+    let mut stmt=conn.prepare("SELECT ref,payload FROM motor_telemetry ORDER BY ref LIMIT 129")?;
+    let mut rows=stmt.query([])?;let mut count=0;
+    while let Some(row)=rows.next()?{
+        count+=1;if count>LIMIT{return Err(Error::Conflict);}
+        let reference:String=row.get(0)?;let payload:String=row.get(1)?;
+        validate_telemetry(&payload,&get_receipt(conn,&reference)?)?;
+    }
+    Ok(())
+}
+
 pub(crate) struct EvidenceJournal{conn:Connection}
 impl EvidenceJournal{
     pub(crate) fn open(path:&Path,scope:&str)->Result<Self>{
@@ -140,7 +184,7 @@ impl EvidenceJournal{
             tx.pragma_update(None,"user_version",1)?;
             tx.execute_batch(SCHEMA)?;
             tx.execute("INSERT INTO identity VALUES(1,?1)",[scope])?;
-        }else if app!=APP_ID||!(1..=2).contains(&version){return Err(Error::ForeignDatabase);}
+        }else if app!=APP_ID||!(1..=3).contains(&version){return Err(Error::ForeignDatabase);}
         let saved:String=tx.query_row("SELECT scope FROM identity WHERE id=1",[],|r|r.get(0))?;
         if saved!=scope{return Err(Error::NotOwner);}
         replay(&tx)?;
@@ -149,6 +193,8 @@ impl EvidenceJournal{
             tx.pragma_update(None,"user_version",2)?;
         }
         verify_learning(&tx)?;
+        if version<3{tx.execute_batch(METABOLIC_SCHEMA)?;tx.pragma_update(None,"user_version",3)?;}
+        verify_metabolic(&tx)?;
         tx.commit()?;
         conn.pragma_update(None,"journal_mode","WAL")?;
         conn.pragma_update(None,"synchronous","FULL")?;
@@ -258,6 +304,26 @@ impl EvidenceJournal{
     }
     /// 0 absent, 1 canonical summary matches, 2 reference conflict.
     /// Compare the durable representation, not raw worker output.
+    /// Idempotent attachment, never changes original receipt or authority.
+    pub(crate) fn attach_telemetry(&mut self,reference:&str,payload:&str)->Result<usize>{
+        use rusqlite::OptionalExtension;
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        replay(&tx)?;verify_learning(&tx)?;verify_metabolic(&tx)?;
+        let count=validate_telemetry(payload,&get_receipt(&tx,reference)?)?;
+        let previous:Option<String>=tx.query_row("SELECT payload FROM motor_telemetry WHERE ref=?1",[reference],|r|r.get(0)).optional()?;
+        if let Some(previous)=previous{
+            if previous!=payload{return Err(Error::Conflict);}
+            return Ok(count);
+        }
+        tx.execute("INSERT INTO motor_telemetry VALUES(?1,?2)",params![reference,payload])?;
+        tx.commit()?;Ok(count)
+    }
+    pub(crate) fn telemetry_count(&self,reference:&str)->Result<usize>{
+        use rusqlite::OptionalExtension;
+        replay(&self.conn)?;verify_metabolic(&self.conn)?;
+        let payload:Option<String>=self.conn.query_row("SELECT payload FROM motor_telemetry WHERE ref=?1",[reference],|r|r.get(0)).optional()?;
+        match payload{Some(p)=>validate_telemetry(&p,&get_receipt(&self.conn,reference)?),None=>Ok(0)}
+    }
     pub(crate) fn reconcile_summary(&self,reference:&str,mut candidate:Batch)->Result<i32>{
         use rusqlite::OptionalExtension;
         if !label(reference)||candidate.key.context.environment!=Environment::SoftwareLab{return Err(Error::InvalidInput);}
@@ -278,7 +344,7 @@ impl EvidenceJournal{
     pub(crate) fn count(&self)->Result<i64>{Ok(replay(&self.conn)?.1)}
     pub(crate) fn integrity(&self)->Result<bool>{
         let sqlite:String=self.conn.query_row("PRAGMA integrity_check",[],|r|r.get(0))?;
-        Ok(sqlite=="ok"&&replay(&self.conn).is_ok()&&verify_learning(&self.conn).is_ok())
+        Ok(sqlite=="ok"&&replay(&self.conn).is_ok()&&verify_learning(&self.conn).is_ok()&&verify_metabolic(&self.conn).is_ok())
     }
 }
 
@@ -308,12 +374,12 @@ mod migration_tests{
         }
         {
             let journal=EvidenceJournal::open(&p,"lab").unwrap();
-            assert_eq!(journal.conn.query_row("PRAGMA user_version",[],|r|r.get::<_,i32>(0)).unwrap(),2);
+            assert_eq!(journal.conn.query_row("PRAGMA user_version",[],|r|r.get::<_,i32>(0)).unwrap(),3);
             assert_eq!(journal.count().unwrap(),1);
             assert_eq!(encode(&journal.receipt("old-receipt").unwrap()),payload);
             assert!(journal.integrity().unwrap());
         }
         std::fs::remove_file(&p).unwrap();
-        println!("H64_MOTOR_MIGRATION_PASS v1_to_v2=true receipt_preserved=true wrong_scope_denied=true");
+        println!("H64_MOTOR_MIGRATION_PASS v1_to_v3=true receipt_preserved=true wrong_scope_denied=true");
     }
 }
