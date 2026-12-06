@@ -1,0 +1,107 @@
+name: H13.71 persistent ontology and V129 profile isolation
+on:
+  push:
+    branches: [triade-h13-v129-ontology-storage]
+    paths: ['.github/workflows/h13-v129-ontology-storage.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build original mobile Python subset and actual Rust SQLite storage
+        run: |
+          set -euo pipefail
+          mkdir -p evidence fixture/profiles fixture/ontology fixture/generalization fixture/mobile
+          python android-os-cognition/package_mobile.py . fixture/mobile
+          cp android-os-profiles/{local_profiles,semantic_memory}.py fixture/mobile/
+          rustup toolchain install 1.85.1 --profile minimal
+          cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml --bin ontology-store-probe --bin ontology-generalization-probe
+      - name: Seed a synthetic V129 profile and record exact database state
+        run: |
+          set -euo pipefail
+          PYTHONPATH="$PWD/fixture/mobile:$PWD/android-os-profiles" python - <<'PY'
+          import json,sqlite3,hashlib
+          from pathlib import Path
+          from contextlib import closing
+          from local_profiles import dispatch
+          from test_profiles import Transport
+          root=str(Path("fixture/profiles").resolve())
+          transport=Transport()
+          def op(token,name,**values):
+              return json.loads(dispatch(root,token,name,json.dumps(values),transport))
+          a=op("","localRegister",username="fixture-alice",password="fixture-pass-123")["token"]
+          cid=op(a,"localNew")["id"]
+          assert op(a,"localSend",id=cid,text="Synthetic history sentinel",use_memory=False)["status"]=="completed"
+          b=op("","localRegister",username="fixture-bob",password="fixture-pass-456")["token"]
+          assert op(b,"localList")["conversations"]==[]
+          try: op(b,"localHistory",id=cid)
+          except PermissionError: pass
+          else: raise AssertionError("cross-profile history leak")
+          db=Path(root)/"profiles.sqlite3"
+          with closing(sqlite3.connect(db)) as con:
+              assert con.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+              con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+          Path("evidence/profile-before.sha256").write_text(hashlib.sha256(db.read_bytes()).hexdigest()+"\n")
+          Path("fixture/cid").write_text(cid)
+          print("PASS: real V129 profile code, synthetic native transport, two scoped accounts")
+          PY
+      - name: Execute Creator, Qualia, Trainer, retrieval and revocation across processes
+        run: |
+          set -euo pipefail
+          BIN="$PWD/rust-core/storage-lab/target/release"
+          DB="$PWD/fixture/ontology/knowledge.sqlite3"
+          for phase in propose qualia-before assess verify qualia-after revoke verify-revoked qualia-before; do
+            "$BIN/ontology-store-probe" "$DB" "$phase"
+          done | tee evidence/ontology.txt
+          for phase in baseline teach retention revoke revoked; do
+            "$BIN/ontology-generalization-probe" "$PWD/fixture/generalization" "$phase"
+          done | tee evidence/generalization.txt
+          grep -F 'GENERALIZATION_PASS phase=baseline domains=3 correct=9/12' evidence/generalization.txt
+          grep -F 'GENERALIZATION_PASS phase=retention domains=3 correct=12/12' evidence/generalization.txt
+          grep -F 'GENERALIZATION_PASS phase=revoked domains=3 correct=9/12' evidence/generalization.txt
+          # The same storage implementation must refuse to initialize a foreign profile DB.
+          if "$BIN/ontology-store-probe" "$PWD/fixture/profiles/profiles.sqlite3" verify > evidence/foreign-denial.txt 2>&1; then
+            echo "foreign profile accepted"; exit 1
+          fi
+          grep -F ForeignDatabase evidence/foreign-denial.txt
+          python - <<'PY'
+          import hashlib,sqlite3
+          from pathlib import Path
+          db=Path("fixture/profiles/profiles.sqlite3")
+          assert hashlib.sha256(db.read_bytes()).hexdigest()==Path("evidence/profile-before.sha256").read_text().strip()
+          with sqlite3.connect("file:"+str(db.resolve())+"?mode=ro",uri=True) as con:
+              assert con.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+          print("PASS: profile database byte-identical after all experimental lessons and foreign database rejection")
+          PY
+      - name: Recover original profile in a new process after ontology experiments
+        run: |
+          set -euo pipefail
+          PYTHONPATH="$PWD/fixture/mobile:$PWD/android-os-profiles" python - <<'PY'
+          import json
+          from pathlib import Path
+          from local_profiles import dispatch
+          root=str(Path("fixture/profiles").resolve())
+          def op(token,name,**values):
+              return json.loads(dispatch(root,token,name,json.dumps(values),None))
+          token=op("","localLogin",username="fixture-alice",password="fixture-pass-123")["token"]
+          cid=Path("fixture/cid").read_text()
+          history=op(token,"localHistory",id=cid)["turns"]
+          assert len(history)==1 and history[0]["question"]=="Synthetic history sentinel"
+          Path("evidence/result.json").write_text(json.dumps({"v129_synthetic_profile":"PASS","profile_byte_identity_before_relogin":True,"foreign_database_rejected":True,"ontology_cross_process":"PASS","heldout_baseline":9,"heldout_after":12,"heldout_after_revocation":9,"heldout_total":12,"model_calls":0,"personal_memory_connected":False,"android_runtime_tested":False,"production":False}))
+          PY
+          (cd evidence && sha256sum *.txt *.sha256 result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-v129-ontology-storage-evidence
+          path: evidence/
+          if-no-files-found: warn
