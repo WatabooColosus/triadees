@@ -1,8 +1,8 @@
-name: H13.46 Android OS native readiness truth gate
+name: H13.51 Android native readiness and metabolism observation
 on:
   push:
     branches: [triade-h13-android-runtime-readiness]
-    paths: ['.github/workflows/h13-android-runtime-readiness.yml','android-os-google-auth/HardwareAudit.java']
+    paths: ['.github/workflows/h13-android-runtime-readiness.yml','android-os-google-auth/HardwareAudit.java','android-os-google-auth/NativeModelLifecycle.java']
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
           PY
           sdkmanager 'platforms;android-34'
           JAR="$ANDROID_HOME/platforms/android-34/android.jar"
-          javac -source 8 -target 8 -Xlint:-options -cp "$JAR" -d classes android-os-google-auth/HardwareAudit.java
+          javac -source 8 -target 8 -Xlint:-options -cp "$JAR" -d classes android-os-google-auth/HardwareAudit.java android-os-google-auth/NativeModelStore.java android-os-google-auth/NativeModelLifecycle.java
       - name: Test actual compiled audit readiness without Android execution
         run: |
           set -euo pipefail
@@ -55,6 +55,7 @@ jobs:
               public JSONObject put(String key,Object value){data.put(key,value);return this;}
               public JSONObject put(String key,boolean value){return put(key,Boolean.valueOf(value));}
               public JSONObject put(String key,int value){return put(key,Integer.valueOf(value));}
+              public JSONObject put(String key,long value){return put(key,Long.valueOf(value));}
               public Object get(String key){return data.get(key);}
           }
           JAVA
@@ -80,6 +81,46 @@ jobs:
                   check(34,new String[0],false);
                   check(34,null,false);
                   System.out.println("7/7 readiness cases; authorization remains false");
+                  JSONObject initial=HardwareAudit.nativeModelObservation();
+                  if(!"unknown".equals(initial.get("phase"))||!Boolean.FALSE.equals(initial.get("fresh")))throw new AssertionError("initial");
+                  java.nio.file.Path dir=java.nio.file.Files.createTempDirectory("observations");
+                  byte[] good={71,71,85,70,1,2,3,4};
+                  StringBuilder hash=new StringBuilder();
+                  for(byte b:java.security.MessageDigest.getInstance("SHA-256").digest(good))hash.append(String.format("%02x",b&255));
+                  NativeModelStore store=new NativeModelStore(dir.toFile(),8,hash.toString());
+                  NativeModelLifecycle life=new NativeModelLifecycle(store);
+                  NativeModelLifecycle other=new NativeModelLifecycle(store);
+                  java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1);
+                  java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
+                  java.util.concurrent.ExecutorService executor=java.util.concurrent.Executors.newSingleThreadExecutor();
+                  try{
+                      java.util.concurrent.Future<NativeModelLifecycle.Outcome> result=executor.submit(()->life.request(NativeModelStore.MODEL_ID,true,false,
+                          ()->new NativeModelLifecycle.Sample(0,1000000000,2048,80,0,false,false,true),
+                          offset->{
+                              entered.countDown();
+                              try{if(!release.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new java.io.IOException("timeout");}
+                              catch(InterruptedException e){throw new java.io.IOException(e);}
+                              return new NativeModelStore.DownloadResponse(200,8,null,"identity",new java.io.ByteArrayInputStream(good),null);
+                          },()->false));
+                      if(!entered.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("transfer not entered");
+                      JSONObject active=HardwareAudit.nativeModelObservation();
+                      if(!"acquiring".equals(active.get("phase"))||!Boolean.TRUE.equals(active.get("fresh")))throw new AssertionError("active");
+                      if(!"acquisition_in_progress".equals(other.request(NativeModelStore.MODEL_ID,true,false,null,null,()->false).reason))throw new AssertionError("process ownership");
+                      release.countDown();
+                      if(!"stored_verified".equals(result.get(5,java.util.concurrent.TimeUnit.SECONDS).state))throw new AssertionError("completed");
+                      JSONObject complete=HardwareAudit.nativeModelObservation();
+                      if(!"stored_verified".equals(complete.get("phase")))throw new AssertionError("last outcome");
+                      java.nio.file.Files.write(dir.resolve("native-models/qwen.gguf"),new byte[8]);
+                      JSONObject unchanged=HardwareAudit.nativeModelObservation();
+                      if(!"stored_verified".equals(unchanged.get("phase")))throw new AssertionError("unexpected file IO");
+                      for(JSONObject observation:new JSONObject[]{initial,active,complete,unchanged}){
+                          for(String key:new String[]{"currentFileVerified","inferenceAuthorized","authorizesDownload"})
+                              if(!Boolean.FALSE.equals(observation.get(key)))throw new AssertionError(key);
+                      }
+                      Thread.sleep(5100);
+                      if(!Boolean.FALSE.equals(HardwareAudit.nativeModelObservation().get("fresh")))throw new AssertionError("stale");
+                      System.out.println("PASS: nonblocking observation, shared owner, last outcome, tamper not certified, stale observation");
+                  }finally{release.countDown();executor.shutdownNow();}
               }
           }
           JAVA
@@ -87,7 +128,7 @@ jobs:
           javac -cp "classes:$JAR" -d host host/org/json/JSONObject.java host/ReadinessTest.java
           java -cp "host:classes:$JAR" co.wataboo.triade.ReadinessTest | tee evidence/tests.txt
           cp android-os-google-auth/HardwareAudit.java evidence/
-          printf '%s\n' '{"actual_os_audit_compiled":true,"host_readiness_cases":7,"build_evidence_only":true,"physical_test":false,"runtime_integrated":false,"inference_authorized":false,"production":false}' > evidence/result.json
+          printf '%s\n' '{"actual_os_audit_compiled":true,"host_readiness_cases":7,"cached_metabolism_observation_tested":true,"pulse_supervisor_wired":false,"build_evidence_only":true,"physical_test":false,"runtime_integrated":false,"inference_authorized":false,"production":false}' > evidence/result.json
           (cd evidence && sha256sum HardwareAudit.java lab-provenance.json tests.txt result.json > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: always()
