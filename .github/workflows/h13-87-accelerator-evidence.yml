@@ -60,7 +60,22 @@ jobs:
           set -euo pipefail
           NDK="$ANDROID_HOME/ndk/28.2.13676358"
           CMAKE="$ANDROID_HOME/cmake/3.22.1/bin/cmake"
-          "$CMAKE" -S rust-core/blood-lab/native -B physical-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DTRIADE_VULKAN_BENCH=ON -DTRIADE_ANDROID_BENCH_ONLY=ON
+          # Header-only dependencies must be discoverable for the Android target,
+          # without injecting /usr/include or Linux libraries into the NDK build.
+          headers="$PWD/android-header-only"
+          mkdir -p "$headers/include"
+          cp -a /usr/include/spirv /usr/include/vulkan "$headers/include/"
+          if [ -d /usr/include/vk_video ]; then cp -a /usr/include/vk_video "$headers/include/"; fi
+          config="$(dpkg -L spirv-headers | grep -Ei '/(SPIRV-HeadersConfig|spirv-headers-config)\.cmake$' | head -1)"
+          test -f "$config"
+          configdir="$(dirname "$config")"
+          relocated="$headers/${configdir#/usr/}"
+          mkdir -p "$relocated"
+          cp -a "$configdir/." "$relocated/"
+          test -f "$relocated/$(basename "$config")"
+          test -f "$headers/include/spirv/unified1/spirv.hpp"
+          test -f "$headers/include/vulkan/vulkan.h"
+          "$CMAKE" -S rust-core/blood-lab/native -B physical-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DTRIADE_VULKAN_BENCH=ON -DTRIADE_ANDROID_BENCH_ONLY=ON -DSPIRV-Headers_DIR="$relocated" -DGGML_VULKAN_SPIRV_INCLUDE_DIR="$headers/include" -DVulkan_INCLUDE_DIR="$headers/include" -DVulkan_LIBRARY="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so" -DVulkan_GLSLC_EXECUTABLE="$(command -v glslc)"
           "$CMAKE" --build physical-build --target triade_backend_bench --parallel 2
           cp physical-build/triade_backend_bench physical-build/libtriade_llama_bridge.so physical/
           cp rust-core/blood-lab/native/run_android_benchmark.sh physical/
