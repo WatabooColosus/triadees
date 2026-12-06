@@ -1254,8 +1254,24 @@ class TriadeRunner:
             "policy": "auxiliary_signal_only_central_validates",
         }
 
+        # Preserve only the receipt fields emitted by the laboratory executor.
+        symbolic_receipt = (
+            {
+                key: output.memory_diff[key]
+                for key in (
+                    "symbolic_receipt_id",
+                    "symbolic_certification_id",
+                    "symbolic_neuron_id",
+                    "symbolic_model_inference",
+                )
+                if key in output.memory_diff
+            }
+            if output.model_provider == "symbolic"
+            else {}
+        )
         output.memory_diff = {
             **memory_diff,
+            **symbolic_receipt,
             "governed_learning_task": governed_learning_task,
             "signal_id": signal_id,
             "crystal_id": crystal_id,
