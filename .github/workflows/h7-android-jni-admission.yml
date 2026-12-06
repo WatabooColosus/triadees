@@ -52,7 +52,9 @@ jobs:
           mod telemetry;
           #[allow(dead_code)]
           mod policy;
-          use policy::{Backend,Capability,Proof,Request,Thermal};
+          use policy::{Backend,Capability,Request,Thermal};
+          #[cfg(test)]
+          use policy::Proof;
           fn decide(s:&telemetry::Snapshot, candidates:&[Capability], working:u64, reserve:u64)->policy::Decision{
               let thermal=match s.thermal{
                   telemetry::Thermal::Normal=>Thermal::Normal,
