@@ -1,0 +1,16 @@
+name: H6.4 package verifier host
+on:
+  push:
+    branches: [triade-h64-package-verification-lab]
+    paths: ['rust-core/tools/package-verifier/**','.github/workflows/triade-h64-package-verifier.yml']
+permissions:
+  contents: read
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s rust-core/tools/package-verifier -v
