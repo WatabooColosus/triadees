@@ -50,7 +50,28 @@ final class NativeModelLifecycle {
     if(cancellation.cancelled()||!policy(resources.current(),allowMetered).equals("allowed"))throw new IOException("resource_gate_changed");
     return source.open(offset);
    };
-   String result=store.acquire(guarded,cancellation);
+   // Recheck at most once per second during streaming, independent of
+   // the initial admission. Unknown resources fail closed.
+   final long[] checked={System.nanoTime()};
+   final String[] stopped={null};
+   NativeModelStore.Cancellation monitored=()->{
+    if(cancellation.cancelled())return true;
+    if(stopped[0]!=null)return true;
+    long now=System.nanoTime();
+    if(now-checked[0]<1000000000L)return false;
+    checked[0]=now;
+    try{
+     String current=policy(resources.current(),allowMetered);
+     if(!current.equals("allowed"))stopped[0]=current;
+    }catch(IOException|RuntimeException e){stopped[0]="telemetry_unavailable";}
+    return stopped[0]!=null;
+   };
+   String result;
+   try{result=store.acquire(guarded,monitored);}
+   catch(IOException e){
+    if(stopped[0]!=null)return new Outcome("deferred",stopped[0]);
+    throw e;
+   }
    return new Outcome("stored_verified",result);
   }finally{busy.set(false);}
  }
