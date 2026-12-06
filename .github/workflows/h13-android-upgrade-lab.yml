@@ -1,0 +1,194 @@
+name: H13.58 isolated Android APK upgrade continuity
+on:
+  push:
+    branches: [triade-h13-android-upgrade-lab]
+    paths: ['.github/workflows/h13-android-upgrade-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: h13-android-upgrade-lab
+  cancel-in-progress: true
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d518b08cee3730eea6d0db73f621ca9d8909b400
+          path: observatory-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0e7fc85ea1a189ee8f02e33af2156c81f2605089
+          path: updater-source
+          sparse-checkout: android-os-updater/progress.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Prepare SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Build prior and candidate with one disposable debug certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence dist
+          CFG="$(mktemp)"
+          export CFG
+          export TRIADE_ADMIN_EMAIL=compile-admin@example.test
+          trap 'rm -f "$CFG"' EXIT
+          python3 - "$CFG" <<'PY'
+          import json,sys
+          data={
+              "project_info":{"project_number":"123456789000","project_id":"triadeos-b1df1","storage_bucket":"compile-fixture.invalid"},
+              "client":[{"client_info":{"mobilesdk_app_id":"1:123456789000:android:0000000000000000000000","android_client_info":{"package_name":"co.wataboo.triade"}},
+              "oauth_client":[{"client_type":1,"client_id":"123456789000-compilefixtureandroid.apps.googleusercontent.com","android_info":{"package_name":"co.wataboo.triade","certificate_hash":"44570885d15915cdfb5e0ab3202c4b43b76281e9"}},{"client_type":3,"client_id":"123456789000-compilefixtureweb.apps.googleusercontent.com"}],
+              "api_key":[{"current_key":"COMPILE_ONLY_NOT_A_REAL_API_KEY"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],
+              "configuration_version":"1"}
+          open(sys.argv[1],"w").write(json.dumps(data))
+          PY
+          # Worktree pinned to prior source, not a claim that it is the
+          # exact binary already installed on the user's device.
+          git worktree add --detach "$RUNNER_TEMP/prior-os" 68fb45f499f88194837bae8fef18583294d235e7
+          for source in observatory-source updater-source; do
+            cp -a "$GITHUB_WORKSPACE/$source" "$RUNNER_TEMP/prior-os/$source"
+          done
+          build(){
+            local checkout="$1" code="$2" bundle="$3" output="$4"
+            (
+              cd "$checkout/android-native"
+              export TRIADE_VERSION_CODE="$code" TRIADE_MODEL_BUNDLE="$bundle"
+              bash ../android-os-cognition/bootstrap.sh
+              bash "$checkout/updater-source/android-os-updater/progress.sh"
+              bash ../android-os-profiles/bootstrap.sh
+              printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
+              TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
+              npm install --no-audit --no-fund
+              npm run build
+              gradle --no-daemon --max-workers=2 :app:assembleDebug
+              cp app/build/outputs/apk/debug/app-debug.apk "$output"
+            )
+          }
+          build "$RUNNER_TEMP/prior-os" 29 1 "$GITHUB_WORKSPACE/dist/prior.apk" > evidence/prior-build.log 2>&1 || { tail -n 100 evidence/prior-build.log; exit 1; }
+          build "$GITHUB_WORKSPACE" 30 0 "$GITHUB_WORKSPACE/dist/candidate.apk" > evidence/candidate-build.log 2>&1 || { tail -n 100 evidence/candidate-build.log; exit 1; }
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          for name in prior candidate; do
+            "$BT/apksigner" verify --print-certs "dist/$name.apk" > "evidence/$name-cert.txt"
+            "$BT/aapt" dump badging "dist/$name.apk" > "evidence/$name-badging.txt"
+            grep -F "package: name='co.wataboo.triade'" "evidence/$name-badging.txt"
+          done
+          grep -F "versionCode='129'" evidence/prior-badging.txt
+          grep -F "versionCode='130'" evidence/candidate-badging.txt
+          grep 'certificate SHA-256 digest:' evidence/prior-cert.txt > prior-cert.txt
+          grep 'certificate SHA-256 digest:' evidence/candidate-cert.txt > candidate-cert.txt
+          cmp prior-cert.txt candidate-cert.txt
+          unzip -p dist/prior.apk assets/qwen.gguf > dist/qwen.gguf
+          echo '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  dist/qwen.gguf' | sha256sum -c
+          python - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("dist/candidate.apk") as z:
+              assert not any(n.lower().endswith(".gguf") for n in z.namelist())
+          PY
+          (cd dist && sha256sum prior.apk candidate.apk qwen.gguf) > evidence/input-sha256.txt
+      - name: Seed synthetic authenticated profile using prior source
+        run: |
+          set -euo pipefail
+          mkdir -p fixture
+          PYTHONPATH="$RUNNER_TEMP/prior-os/android-os-profiles:$RUNNER_TEMP/prior-os/android-os-google-auth" python - <<'PY'
+          import google_profiles as g,local_profiles as l,hashlib,json,sqlite3
+          from pathlib import Path
+          root=Path("fixture").resolve()
+          email="compile-admin@example.test"
+          h=hashlib.sha256(email.encode()).hexdigest()
+          s=json.loads(g.enroll_admin_json(root,"triadeos-b1df1","fixture-uid","fixture-sub",email,"fixture-password-123",h))
+          ident=json.loads(l.dispatch(root,s["token"],"localNew",'{"title":"Continuidad laboratorio"}'))["id"]
+          with sqlite3.connect(root/"profiles.sqlite3") as c:
+              c.execute("INSERT INTO turns(id,conversation,question,answer,status,provenance,evidence) VALUES (?,?,?,?,?,?,?)",("fixture-turn",ident,"Pregunta de continuidad","Respuesta conservada","completed","policy","{}"))
+              c.execute("PRAGMA foreign_keys=ON")
+              assert c.execute("PRAGMA integrity_check").fetchone()==("ok",)
+          with sqlite3.connect(root/"profiles.sqlite3") as c:
+              c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+          Path("fixture/expected.json").write_text(json.dumps({"conversation":ident,"owner":l._owner(root,s["token"])}))
+          PY
+      - name: Real Android package update and private data retention
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name upgrade --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd upgrade -memory 4096 -partition-size 8192 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > evidence/emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'adb logcat -b crash -d > evidence/crash.txt || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb install dist/prior.apk
+          PKG=co.wataboo.triade
+          adb shell run-as "$PKG" mkdir -p files/local-profiles-v1 files/models files/documents
+          adb shell -T "run-as $PKG sh -c 'cat > files/local-profiles-v1/profiles.sqlite3'" < fixture/profiles.sqlite3
+          adb shell -T "run-as $PKG sh -c 'cat > files/models/qwen.gguf'" < dist/qwen.gguf
+          printf 'synthetic-document' | adb shell -T "run-as $PKG sh -c 'cat > files/documents/fixture.txt'"
+          adb exec-out run-as "$PKG" cat files/local-profiles-v1/profiles.sqlite3 > evidence/db-before.sqlite3
+          adb shell run-as "$PKG" sha256sum files/models/qwen.gguf files/documents/fixture.txt > evidence/files-before.txt
+          adb install -r dist/candidate.apk
+          adb exec-out run-as "$PKG" cat files/local-profiles-v1/profiles.sqlite3 > evidence/db-after.sqlite3
+          adb shell run-as "$PKG" sha256sum files/models/qwen.gguf files/documents/fixture.txt > evidence/files-after.txt
+          cmp evidence/db-before.sqlite3 evidence/db-after.sqlite3
+          cmp evidence/files-before.txt evidence/files-after.txt
+          adb shell dumpsys package "$PKG" | grep -m1 'versionCode=130' > evidence/installed-version.txt
+          PYTHONPATH="$PWD/android-os-profiles:$PWD/android-os-google-auth" python - <<'PY'
+          import json,hashlib,sqlite3,tempfile,shutil
+          from pathlib import Path
+          import google_profiles as g,local_profiles as l
+          expected=json.loads(Path("fixture/expected.json").read_text())
+          with tempfile.TemporaryDirectory() as d:
+              p=Path(d)/"profiles.sqlite3"
+              shutil.copyfile("evidence/db-after.sqlite3",p)
+              h=hashlib.sha256(b"compile-admin@example.test").hexdigest()
+              s=json.loads(g.unlock_admin_json(d,"triadeos-b1df1",expected["owner"],"fixture-password-123",h))
+              assert l._owner(d,s["token"])==expected["owner"]
+              turns=json.loads(l.dispatch(d,s["token"],"localHistory",json.dumps({"id":expected["conversation"]})))["turns"]
+              assert len(turns)==1 and turns[0]["answer"]=="Respuesta conservada"
+              with sqlite3.connect(p) as c:
+                  assert c.execute("PRAGMA integrity_check").fetchone()==("ok",)
+                  assert c.execute("PRAGMA foreign_key_check").fetchall()==[]
+          print("Recovered database opened with candidate Python source and correct offline identity.")
+          PY
+          # Avoid exporting even synthetic database bytes and credentials.
+          rm evidence/db-before.sqlite3 evidence/db-after.sqlite3
+          printf '%s\n' '{"android_emulator_upgrade":"PASS","prior_source_not_actual_v129_binary":true,"same_debug_certificate":true,"private_database_byte_preservation":true,"real_gguf_preserved":true,"synthetic_document_preserved":true,"offline_unlock_host_source":true,"android_keystore_tested":false,"android_ui_login_tested":false,"inference_tested":false,"physical_test":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum result.json files-before.txt files-after.txt installed-version.txt input-sha256.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-android-upgrade-lab-evidence
+          path: |
+            evidence/*.txt
+            evidence/*.log
+            evidence/*.json
+            evidence/SHA256SUMS
+          if-no-files-found: warn
