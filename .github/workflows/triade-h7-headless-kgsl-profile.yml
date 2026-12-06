@@ -1,4 +1,4 @@
-name: H7 public ATrace initialization and integration experiment
+name: H7 public ATrace and Android log integration experiment
 on:
   push:
     branches: [triade-h7-trace-integration-lab]
@@ -104,6 +104,25 @@ jobs:
           p.write_text(new)
           print(changes)
           PY
+          # Replace the exact private logging call with the public NDK equivalent.
+          python3 - <<'PY'
+          import difflib
+          import re
+          from pathlib import Path
+          p = Path('/tmp/mesa-src/src/util/os_misc.c')
+          old = p.read_text()
+          Path('evidence/os_misc-original.c').write_text(old)
+          if old.count('<log/log.h>') != 1:
+              raise SystemExit('unexpected upstream logging header')
+          new = old.replace('<log/log.h>', '<android/log.h>')
+          new, count = re.subn(r'\bLOG_PRI\(\s*ANDROID_LOG_ERROR\s*,\s*LOG_TAG\s*,\s*"%s"\s*,\s*message\s*\)', '__android_log_write(ANDROID_LOG_ERROR, LOG_TAG, message)', new)
+          if count != 1 or re.search(r'\bLOG_PRI\s*\(', new):
+              raise SystemExit('unexpected upstream logging calls')
+          Path('evidence/os_misc-public.diff').write_text(''.join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), fromfile='upstream/os_misc.c', tofile='experimental/os_misc.c')))
+          p.write_text(new)
+          PY
+          # Inventory additional private headers for review, not automatic rewriting.
+          grep -R -n -E '#[[:space:]]*include[[:space:]]*[<"](cutils/|hardware/|log/|system/|sync/|utils/)' /tmp/mesa-src/src > evidence/private-header-inventory.txt || true
           # API 34 has public ATrace in libandroid. Link explicitly, without private shims.
           # Use linker push/pop state so the flag does not affect unrelated dependencies.
           python3 - <<'PY'
@@ -113,7 +132,7 @@ jobs:
           needle = "'-Wl,-z,max-page-size=16384'"
           if s.count(needle) != 2:
               raise SystemExit('unexpected cross compiler link configuration')
-          p.write_text(s.replace(needle, needle + ", '-Wl,--push-state,--no-as-needed', '-landroid', '-Wl,--pop-state'"))
+          p.write_text(s.replace(needle, needle + ", '-Wl,--push-state,--no-as-needed', '-landroid', '-llog', '-Wl,--pop-state'"))
           Path('evidence/cross-public-trace.txt').write_text(p.read_text())
           PY
           meson setup /tmp/mesa-headless /tmp/mesa-src "${COMMON[@]}" -Dplatforms= -Dandroid-stub=false 2>&1 | tee evidence/headless-configure.txt
@@ -135,7 +154,7 @@ jobs:
       - name: Build experimental public-trace headless profile and inspect exact staged ELF
         run: |
           set -euo pipefail
-          meson compile -C /tmp/mesa-headless -j 2 2>&1 | tee evidence/headless-build.txt
+          meson compile -C /tmp/mesa-headless -j 2 --ninja-args=-k,8 2>&1 | tee evidence/headless-build.txt
           meson install -C /tmp/mesa-headless --no-rebuild --destdir /tmp/headless-install 2>&1 | tee evidence/install.txt
           mapfile -t libs < <(find /tmp/headless-install -type f -name libvulkan_freedreno.so)
           test "${#libs[@]}" -eq 1
