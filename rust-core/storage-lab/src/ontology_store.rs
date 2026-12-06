@@ -244,3 +244,6 @@ impl OntologyStore{
     pub fn event_count(&self)->Result<i64>{Ok(replay(&self.conn,&self.scope)?.1)}
     pub fn integrity(&self)->Result<String>{Ok(self.conn.query_row("PRAGMA integrity_check",[],|r|r.get(0))?)}
 }
+
+// Bounded H13.80 synthetic certification adapter.
+pub mod hybrid_certification;

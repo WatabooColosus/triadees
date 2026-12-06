@@ -1,0 +1,95 @@
+name: H13.80 persisted symbolic-first hybrid Central certification
+on:
+  push:
+    branches: [triade-h13-v129-hybrid-central]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Host symbolic-first routing and guarded interpretation
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          mkdir -p evidence
+          data="$(mktemp -d)"
+          cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml --bin hybrid-certification-probe
+          exe=rust-core/storage-lab/target/release/hybrid-certification-probe
+          for phase in prepare evaluate recover; do
+            "$exe" "$data" "$phase"
+          done | tee evidence/host.txt
+          for phase in prepare evaluate recover; do
+            grep -E "^HYBRID_CERT_PASS phase=$phase pid=[0-9]+ model_adapter=fixture production=false$" evidence/host.txt
+          done
+      - name: Cross compile hybrid probe for both Android ABIs
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android28-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android28-clang"
+          export CC_aarch64_linux_android="$NDK/aarch64-linux-android28-clang"
+          export CC_x86_64_linux_android="$NDK/x86_64-linux-android28-clang"
+          export AR_aarch64_linux_android="$NDK/llvm-ar"
+          export AR_x86_64_linux_android="$NDK/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          for arch in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml --target "$arch" --bin hybrid-certification-probe
+            exe="rust-core/storage-lab/target/$arch/release/hybrid-certification-probe"
+            "$NDK/llvm-readelf" -h -lW -d "$exe" > "evidence/$arch.elf.txt"
+            sha256sum "$exe" >> evidence/native.sha256
+          done
+      - name: Prepare isolated Android replay and assertions
+        run: |
+          set -euo pipefail
+          cat > /tmp/triade-h1380.sh <<'SH'
+          set -euo pipefail
+          exe=rust-core/storage-lab/target/x86_64-linux-android/release/hybrid-certification-probe
+          remote="/data/local/tmp/triade-h1380-$(date +%s)-$$"
+          adb shell "mkdir -m 700 '$remote' && mkdir -m 700 '$remote/data'"
+          adb push "$exe" "$remote/probe"
+          adb shell "chmod 700 '$remote/probe'"
+          expected="$(sha256sum "$exe" | cut -d' ' -f1)"
+          actual="$(adb shell "sha256sum '$remote/probe'" | tr -d '\r' | cut -d' ' -f1)"
+          test "$expected" = "$actual"
+          adb shell getprop ro.product.cpu.abi | tr -d '\r' | tee evidence/android-abi.txt
+          grep -Fx x86_64 evidence/android-abi.txt
+          for phase in prepare evaluate recover; do
+            adb shell "'$remote/probe' '$remote/data' '$phase'"
+          done | tr -d '\r' | tee evidence/android.txt
+          for phase in prepare evaluate recover; do
+            grep -E "^HYBRID_CERT_PASS phase=$phase pid=[0-9]+ model_adapter=fixture production=false$" evidence/android.txt
+          done
+          printf '%s\n' '{"scope":"synthetic_native_shell","symbolic_first":true,"model_adapter":"fixture","real_model_inference":false,"authorization_gate":true,"resource_gate":true,"confirmation":true,"revocation_recheck":true,"android_x86_64_execution":true,"arm64_cross_compile":true,"physical_test":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum *.txt *.sha256 result.json > SHA256SUMS)
+          SH
+          bash -n /tmp/triade-h1380.sh
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-triade-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android x86_64 native hybrid routing and recovery
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash /tmp/triade-h1380.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-80-hybrid-central-evidence
+          path: evidence/
+          if-no-files-found: warn
