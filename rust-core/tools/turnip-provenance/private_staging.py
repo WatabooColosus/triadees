@@ -67,7 +67,9 @@ def review_private(directory_fd, catalog, entry_id, api):
         require(identity(before) == identity(os.fstat(stream.fileno())), "file changed")
         current = os.stat(SONAME, dir_fd=directory_fd, follow_symlinks=False)
         require(identity(before) == identity(current), "path changed")
-        require(identity(directory) == identity(os.fstat(directory_fd)), "directory changed")
+        require(
+            identity(directory) == identity(os.fstat(directory_fd)), "directory changed"
+        )
     return {
         **result,
         "sha256": entry["sha256"],
