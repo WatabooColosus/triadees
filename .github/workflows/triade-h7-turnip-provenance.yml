@@ -1,0 +1,26 @@
+name: H7.3C Turnip offline provenance audit
+on:
+  push:
+    branches: [triade-h7-turnip-provenance-lab]
+    paths: ['rust-core/tools/turnip-provenance/**','.github/workflows/triade-h7-turnip-provenance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline synthetic driver contract
+        run: |
+          set -euo pipefail
+          cd rust-core/tools/turnip-provenance
+          python -m unittest -v test_audit_driver
+          if python audit_driver.py unapproved 29 /nonexistent/libvulkan_freedreno.so; then exit 1; fi
+          echo 'H7_TURNIP_PROVENANCE_PASS synthetic=true approved_drivers=0 load_authorized=false physical=false'
