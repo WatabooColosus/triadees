@@ -52,7 +52,7 @@ jobs:
           cat > /tmp/triade-android.cross <<EOF
           [binaries]
           c = '$NDK/aarch64-linux-android34-clang'
-          cpp = ['$NDK/aarch64-linux-android34-clang++', '-static-libstdc++']
+          cpp = ['$NDK/aarch64-linux-android34-clang++', '-static-libstdc++', '-Wno-error=c++11-narrowing']
           ar = '$NDK/llvm-ar'
           strip = '$NDK/llvm-strip'
           c_ld = 'lld'
@@ -73,6 +73,8 @@ jobs:
           cp /tmp/triade-android.cross "$E/cross.txt"
           meson setup /tmp/triade-mesa-build /tmp/triade-mesa-source --cross-file /tmp/triade-android.cross --wrap-mode=nodownload --buildtype=release -Dplatforms=android -Dplatform-sdk-version=34 -Dandroid-stub=true -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Degl=disabled -Dglx=disabled -Dllvm=disabled -Dbuild-tests=false -Dexpat=disabled 2>&1 | tee "$E/configure.txt"
           meson introspect /tmp/triade-mesa-build --buildoptions > "$E/build-options.json"
+          # Experimental compile-only compatibility: preserve narrowing warnings.
+          # No binary admission until the two tu_cs.h conversions are reviewed.
           meson compile -C /tmp/triade-mesa-build -j 2 2>&1 | tee "$E/build.txt"
       - name: Inspect exact driver bytes without execution
         run: |
