@@ -1,0 +1,107 @@
+name: H7.3F.12.8 hybrid ontology Qualia and real GGUF reasoning
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['labs/h7/ontology/hybrid_reasoning.py','.github/workflows/h7-hybrid-reasoning.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  hybrid:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify certified generation artifact and build real worker
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api "repos/$GH_REPO/actions/runs/47677586830" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/runs/47678941767" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/artifacts/15998204964/zip" > generation.zip
+          echo '537633eeb3bbe8ae3a1d8cd96d6644080dc5c652dee6dcecbe2813900f83ebf7  generation.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("generation.zip") as z:
+              def get(n):
+                  files=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==n]
+                  assert len(files)==1 and files[0].file_size<2000000
+                  return z.read(files[0])
+              assert json.loads(get("result.json"))["real_text_generation"]=="PASS"
+              sums=dict((n.strip(),h) for h,n in (l.split(maxsplit=1) for l in get("SHA256SUMS").decode().splitlines()))
+              data=get("generate.cpp")
+              assert hashlib.sha256(data).hexdigest()==sums["generate.cpp"]
+              Path("evidence/generate.cpp").write_bytes(data)
+              Path("evidence/upstream-commit.txt").write_bytes(get("upstream-commit.txt"))
+          PY
+          git init llama
+          git -C llama remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C llama fetch --depth=1 origin refs/tags/b7944
+          git -C llama checkout --detach FETCH_HEAD
+          test "$(git -C llama rev-parse HEAD)" = "$(cat evidence/upstream-commit.txt)"
+          cp evidence/generate.cpp llama/triade-generate.cpp
+          printf '\nadd_executable(triade-generate triade-generate.cpp)\ntarget_link_libraries(triade-generate PRIVATE llama)\n' >> llama/CMakeLists.txt
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 4000000 https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf -o stories260K.gguf
+          echo '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b  stories260K.gguf' | sha256sum -c
+          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=OFF
+          cmake --build build --target triade-generate -j 2
+          mapfile -t workers < <(find build -type f -name triade-generate -executable)
+          test "${#workers[@]}" -eq 1
+          cp "${workers[0]}" /tmp/triade-generate
+      - name: Exercise existing Qualia and hybrid generation
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m pip check
+          rustc --edition=2021 -D warnings -C opt-level=2 labs/h7/ontology/ontology.rs -o /tmp/ontology
+          PYTHONPATH="$PWD:$PWD/labs/h7/ontology" python - <<'PY'
+          import copy,json,tempfile,hashlib
+          from pathlib import Path
+          from qualia_bridge import publish_fixture
+          from hybrid_reasoning import hybrid_query,generate,parse_tokens
+          from triade.qualia.adapters import qualia_context_for_memory
+          graph=b"IS_A VulkanWorker ComputeWorker e1\nIS_A ComputeWorker ResourceConsumer e2\nINSTANCE_OF worker7 VulkanWorker e3\nDISJOINT ComputeWorker StorageOnly e4\n"
+          packet={"schema":"TRIADE_ONTOLOGY_EVIDENCE_V1","query":{"individual":"worker7","class":"ResourceConsumer"},"status":"ENTAILED","proof":[{"id":"e3","relation":"INSTANCE_OF","subject":"worker7","object":"VulkanWorker"},{"id":"e1","relation":"IS_A","subject":"VulkanWorker","object":"ComputeWorker"},{"id":"e2","relation":"IS_A","subject":"ComputeWorker","object":"ResourceConsumer"}],"fixture_only":True,"external_truth_verified":False,"qualia_wired":False,"production":False}
+          with tempfile.TemporaryDirectory() as d:
+              root=Path(d);path=root/"graph.tsv";path.write_bytes(graph)
+              publish_fixture(packet,graph,"/tmp/ontology",root)
+              recall=qualia_context_for_memory(root/"qualia-ontology-lab.sqlite",run_id="h7-ontology-fixture")
+              def query(target,r=recall,worker="/tmp/triade-generate"):
+                  return hybrid_query("/tmp/ontology",path,"worker7",target,r,worker,"stories260K.gguf")
+              actual=query("ResourceConsumer")
+              assert actual["status"]=="ENTAILED_IN_FIXTURE" and actual["proof_ids"]==["e3","e1","e2"]
+              assert actual["model"]["status"]=="UNVERIFIED_MODEL_TEXT" and actual["model"]["token_ids"]
+              assert actual["external_truth_verified"] is False and actual["stable_promotion"] is False
+              unknown=query("StorageOnly",worker="/nonexistent")
+              assert unknown["status"]=="UNKNOWN" and unknown["neural_called"] is False
+              for mutation in ("claim","status","evidence_refs"):
+                  bad=copy.deepcopy(recall);bad["central_knowledge_packets"][0][mutation]="INVALID"
+                  try:query("ResourceConsumer",bad,worker="/nonexistent")
+                  except ValueError:pass
+                  else:raise AssertionError(mutation)
+              baseline=generate("/tmp/triade-generate","stories260K.gguf","Once upon a time,")
+              assert baseline["prompt_sha256"]!=actual["model"]["prompt_sha256"]
+              # Different input proves context delivery, not semantic improvement.
+              Path("evidence/hybrid.json").write_text(json.dumps({"grounded":actual,"baseline":baseline,"unknown":unknown,"semantic_improvement_measured":False},indent=2))
+          for raw in (b"BAD",b"TRIADE_GENERATION_V1\nTOKEN 7 ff\nEND 1\n",b"TRIADE_GENERATION_V1\nTOKEN 7 61\nEND 2\n"):
+              try:parse_tokens(raw)
+              except ValueError:pass
+              else:raise AssertionError("invalid token stream")
+          Path("evidence/result.json").write_text(json.dumps({"hybrid_fixture":"PASS","actual_gguf_generation":True,"actual_qualia_recall":True,"unknown_short_circuit":True,"semantic_improvement_measured":False,"stable_promotion":False,"android_runtime":False,"production":False},indent=2))
+          PY
+          cp labs/h7/ontology/hybrid_reasoning.py evidence/
+          (cd evidence && sha256sum hybrid_reasoning.py hybrid.json result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-hybrid-reasoning
+          path: evidence/
+          if-no-files-found: error
