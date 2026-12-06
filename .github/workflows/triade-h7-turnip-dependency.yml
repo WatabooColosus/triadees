@@ -2,7 +2,7 @@ name: H7.3E Turnip dynamic dependency audit
 on:
   push:
     branches: [triade-h7-turnip-dependency-lab]
-    paths: ['rust-core/tools/turnip-provenance/**','.github/workflows/triade-h7-turnip-dependency.yml']
+    paths: ['rust-core/tools/turnip-provenance/**','.github/workflows/triade-h7-turnip-dependency.yml','docs/TRIADE_H7_TURNIP_DEPENDENCIES.md']
   workflow_dispatch:
 permissions:
   contents: read
