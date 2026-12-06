@@ -55,7 +55,7 @@ pub fn assess(cpu: &Observation, npu: &Observation, available_mib: u64) -> Resul
     }
     if !cpu.physical || !npu.physical { return Err(Denial::NotPhysical); }
     if npu.fallback_observed || npu.total_ops == 0 || npu.delegated_ops != npu.total_ops
-        || cpu.delegated_ops != 0 || cpu.fallback_observed {
+        || cpu.total_ops != npu.total_ops || cpu.delegated_ops != 0 || cpu.fallback_observed {
         return Err(Denial::Fallback);
     }
     if cpu.cases < 12 || cpu.cases > 1024 || npu.cases != cpu.cases
