@@ -1,0 +1,201 @@
+name: H7.3F.10.8 JNI telemetry resource admission bridge
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-android-jni-admission.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Verify certified inputs
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/src/triade/telemetry evidence/classes evidence/native
+          gh api "repos/$GH_REPO/actions/artifacts/15997959637" | jq -e '.workflow_run.id == 47674857709 and .digest == "sha256:d301b4479358887eefa8b4a1a7d4afffc89a2e7da19de352ac17f3244ecdf2a3" and .expired == false'
+          gh api "repos/$GH_REPO/actions/artifacts/15998686138" | jq -e '.workflow_run.id == 47674633264 and .digest == "sha256:98e9d19f7ea0bc19d0503b7cd68076204cf023740dd429a7f3dc5edefc14122a" and .expired == false'
+          gh api "repos/$GH_REPO/actions/artifacts/15997959637/zip" > telemetry.zip
+          gh api "repos/$GH_REPO/actions/artifacts/15998686138/zip" > policy.zip
+          echo 'd301b4479358887eefa8b4a1a7d4afffc89a2e7da19de352ac17f3244ecdf2a3  telemetry.zip' | sha256sum -c
+          echo '98e9d19f7ea0bc19d0503b7cd68076204cf023740dd429a7f3dc5edefc14122a  policy.zip' | sha256sum -c
+          python3 - <<'PY'
+          import zipfile,json
+          from pathlib import Path
+          def get(archive,name):
+              with zipfile.ZipFile(archive) as z:
+                  a=[i for i in z.infolist() if i.filename.rsplit('/',1)[-1]==name]
+                  assert len(a)==1 and 0<a[0].file_size<=2000000
+                  return z.read(a[0])
+          for archive,names in [('telemetry.zip',['telemetry.rs','java-fixtures.txt','Telemetry.java','AndroidCollector.java']),('policy.zip',['policy.rs'])]:
+              for n in names:
+                  dst=Path('evidence/src/triade/telemetry' if n.endswith('.java') else 'evidence/native')/n
+                  dst.write_bytes(get(archive,n))
+          assert json.loads(get('telemetry.zip','result.json'))['live_android'] is False
+          assert json.loads(get('policy.zip','result.json'))['live_telemetry'] is False
+          PY
+          sdkmanager 'platforms;android-34' 'ndk;28.2.13676358'
+          rustup target add aarch64-linux-android
+      - name: Compose telemetry and governor behind a versioned native boundary
+        run: |
+          set -euo pipefail
+          cat > evidence/native/bridge.rs <<'RS'
+          #![deny(unsafe_op_in_unsafe_fn)]
+          #[allow(dead_code)]
+          mod telemetry;
+          #[allow(dead_code)]
+          mod policy;
+          use policy::{Backend,Capability,Proof,Request,Thermal};
+          fn decide(s:&telemetry::Snapshot, candidates:&[Capability], working:u64, reserve:u64)->policy::Decision{
+              let thermal=match s.thermal{
+                  telemetry::Thermal::Normal=>Thermal::Normal,
+                  telemetry::Thermal::Moderate=>Thermal::Moderate,
+                  telemetry::Thermal::Severe=>Thermal::Severe,
+                  telemetry::Thermal::Unknown=>Thermal::Unknown,
+              };
+              let memory=telemetry::device_memory_budget(s);
+              let bounded:Vec<_>=candidates.iter().map(|c|{
+                  let mut c=*c;
+                  c.free_mib=match (c.free_mib,memory){
+                      (Some(a),Some(b))=>Some(a.min(b)),_=>None
+                  };
+                  c
+              }).collect();
+              // Plugged in is not proof of active charging. Do not waive battery limits.
+              policy::select(&bounded,Request{working_mib:working,reserve_mib:reserve,
+                  thermal,battery_pct:s.battery_pct,charging:false,epoch:s.elapsed_ms})
+          }
+          fn evaluate_wire(wire:&str,now:u64,working:u64,reserve:u64)->i32{
+              if working==0 || working.checked_add(reserve).is_none(){return -4;}
+              let s=match telemetry::decode(wire,now){
+                  Ok(s)=>s,Err(telemetry::Error::Stale)=>return -2,Err(_)=>return -1
+              };
+              // No physical capability evidence source is wired yet. Never manufacture proof.
+              let capabilities: [Capability;0]=[];
+              match decide(&s,&capabilities,working,reserve).selected{
+                  None=>0,Some(Backend::Cpu)=>1,Some(Backend::SystemVulkan)=>2,
+                  Some(Backend::Npu)=>3,Some(Backend::ExperimentalKgsl)=>-5
+              }
+          }
+          #[no_mangle]
+          pub unsafe extern "C" fn triade_evaluate_v1(ptr:*const u8,len:usize,now:u64,working:u64,reserve:u64)->i32{
+              if ptr.is_null() || len==0 || len>200{return -1;}
+              // JNI C wrapper guarantees ptr is readable for len bytes during this call.
+              let bytes=unsafe{std::slice::from_raw_parts(ptr,len)};
+              let wire=match std::str::from_utf8(bytes){Ok(s)=>s,Err(_)=>return -1};
+              evaluate_wire(wire,now,working,reserve)
+          }
+          #[cfg(test)]
+          mod integration_tests{
+              use super::*;
+              const OK:&str="TRIADE_TELEMETRY_V1,1000,2048,0,80,0,0";
+              fn cap(backend:Backend,proof:Proof,free_mib:Option<u64>)->Capability{
+                  Capability{backend,available:true,proof,healthy:true,free_mib,epoch:1000}
+              }
+              #[test]fn no_fabricated_evidence(){assert_eq!(evaluate_wire(OK,1001,512,256),0);}
+              #[test]fn stale(){assert_eq!(evaluate_wire(OK,6001,512,256),-2);}
+              #[test]fn zero_work(){assert_eq!(evaluate_wire(OK,1001,0,256),-4);}
+              #[test]fn overflow(){assert_eq!(evaluate_wire(OK,1001,u64::MAX,1),-4);}
+              #[test]fn software_gpu_not_admitted(){let s=telemetry::decode(OK,1001).unwrap();assert_eq!(decide(&s,&[cap(Backend::SystemVulkan,Proof::SoftwareOnly,Some(4096))],512,256).selected,None);}
+              #[test]fn verified_fixture_can_select_gpu(){let s=telemetry::decode(OK,1001).unwrap();assert_eq!(decide(&s,&[cap(Backend::SystemVulkan,Proof::PhysicalVerified,Some(1024))],512,256).selected,Some(Backend::SystemVulkan));}
+              #[test]fn device_ram_caps_budget(){let s=telemetry::decode(OK,1001).unwrap();assert_eq!(decide(&s,&[cap(Backend::SystemVulkan,Proof::PhysicalVerified,Some(4096))],2048,1).selected,None);}
+              #[test]fn unknown_gpu_heap_blocked(){let s=telemetry::decode(OK,1001).unwrap();assert_eq!(decide(&s,&[cap(Backend::SystemVulkan,Proof::PhysicalVerified,None)],512,256).selected,None);}
+              #[test]fn low_memory_blocked(){let s=telemetry::decode("TRIADE_TELEMETRY_V1,1000,2048,1,80,0,0",1001).unwrap();assert_eq!(decide(&s,&[cap(Backend::Cpu,Proof::PhysicalVerified,Some(1024))],512,256).selected,None);}
+              #[test]fn plugged_not_charging(){let s=telemetry::decode("TRIADE_TELEMETRY_V1,1000,2048,0,10,1,0",1001).unwrap();assert_eq!(decide(&s,&[cap(Backend::SystemVulkan,Proof::PhysicalVerified,Some(1024))],512,256).selected,None);}
+              #[test]fn experimental_blocked(){let s=telemetry::decode(OK,1001).unwrap();assert_eq!(decide(&s,&[cap(Backend::ExperimentalKgsl,Proof::PhysicalVerified,Some(1024))],512,256).selected,None);}
+          }
+          RS
+          cat > evidence/native/jni.c <<'C'
+          #include <jni.h>
+          #include <stdint.h>
+          #include <stddef.h>
+          extern int32_t triade_evaluate_v1(const uint8_t*,size_t,uint64_t,uint64_t,uint64_t);
+          JNIEXPORT jint JNICALL Java_triade_telemetry_NativeAdmission_evaluate(
+              JNIEnv *env,jclass cls,jstring wire,jlong now,jlong working,jlong reserve){
+              (void)cls;
+              if(!wire || now<0 || working<=0 || reserve<0)return -4;
+              jsize len=(*env)->GetStringUTFLength(env,wire);
+              if(len<=0 || len>200)return -1;
+              const char *s=(*env)->GetStringUTFChars(env,wire,NULL);
+              if(!s)return -3;
+              jint result=triade_evaluate_v1((const uint8_t*)s,(size_t)len,(uint64_t)now,(uint64_t)working,(uint64_t)reserve);
+              (*env)->ReleaseStringUTFChars(env,wire,s);
+              return result;
+          }
+          C
+          cat > evidence/src/triade/telemetry/NativeAdmission.java <<'JAVA'
+          package triade.telemetry;
+          public final class NativeAdmission {
+              static { System.loadLibrary("triade_telemetry_bridge"); }
+              private NativeAdmission() {}
+              public static native int evaluate(String wire,long now,long workingMiB,long reserveMiB);
+          }
+          JAVA
+          cat > evidence/src/triade/telemetry/AndroidAdmission.java <<'JAVA'
+          package triade.telemetry;
+          import android.content.Context;
+          import android.os.SystemClock;
+          public final class AndroidAdmission {
+              private AndroidAdmission() {}
+              public static int evaluate(Context context,long workingMiB,long reserveMiB) {
+                  String wire=AndroidCollector.collect(context);
+                  return NativeAdmission.evaluate(wire,SystemClock.elapsedRealtime(),workingMiB,reserveMiB);
+              }
+          }
+          JAVA
+          cat > evidence/src/triade/telemetry/JniTest.java <<'JAVA'
+          package triade.telemetry;
+          public final class JniTest {
+              private static void check(int got,int expected){if(got!=expected)throw new AssertionError(got+" != "+expected);}
+              public static void main(String[] args){
+                  String ok=Telemetry.encode(1000,2048L*1048576,false,80,100,0,0);
+                  check(NativeAdmission.evaluate(ok,1001,512,256),0);
+                  check(NativeAdmission.evaluate(ok,6001,512,256),-2);
+                  check(NativeAdmission.evaluate(ok,999,512,256),-2);
+                  check(NativeAdmission.evaluate("bad",1000,512,256),-1);
+                  check(NativeAdmission.evaluate(null,1000,512,256),-4);
+                  check(NativeAdmission.evaluate(ok,1000,0,256),-4);
+                  check(NativeAdmission.evaluate(ok,1000,512,-1),-4);
+                  check(NativeAdmission.evaluate("x".repeat(201),1000,512,256),-1);
+                  System.out.println("JNI_CONTRACT_PASS 8/8; PHYSICAL_ADMISSION_BLOCKED");
+              }
+          }
+          JAVA
+      - name: Execute inherited Rust tests and real host JVM JNI calls
+        run: |
+          set -euo pipefail
+          rustc --edition=2021 -D warnings --test evidence/native/bridge.rs -o /tmp/bridge-tests
+          /tmp/bridge-tests | tee evidence/rust-tests.txt
+          rustc --edition=2021 -D warnings --crate-type staticlib -C panic=abort -C relocation-model=pic evidence/native/bridge.rs -o /tmp/libbridge.a
+          JDK=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
+          gcc -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -I"$JDK/include" -I"$JDK/include/linux" evidence/native/jni.c /tmp/libbridge.a -ldl -lpthread -lm -o /tmp/libtriade_telemetry_bridge.so
+          javac -d evidence/classes evidence/src/triade/telemetry/{Telemetry,NativeAdmission,JniTest}.java
+          java -Djava.library.path=/tmp -cp evidence/classes triade.telemetry.JniTest | tee evidence/jni-tests.txt
+          grep -Fx 'JNI_CONTRACT_PASS 8/8; PHYSICAL_ADMISSION_BLOCKED' evidence/jni-tests.txt
+      - name: Build Android ARM64 JNI library without executing it
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          rustc --edition=2021 -D warnings --target aarch64-linux-android --crate-type staticlib -C panic=abort -C relocation-model=pic evidence/native/bridge.rs -o /tmp/libbridge-android.a
+          "$NDK/aarch64-linux-android34-clang" -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,-z,max-page-size=16384 evidence/native/jni.c /tmp/libbridge-android.a -ldl -llog -lm -o evidence/libtriade_telemetry_bridge.so
+          "$NDK/llvm-readelf" -h -l -d -sW evidence/libtriade_telemetry_bridge.so > evidence/android-elf.txt
+          grep -F AArch64 evidence/android-elf.txt
+          grep -F Java_triade_telemetry_NativeAdmission_evaluate evidence/android-elf.txt
+          mkdir -p /tmp/android-classes
+          javac -source 8 -target 8 -Xlint:-options -cp "$ANDROID_HOME/platforms/android-34/android.jar" -d /tmp/android-classes evidence/src/triade/telemetry/{Telemetry,AndroidCollector,NativeAdmission,AndroidAdmission}.java
+          jar cf evidence/android-admission.jar -C /tmp/android-classes .
+          (cd evidence && sha256sum libtriade_telemetry_bridge.so android-admission.jar > SHA256SUMS)
+          printf '%s\n' '{"host_jni":"PASS","rust_tests":"PASS","android_cross_compile":"PASS","governor_wired":true,"live_android":false,"physical_proof_source":false,"production_admission":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-android-jni-admission
+          path: evidence/
+          if-no-files-found: error
