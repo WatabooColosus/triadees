@@ -83,7 +83,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
    if(closed||isFinishing()||isDestroyed()||!ResidentOverlay.appVisible||localToken.isEmpty()||localBusy||modelBusy.get()||ontologyBusy.get())return;
    String session=localToken;
    new AlertDialog.Builder(MainActivity.this).setTitle("Laboratorio ontológico privado")
-    .setMessage(op==2?"Revocar la lección sintética conservando su registro.":"Ejecutar o consultar una lección sintética aislada. No se leen conversaciones ni se modifican los modelos.")
+    .setMessage(op==2?"Revocar la lección sintética conservando su registro.":op>=3?"Consultar la lección mediante Central simbólica, sin llamadas a Qwen.":"Ejecutar o consultar una lección sintética aislada. No se leen conversaciones ni se modifican los modelos.")
     .setNegativeButton("Cancelar",null).setPositiveButton("Autorizar",(dialog,which)->{
      if(closed||!ResidentOverlay.appVisible||!session.equals(localToken)||localBusy||modelBusy.get()||!ontologyBusy.compareAndSet(false,true))return;
      ontologyNotice="Consultando laboratorio";
@@ -97,7 +97,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
        if(mem.lowMemory||mem.availMem<1536L*1048576||android.os.Build.VERSION.SDK_INT<29||pm.getCurrentThermalStatus()!=0||pm.isPowerSaveMode()||getFilesDir().getUsableSpace()<2L*1073741824){ontologyNotice="Recursos insuficientes";return;}
        if(!session.equals(localToken)||closed||!ResidentOverlay.appVisible)return;
        int code=co.wataboo.triade.rustcore.PrivateOntology.run(MainActivity.this,op,true);
-       if(session.equals(localToken)&&!closed)ontologyNotice=code==3?"Lección experimental recuperada: 3/3, transferencia verificada":code==4?"Lección revocada; registro conservado":code==0?"Sin lección":code==1?"Lección incompleta":"Laboratorio bloqueado";
+       if(session.equals(localToken)&&!closed)ontologyNotice=code==11?"Central: relación sintética respaldada por dos evidencias; 0 llamadas al modelo":code==10?"Central: relación desconocida; no se afirma que sea falsa":code==15?"Central: conocimiento no disponible; consulta aplazada":code==3?"Lección experimental recuperada: 3/3, transferencia verificada":code==4?"Lección revocada; registro conservado":code==0?"Sin lección":code==1?"Lección incompleta":"Laboratorio bloqueado";
       }catch(Exception|LinkageError e){if(session.equals(localToken)&&!closed)ontologyNotice="Laboratorio bloqueado";}
       finally{Monitor.profileLock.unlock();ontologyBusy.set(false);}
      });
@@ -279,6 +279,8 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
    if("ontologyLab:verify".equals(action)){ontologyLab(0);return;}
    if("ontologyLab:advance".equals(action)){ontologyLab(1);return;}
    if("ontologyLab:revoke".equals(action)){ontologyLab(2);return;}
+   if("ontologyLab:query".equals(action)){ontologyLab(3);return;}
+   if("ontologyLab:control".equals(action)){ontologyLab(4);return;}
    if("modelAcquire:qwen".equals(action)){requestModel("qwen");return;}
    if("modelAcquire:nomic".equals(action)){requestModel("nomic");return;}
    if("modelAcquire:cancel".equals(action)){modelCancelled=true;return;}

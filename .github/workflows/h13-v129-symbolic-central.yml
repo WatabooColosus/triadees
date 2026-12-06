@@ -1,0 +1,132 @@
+name: H13.76 Central symbolic retrieval on Android emulator
+on:
+  push:
+    branches: [triade-h13-v129-symbolic-central]
+    paths: ['.github/workflows/h13-v129-symbolic-central.yml','rust-core/storage-lab/src/android_ontology_lab.rs','rust-core/storage-lab/cognitive-jni/src/lib.rs','android-os-full/PrivateOntology.java','android-os-full/private_ontology_bridge.c']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Build actual private ontology JNI and minimal test-only APK
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'emulator' 'system-images;android-36;google_apis;x86_64'
+          rustup toolchain install 1.85.1 --profile minimal
+          rustup target add --toolchain 1.85.1 x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          export CC="$NDK/x86_64-linux-android28-clang" AR="$NDK/llvm-ar"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC"
+          mkdir -p stage/lib/x86_64 classes evidence
+          cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml -p triade-cognitive-jni --target x86_64-linux-android
+          "$CC" -shared -fPIC -Wl,--no-undefined -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL \
+            android-os-full/private_ontology_bridge.c rust-core/storage-lab/target/x86_64-linux-android/release/libtriade_cognitive_jni.a -ldl -llog -lm \
+            -o stage/lib/x86_64/libtriade_private_ontology.so
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="triade.ontology.fixture" android:versionCode="1" android:versionName="0.1">
+            <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
+            <application android:debuggable="true" android:allowBackup="false" android:label="Tríade ontology fixture"/>
+            <instrumentation android:name="triade.ontology.fixture.Probe" android:targetPackage="triade.ontology.fixture"/>
+          </manifest>
+          XML
+          cat > Probe.java <<'JAVA'
+          package triade.ontology.fixture;
+          import android.app.Instrumentation;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.content.Context;
+          import java.io.File;
+          import co.wataboo.triade.rustcore.PrivateOntology;
+          public final class Probe extends Instrumentation{
+            private Bundle args;
+            @Override public void onCreate(Bundle a){args=a;super.onCreate(a);start();}
+            @Override public void onStart(){
+              Bundle out=new Bundle();
+              try{
+                Context c=getTargetContext();
+                String phase=args.getString("phase");
+                File db=new File(c.getNoBackupFilesDir(),"rust-ontology-fixture-v1/knowledge.sqlite3");
+                int code;
+                switch(phase){
+                  case "denied":
+                    code=PrivateOntology.run(c,1,false);
+                    if(code!=-1||db.exists())throw new AssertionError("denial wrote data");
+                    break;
+                  case "empty":
+                    code=PrivateOntology.run(c,0,true);
+                    if(code!=0||db.exists())throw new AssertionError("empty");
+                    break;
+                  case "query-empty": code=PrivateOntology.run(c,3,true);if(code!=15||db.exists())throw new AssertionError("empty query");break;
+                  case "query-trained": code=PrivateOntology.run(c,3,true);if(code!=11)throw new AssertionError("missing proof");break;
+                  case "query-control": code=PrivateOntology.run(c,4,true);if(code!=10)throw new AssertionError("unknown became fact");break;
+                  case "query-revoked": code=PrivateOntology.run(c,3,true);if(code!=10)throw new AssertionError("revoked proof still supported");break;
+                  case "teach": code=PrivateOntology.run(c,1,true);if(code!=3||!db.isFile())throw new AssertionError("teach");break;
+                  case "recover": code=PrivateOntology.run(c,0,true);if(code!=3)throw new AssertionError("recover");break;
+                  case "repeat": code=PrivateOntology.run(c,1,true);if(code!=3)throw new AssertionError("repeat");break;
+                  case "revoke": code=PrivateOntology.run(c,2,true);if(code!=4)throw new AssertionError("revoke");break;
+                  case "withdrawn": code=PrivateOntology.run(c,0,true);if(code!=4)throw new AssertionError("withdrawn");break;
+                  case "no-relearn": code=PrivateOntology.run(c,1,true);if(code!=4)throw new AssertionError("relearn");break;
+                  default: throw new AssertionError("phase");
+                }
+                out.putString("stream","ONTOLOGY_DEVICE_PASS phase="+phase+" code="+code+" pid="+android.os.Process.myPid()+"\n");
+                finish(Activity.RESULT_OK,out);
+              }catch(Throwable e){out.putString("stream","ONTOLOGY_DEVICE_FAIL "+e+"\n");finish(Activity.RESULT_CANCELED,out);}
+            }
+          }
+          JAVA
+          javac -source 8 -target 8 -cp "$JAR" -d classes android-os-full/PrivateOntology.java Probe.java
+          "$BT/d8" --lib "$JAR" --min-api 28 --output stage $(find classes -name '*.class')
+          "$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -o fixture-unsigned.apk
+          (cd stage && zip -q -0 ../fixture-unsigned.apk classes.dex lib/x86_64/libtriade_private_ontology.so)
+          "$BT/zipalign" -f -P 16 4 fixture-unsigned.apk fixture-aligned.apk
+          keytool -genkeypair -keystore fixture.jks -storepass fixturepass -keypass fixturepass -alias fixture -keyalg RSA -keysize 2048 -validity 30 -dname CN=TestOnly
+          "$BT/apksigner" sign --ks fixture.jks --ks-pass pass:fixturepass --key-pass pass:fixturepass --out fixture.apk fixture-aligned.apk
+          "$BT/apksigner" verify --verbose fixture.apk
+      - name: Execute separate processes in real Android virtual device
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          echo no | avdmanager create avd --force --name ontology --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd ontology -memory 3072 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > evidence/emulator.log 2>&1 &
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb install fixture.apk
+          PKG=triade.ontology.fixture
+          for phase in denied empty query-empty teach recover query-trained query-control repeat revoke withdrawn query-revoked no-relearn; do
+            adb shell am force-stop "$PKG"
+            timeout 90 adb shell am instrument -w -r -e phase "$phase" "$PKG/$PKG.Probe" > "evidence/$phase.txt"
+            cat "evidence/$phase.txt"
+            grep -F "ONTOLOGY_DEVICE_PASS phase=$phase " "evidence/$phase.txt"
+            grep -F 'INSTRUMENTATION_CODE: -1' "evidence/$phase.txt"
+            if grep -F ONTOLOGY_DEVICE_FAIL "evidence/$phase.txt"; then exit 1; fi
+          done
+          adb shell am force-stop "$PKG"
+          adb exec-out run-as "$PKG" cat no_backup/rust-ontology-fixture-v1/knowledge.sqlite3 > /tmp/knowledge.sqlite3
+          python3 - <<'PY'
+          import sqlite3
+          with sqlite3.connect("/tmp/knowledge.sqlite3") as c:
+              assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+              assert c.execute("SELECT count(*) FROM events").fetchone()[0]==4
+          PY
+          printf '%s\n' '{"android_x86_64_emulator":"PASS","separate_lab_apk":true,"actual_private_jni":true,"twelve_phases":12,"symbolic_retrieval_fixture":true,"unsupported_control_abstained":true,"revoked_knowledge_abstained":true,"model_calls":0,"durable_events":4,"real_device_arm64_tested":false,"full_app_ui_tested":false,"personal_memory_connected":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum *.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-v129-symbolic-central-evidence
+          path: evidence/
+          if-no-files-found: warn

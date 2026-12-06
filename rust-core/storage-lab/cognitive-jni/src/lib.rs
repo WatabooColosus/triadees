@@ -364,14 +364,14 @@ pub unsafe extern "C" fn triade_cognitive_pulse_android(root:*const u8,len:usize
 #[no_mangle]
 pub unsafe extern "C" fn triade_private_ontology_v1(path:*const u8,len:usize,op:i32,authorized:i32)->i32{
     if authorized!=1{return -1;}
-    if path.is_null()||len==0||len>1024||!(0..=2).contains(&op){return -2;}
+    if path.is_null()||len==0||len>1024||!(0..=4).contains(&op){return -2;}
     catch_unwind(AssertUnwindSafe(||{
         let bytes=unsafe{std::slice::from_raw_parts(path,len)};
         let Ok(raw)=std::str::from_utf8(bytes) else{return -2;};
         if raw.contains('\0'){return -2;}
         let p=Path::new(raw);
         if !p.is_absolute()||p.file_name().and_then(|s|s.to_str())!=Some("knowledge.sqlite3"){return -2;}
-        use triade_storage_lab::android_ontology_lab::{advance,verify,revoke};
-        match op{0=>verify(p,true),1=>advance(p,true),2=>revoke(p,true),_=>unreachable!()}.unwrap_or(-3)
+        use triade_storage_lab::android_ontology_lab::{advance,verify,revoke,symbolic_query};
+        match op{0=>verify(p,true),1=>advance(p,true),2=>revoke(p,true),3=>symbolic_query(p,true,false),4=>symbolic_query(p,true,true),_=>unreachable!()}.unwrap_or(-3)
     })).unwrap_or(-4)
 }

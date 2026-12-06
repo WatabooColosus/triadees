@@ -11,7 +11,7 @@ public final class PrivateOntology {
  private static native int callNative(byte[] path,int op,boolean authorized);
  public static synchronized int run(Context context,int op,boolean authorized)throws IOException{
   if(!authorized)return -1;
-  if(op<0||op>2)return -2;
+  if(op<0||op>4)return -2;
   File parent=context.getNoBackupFilesDir().getCanonicalFile();
   File dir=new File(parent,"rust-ontology-fixture-v1");
   if(!dir.isDirectory()&&!dir.mkdir())throw new IOException("private directory");

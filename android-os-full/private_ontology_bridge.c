@@ -6,7 +6,7 @@ JNIEXPORT jint JNICALL Java_co_wataboo_triade_rustcore_PrivateOntology_callNativ
  JNIEnv *env,jclass cls,jbyteArray path,jint op,jboolean authorized){
  (void)cls;
  if(authorized!=JNI_TRUE)return -1;
- if(!path||op<0||op>2)return -2;
+ if(!path||op<0||op>4)return -2;
  jsize n=(*env)->GetArrayLength(env,path);
  if(n<1||n>1024)return -2;
  uint8_t b[1024];

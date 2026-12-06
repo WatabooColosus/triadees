@@ -57,3 +57,28 @@ pub fn revoke(path:&Path,authorized:bool)->Result<i32>{
     s.revoke("withdraw","lesson:hyp:2","fixture:withdrawal",4)?;
     verify(path,true)
 }
+
+
+/// Central's actual symbolic interpreter over the persisted synthetic lesson.
+/// Only two fixed questions; no ordinary chat routing, no external evidence.
+pub fn symbolic_query(path:&Path,authorized:bool,control:bool)->Result<i32>{
+    use triade_core::hybrid::ResultKind;
+    if !authorized{return Err(Error::NotOwner);}
+    if !path.is_file(){return Ok(15);}
+    let s=OntologyStore::open(path,SCOPE)?;
+    if s.event_count()?<2{return Ok(15);}
+    let target=if control{"d"}else{"c"};
+    let input=format!("¿a es un tipo de {target}?");
+    let mut results=s.symbolic_batch(&[input],true)?;
+    if results.len()!=1{return Err(Error::Conflict);}
+    let result=results.pop().ok_or(Error::Conflict)?;
+    if result.model_calls!=0{return Err(Error::Conflict);}
+    match result.kind{
+        ResultKind::Symbolic{query,answer} if query==t("a",target)=>match answer{
+            Answer::Unknown=>Ok(10),
+            Answer::Supported(p) if !control&&p.len()==2&&p[0].claim_id=="lesson:hyp:2"&&p[0].review_ref=="fixture:assessor"&&p[1].claim_id=="seed"&&p[1].review_ref=="fixture:review"=>Ok(11),
+            _=>Err(Error::Conflict),
+        },
+        _=>Ok(15),
+    }
+}
