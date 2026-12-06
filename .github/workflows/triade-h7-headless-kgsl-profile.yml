@@ -1,4 +1,4 @@
-name: H7 public ATrace integration experiment
+name: H7 public ATrace initialization and integration experiment
 on:
   push:
     branches: [triade-h7-trace-integration-lab]
@@ -90,8 +90,16 @@ jobs:
               changes[private] = count
           if changes['atrace_begin'] == 0 or changes['atrace_end'] == 0:
               raise SystemExit(f'unexpected upstream trace calls: {changes}')
-          if re.search(r'\batrace_[a-zA-Z0-9_]+\s*\(', new):
-              raise SystemExit('unmapped private trace call; manual review required')
+          # ATrace exposes no public init function. Query the public state once
+          # at Mesa's existing initialization site; this is app-category tracing,
+          # not an assertion of identical private graphics-tag semantics.
+          new, changes['atrace_init'] = re.subn(r'\batrace_init\(\s*\)\s*;', '(void)ATrace_isEnabled();', new)
+          if changes['atrace_init'] != 1:
+              raise SystemExit(f'unexpected private init count: {changes}')
+          remaining = sorted(set(re.findall(r'\batrace_[a-zA-Z0-9_]+(?=\s*\()', new)))
+          Path('evidence/trace-mapping.json').write_text(__import__('json').dumps({'counts': changes, 'unmapped': remaining, 'trace_category_equivalence': False, 'audit_only': True}, indent=2) + '\n')
+          if remaining:
+              raise SystemExit(f'unmapped private trace calls: {remaining}')
           Path('evidence/cpu_trace-public.diff').write_text(''.join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), fromfile='upstream/cpu_trace.h', tofile='experimental/cpu_trace.h')))
           p.write_text(new)
           print(changes)
