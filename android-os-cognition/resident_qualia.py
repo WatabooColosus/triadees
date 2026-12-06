@@ -45,7 +45,6 @@ def observation_path(root, task_id, cycle):
     return current
 
 
-
 def process(directory, mission, reading):
     if admission(reading)["status"] != "PASS":
         return {"status": "BLOCKED", "reason": "governor_denied"}

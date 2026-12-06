@@ -23,10 +23,13 @@ jobs:
           set -euo pipefail
           python -m pip install -r requirements.txt
           python -m pip check
-          cp android-os-bridge/android_native_provider.py triade/models/
-          export PYTHONPATH="$PWD:$PWD/android-os-cognition"
+          # Run against the exact generated Android Python subset, not the desktop imports.
+          MOBILE="$RUNNER_TEMP/mobile-python"
+          python android-os-cognition/package_mobile.py "$PWD" "$MOBILE"
+          cp android-os-cognition/test_mobile_cycle.py android-os-cognition/test_resident_continuity.py "$MOBILE/"
+          export PYTHONPATH="$MOBILE"
           export PYTHONDONTWRITEBYTECODE=1 TRIADE_RUNTIME_SCOPE=test TRIADE_DISABLE_BACKGROUND=1 TRIADE_POST_RUN_LEARNING=0
-          python -m unittest discover -s android-os-cognition -p 'test_*.py' -v 2>&1 | tee cognitive-contracts.txt
+          (cd "$RUNNER_TEMP" && python -S -m unittest discover -s "$MOBILE" -p 'test_*.py' -v) 2>&1 | tee cognitive-contracts.txt
           git diff --exit-code -- triade/core triade/db triade/hypothalamus triade/memory
           grep -F 'test_legacy_saturation_and_life_recovery' cognitive-contracts.txt
           grep -F 'test_original_qualia_and_life_contracts' cognitive-contracts.txt

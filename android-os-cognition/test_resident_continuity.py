@@ -1,4 +1,5 @@
 """Regression for the actual V130 observation_capacity failure."""
+
 import hashlib
 import json
 import tempfile
@@ -18,8 +19,14 @@ class Sensors:
 
 
 READING = {
-    "ramMiB": 3072, "diskGiB": 10, "thermal": 0, "batteryPercent": 80,
-    "charging": False, "cpuCount": 8, "lowMemory": False, "powerSave": False,
+    "ramMiB": 3072,
+    "diskGiB": 10,
+    "thermal": 0,
+    "batteryPercent": 80,
+    "charging": False,
+    "cpuCount": 8,
+    "lowMemory": False,
+    "powerSave": False,
 }
 
 
@@ -34,7 +41,8 @@ def mission(root):
 def hashes(folder):
     return {
         p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in folder.iterdir() if p.is_file()
+        for p in folder.iterdir()
+        if p.is_file()
     }
 
 
@@ -74,23 +82,29 @@ class ResidentContinuityTests(unittest.TestCase):
             with patch.object(resident_qualia, "DISK_RESERVE", 2**63):
                 blocked = resident_qualia.process(root, third, READING)
             self.assertEqual(blocked["reason"], "observation_disk_reserve")
-            self.assertFalse(resident_qualia.observation_path(
-                root, third["task_id"], third["cycle_id"]
-            ).exists())
+            self.assertFalse(
+                resident_qualia.observation_path(
+                    root, third["task_id"], third["cycle_id"]
+                ).exists()
+            )
             self.assertEqual(hashes(legacy), before)
             self.assertEqual(
                 resident_qualia.observation_path(root, task, 129),
                 legacy / (task + ".sqlite3"),
             )
             self.assertEqual(
-                resident_qualia.observation_path(root, "task-" + "f"*32, 129).parent.name,
+                resident_qualia.observation_path(
+                    root, "task-" + "f" * 32, 129
+                ).parent.name,
                 "1",
             )
 
     def test_original_qualia_and_life_contracts(self):
         with tempfile.TemporaryDirectory() as tmp:
             for module in (resident_qualia, resident_life):
-                self.assertEqual(json.loads(module.certify(tmp, Sensors()))["status"], "PASS")
+                self.assertEqual(
+                    json.loads(module.certify(tmp, Sensors()))["status"], "PASS"
+                )
 
 
 if __name__ == "__main__":

@@ -191,7 +191,13 @@ def certify(cache, transport):
         second = process(root, mission, reading)
         assert second == {**first, "reused": True}
         assert hashlib.sha256(source.read_bytes()).hexdigest() == original_hash
-        target = root / "life-observations" / "segments-v2" / source.parent.name / (task_id + ".json")
+        target = (
+            root
+            / "life-observations"
+            / "segments-v2"
+            / source.parent.name
+            / (task_id + ".json")
+        )
         assert len(list(target.parent.glob("*.json"))) == 1
         report = json.loads(target.read_text(encoding="utf-8"))
         target.write_text(
