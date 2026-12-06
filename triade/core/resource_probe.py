@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import os
 import platform
 import shutil
@@ -285,3 +286,25 @@ def build_resource_probe() -> dict[str, Any]:
     with _PROBE_CACHE_LOCK:
         _PROBE_CACHE = (time.monotonic(), sample)
     return copy.deepcopy(sample)
+
+
+def cached_resource_observation() -> dict[str, Any]:
+    """Observe the shared cache without triggering hardware or model probes."""
+    with _PROBE_CACHE_LOCK:
+        stamp = (
+            _PROBE_CACHE[1].get("sample_monotonic")
+            if _PROBE_CACHE is not None
+            else None
+        )
+    if type(stamp) not in (int, float) or not math.isfinite(stamp):
+        return {"status": "unknown", "source": "process_local_resource_cache"}
+    age = time.monotonic() - stamp
+    if not math.isfinite(age) or age < 0:
+        return {"status": "unknown", "source": "process_local_resource_cache"}
+    return {
+        "status": "fresh" if age <= 5 else "stale",
+        "source": "process_local_resource_cache",
+        "sample_monotonic": stamp,
+        "age_seconds": round(age, 3),
+        "authorizes_inference": False,
+    }
