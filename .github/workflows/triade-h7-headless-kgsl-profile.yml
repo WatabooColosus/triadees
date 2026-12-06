@@ -1,4 +1,4 @@
-name: H7.3F.9.1d guarded NDK property adaptation
+name: H7.3F.9.1e scoped native handle declarations audit
 on:
   push:
     branches: [triade-h7-ndk-dependency-lab]
@@ -118,10 +118,19 @@ jobs:
           p.write_text(s)
           PY
           diff -u evidence/os_misc.original.c "$MISC" > evidence/os-misc-ndk.patch || test "$?" -eq 1
+          # Reuse only the declaration header from the checksum-pinned Mesa archive.
+          # No private libraries or fake native-handle functions are provided.
+          NATIVE=/tmp/mesa-src/include/android_stub/cutils/native_handle.h
+          test -f "$NATIVE"
+          mkdir -p /tmp/triade-declarations/cutils
+          cp "$NATIVE" /tmp/triade-declarations/cutils/native_handle.h
+          cp "$NATIVE" evidence/native_handle.upstream.h
+          sha256sum "$NATIVE" > evidence/native-handle-header-sha256.txt
+          grep -nE 'native_handle|buffer_handle' /tmp/mesa-src/include/vulkan/vk_android_native_buffer.h > evidence/native-buffer-uses.txt
           cp /tmp/android.cross /tmp/android-headless.cross
           sed -i '/^c_link_args = /s/]$/, '"'"'-llog'"'"']/' /tmp/android-headless.cross
           sed -i '/^cpp_link_args = /s/]$/, '"'"'-llog'"'"']/' /tmp/android-headless.cross
-          printf '\nc_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27]\ncpp_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27]\n' >> /tmp/android-headless.cross
+          printf '\nc_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27, \x27-I/tmp/triade-declarations\x27]\ncpp_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27, \x27-I/tmp/triade-declarations\x27]\n' >> /tmp/android-headless.cross
           cp /tmp/android-headless.cross evidence/headless-cross.txt
           COMMON=(--cross-file /tmp/android-headless.cross --wrap-mode=nodownload --buildtype=release -Dplatform-sdk-version=34 -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Degl=disabled -Dglx=disabled -Dllvm=disabled -Dbuild-tests=false -Dexpat=disabled)
           meson setup /tmp/mesa-headless-trace-audit /tmp/mesa-src "${COMMON[@]}" -Dplatforms= -Dandroid-stub=false 2>&1 | tee evidence/headless-trace-configure.txt
