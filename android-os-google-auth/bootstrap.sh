@@ -94,7 +94,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
        android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();
        getSystemService(android.app.ActivityManager.class).getMemoryInfo(mem);
        android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
-       if(mem.lowMemory||mem.availMem<1536L*1048576||android.os.Build.VERSION.SDK_INT<29||pm.getCurrentThermalStatus()!=0||pm.isPowerSaveMode()||getFilesDir().getUsableSpace()<2L*1073741824){ontologyNotice="Recursos insuficientes";return;}
+       if(mem.lowMemory||mem.availMem<1536L*1048576||android.os.Build.VERSION.SDK_INT<29||pm.getCurrentThermalStatus()!=android.os.PowerManager.THERMAL_STATUS_NONE||pm.isPowerSaveMode()||getFilesDir().getUsableSpace()<2L*1073741824){ontologyNotice="Recursos insuficientes";return;}
        if(!session.equals(localToken)||closed||!ResidentOverlay.appVisible)return;
        int code=co.wataboo.triade.rustcore.PrivateOntology.run(MainActivity.this,op,true);
        if(session.equals(localToken)&&!closed)ontologyNotice=code==11?"Central: relación sintética respaldada por dos evidencias; 0 llamadas al modelo":code==10?"Central: relación desconocida; no se afirma que sea falsa":code==15?"Central: conocimiento no disponible; consulta aplazada":code==3?"Lección experimental recuperada: 3/3, transferencia verificada":code==4?"Lección revocada; registro conservado":code==0?"Sin lección":code==1?"Lección incompleta":"Laboratorio bloqueado";

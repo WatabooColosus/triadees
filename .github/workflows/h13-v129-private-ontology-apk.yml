@@ -1,13 +1,13 @@
-name: H13.74 Android persistent ontology JNI packaging
+name: H13.77 full Light symbolic Central and private ontology
 on:
   push:
-    branches: [triade-h13-v129-ontology-storage]
-    paths: ['.github/workflows/h13-v129-private-ontology-apk.yml','android-os-full/PrivateOntology.java','android-os-full/private_ontology_bridge.c','android-os-google-auth/bootstrap.sh']
+    branches: [triade-h13-v129-symbolic-central]
+    paths: ['.github/workflows/h13-v129-private-ontology-apk.yml','android-os-full/PrivateOntology.java','android-os-full/private_ontology_bridge.c','android-os-google-auth/bootstrap.sh','android-os-profiles/profile-ui.jsx','rust-core/storage-lab/src/android_ontology_lab.rs','rust-core/storage-lab/cognitive-jni/src/lib.rs']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: h13-v129-private-ontology-apk
+  group: h13-v129-symbolic-full-apk
   cancel-in-progress: true
 jobs:
   compile:
@@ -153,6 +153,14 @@ jobs:
           printf '%s\n' 'Nomic AI: nomic-embed-text-v2-moe, Q4_K_M GGUF distribution by nomic-ai; Apache-2.0. Source: https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe-GGUF. Model is separately acquired in Light builds.' > app/src/main/assets/NOMIC-NOTICE.txt
           printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
           TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("app/src/main/java/co/wataboo/triade/MainActivity.java").read_text()
+          assert "pm.getCurrentThermalStatus()!=android.os.PowerManager.THERMAL_STATUS_NONE" in s
+          assert "pm.getCurrentThermalStatus()!=0" not in s
+          for action in ("ontologyLab:verify","ontologyLab:advance","ontologyLab:revoke","ontologyLab:query","ontologyLab:control"):
+              assert action in s,action
+          PY
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/x86_64
           cp ../rust-core/target/aarch64-linux-android/release/libtriade_native.so app/src/main/jniLibs/arm64-v8a/
           cp ../rust-core/target/x86_64-linux-android/release/libtriade_native.so app/src/main/jniLibs/x86_64/
@@ -200,7 +208,7 @@ jobs:
               for n in ("lib/arm64-v8a/libtriade_private_ontology.so","lib/x86_64/libtriade_private_ontology.so","lib/arm64-v8a/libtriade_native.so","lib/x86_64/libtriade_native.so","assets/NOMIC-LICENSE.txt","assets/NOMIC-NOTICE.txt","assets/model.sha256"):
                   assert n in names,n
               Path("evidence/contents.txt").write_text("\n".join(names)+"\n")
-          j={"full_apk_build":"PASS","apk_bytes":p.stat().st_size,"apk_sha256":hashlib.file_digest(p.open("rb"),"sha256").hexdigest(),"model_bundled":False,"nomic_bundled":False,"v129_source_base":"660d6491e7b44a6b3998e2b9ca7107e665e0a37c","v129_host_regressions":"PASS","rust_host_tests_and_jni":"PASS","rust_android_cross_compile":"PASS","rust_android_jni_runtime_tested":False,"rust_scope":"diagnostic_only","ontology_host_jni_fixture_cases":6,"ontology_personal_memory_connected":False,"private_ontology_jni_packaged":True,"private_ontology_android_runtime_tested":False,"unsigned":True,"identity_fixture":True,"version_code_compile_only":130,"package_id":"co.wataboo.triade","upgrade_data_preservation_tested":False,"physical_test":False,"production":False}
+          j={"full_apk_build":"PASS","apk_bytes":p.stat().st_size,"apk_sha256":hashlib.file_digest(p.open("rb"),"sha256").hexdigest(),"model_bundled":False,"nomic_bundled":False,"v129_source_base":"660d6491e7b44a6b3998e2b9ca7107e665e0a37c","v129_host_regressions":"PASS","rust_host_tests_and_jni":"PASS","rust_android_cross_compile":"PASS","rust_android_jni_runtime_tested":False,"rust_scope":"diagnostic_only","ontology_host_jni_fixture_cases":6,"ontology_personal_memory_connected":False,"private_ontology_jni_packaged":True,"private_ontology_android_runtime_tested":False,"symbolic_central_lab_source_packaged":True,"normal_conversation_routing_changed":False,"unsigned":True,"identity_fixture":True,"version_code_compile_only":130,"package_id":"co.wataboo.triade","upgrade_data_preservation_tested":False,"physical_test":False,"production":False}
           Path("evidence/result.json").write_text(json.dumps(j,indent=2))
           print(json.dumps(j))
           PY
@@ -208,7 +216,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: h13-v129-private-ontology-apk-evidence
+          name: h13-v129-symbolic-full-apk-evidence
           path: |
             evidence/
             full-light-gradle.log
