@@ -1,4 +1,5 @@
 """Generate a bounded symbol contract from the pinned engine's ELF dynsym."""
+
 import re
 import sys
 from pathlib import Path

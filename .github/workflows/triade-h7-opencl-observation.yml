@@ -1,0 +1,25 @@
+name: H7.2C OpenCL observation host regressions
+on:
+  push:
+    branches: [triade-h7-opencl-observation-lab]
+    paths: ['rust-core/android/diagnostic/**','rust-core/tools/opencl-abi/**','.github/workflows/triade-h7-opencl-observation.yml']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install ruff==0.17.6
+      - run: ruff check rust-core/tools/opencl-abi && ruff format --check rust-core/tools/opencl-abi
+      - run: |
+          set -euo pipefail
+          cd rust-core/android/diagnostic
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror opencl_observation.cpp opencl_observation_test.cpp -o /tmp/opencl-observation
+          /tmp/opencl-observation
