@@ -1,0 +1,125 @@
+name: H7.3F.10.6 Rust resource admission policy
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-rust-resource-policy.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Compile and test isolated resource policy
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          rustc --version | tee evidence/rust-version.txt
+          cat > evidence/policy.rs <<'RS'
+          #![forbid(unsafe_code)]
+          #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+          pub enum Backend { Cpu, SystemVulkan, Npu, ExperimentalKgsl }
+          #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+          pub enum Proof { Unknown, BuildOnly, SoftwareOnly, PhysicalVerified }
+          #[derive(Clone,Copy,Debug)]
+          pub struct Capability {
+              pub backend: Backend,
+              pub available: bool,
+              pub proof: Proof,
+              pub healthy: bool,
+              pub free_mib: Option<u64>,
+              pub epoch: u64,
+          }
+          #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+          pub enum Thermal { Normal, Moderate, Severe, Unknown }
+          #[derive(Clone,Copy,Debug)]
+          pub struct Request {
+              pub working_mib: u64,
+              pub reserve_mib: u64,
+              pub thermal: Thermal,
+              pub battery_pct: Option<u8>,
+              pub charging: bool,
+              pub epoch: u64,
+          }
+          #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+          pub enum Reason { Admitted, Unavailable, Unverified, Unhealthy, Stale, MemoryUnknown, InsufficientMemory, Thermal, Battery, ExperimentalBlocked }
+          #[derive(Debug,PartialEq,Eq)]
+          pub struct Decision {
+              pub selected: Option<Backend>,
+              pub reasons: Vec<(Backend,Reason)>,
+          }
+          pub fn admission(c: Capability, r: Request) -> Reason {
+              if c.backend==Backend::ExperimentalKgsl {return Reason::ExperimentalBlocked;}
+              if !c.available {return Reason::Unavailable;}
+              if c.proof!=Proof::PhysicalVerified {return Reason::Unverified;}
+              if !c.healthy {return Reason::Unhealthy;}
+              if c.epoch!=r.epoch {return Reason::Stale;}
+              let need=match r.working_mib.checked_add(r.reserve_mib) {
+                  Some(v) if r.working_mib>0=>v,
+                  _=>return Reason::InsufficientMemory,
+              };
+              match c.free_mib {
+                  None=>return Reason::MemoryUnknown,
+                  Some(v) if v<need=>return Reason::InsufficientMemory,
+                  _=>{}
+              }
+              if matches!(r.thermal,Thermal::Severe|Thermal::Unknown) {return Reason::Thermal;}
+              if c.backend!=Backend::Cpu {
+                  if r.thermal!=Thermal::Normal {return Reason::Thermal;}
+                  match r.battery_pct {
+                      Some(p) if p<=100 && (p>=20 || r.charging)=>{},
+                      _=>return Reason::Battery,
+                  }
+              }
+              Reason::Admitted
+          }
+          pub fn select(capabilities: &[Capability],r: Request)->Decision {
+              let mut reasons=Vec::new();
+              for &c in capabilities {reasons.push((c.backend,admission(c,r)));}
+              // Preference is a policy default, not a measured performance claim.
+              let selected=[Backend::SystemVulkan,Backend::Npu,Backend::Cpu].into_iter().find(|b|{
+                  let mut entries=reasons.iter().filter(|(kind,_)|kind==b);
+                  matches!(entries.next(),Some((_,Reason::Admitted))) && entries.next().is_none()
+              });
+              Decision{selected,reasons}
+          }
+          #[cfg(test)]
+          mod tests {
+              use super::*;
+              fn c(backend:Backend)->Capability{Capability{backend,available:true,proof:Proof::PhysicalVerified,healthy:true,free_mib:Some(2048),epoch:7}}
+              fn r()->Request{Request{working_mib:512,reserve_mib:256,thermal:Thermal::Normal,battery_pct:Some(80),charging:false,epoch:7}}
+              #[test]fn gpu_admitted(){assert_eq!(select(&[c(Backend::Cpu),c(Backend::SystemVulkan)],r()).selected,Some(Backend::SystemVulkan));}
+              #[test]fn software_not_physical(){let mut g=c(Backend::SystemVulkan);g.proof=Proof::SoftwareOnly;assert_eq!(select(&[g,c(Backend::Cpu)],r()).selected,Some(Backend::Cpu));}
+              #[test]fn build_not_physical(){let mut g=c(Backend::SystemVulkan);g.proof=Proof::BuildOnly;assert_eq!(admission(g,r()),Reason::Unverified);}
+              #[test]fn experimental_blocked(){assert_eq!(admission(c(Backend::ExperimentalKgsl),r()),Reason::ExperimentalBlocked);}
+              #[test]fn stale(){let mut g=c(Backend::SystemVulkan);g.epoch=6;assert_eq!(admission(g,r()),Reason::Stale);}
+              #[test]fn low_memory(){let mut g=c(Backend::SystemVulkan);g.free_mib=Some(767);assert_eq!(admission(g,r()),Reason::InsufficientMemory);}
+              #[test]fn memory_unknown(){let mut g=c(Backend::Cpu);g.free_mib=None;assert_eq!(admission(g,r()),Reason::MemoryUnknown);}
+              #[test]fn overflow(){let mut q=r();q.working_mib=u64::MAX;assert_eq!(admission(c(Backend::Cpu),q),Reason::InsufficientMemory);}
+              #[test]fn hot(){let mut q=r();q.thermal=Thermal::Severe;assert_eq!(select(&[c(Backend::Cpu),c(Backend::SystemVulkan)],q).selected,None);}
+              #[test]fn thermal_unknown(){let mut q=r();q.thermal=Thermal::Unknown;assert_eq!(admission(c(Backend::Cpu),q),Reason::Thermal);}
+              #[test]fn moderate(){let mut q=r();q.thermal=Thermal::Moderate;assert_eq!(select(&[c(Backend::Cpu),c(Backend::SystemVulkan)],q).selected,Some(Backend::Cpu));}
+              #[test]fn low_battery(){let mut q=r();q.battery_pct=Some(19);assert_eq!(admission(c(Backend::SystemVulkan),q),Reason::Battery);}
+              #[test]fn unknown_battery(){let mut q=r();q.battery_pct=None;assert_eq!(admission(c(Backend::Npu),q),Reason::Battery);}
+              #[test]fn failed_gpu(){let mut g=c(Backend::SystemVulkan);g.healthy=false;assert_eq!(select(&[g,c(Backend::Cpu)],r()).selected,Some(Backend::Cpu));}
+              #[test]fn no_backend(){assert_eq!(select(&[],r()).selected,None);}
+              #[test]fn conflicting_evidence(){let mut g=c(Backend::SystemVulkan);g.healthy=false;assert_eq!(select(&[g,c(Backend::SystemVulkan),c(Backend::Cpu)],r()).selected,Some(Backend::Cpu));}
+          }
+          RS
+          rustc --edition=2021 -D warnings --test evidence/policy.rs -o /tmp/policy-tests
+          /tmp/policy-tests | tee evidence/tests.txt
+      - name: Cross compile policy for Android without running it
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android
+          rustc --edition=2021 -D warnings --target aarch64-linux-android --crate-type rlib evidence/policy.rs -o evidence/libtriade_resource_policy.rlib
+          (cd evidence && sha256sum policy.rs libtriade_resource_policy.rlib > SHA256SUMS)
+          printf '%s\n' '{"policy_unit_tests":"PASS","android_cross_compile":"PASS","simulated_inputs":true,"live_telemetry":false,"physical_gpu":false,"physical_npu":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-rust-resource-policy
+          path: evidence/
+          if-no-files-found: error
