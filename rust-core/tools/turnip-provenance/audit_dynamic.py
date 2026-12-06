@@ -13,9 +13,12 @@ from audit_driver import MAX_BYTES, inspect_elf, require, sha
 SONAME = "libvulkan_freedreno.so"
 # Conservative public Android NDK library subset. Additional dependencies
 # require an explicit review; a candidate cannot extend this policy.
-ALLOWED = frozenset({"libc.so", "libm.so", "libdl.so", "liblog.so", "libz.so",
-                     "libandroid.so"})
-FORBIDDEN = frozenset({15, 22, 29, 0x6FFFFEFB, 0x6FFFFEFC, 0x7FFFFFFD, 0x7FFFFFFF})
+ALLOWED = frozenset(
+    {"libc.so", "libm.so", "libdl.so", "liblog.so", "libz.so", "libandroid.so"}
+)
+FORBIDDEN = frozenset(
+    {15, 22, 29, 0x6FFFFEFA, 0x6FFFFEFB, 0x6FFFFEFC, 0x7FFFFFFD, 0x7FFFFFFF}
+)
 
 
 def read_at(stream, offset, length, size):
@@ -112,15 +115,28 @@ def audit_dynamic(path, expected):
         result = inspect_dynamic(stream, before.st_size)
         after = os.fstat(stream.fileno())
         require(
-            (before.st_dev, before.st_ino, before.st_size,
-             before.st_mtime_ns, before.st_ctime_ns)
-            == (after.st_dev, after.st_ino, after.st_size,
-                after.st_mtime_ns, after.st_ctime_ns),
+            (
+                before.st_dev,
+                before.st_ino,
+                before.st_size,
+                before.st_mtime_ns,
+                before.st_ctime_ns,
+            )
+            == (
+                after.st_dev,
+                after.st_ino,
+                after.st_size,
+                after.st_mtime_ns,
+                after.st_ctime_ns,
+            ),
             "file changed during audit",
         )
     return {
-        **result, "sha256": expected, "audit_only": True,
-        "source_provenance_verified": False, "load_authorized": False,
+        **result,
+        "sha256": expected,
+        "audit_only": True,
+        "source_provenance_verified": False,
+        "load_authorized": False,
         "physical": False,
     }
 
