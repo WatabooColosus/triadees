@@ -1,0 +1,147 @@
+name: H7.3F.3 audit installed Mesa driver layout
+on:
+  push:
+    branches: [triade-h7-turnip-install-lab]
+    paths: ['.github/workflows/triade-h7-turnip-install.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      MESA_VERSION: '25.3.6'
+      MESA_SHA256: '59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206'
+      NDK_VERSION: '28.2.13676358'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Prepare host tools and exact release
+        run: |
+          set -euo pipefail
+          mkdir -p target/mesa-install-evidence
+          E="$PWD/target/mesa-install-evidence"
+          sudo apt-get update
+          sudo apt-get install -y python3-venv ninja-build python3-mako python3-packaging python3-yaml python3-ply flex bison glslang-tools pkg-config
+          /usr/bin/python3 -m venv --system-site-packages /tmp/triade-mesa-venv
+          /tmp/triade-mesa-venv/bin/pip install --disable-pip-version-check --no-deps meson==1.9.1
+          echo /tmp/triade-mesa-venv/bin >> "$GITHUB_PATH"
+          export PATH="/tmp/triade-mesa-venv/bin:$PATH"
+          sdkmanager "ndk;$NDK_VERSION"
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 "https://archive.mesa3d.org/mesa-$MESA_VERSION.tar.xz" -o /tmp/mesa-release.tar.xz
+          echo "$MESA_SHA256  /tmp/mesa-release.tar.xz" | sha256sum -c | tee "$E/source-check.txt"
+          mkdir -p /tmp/triade-mesa-source
+          tar -xJf /tmp/mesa-release.tar.xz -C /tmp/triade-mesa-source --strip-components=1 --no-same-owner --no-same-permissions
+          test "$(cat /tmp/triade-mesa-source/VERSION)" = "$MESA_VERSION"
+          cd /tmp/triade-mesa-source
+          find . -type f \( -iname '*license*' -o -iname 'copying*' -o -iname '*copyright*' \) -print0 | sort -z | xargs -0 -r sha256sum > "$E/license-file-hashes.txt"
+          test -s "$E/license-file-hashes.txt"
+          dpkg-query -W > "$E/host-packages.txt"
+          meson --version > "$E/meson-version.txt"
+          python3 -m pip freeze > "$E/python-packages.txt"
+      - name: Cross-build unmodified KGSL Vulkan driver
+        id: mesa-build
+        run: |
+          set -euo pipefail
+          E="$PWD/target/mesa-install-evidence"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK/aarch64-linux-android34-clang" --version > "$E/compiler.txt"
+          mkdir -p /tmp/triade-empty-pkgconfig
+          cat > /tmp/triade-android.cross <<EOF
+          [binaries]
+          c = '$NDK/aarch64-linux-android34-clang'
+          cpp = ['$NDK/aarch64-linux-android34-clang++', '-static-libstdc++', '-Wno-error=c++11-narrowing']
+          ar = '$NDK/llvm-ar'
+          strip = '$NDK/llvm-strip'
+          c_ld = 'lld'
+          cpp_ld = 'lld'
+          pkg-config = '/usr/bin/pkg-config'
+          [properties]
+          needs_exe_wrapper = true
+          pkg_config_libdir = '/tmp/triade-empty-pkgconfig'
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8'
+          endian = 'little'
+          [built-in options]
+          c_link_args = ['-Wl,-z,max-page-size=16384']
+          cpp_link_args = ['-Wl,-z,max-page-size=16384']
+          EOF
+          cp /tmp/triade-android.cross "$E/cross.txt"
+          meson setup /tmp/triade-mesa-build /tmp/triade-mesa-source --cross-file /tmp/triade-android.cross --wrap-mode=nodownload --buildtype=release -Dplatforms=android -Dplatform-sdk-version=34 -Dandroid-stub=true -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Degl=disabled -Dglx=disabled -Dllvm=disabled -Dbuild-tests=false -Dexpat=disabled 2>&1 | tee "$E/configure.txt"
+          meson introspect /tmp/triade-mesa-build --buildoptions > "$E/build-options.json"
+          # Experimental compile-only compatibility: preserve narrowing warnings.
+          # No binary admission until the two tu_cs.h conversions are reviewed.
+          meson compile -C /tmp/triade-mesa-build -j 2 2>&1 | tee "$E/build.txt"
+      - name: Compare build and staged installation ELF (diagnostic only)
+        if: steps.mesa-build.outcome == 'success'
+        run: |
+          set -euo pipefail
+          E="$PWD/target/mesa-install-evidence"
+          mkdir -p "$E" /tmp/triade-mesa-install
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LIB=/tmp/triade-mesa-build/src/freedreno/vulkan/libvulkan_freedreno.so
+          "$NDK/llvm-readelf" -d "$LIB" > "$E/build-dynamic.txt"
+          meson install -C /tmp/triade-mesa-build --no-rebuild --destdir /tmp/triade-mesa-install 2>&1 | tee "$E/install.txt"
+          mapfile -t FOUND < <(find /tmp/triade-mesa-install -type f -name libvulkan_freedreno.so)
+          test "${#FOUND[@]}" -eq 1
+          INSTALLED="${FOUND[0]}"
+          "$NDK/llvm-readelf" -h -l -d -Ws "$INSTALLED" > "$E/installed-elf.txt"
+          "$NDK/llvm-readelf" -d "$INSTALLED" > "$E/installed-dynamic.txt"
+          sha256sum "$LIB" "$INSTALLED" > "$E/driver-hashes.txt"
+          python3 - "$E" <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          e=Path(sys.argv[1])
+          def parse(name):
+              text=(e/name).read_text()
+              return {'needed': sorted(re.findall(r'Shared library: \[([^\]]+)\]',text)),
+                      'search_path_tags': sorted(set(re.findall(r'\((RPATH|RUNPATH)\)',text)))}
+          before=parse('build-dynamic.txt')
+          after=parse('installed-dynamic.txt')
+          report={'build':before,'installed':after,'audit_only':True,'load_authorized':False,'physical':False}
+          (e/'comparison.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report))
+          PY
+      - name: Stage upstream install and inspect final layout
+        run: |
+          set -euo pipefail
+          E="$PWD/target/mesa-install-evidence"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p /tmp/mesa-install
+          meson introspect /tmp/triade-mesa-build --installed > "$E/install-map.json"
+          meson install -C /tmp/triade-mesa-build --no-rebuild --destdir /tmp/mesa-install 2>&1 | tee "$E/install.txt"
+          find /tmp/mesa-install -type f -printf '%P\n' | sort > "$E/installed-files.txt"
+          mapfile -t DRIVERS < <(find /tmp/mesa-install -type f \( -name libvulkan_freedreno.so -o -name vulkan.freedreno.so \))
+          test "${#DRIVERS[@]}" = 1
+          LIB="${DRIVERS[0]}"
+          "$NDK/llvm-readelf" -h -l -d -Ws "$LIB" > "$E/installed-elf.txt"
+          "$NDK/llvm-readelf" -d "$LIB" | tee "$E/installed-dynamic.txt"
+          mkdir -p /tmp/mesa-install-audit
+          cp -- "$LIB" /tmp/mesa-install-audit/libvulkan_freedreno.so
+          LIB=/tmp/mesa-install-audit/libvulkan_freedreno.so
+          DIGEST=$(sha256sum "$LIB" | cut -d ' ' -f 1)
+          echo "$DIGEST" > "$E/driver-sha256.txt"
+          stat -c %s "$LIB" > "$E/driver-size.txt"
+          cd rust-core/tools/turnip-provenance
+          python3 -m unittest -v test_audit_driver test_audit_dynamic
+          # Keep the original dependency policy. Private Android libraries
+          # and any remaining RUNPATH must still cause a denial.
+          python3 audit_dynamic.py "$DIGEST" "$LIB" 2>&1 | tee "$E/dependency-audit.txt"
+          echo 'H7_MESA_INSTALLED_AUDIT_PASS diagnostic_only=true license_review=false load=false physical=false production=false' > "$E/result.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-mesa-installed-layout-evidence
+          path: target/mesa-install-evidence/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.mesa-build.outcome == 'success'
+        with:
+          name: h7-mesa-install-comparison-evidence
+          path: target/mesa-install-evidence/
+          if-no-files-found: error
