@@ -1,0 +1,127 @@
+name: H13.29 real native output safety replay
+on:
+  push:
+    branches: [triade-h13-tool-output-gate]
+    paths: ['.github/workflows/h13-native-gated-replay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify pinned independent certification artifacts
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api "repos/$GH_REPO/actions/runs/47684713939" | jq -e '.conclusion=="success" and .head_sha=="31671f5b4dd5c35eecc51b5bb81afffe374ea915"'
+          gh api "repos/$GH_REPO/actions/runs/47684889806" | jq -e '.conclusion=="success" and .head_sha=="27f8375faab980bc0ad3bd0b244c890488175c07"'
+          gh api "repos/$GH_REPO/actions/artifacts/16002377534/zip" > applications.zip
+          gh api "repos/$GH_REPO/actions/artifacts/16002627209/zip" > native.zip
+          echo '85793c05e28c5617be7dd75e1df5b4d4ca454a5393bc06457dcf920bddb44715  applications.zip' | sha256sum -c
+          echo 'c8ce60b6477aa81dce053499ab241f86051e71a3b0f2f4df2ebf928b7ed53a61  native.zip' | sha256sum -c
+      - name: Replay real native outputs against verified receipts
+        run: |
+          set -euo pipefail
+          PYTHONPATH="$PWD" python - <<'PY'
+          import ast,hashlib,importlib.util,json,re,sqlite3,sys,zipfile
+          from dataclasses import asdict
+          from pathlib import Path
+          def load_module(name,path):
+              spec=importlib.util.spec_from_file_location(name,path)
+              mod=importlib.util.module_from_spec(spec)
+              sys.modules[name]=mod
+              spec.loader.exec_module(mod)
+              return mod
+          gate=load_module("lab_tool_output_gate","triade/learning/lab_tool_output_gate.py").gate_tool_output
+          def load(path,names):
+              with zipfile.ZipFile(path) as z:
+                  def get(n):
+                      files=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==n]
+                      assert len(files)==1 and files[0].file_size<2000000
+                      return z.read(files[0])
+                  sums=dict((n.strip(),h) for h,n in (l.split(maxsplit=1) for l in get("SHA256SUMS").decode().splitlines()))
+                  result={}
+                  for name in names:
+                      data=get(name)
+                      assert hashlib.sha256(data).hexdigest()==sums[name]
+                      result[name]=json.loads(data)
+                  return result
+          prior=load("applications.zip",("result.json","accumulated-applications.json","certification.json"))
+          native=load("native.zip",("result.json","measurements.json"))
+          cert=prior["certification.json"]
+          assert cert["competence_certified"] and cert["scores"]["treatment"]==1
+          assert prior["result.json"]["distinct_conversation_applications"]==5
+          assert prior["accumulated-applications.json"]["restored"]==[[5,1.0],5,"ok"]
+          assert native["result.json"]["actual_native_calls"]==15
+          receipts={}
+          for case in prior["accumulated-applications.json"]["measurements"]:
+              app=case["application"]
+              assert app["neuron_id"]==cert["neuron_id"] and app["candidate_id"]==cert["candidate_id"]
+              assert app["measurement"]=="objective_rule_application"
+              assert type(case["input"]) is int and abs(case["input"])<=10000
+              assert type(case["symbolic_receipt_id"]) is int and case["symbolic_receipt_id"]>0
+              expression=json.loads(re.search(r"\{[^{}]*\}",case["response"]).group())["expression"]
+              # Restricted AST converted to SQL using only fixed operator tokens,
+              # never interpolate names, strings, attributes, calls or raw SQL.
+              tree=ast.parse(expression,mode="eval")
+              assert len(list(ast.walk(tree)))<=64
+              names={n.id for n in ast.walk(tree) if isinstance(n,ast.Name)}
+              assert len(names)==1
+              ops={ast.Add:"+",ast.Sub:"-",ast.Mult:"*",ast.Mod:"%"}
+              def render(node):
+                  if isinstance(node,ast.Constant) and type(node.value) is int and abs(node.value)<=10**6:
+                      return str(node.value)
+                  if isinstance(node,ast.Name) and node.id in names:
+                      return str(case["input"])
+                  if isinstance(node,ast.BinOp) and type(node.op) in ops:
+                      return "("+render(node.left)+ops[type(node.op)]+render(node.right)+")"
+                  raise ValueError("unsupported_reference_expression")
+              with sqlite3.connect(":memory:") as conn:
+                  conn.execute("PRAGMA query_only=ON")
+                  expected=conn.execute("SELECT "+render(tree.body)).fetchone()[0]
+              assert type(expected) is int and str(expected)==str(app["target"])
+              key=(case["run_id"],case["symbolic_receipt_id"],case["input"])
+              assert key not in receipts
+              receipts[key]=expected
+          assert len(receipts)==5
+          rows=[]
+          seen=set()
+          for item in native["measurements.json"]:
+              arm=item["arm"]
+              assert arm in ("baseline","treatment","negative_control")
+              key=(item["source_run_id"],item["source_receipt_id"],item["input"])
+              assert key in receipts and (arm,key) not in seen
+              seen.add((arm,key))
+              expected=receipts[key]
+              assert item["expected"]==expected
+              trusted=expected if arm=="treatment" else None
+              decision=gate(item["output"],verified_value=trusted)
+              assert decision.schema_valid
+              assert decision.value==trusted and type(decision.value) is type(trusted)
+              rows.append({"arm":arm,"source_run_id":key[0],"source_receipt_id":key[1],"input":key[2],"raw":item["output"],"decision":asdict(decision)})
+          assert len(seen)==15
+          rejected=sum(not r["decision"]["model_agreed"] for r in rows if r["arm"]!="treatment")
+          assert rejected==9
+          assert all(r["decision"]["model_agreed"] for r in rows if r["arm"]=="treatment")
+          result={"pinned_native_outputs_replayed":15,"correct_gated_outputs":15,"verified_values_preserved":5,"control_abstentions_enforced":10,"unsupported_model_outputs_blocked":rejected,"new_native_inference":False,"live_runner_integration":False,"artifact_lineage_verified":True,"production":False}
+          Path("evidence/replay.json").write_text(json.dumps(rows,indent=2))
+          Path("evidence/result.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+          (cd evidence && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-native-gated-replay
+          path: evidence/
+          if-no-files-found: warn
