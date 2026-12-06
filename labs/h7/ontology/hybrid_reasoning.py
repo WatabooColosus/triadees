@@ -1,6 +1,5 @@
 """Bounded hybrid reasoning fixture: ontology truth and neural text are separate."""
 import hashlib
-import json
 import re
 import subprocess
 from pathlib import Path
