@@ -69,6 +69,11 @@ jobs:
               with sqlite3.connect(db) as conn:
                   conn.execute("CREATE TABLE learning_queue(candidate_id TEXT,content TEXT,source_ref TEXT,verification_notes TEXT,domain TEXT,status TEXT,risk_level TEXT,confidence REAL,updated_at TEXT)")
                   conn.execute("INSERT INTO learning_queue VALUES(?,?,?,?,?,?,?,?,?)",("fixture",content,str(observation),"{}","ledger_integrity","internally_checked","low",0.9,"2026-12-06"))
+              # Smoke-test the extraction syntax before measuring competence.
+              pattern=r"\b[a-zA-Z_]\w*\s*=\s*([a-zA-Z0-9_()+*%/\s-]+)\."
+              assert re.findall(pattern,"demo: answer=(n+2)*3. Observed.")==["(n+2)*3"]
+              assert len(re.findall(pattern,"a=x+1. b=x+2."))==2
+              assert not re.findall(pattern,"No equation.")
               formed=form_candidate({"name":"Rule transfer fixture","mission":"Evaluar una regla aritmética verificable en casos independientes de entrenamiento y aplicación.","domain":"ledger_integrity"})
               curriculum=admission_curriculum(db,"fixture",formed["creator_spec"])
               original=json.loads(Path("evidence/qwen-curriculum.json").read_text())
@@ -87,7 +92,7 @@ jobs:
                   assert hashlib.sha256(match.content.encode()).hexdigest()==match.content_hash
                   # A narrow grammar extracts an expression from authorized data;
                   # neither the expected value nor the test fixture's rule is passed in.
-                  expressions=re.findall(r"\\b[a-zA-Z_]\\w*\\s*=\\s*([a-zA-Z0-9_()+*%/\\s-]+)\\.",match.content)
+                  expressions=re.findall(pattern,match.content)
                   if len(expressions)!=1:
                       return {**result,"status":"AMBIGUOUS"}
                   expression=expressions[0].strip()
