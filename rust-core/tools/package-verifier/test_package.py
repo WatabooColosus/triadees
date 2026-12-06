@@ -40,16 +40,16 @@ class PackageTest(unittest.TestCase):
             badging = (
                 "package: name='"
                 + PACKAGE
-                + "'\n"
+                + "' versionCode='2'\n"
                 + "\n".join("uses-permission: name='" + p + "'" for p in PERMS)
             )
             with patch(
                 "verify_multimotor_package.command",
                 side_effect=[signature, badging, ":isolated_cpu :isolated_vulkan"],
             ):
-                self.assertEqual(
-                    verify(archive, expected, root)["physical_test"], "NOT_RUN"
-                )
+                result = verify(archive, expected, root)
+                self.assertEqual(result["physical_test"], "NOT_RUN")
+                self.assertEqual(result["version_code"], 2)
             with self.assertRaises(ValueError):
                 verify(archive, "0" * 64, root)
             for outputs in (
