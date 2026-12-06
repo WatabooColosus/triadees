@@ -105,7 +105,21 @@ impl EvidenceRegistry{
         // require >=15% latency benefit and measured RSS budget. RSS does not
         // capture all accelerator memory; runtime governor remains mandatory.
         if sample.power==Power::Battery{return Ok(cpu.clone());}
+        let baseline=self.latest.iter().find(|b|b.stage==Stage::Inference&&b.key==cpu.key)
+            .ok_or(Reject::NoBaseline)?;
+        let medians=|b:&Batch|{
+            let mut by_case=[[0u64;3];4];
+            for t in &b.trials{by_case[t.case as usize][t.repetition as usize]=t.elapsed_ms;}
+            for group in &mut by_case{group.sort_unstable();}
+            by_case.map(|group|group[1])
+        };
+        let cpu_cases=medians(baseline);
+        // Every case must improve. A global median can conceal a slow or
+        // incompatible workload. Only complete, already validated batches
+        // enter this closure; compute evidence never reaches it.
         Ok(candidates.iter().filter(|a|a.key.engine!=Engine::Cpu&&a.median_ms*100<=cpu.median_ms*85)
+            .filter(|a|self.latest.iter().find(|b|b.stage==Stage::Inference&&b.key==a.key)
+                .is_some_and(|b|medians(b).iter().zip(cpu_cases).all(|(gpu,cpu)|gpu*100<=cpu*85)))
             .min_by_key(|a|(a.median_ms,a.peak_rss_mib)).unwrap_or(cpu).clone())
     }
 }
@@ -142,6 +156,22 @@ mod tests{
         r.record(failed).unwrap();
         assert_eq!(select(&r,sample()),Engine::Cpu);
         assert_eq!(r.record(batch(gpu,500,20)),Err(Reject::Older));
+    }
+    #[test]
+    fn global_median_cannot_hide_case_regression(){
+        let cpu=key(Engine::Cpu,Environment::PhysicalDevice);
+        let gpu=key(Engine::VulkanSystem,Environment::PhysicalDevice);
+        let mut r=EvidenceRegistry::default();
+        r.record(batch(cpu.clone(),1000,10)).unwrap();
+        let mut mixed=batch(gpu.clone(),600,20);
+        for t in mixed.trials.iter_mut().filter(|t|t.case==3){t.elapsed_ms=1100;}
+        r.record(mixed).unwrap();
+        let keys=[cpu.clone(),gpu.clone()];
+        assert_eq!(r.recommend(&cpu.context,&keys,100,sample(),true,false).unwrap().key.engine,Engine::Cpu);
+        r.record(batch(gpu.clone(),850,30)).unwrap();
+        assert_eq!(r.recommend(&cpu.context,&keys,100,sample(),true,false).unwrap().key.engine,Engine::VulkanSystem);
+        r.record(batch(gpu.clone(),851,40)).unwrap();
+        assert_eq!(r.recommend(&cpu.context,&keys,100,sample(),true,false).unwrap().key.engine,Engine::Cpu);
     }
     #[test]
     fn mismatch_duplicates_and_resources(){
