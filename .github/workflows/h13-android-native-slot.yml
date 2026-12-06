@@ -1,0 +1,109 @@
+name: H13.38 Android ARM64 Rust-owned native Qwen laboratory bundle
+on:
+  push:
+    branches: [triade-h13-rust-native-worker]
+    paths: ['.github/workflows/h13-android-native-slot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: android-actions/setup-android@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify exact Linux-certified source
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api "repos/$GH_REPO/actions/runs/47686887082" | jq -e '.conclusion=="success" and .head_sha=="b46912fc92b8cd50a924f8ae7228d94617192d73"'
+          gh api "repos/$GH_REPO/actions/artifacts/16003272493/zip" > host.zip
+          echo '12b96709cba7128c22e205dc5e7dcf1c445bd93c8fabb7323de34bd817034bfd  host.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("host.zip") as z:
+              def get(n):
+                  entries=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==n]
+                  assert len(entries)==1 and entries[0].file_size<2000000
+                  return z.read(entries[0])
+              sums=dict((n.strip(),h) for h,n in (l.split(maxsplit=1) for l in get("SHA256SUMS").decode().splitlines()))
+              for name in ("result.json","generate-extended.cpp","native-launcher.rs","upstream-commit.txt"):
+                  data=get(name)
+                  assert hashlib.sha256(data).hexdigest()==sums[name]
+                  Path("evidence/"+("host-result.json" if name=="result.json" else name)).write_bytes(data)
+              r=json.loads(get("result.json"))
+              assert r["actual_qwen_inference"] and r["lock_observed_with_loaded_model"] and r["slot_released_after_generation"]
+          PY
+          git init llama
+          git -C llama remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C llama fetch --depth=1 origin refs/tags/b7944
+          git -C llama checkout --detach FETCH_HEAD
+          test "$(git -C llama rev-parse HEAD)" = "$(cat evidence/upstream-commit.txt)"
+          cp llama/LICENSE evidence/LLAMA-LICENSE.txt
+          cp evidence/generate-extended.cpp llama/triade-generate.cpp
+          printf '\nadd_executable(triade-generate triade-generate.cpp)\ntarget_link_libraries(triade-generate PRIVATE llama)\n' >> llama/CMakeLists.txt
+      - name: Cross compile ARM64 CPU worker and Rust launcher
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-34 -DANDROID_STL=c++_static -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=OFF -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+          cmake --build build --target triade-generate -j 2
+          test "$(find build -type f -name triade-generate -executable | wc -l)" -eq 1
+          cp "$(find build -type f -name triade-generate -executable)" evidence/triade-generate
+          rustup toolchain install 1.90.0 --profile minimal
+          rustup target add --toolchain 1.90.0 aarch64-linux-android
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("evidence/native-launcher.rs")
+          s=p.read_text()
+          old='Command::new("/tmp/triade-generate").arg(env!("TRIADE_MODEL"))'
+          assert s.count(old)==1
+          s=s.replace(old,'Command::new("./triade-generate").arg("./qwen.gguf")')
+          Path("evidence/android-launcher.rs").write_text(s)
+          PY
+          rustc +1.90.0 --edition=2021 --target aarch64-linux-android -C opt-level=2 -C linker="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang" -C link-arg=-Wl,-z,max-page-size=16384 evidence/android-launcher.rs -o evidence/triade-native-launcher
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          for name in ("triade-generate","triade-native-launcher"):
+              elf=subprocess.check_output(["readelf","-W","-h","-l","-d","evidence/"+name],text=True)
+              Path("evidence/"+name+".elf.txt").write_text(elf)
+              assert "AArch64" in elf and "ELF64" in elf
+              assert "/system/bin/linker64" in elf
+              assert "libvulkan.so" not in elf and "TEXTREL" not in elf
+              segments=[l.split() for l in elf.splitlines() if l.strip().startswith("LOAD ")]
+              assert segments and all(int(l[-1],16)>=16384 for l in segments)
+              assert all(not ("W" in "".join(l[6:-1]) and "E" in "".join(l[6:-1])) for l in segments)
+          PY
+          cat > evidence/run-lab.sh <<'SH'
+          #!/system/bin/sh
+          set -eu
+          umask 077
+          cd "$(dirname "$0")"
+          [ "$(uname -m)" = aarch64 ] || exit 2
+          sha256sum -c SHA256SUMS
+          echo '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  qwen.gguf' | sha256sum -c
+          [ "$#" -eq 1 ] || exit 2
+          [ "$1" = "--lab-confirm" ] || exit 2
+          chmod 700 triade-generate triade-native-launcher
+          printf G | timeout 90s ./triade-native-launcher "$PWD/native.slot"
+          SH
+          chmod 700 evidence/run-lab.sh
+          sh -n evidence/run-lab.sh
+          printf '%s\n' '{"android_arm64_cross_compile":"PASS","api":34,"backend":"cpu","model_included":false,"android_runtime":false,"physical_gpu":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum triade-generate triade-native-launcher run-lab.sh generate-extended.cpp android-launcher.rs host-result.json result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-android-native-slot
+          path: evidence/
+          if-no-files-found: warn
