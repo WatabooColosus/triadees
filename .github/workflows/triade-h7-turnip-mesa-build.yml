@@ -78,6 +78,7 @@ jobs:
           # No binary admission until the two tu_cs.h conversions are reviewed.
           meson compile -C /tmp/triade-mesa-build -j 2 2>&1 | tee "$E/build.txt"
       - name: Compare build and staged installation ELF (diagnostic only)
+        id: mesa-install
         if: steps.mesa-build.outcome == 'success'
         run: |
           set -euo pipefail
@@ -107,14 +108,17 @@ jobs:
           (e/'comparison.json').write_text(json.dumps(report,indent=2)+'\n')
           print(json.dumps(report))
           PY
-      - name: Inspect exact driver bytes without execution
-        if: always() && steps.mesa-build.outcome == 'success'
+      - name: Inspect exact staged installation bytes without execution
+        if: steps.mesa-install.outcome == 'success'
         run: |
           set -euo pipefail
           E="$PWD/target/mesa-evidence"
           NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          LIB=/tmp/triade-mesa-build/src/freedreno/vulkan/libvulkan_freedreno.so
+          mapfile -t FOUND < <(find /tmp/triade-mesa-install -type f -name libvulkan_freedreno.so)
+          test "${#FOUND[@]}" -eq 1
+          LIB="${FOUND[0]}"
           test -f "$LIB" && test ! -L "$LIB"
+          printf "%s\n" "staged-installation" > "$E/binary-stage.txt"
           "$NDK/llvm-readelf" -h -l -d -Ws "$LIB" > "$E/elf.txt"
           DIGEST=$(sha256sum "$LIB" | cut -d ' ' -f 1)
           echo "$DIGEST" > "$E/driver-sha256.txt"
