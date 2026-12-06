@@ -1,0 +1,65 @@
+name: H7.3F.8.2 exact Mesa public ATrace patch candidate
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/triade-h7-mesa-public-trace-patch.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  patch-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify release and generate narrowly scoped source diff
+        run: |
+          set -euo pipefail
+          mkdir -p evidence /tmp/mesa-src
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 https://archive.mesa3d.org/mesa-25.3.6.tar.xz -o /tmp/mesa.tar.xz
+          echo '59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206  /tmp/mesa.tar.xz' | sha256sum -c
+          tar -xJf /tmp/mesa.tar.xz -C /tmp/mesa-src --strip-components=1 --no-same-owner --no-same-permissions
+          test "$(cat /tmp/mesa-src/VERSION)" = 25.3.6
+          python3 - <<'PY'
+          import difflib,hashlib,json,re
+          from pathlib import Path
+          relative='src/util/perf/cpu_trace.h'
+          p=Path('/tmp/mesa-src')/relative
+          raw=p.read_bytes()
+          before=raw.decode('utf-8')
+          after=before
+          replacements=[
+              ('#include <cutils/trace.h>','#include <android/trace.h>',1),
+              ('atrace_begin(ATRACE_TAG_GRAPHICS, name)','ATrace_beginSection(name)',2),
+              ('atrace_end(ATRACE_TAG_GRAPHICS)','ATrace_endSection()',1),
+              ('atrace_init();','/* Public ATrace has no explicit initialization API. */',1)]
+          counts=[]
+          for old,new,n in replacements:
+              found=after.count(old)
+              assert found==n,(old,found,n)
+              after=after.replace(old,new)
+              counts.append({'old':old,'new':new,'count':found})
+          assert not re.search(r'\b(?:atrace_begin|atrace_end|atrace_init|atrace_get_enabled_tags)\s*\(',after)
+          assert 'ATrace_beginSection' in after and 'ATrace_endSection' in after
+          diff=''.join(difflib.unified_diff(before.splitlines(keepends=True),after.splitlines(keepends=True),fromfile='a/'+relative,tofile='b/'+relative))
+          assert diff
+          Path('evidence/public-trace.patch').write_text(diff)
+          Path('evidence/upstream-header.txt').write_bytes(raw)
+          Path('evidence/patched-header.txt').write_text(after)
+          # Do not change paired begin/end callsites or add independent enable guards.
+          # Public app tracing is NOT equivalent to the private GRAPHICS tag.
+          report={'source_version':'25.3.6','file':relative,'before_sha256':hashlib.sha256(raw).hexdigest(),'after_sha256':hashlib.sha256(after.encode()).hexdigest(),'replacements':counts,'category_equivalence':False,'same_thread_pairing_requires_review':True,'runtime_trace_tested':False,'mesa_compiled':False,'audit_only':True,'load_authorized':False,'physical':False,'production':False}
+          Path('evidence/report.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(diff)
+          print(json.dumps(report))
+          PY
+          cd /tmp/mesa-src
+          git apply --check "$GITHUB_WORKSPACE/evidence/public-trace.patch"
+          git apply "$GITHUB_WORKSPACE/evidence/public-trace.patch"
+          cmp src/util/perf/cpu_trace.h "$GITHUB_WORKSPACE/evidence/patched-header.txt"
+          echo H7_TRACE_PATCH_SOURCE_ONLY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-mesa-public-trace-patch-evidence
+          path: evidence/
+          if-no-files-found: error
