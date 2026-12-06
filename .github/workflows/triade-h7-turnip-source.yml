@@ -1,0 +1,56 @@
+name: H7.3A Turnip loader dependency audit
+on:
+  push:
+    branches: [triade-h7-turnip-source-lab]
+    paths: ['.github/workflows/triade-h7-turnip-source.yml','docs/TRIADE_H7_TURNIP_SOURCE.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Retrieve exact source and dependency
+        run: |
+          set -euo pipefail
+          mkdir -p target/turnip-loader/source target/turnip-loader/evidence
+          git -C target/turnip-loader/source init -q
+          git -C target/turnip-loader/source fetch --depth=1 https://github.com/bylaws/libadrenotools.git 8fae8ce254dfc1344527e05301e43f37dea2df80
+          git -C target/turnip-loader/source checkout --detach FETCH_HEAD
+          test "$(git -C target/turnip-loader/source rev-parse HEAD)" = 8fae8ce254dfc1344527e05301e43f37dea2df80
+          test "$(git -C target/turnip-loader/source ls-tree HEAD lib/linkernsbypass | awk '{print $3}')" = aa3975893d83ef1bc84c321ec60c65fbf1287887
+          git -C target/turnip-loader/source submodule update --init --depth 1
+          test "$(git -C target/turnip-loader/source/lib/linkernsbypass rev-parse HEAD)" = aa3975893d83ef1bc84c321ec60c65fbf1287887
+          git -C target/turnip-loader/source submodule status > target/turnip-loader/evidence/submodules.txt
+          git -C target/turnip-loader/source rev-parse HEAD > target/turnip-loader/evidence/source-revision.txt
+          find target/turnip-loader/source -iname 'license*' -type f -print > target/turnip-loader/evidence/license-paths.txt
+          test -s target/turnip-loader/evidence/license-paths.txt
+      - name: Compile only ARM64 dependency in disposable CI
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          ROOT="$PWD/target/turnip-loader"
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          cmake -G Ninja -S "$ROOT/source" -B "$ROOT/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static -DBUILD_SHARED_LIBS=ON -DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384
+          cmake --build "$ROOT/build" --parallel 2
+          RE="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for name in adrenotools hook_impl main_hook file_redirect_hook gsl_alloc_hook; do
+            lib=$(find "$ROOT/build" -type f -name "lib$name.so" -print -quit)
+            test -n "$lib"
+            "$RE" -h -l -d --wide "$lib" > "$ROOT/evidence/$name-elf.txt"
+            grep -F AArch64 "$ROOT/evidence/$name-elf.txt"
+            sha256sum "$lib" >> "$ROOT/evidence/build-hashes.txt"
+          done
+          # Only metadata is retained. No native loader or hook binaries are shipped.
+          echo 'H7_TURNIP_LOADER_BUILD_PASS compile_only=true driver_bundled=false loader_executed=false physical=false production=false' > "$ROOT/evidence/result.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-turnip-loader-audit-only
+          path: target/turnip-loader/evidence/
+          if-no-files-found: error
