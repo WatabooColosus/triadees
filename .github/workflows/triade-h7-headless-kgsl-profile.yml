@@ -1,7 +1,7 @@
-name: H7.3F.9.1 corrected headless KGSL build experiment
+name: H7 public ATrace integration experiment
 on:
   push:
-    branches: [triade-h7-ndk-dependency-lab]
+    branches: [triade-h7-trace-integration-lab]
     paths: ['.github/workflows/triade-h7-headless-kgsl-profile.yml']
   workflow_dispatch:
 permissions:
@@ -62,6 +62,52 @@ jobs:
           # Preserve the actual configuration rules instead of patching out the guard.
           sed -n '850,930p' /tmp/mesa-src/meson.build > evidence/android-platform-guard.txt
           grep -n -E 'with_platform_android|android_stub|with_android_stub|with_freedreno_kgsl|with_kgsl' /tmp/mesa-src/meson.build /tmp/mesa-src/src/freedreno/vulkan/meson.build > evidence/android-build-conditions.txt || true
+          # Integrate only the public tracing API; the baseline above stays untouched.
+          # This is an audit-only experiment, not a driver admission decision.
+          python3 - <<'PY'
+          import difflib
+          import re
+          from pathlib import Path
+          p = Path('/tmp/mesa-src/src/util/perf/cpu_trace.h')
+          old = p.read_text()
+          Path('evidence/cpu_trace-original.h').write_text(old)
+          if old.count('#include <cutils/trace.h>') != 1:
+              raise SystemExit('unexpected upstream trace header')
+          new = old.replace('#include <cutils/trace.h>', '#include <android/trace.h>')
+          changes = {}
+          for private, public in (
+              ('atrace_begin', 'ATrace_beginSection'),
+              ('atrace_end', 'ATrace_endSection'),
+              ('atrace_is_tag_enabled', 'ATrace_isEnabled'),
+          ):
+              if private == 'atrace_begin':
+                  pattern = r'\batrace_begin\(\s*ATRACE_TAG_GRAPHICS\s*,\s*'
+                  replacement = public + '('
+              else:
+                  pattern = r'\b' + private + r'\(\s*ATRACE_TAG_GRAPHICS\s*\)'
+                  replacement = public + '()'
+              new, count = re.subn(pattern, replacement, new)
+              changes[private] = count
+          if changes['atrace_begin'] == 0 or changes['atrace_end'] == 0:
+              raise SystemExit(f'unexpected upstream trace calls: {changes}')
+          if re.search(r'\batrace_[a-zA-Z0-9_]+\s*\(', new):
+              raise SystemExit('unmapped private trace call; manual review required')
+          Path('evidence/cpu_trace-public.diff').write_text(''.join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), fromfile='upstream/cpu_trace.h', tofile='experimental/cpu_trace.h')))
+          p.write_text(new)
+          print(changes)
+          PY
+          # API 34 has public ATrace in libandroid. Link explicitly, without private shims.
+          # Use linker push/pop state so the flag does not affect unrelated dependencies.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('/tmp/android.cross')
+          s = p.read_text()
+          needle = "'-Wl,-z,max-page-size=16384'"
+          if s.count(needle) != 2:
+              raise SystemExit('unexpected cross compiler link configuration')
+          p.write_text(s.replace(needle, needle + ", '-Wl,--push-state,--no-as-needed', '-landroid', '-Wl,--pop-state'"))
+          Path('evidence/cross-public-trace.txt').write_text(p.read_text())
+          PY
           meson setup /tmp/mesa-headless /tmp/mesa-src "${COMMON[@]}" -Dplatforms= -Dandroid-stub=false 2>&1 | tee evidence/headless-configure.txt
           cp /tmp/mesa-headless/compile_commands.json evidence/headless-commands.json
           cp /tmp/mesa-headless/meson-logs/meson-log.txt evidence/headless-meson-log.txt
@@ -78,7 +124,7 @@ jobs:
           Path('evidence/build-graph.json').write_text(json.dumps(report,indent=2)+'\n')
           print(json.dumps({k:v for k,v in report.items() if k not in ('removed','added')}))
           PY
-      - name: Build unmodified headless profile and inspect exact staged ELF
+      - name: Build experimental public-trace headless profile and inspect exact staged ELF
         run: |
           set -euo pipefail
           meson compile -C /tmp/mesa-headless -j 2 2>&1 | tee evidence/headless-build.txt
@@ -99,13 +145,13 @@ jobs:
           targets=['AHardwareBuffer_getNativeHandle','atrace_begin_body','atrace_end_body','atrace_get_enabled_tags','atrace_init','hw_get_module','property_get','sync_wait']
           remaining=[s for s in targets if re.search(r'\bUND\s+'+re.escape(s)+r'(?:@|\s|$)',t)]
           blocked=sorted(set(deps)&{'libcutils.so','libhardware.so'})
-          report={'profile':'android-arm64-api34-kgsl-no-platform','remaining_known_blocked_libraries':blocked,'remaining_known_unresolved_imports':remaining,'dependencies':deps,'status':'KNOWN_BLOCKERS_REMAIN' if blocked or remaining else 'KNOWN_BLOCKERS_ABSENT_REVIEW_REQUIRED','strict_admission_performed':False,'audit_only':True,'load_authorized':False,'physical':False,'production':False}
+          report={'profile':'android-arm64-api34-kgsl-no-platform-public-trace-experiment','remaining_known_blocked_libraries':blocked,'remaining_known_unresolved_imports':remaining,'dependencies':deps,'status':'KNOWN_BLOCKERS_REMAIN' if blocked or remaining else 'KNOWN_BLOCKERS_ABSENT_REVIEW_REQUIRED','strict_admission_performed':False,'audit_only':True,'load_authorized':False,'physical':False,'production':False}
           Path('evidence/result.json').write_text(json.dumps(report,indent=2)+'\n')
           print(json.dumps(report))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: h7-headless-kgsl-evidence
+          name: h7-public-trace-integration-evidence
           path: evidence/
           if-no-files-found: error
