@@ -1,0 +1,130 @@
+name: H13.39 Android ARM64 Vulkan Rust-owned Qwen laboratory bundle
+on:
+  push:
+    branches: [triade-h13-rust-vulkan-worker]
+    paths: ['.github/workflows/h13-android-vulkan-slot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: android-actions/setup-android@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify exact Linux-certified source
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api "repos/$GH_REPO/actions/runs/47686887082" | jq -e '.conclusion=="success" and .head_sha=="b46912fc92b8cd50a924f8ae7228d94617192d73"'
+          gh api "repos/$GH_REPO/actions/artifacts/16003272493/zip" > host.zip
+          echo '12b96709cba7128c22e205dc5e7dcf1c445bd93c8fabb7323de34bd817034bfd  host.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("host.zip") as z:
+              def get(n):
+                  entries=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==n]
+                  assert len(entries)==1 and entries[0].file_size<2000000
+                  return z.read(entries[0])
+              sums=dict((n.strip(),h) for h,n in (l.split(maxsplit=1) for l in get("SHA256SUMS").decode().splitlines()))
+              for name in ("result.json","generate-extended.cpp","native-launcher.rs","upstream-commit.txt"):
+                  data=get(name)
+                  assert hashlib.sha256(data).hexdigest()==sums[name]
+                  Path("evidence/"+("host-result.json" if name=="result.json" else name)).write_bytes(data)
+              r=json.loads(get("result.json"))
+              assert r["actual_qwen_inference"] and r["lock_observed_with_loaded_model"] and r["slot_released_after_generation"]
+          PY
+          git init llama
+          git -C llama remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C llama fetch --depth=1 origin refs/tags/b7944
+          git -C llama checkout --detach FETCH_HEAD
+          test "$(git -C llama rev-parse HEAD)" = "$(cat evidence/upstream-commit.txt)"
+          cp llama/LICENSE evidence/LLAMA-LICENSE.txt
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("evidence/generate-extended.cpp")
+          s=p.read_text()
+          assert s.count("mp.n_gpu_layers=0;")==1
+          s=s.replace("mp.n_gpu_layers=0;","mp.n_gpu_layers=99;")
+          Path("evidence/generate-vulkan.cpp").write_text(s)
+          PY
+          cp evidence/generate-vulkan.cpp llama/triade-generate.cpp
+          printf '\nadd_executable(triade-generate triade-generate.cpp)\ntarget_link_libraries(triade-generate PRIVATE llama)\n' >> llama/CMakeLists.txt
+      - name: Cross compile ARM64 Vulkan worker and Rust launcher
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          SYS="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          sudo apt-get update
+          sudo apt-get install -y glslc glslang-tools libvulkan-dev spirv-headers
+          git clone --depth=1 --branch v1.4.335 https://github.com/KhronosGroup/Vulkan-Headers.git vkheaders
+          git -C vkheaders rev-parse HEAD > evidence/vulkan-headers-commit.txt
+          mkdir -p third-party-include
+          cp -a vkheaders/include/vulkan vkheaders/include/vk_video third-party-include/
+          cp -a /usr/include/spirv third-party-include/
+          INCLUDE="$PWD/third-party-include"
+          printf '#include <vulkan/vulkan.hpp>\n#include <spirv/unified1/spirv.hpp>\n' | "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++" -std=c++17 -I"$INCLUDE" -x c++ -fsyntax-only -
+          dpkg-query -W spirv-headers glslc > evidence/shader-toolchain.txt
+          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-34 -DANDROID_STL=c++_static -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF -DGGML_VULKAN=ON -DCMAKE_CXX_FLAGS="-I$INCLUDE" -DVulkan_INCLUDE_DIR="$INCLUDE" -DVulkan_LIBRARY="$SYS/usr/lib/aarch64-linux-android/34/libvulkan.so" -DVulkan_GLSLC_EXECUTABLE="$(command -v glslc)" -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=OFF -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+          grep -Fx "GGML_VULKAN:BOOL=ON" build/CMakeCache.txt
+          cmake --build build --target triade-generate -j 2
+          test "$(find build -type f -name triade-generate -executable | wc -l)" -eq 1
+          cp "$(find build -type f -name triade-generate -executable)" evidence/triade-generate
+          rustup toolchain install 1.90.0 --profile minimal
+          rustup target add --toolchain 1.90.0 aarch64-linux-android
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("evidence/native-launcher.rs")
+          s=p.read_text()
+          old='Command::new("/tmp/triade-generate").arg(env!("TRIADE_MODEL"))'
+          assert s.count(old)==1
+          s=s.replace(old,'Command::new("./triade-generate").arg("./qwen.gguf")')
+          Path("evidence/android-launcher.rs").write_text(s)
+          PY
+          rustc +1.90.0 --edition=2021 --target aarch64-linux-android -C opt-level=2 -C linker="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang" -C link-arg=-Wl,-z,max-page-size=16384 evidence/android-launcher.rs -o evidence/triade-native-launcher
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          for name in ("triade-generate","triade-native-launcher"):
+              elf=subprocess.check_output(["readelf","-W","-h","-l","-d","evidence/"+name],text=True)
+              Path("evidence/"+name+".elf.txt").write_text(elf)
+              assert "AArch64" in elf and "ELF64" in elf
+              assert "/system/bin/linker64" in elf
+              assert "TEXTREL" not in elf
+              assert ("libvulkan.so" in elf)==(name=="triade-generate")
+              segments=[l.split() for l in elf.splitlines() if l.strip().startswith("LOAD ")]
+              assert segments and all(int(l[-1],16)>=16384 for l in segments)
+              assert all(not ("W" in "".join(l[6:-1]) and "E" in "".join(l[6:-1])) for l in segments)
+          PY
+          cat > evidence/run-lab.sh <<'SH'
+          #!/system/bin/sh
+          set -eu
+          umask 077
+          cd "$(dirname "$0")"
+          [ "$(uname -m)" = aarch64 ] || exit 2
+          sha256sum -c SHA256SUMS
+          echo '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  qwen.gguf' | sha256sum -c
+          [ "$#" -eq 1 ] || exit 2
+          [ "$1" = "--lab-confirm" ] || exit 2
+          chmod 700 triade-generate triade-native-launcher
+          printf G | timeout 90s ./triade-native-launcher "$PWD/native.slot"
+          SH
+          chmod 700 evidence/run-lab.sh
+          sh -n evidence/run-lab.sh
+          printf '%s\n' '{"android_arm64_cross_compile":"PASS","api":34,"backend":"system_vulkan_requested","model_included":false,"android_runtime":false,"physical_gpu":false,"offload_verified":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum triade-generate triade-native-launcher run-lab.sh generate-extended.cpp generate-vulkan.cpp android-launcher.rs host-result.json result.json vulkan-headers-commit.txt shader-toolchain.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-android-vulkan-slot
+          path: evidence/
+          if-no-files-found: warn
