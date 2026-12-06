@@ -1,0 +1,152 @@
+name: H13.3 extended context native Central shadow inference
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h13-native-context.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  hybrid:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify certified generation artifact and build real worker
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api "repos/$GH_REPO/actions/runs/47677586830" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/runs/47678941767" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/artifacts/15998204964/zip" > generation.zip
+          echo '537633eeb3bbe8ae3a1d8cd96d6644080dc5c652dee6dcecbe2813900f83ebf7  generation.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("generation.zip") as z:
+              def get(n):
+                  files=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==n]
+                  assert len(files)==1 and files[0].file_size<2000000
+                  return z.read(files[0])
+              assert json.loads(get("result.json"))["real_text_generation"]=="PASS"
+              sums=dict((n.strip(),h) for h,n in (l.split(maxsplit=1) for l in get("SHA256SUMS").decode().splitlines()))
+              data=get("generate.cpp")
+              assert hashlib.sha256(data).hexdigest()==sums["generate.cpp"]
+              Path("evidence/generate.cpp").write_bytes(data)
+              Path("evidence/upstream-commit.txt").write_bytes(get("upstream-commit.txt"))
+          PY
+          git init llama
+          git -C llama remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C llama fetch --depth=1 origin refs/tags/b7944
+          git -C llama checkout --detach FETCH_HEAD
+          test "$(git -C llama rev-parse HEAD)" = "$(cat evidence/upstream-commit.txt)"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("evidence/generate.cpp")
+          s=p.read_text()
+          for old,new in [
+              ("std::strlen(argv[2])>512","std::strlen(argv[2])>8192"),
+              ("limit>32","limit>128"),
+              ("cp.n_ctx=256;cp.n_batch=128;","cp.n_ctx=2048;cp.n_batch=2048;"),
+              ("std::vector<llama_token> tokens(128);","std::vector<llama_token> tokens(1920);"),
+              ("n>128","n>1920"),
+          ]:
+              assert s.count(old)==1,old
+              s=s.replace(old,new)
+          Path("evidence/generate-extended.cpp").write_text(s)
+          PY
+          cp evidence/generate-extended.cpp llama/triade-generate.cpp
+          printf '\nadd_executable(triade-generate triade-generate.cpp)\ntarget_link_libraries(triade-generate PRIVATE llama)\n' >> llama/CMakeLists.txt
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 4000000 https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf -o stories260K.gguf
+          echo '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b  stories260K.gguf' | sha256sum -c
+          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=OFF
+          cmake --build build --target triade-generate -j 2
+          mapfile -t workers < <(find build -type f -name triade-generate -executable)
+          test "${#workers[@]}" -eq 1
+          cp "${workers[0]}" /tmp/triade-generate
+      - name: Verify long context and full Central requests in shadow mode
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m pip check
+          PYTHONPATH="$PWD:$PWD/labs/h7/ontology" python - <<'PY'
+          import hashlib,json,re,subprocess,tempfile
+          from pathlib import Path
+          from native_lab_provider import NativeLabProvider,MODEL_NAME
+          from triade.models.ollama_client import ModelResult
+          from triade.core.runner import TriadeRunner
+          worker=Path("/tmp/triade-generate")
+          model=Path("stories260K.gguf").resolve()
+          digest=hashlib.sha256(worker.read_bytes()).hexdigest()
+          provider=NativeLabProvider(worker,model,digest)
+          assert provider._verified()
+          def infer(wire,limit):
+              assert 1<=len(wire.encode())<=8192 and 1<=limit<=128
+              assert provider._verified()
+              out=subprocess.run([str(worker),str(model),wire,str(limit)],capture_output=True,check=True,timeout=30)
+              assert len(out.stdout)<=270000
+              lines=out.stdout.decode("ascii").splitlines()
+              assert lines[0]=="TRIADE_GENERATION_V1" and 1<=len(lines)-2<=limit
+              assert lines[-1]==f"END {len(lines)-2}"
+              pieces=[]
+              for line in lines[1:-1]:
+                  m=re.fullmatch(r"TOKEN ([0-9]{1,10}) (-|[0-9a-f]{2,2048})",line)
+                  assert m and int(m[1])<=4294967295
+                  pieces.append(b"" if m[2]=="-" else bytes.fromhex(m[2]))
+              assert b"".join(pieces)
+              return {"prompt_bytes":len(wire.encode()),"prompt_sha256":hashlib.sha256(wire.encode()).hexdigest(),"tokens":len(pieces),"requested_tokens":limit,"status":"GENERATED_UNVERIFIED"}
+          long_prompt=("The little robot walked along the road. "*24)+"Once upon a time,"
+          assert len(long_prompt.encode())>512
+          extended=infer(long_prompt,128)
+          assert extended["prompt_bytes"]>512
+          invalid=subprocess.run([str(worker),str(model),"x"*8193,"16"],capture_output=True,timeout=5)
+          assert invalid.returncode==2 and not invalid.stdout
+          invalid=subprocess.run([str(worker),str(model),"Once upon a time","129"],capture_output=True,timeout=5)
+          assert invalid.returncode==2 and not invalid.stdout
+          class ShadowProvider(NativeLabProvider):
+              provider="native-gguf-shadow"
+              def generate(self,model,prompt,system=None,options=None,*,use_active_peft=False,response_format=None):
+                  wire=f"{system}\n\n{prompt}" if system else prompt
+                  record={"prompt_bytes":len(wire.encode()),"prompt_sha256":hashlib.sha256(wire.encode()).hexdigest(),"peft_requested":use_active_peft,"structured_requested":response_format is not None,"returned_to_central":False,"worker_called":False}
+                  self.attempts.append(record)
+                  if model==MODEL_NAME and response_format is None and not options and 1<=len(wire.encode())<=8192 and "\x00" not in wire:
+                      record["worker_called"]=True
+                      try:
+                          record.update(infer(wire,16))
+                      except (AssertionError,ValueError,OSError,subprocess.SubprocessError) as e:
+                          record["status"]="SHADOW_FAILED"
+                          record["error_type"]=type(e).__name__
+                  else:
+                      record["status"]="BLOCKED"
+                  # Shadow uses base fixture only, never claims PEFT or returns its text.
+                  return ModelResult(ok=False,text="",model=model,provider=self.provider,error="shadow_only")
+          shadow=ShadowProvider(worker,model,digest)
+          with tempfile.TemporaryDirectory(prefix="h13-shadow-") as d:
+              root=Path(d)
+              runner=TriadeRunner(db_path=root/"runtime.db",runs_dir=root/"runs",use_ollama=False)
+              runner.central.model_client=shadow
+              runner.central.central_model=MODEL_NAME
+              result=runner.run("Continúa una historia sobre un pequeño robot.",source="test",semantic_recall_enabled=False,propose_neurons=False)
+              path=Path(result["run_path"])
+              integrity=json.loads((path/"integrity.json").read_text())
+              assert integrity["closed"] is True and integrity["central_model_ok"] is False
+              assert shadow.attempts and all(not a["returned_to_central"] for a in shadow.attempts)
+              Path("evidence/shadow-attempts.json").write_text(json.dumps(shadow.attempts,indent=2))
+              assert any(a["status"]=="GENERATED_UNVERIFIED" and a["prompt_bytes"]>512 for a in shadow.attempts),shadow.attempts
+          Path("evidence/extended.json").write_text(json.dumps(extended,indent=2))
+          Path("evidence/result.json").write_text(json.dumps({"extended_context_fixture":"PASS","actual_central_shadow_inference":"PASS","input_limit_bytes":8192,"configured_context_tokens":2048,"generation_limit_tokens":128,"full_prompt_preserved":True,"peft_executed":False,"neural_output_returned_to_central":False,"semantic_quality_verified":False,"android_runtime":False,"production":False},indent=2))
+          PY
+          (cd evidence && sha256sum generate.cpp generate-extended.cpp extended.json shadow-attempts.json result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-native-context-shadow
+          path: evidence/
+          if-no-files-found: warn
