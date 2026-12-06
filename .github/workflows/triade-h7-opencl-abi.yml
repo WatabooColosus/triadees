@@ -1,0 +1,55 @@
+name: H7.2B OpenCL imported symbol contract
+on:
+  push:
+    branches: [triade-h7-opencl-abi-lab]
+    paths: ['rust-core/tools/opencl-abi/**','.github/workflows/triade-h7-opencl-abi.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  abi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Fetch exact certified build-only artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/WatabooColosus/triadees/actions/runs/47596192533 > /tmp/h7-run.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('/tmp/h7-run.json'))
+          assert r['head_sha']=='d42c5f9c8a4e418c3fc01d8ad7f71135c687e943' and r['conclusion']=='success'
+          PY
+          gh api repos/WatabooColosus/triadees/actions/artifacts/15964848319/zip > /tmp/h7-engine.zip
+          echo '5694ecaac95e123ee88faceb1f790dbe10f9bf127fae6ab75fa3a17f552dadb4  /tmp/h7-engine.zip' | sha256sum -c -
+          mkdir -p evidence
+          unzip -p /tmp/h7-engine.zip libtriade_llama_opencl_bridge.so > /tmp/engine.so
+          test -s /tmp/engine.so
+      - name: Extract imports and compile independent probe
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK/llvm-readelf" --wide --dyn-syms /tmp/engine.so > /tmp/engine-symbols.txt
+          "$NDK/llvm-readelf" -d /tmp/engine.so > evidence/engine-deps.txt
+          grep -F '[libOpenCL.so]' evidence/engine-deps.txt
+          python3 rust-core/tools/opencl-abi/generate_contract.py /tmp/engine-symbols.txt evidence/required_cl_symbols.h
+          "$NDK/aarch64-linux-android28-clang++" -std=c++17 -O2 -Wall -Wextra -Werror -static-libstdc++ -Wl,-z,max-page-size=16384 -I evidence rust-core/tools/opencl-abi/probe.cpp -ldl -o evidence/triade_opencl_abi_probe
+          "$NDK/llvm-readelf" -h -d evidence/triade_opencl_abi_probe > evidence/probe-elf.txt
+          grep -F 'AArch64' evidence/probe-elf.txt
+          if grep -F '[libOpenCL.so]' evidence/probe-elf.txt; then exit 1; fi
+          (cd evidence && sha256sum required_cl_symbols.h triade_opencl_abi_probe > SHA256SUMS.txt)
+          echo 'H7_OPENCL_ABI_PROBE_BUILD_PASS physical=false inference=false' > evidence/result.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-opencl-abi-probe-build-only
+          path: evidence/
+          if-no-files-found: error
