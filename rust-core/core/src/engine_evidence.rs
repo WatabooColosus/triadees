@@ -45,6 +45,13 @@ pub enum Reject{Invalid,Capacity,Older,Unauthorized,Resources,NoBaseline}
 pub struct Advice{
     pub key:Key,pub median_ms:u64,pub peak_rss_mib:u64,
 }
+/// Trusted adapter's current admission observation; not a device attestation.
+#[derive(Clone,Debug)]
+pub struct Admission{
+    pub key:Key,
+    pub checked_at_ms:u64,
+    pub approved:bool,
+}
 #[derive(Default)]
 pub struct EvidenceRegistry{latest:Vec<Batch>}
 fn label(s:&str)->bool{!s.is_empty()&&s.len()<=128&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._:-".contains(&b))}
@@ -85,6 +92,21 @@ impl EvidenceRegistry{
         }
         if self.latest.len()>=MAX_PROFILES{return Err(Reject::Capacity);}
         self.latest.push(batch);Ok(())
+    }
+    /// Separate admission from measured performance. Denied, missing, stale
+    /// and conflicting observations exclude the exact engine key. Central
+    /// still must independently authorize execution. No activation or I/O.
+    pub fn recommend_admitted(&self,context:&Context,current:&[Key],admission:&[Admission],
+                              now:u64,sample:Sample,authorized:bool,busy:bool)
+                              ->Result<Advice,Reject>{
+        if !authorized{return Err(Reject::Unauthorized);}
+        if current.len()>MAX_PROFILES||admission.len()>MAX_PROFILES{return Err(Reject::Invalid);}
+        let admitted:Vec<Key>=current.iter().filter(|key|{
+            let mut matches=admission.iter().filter(|a|&a.key==*key);
+            matches.next().is_some_and(|a|a.approved&&a.checked_at_ms!=0&&
+                a.checked_at_ms<=now&&now-a.checked_at_ms<=5000)&&matches.next().is_none()
+        }).cloned().collect();
+        self.recommend(context,&admitted,now,sample,authorized,busy)
     }
     /// Recommendations only; Central must independently authorize execution.
     /// Exact context and currently observed keys are required, so a driver,
@@ -172,6 +194,32 @@ mod tests{
         assert_eq!(r.recommend(&cpu.context,&keys,100,sample(),true,false).unwrap().key.engine,Engine::VulkanSystem);
         r.record(batch(gpu.clone(),851,40)).unwrap();
         assert_eq!(r.recommend(&cpu.context,&keys,100,sample(),true,false).unwrap().key.engine,Engine::Cpu);
+    }
+    #[test]
+    fn admission_is_independent_of_speed_and_fails_closed(){
+        let cpu=key(Engine::Cpu,Environment::PhysicalDevice);
+        let vulkan=key(Engine::VulkanSystem,Environment::PhysicalDevice);
+        let turnip=key(Engine::VulkanTurnip,Environment::PhysicalDevice);
+        let mut r=EvidenceRegistry::default();
+        r.record(batch(cpu.clone(),1000,10)).unwrap();
+        r.record(batch(vulkan.clone(),800,10)).unwrap();
+        r.record(batch(turnip.clone(),100,10)).unwrap();
+        let keys=[cpu.clone(),vulkan.clone(),turnip.clone()];
+        let mut admission=vec![
+            Admission{key:cpu.clone(),checked_at_ms:90,approved:true},
+            Admission{key:vulkan.clone(),checked_at_ms:90,approved:true},
+            Admission{key:turnip.clone(),checked_at_ms:90,approved:false},
+        ];
+        let select=|a:&[Admission]|r.recommend_admitted(&cpu.context,&keys,a,100,sample(),true,false)
+            .map(|x|x.key.engine);
+        assert_eq!(select(&admission),Ok(Engine::VulkanSystem));
+        admission[1].checked_at_ms=101;
+        assert_eq!(select(&admission),Ok(Engine::Cpu));
+        admission[1].checked_at_ms=90;
+        admission.push(Admission{key:vulkan,checked_at_ms:91,approved:false});
+        assert_eq!(select(&admission),Ok(Engine::Cpu));
+        admission[0].approved=false;
+        assert_eq!(select(&admission),Err(Reject::NoBaseline));
     }
     #[test]
     fn mismatch_duplicates_and_resources(){
