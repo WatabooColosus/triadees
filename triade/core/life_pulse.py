@@ -32,6 +32,7 @@ from triade.memory.trust_store import TrustLevelStore
 from triade.observability.cycle_trace import CognitiveCycleTrace
 
 from .error_bus import record_internal_error
+from .resource_probe import cached_resource_observation
 from .runner import TriadeRunner
 from .self_reflection import SelfReflectionEngine
 
@@ -393,6 +394,7 @@ class LifePulseEngine:
         return {
             "status": "ok" if not last_error else "degraded",
             "mode": "life-pulse",
+            "resource_observation": cached_resource_observation(),
             "running": running,
             "interval_seconds": self.interval_seconds,
             "uptime_seconds": int(now - self._started_at),
