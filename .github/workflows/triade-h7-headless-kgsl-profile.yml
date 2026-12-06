@@ -1,4 +1,4 @@
-name: H7.3F.9.1f headless Android buffer capability isolation
+name: H7.3F.9.1g scoped public poll fence wait audit
 on:
   push:
     branches: [triade-h7-ndk-dependency-lab]
@@ -166,6 +166,76 @@ jobs:
           Path('evidence/android-buffer-guard-audit.txt').write_text(repr(hits)+'\n'+repr(guards)+'\n')
           PY
           diff -u evidence/tu_device.original.cc "$TU" > evidence/headless-android-buffer.patch || test "$?" -eq 1
+          # Audit-only replacement of the one legacy fence-wait call. Use real
+          # poll readiness, preserve errno/timeouts, and never return fake success.
+          KGSL=/tmp/mesa-src/src/freedreno/vulkan/tu_knl_kgsl.cc
+          cp "$KGSL" evidence/tu_knl_kgsl.original.cc
+          cat > /tmp/mesa-src/src/freedreno/vulkan/triade_headless_sync_wait.h <<'EOF'
+          #pragma once
+          #include <errno.h>
+          #include <poll.h>
+          template <typename Timeout>
+          static inline int triade_headless_sync_wait(int fd, Timeout remaining_ms)
+          {
+             if (fd < 0) { errno = EINVAL; return -1; }
+             for (;;) {
+                struct pollfd pfd = {fd, POLLIN, 0};
+                const int timeout = remaining_ms();
+                const int rc = poll(&pfd, 1, timeout);
+                if (rc > 0) {
+                   if ((pfd.revents & (POLLERR | POLLNVAL | POLLHUP)) ||
+                       !(pfd.revents & POLLIN)) {
+                      errno = EINVAL;
+                      return -1;
+                   }
+                   return 0;
+                }
+                if (rc == 0) { errno = ETIME; return -1; }
+                if (errno != EINTR && errno != EAGAIN) return -1;
+                if (timeout == 0) { errno = ETIME; return -1; }
+             }
+          }
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/mesa-src/src/freedreno/vulkan/tu_knl_kgsl.cc')
+          s=p.read_text()
+          old='sync_wait(s->fd, get_relative_ms(abs_timeout_ns))'
+          assert s.count(old)==1, 'Review upstream fence wait before adapting'
+          inc='#include "util/libsync.h"'
+          assert s.count(inc)==1, 'Review include position'
+          s=s.replace(inc,inc+'\n#include "triade_headless_sync_wait.h"')
+          s=s.replace(old,'triade_headless_sync_wait(s->fd, [&]() { return get_relative_ms(abs_timeout_ns); })')
+          p.write_text(s)
+          PY
+          diff -u evidence/tu_knl_kgsl.original.cc "$KGSL" > evidence/kgsl-sync-wait.patch || test "$?" -eq 1
+          cp /tmp/mesa-src/src/freedreno/vulkan/triade_headless_sync_wait.h evidence/
+          cat > /tmp/triade-sync-test.cc <<'EOF'
+          #include "triade_headless_sync_wait.h"
+          #include <cassert>
+          #include <unistd.h>
+          int main() {
+             auto immediate = [] { return 0; };
+             int fds[2];
+             assert(pipe(fds) == 0);
+             assert(triade_headless_sync_wait(-1, immediate) == -1 && errno == EINVAL);
+             assert(triade_headless_sync_wait(fds[0], immediate) == -1 && errno == ETIME);
+             assert(write(fds[1], "x", 1) == 1);
+             assert(triade_headless_sync_wait(fds[0], immediate) == 0);
+             char c;
+             assert(read(fds[0], &c, 1) == 1);
+             close(fds[1]);
+             assert(triade_headless_sync_wait(fds[0], immediate) == -1 && errno == EINVAL);
+             close(fds[0]);
+             assert(triade_headless_sync_wait(fds[0], immediate) == -1 && errno == EINVAL);
+          }
+          EOF
+          INC=/tmp/mesa-src/src/freedreno/vulkan
+          c++ -std=c++17 -Wall -Wextra -Werror -I"$INC" /tmp/triade-sync-test.cc -o /tmp/triade-sync-test
+          /tmp/triade-sync-test
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK/aarch64-linux-android34-clang++" -std=c++17 -Wall -Wextra -Werror -I"$INC" -c /tmp/triade-sync-test.cc -o /tmp/triade-sync-test.o
+          printf '%s\n' 'host pipe contract PASS; NDK ARM64 compile PASS; real GPU fence NOT_RUN' > evidence/sync-wait-contract.txt
           cp /tmp/android.cross /tmp/android-headless.cross
           sed -i '/^c_link_args = /s/]$/, '"'"'-llog'"'"']/' /tmp/android-headless.cross
           sed -i '/^cpp_link_args = /s/]$/, '"'"'-llog'"'"']/' /tmp/android-headless.cross
