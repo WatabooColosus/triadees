@@ -47,7 +47,24 @@ jobs:
               elf = read('elf.txt')
               original = json.loads(read('result.json'))
               driver_hash = read('driver-sha256.txt').split()[0]
-              build = read('headless-build.txt')
+              # The compiler log may exceed the metadata size cap.
+              # Stream it with a separate bounded limit; verify CRC by reading to EOF.
+              logs = [i for i in z.infolist() if i.filename.rsplit('/',1)[-1] == 'headless-build.txt']
+              if len(logs) != 1 or logs[0].file_size > 256_000_000:
+                  raise ValueError('Unexpected compiler log count or size')
+              markers = (b'[660/660]', b'libvulkan_freedreno.so')
+              found = set()
+              tail = b''
+              with z.open(logs[0]) as stream:
+                  while True:
+                      block = stream.read(65536)
+                      if not block:
+                          break
+                      window = tail + block
+                      found.update(m for m in markers if m in window)
+                      tail = window[-128:]
+              build_completed = all(m in found for m in markers)
+              print(f'Compiler log streamed: {logs[0].file_size} bytes')
           deps = sorted(set(re.findall(r'Shared library: \[([^\]]+)\]', elf)))
           allowed = {'libc.so','libdl.so','liblog.so','libm.so','libsync.so','libz.so'}
           loads = []
@@ -67,12 +84,12 @@ jobs:
               'aarch64': bool(re.search(r'Machine:\s+AArch64\b',elf)),
               'shared_object': bool(re.search(r'Type:\s+DYN\b',elf)),
               'public_dependency_allowlist': bool(deps) and set(deps) <= allowed and 'libsync.so' in deps,
-              'load_16k': bool(loads) and all(not l.get('invalid') and l['align']>=16384 and l['align'] & (l['align']-1)==0 and (l['offset']-l['vaddr'])%16384==0 for l in loads),
+              'load_16k': bool(loads) and all(not l.get('invalid') and l['align']>=16384 and l['align'] & (l['align']-1)==0 and (l['offset']-l['vaddr'])%l['align']==0 for l in loads),
               'no_wx_load': bool(loads) and all(not l.get('invalid') and not ('W' in l['flags'] and 'E' in l['flags']) for l in loads),
               'non_executable_stack': len(stack)==1 and 'E' not in ''.join(stack[0][6:-1]),
               'no_textrel': not bool(re.search(r'\bTEXTREL\b',elf)),
               'declared_binary_hash_format': bool(re.fullmatch(r'[0-9a-f]{64}',driver_hash)),
-              'build_completed': '[660/660]' in build and 'libvulkan_freedreno.so' in build,
+              'build_completed': build_completed,
               'prior_audit_only': original.get('audit_only') is True and original.get('load_authorized') is False and original.get('physical') is False and original.get('production') is False and original.get('remaining_known_blocked_libraries') == [] and original.get('remaining_known_unresolved_imports') == [],
           }
           report = {'source_run':47670261313,'source_artifact':15996232908,'checks':checks,'dependencies':deps,'load_segments':loads,'declared_driver_sha256':driver_hash,'binary_hash_recomputed':False,'all_symbol_providers_verified':False,'strict_admission_performed':False,'physical':False,'load_authorized':False,'production':False,'status':'EVIDENCE_STATIC_PASS_BINARY_REQUIRED' if all(checks.values()) else 'EVIDENCE_STATIC_BLOCKED'}
