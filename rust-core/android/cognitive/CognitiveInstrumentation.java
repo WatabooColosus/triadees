@@ -314,6 +314,27 @@ public final class CognitiveInstrumentation extends Instrumentation {
         await(()->"stopped".equals(PhysiologyService.state()),"motor ingress stop");
         runOnMainSync(activity::finish);
     }
+    private void motorUiPhase(Bundle result)throws Exception{
+        PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        runOnMainSync(a::startPulse);
+        await(()->PhysiologyService.snapshot()!=null,"motor UI pulse");
+        runOnMainSync(()->{
+            android.view.View root=a.findViewById(android.R.id.content);
+            root.findViewWithTag("nav:4").performClick();
+            android.widget.Button cpu=(android.widget.Button)root.findViewWithTag("motorCpu");
+            if(!cpu.isEnabled())throw new IllegalStateException("CPU batch not enabled");
+            cpu.performClick();
+            if(!((android.widget.Button)root.findViewWithTag("motorNext")).isEnabled())throw new IllegalStateException("next not enabled");
+            if(((android.widget.Button)root.findViewWithTag("motorSave")).isEnabled())throw new IllegalStateException("empty save");
+            root.findViewWithTag("motorCancel").performClick();
+            if(((android.widget.Button)root.findViewWithTag("motorNext")).isEnabled())throw new IllegalStateException("cancel not reflected");
+        });
+        if(!visible(a,"motorLabStatus").contains("Sin lote"))throw new IllegalStateException("cancel status");
+        getTargetContext().stopService(new android.content.Intent(getTargetContext(),PhysiologyService.class));
+        await(()->"stopped".equals(PhysiologyService.state()),"motor UI stop");
+        runOnMainSync(a::finish);
+        result.putString("central","H64_MOTOR_UI_PASS controls=true empty_save_denied=true cancel=true inference_run=false production=false");
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
@@ -321,6 +342,7 @@ public final class CognitiveInstrumentation extends Instrumentation {
             if(!phase.equals("identity"))LocalIdentity.acceptDeviceCredential(getTargetContext());
             eq(b.call(1,false,"",""),-1);
             switch(phase){
+                case "motor-ui":motorUiPhase(result);break;
                 case "motor-ingress":case "motor-ingress-recover":motorIngressPhase(b,result);break;
                 case "identity":{
                     LocalIdentity.lock();

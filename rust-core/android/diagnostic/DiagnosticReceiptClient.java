@@ -10,7 +10,8 @@ final class DiagnosticReceiptClient {
     private final Context context;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final SecureRandom random=new SecureRandom();
-    private static DiagnosticReceiptClient active;
+    private static volatile DiagnosticReceiptClient active;
+    static boolean busy(){return active!=null;}
     private ServiceConnection connection;
     private DiagnosticReceiptGate gate;
     private Result callback;

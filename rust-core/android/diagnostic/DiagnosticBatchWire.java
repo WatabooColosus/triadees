@@ -14,6 +14,7 @@ final class DiagnosticBatchWire {
         this.vulkan=vulkan;
         wire=new StringBuilder("h64-v1\t"+(vulkan?"vulkan-safe-12":"cpu")+"\t"+installation);
     }
+    int count(){return count;}
     int nextCase(){return count/3;}
     boolean canContinue(){return !stopped&&count<12;}
     private void append(String line){

@@ -91,7 +91,7 @@ public final class PhysiologyService extends Service{
         }
         // Compute probe does not stop the supervisor; competing heavy effects
         // are denied while its private process is bound.
-        if(GpuProbeClient.busy()&&intent!=null&&(QUERY.equals(intent.getAction())||DIAGNOSTIC.equals(intent.getAction())||EDUCATE.equals(intent.getAction())||CURRICULUM.equals(intent.getAction())||ONBOARD.equals(intent.getAction())||WITHDRAW_CURRICULUM.equals(intent.getAction())))return START_NOT_STICKY;
+        if((GpuProbeClient.busy()||DiagnosticReceiptClient.busy())&&intent!=null&&(QUERY.equals(intent.getAction())||DIAGNOSTIC.equals(intent.getAction())||EDUCATE.equals(intent.getAction())||CURRICULUM.equals(intent.getAction())||ONBOARD.equals(intent.getAction())||WITHDRAW_CURRICULUM.equals(intent.getAction())))return START_NOT_STICKY;
         if(intent!=null&&HARDWARE_REVIEW.equals(intent.getAction())){
             final long session=LocalIdentity.session(this);
             if(!active||session==0)return START_NOT_STICKY;
@@ -253,7 +253,7 @@ public final class PhysiologyService extends Service{
                 if(now>=nextMotorReview){
                     nextMotorReview=now+60000;
                     if(policy==0&&!queryPending&&!diagnosticPending&&!onboardingPending
-                        &&!GpuProbeClient.busy()&&LocalIdentity.unlocked(PhysiologyService.this)){
+                        &&!GpuProbeClient.busy()&&!DiagnosticReceiptClient.busy()&&LocalIdentity.unlocked(PhysiologyService.this)){
                         try{
                             long result=bridge.motorMaintenance();
                             motorReview=result==0?"Sin hipótesis pendientes":result==1?"Esperando evidencia":
