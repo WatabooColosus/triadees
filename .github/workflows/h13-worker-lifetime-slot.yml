@@ -1,0 +1,153 @@
+name: H13.36 inherited Rust worker lifetime resource slot
+on:
+  push:
+    branches: [triade-h13-cross-process-slot]
+    paths: ['.github/workflows/h13-worker-lifetime-slot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lifetime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile fixed laboratory worker and Rust exec launcher
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          rustup toolchain install 1.90.0 --profile minimal
+          rustc +1.90.0 --version | tee evidence/rust-version.txt
+          cat > evidence/worker.rs <<'RS'
+          use std::env;
+          use std::fs::File;
+          use std::io::{self, BufRead, Write};
+          use std::os::fd::FromRawFd;
+          use std::process::ExitCode;
+          fn main() -> ExitCode {
+              let Some(fd) = env::args().nth(1).and_then(|s| s.parse::<i32>().ok()) else {
+                  return ExitCode::from(2);
+              };
+              if fd < 3 { return ExitCode::from(2); }
+              // The fixture's trusted launcher transfers exactly one owned FD.
+              let lease = unsafe { File::from_raw_fd(fd) };
+              if lease.metadata().is_err() || lease.try_lock().is_err() {
+                  return ExitCode::from(4);
+              }
+              println!("WORKER_READY {}", std::process::id());
+              if io::stdout().flush().is_err() { return ExitCode::from(5); }
+              let mut line = String::new();
+              if io::stdin().lock().read_line(&mut line).is_err() {
+                  return ExitCode::from(5);
+              }
+              drop(lease);
+              ExitCode::SUCCESS
+          }
+          RS
+          cat > evidence/launcher.rs <<'RS'
+          use std::env;
+          use std::fs::OpenOptions;
+          use std::os::fd::AsRawFd;
+          use std::os::unix::process::CommandExt;
+          use std::process::{Command, ExitCode};
+          // Linux fixture only; constants from Linux fcntl.h.
+          unsafe extern "C" { fn fcntl(fd: i32, cmd: i32, ...) -> i32; }
+          fn main() -> ExitCode {
+              let mut args = env::args_os().skip(1);
+              let Some(path) = args.next() else { return ExitCode::from(2); };
+              if args.next().is_some() { return ExitCode::from(2); }
+              let file = match OpenOptions::new().read(true).write(true)
+                  .create(true).truncate(false).open(path) {
+                  Ok(f) => f, Err(_) => return ExitCode::from(4),
+              };
+              if file.try_lock().is_err() { return ExitCode::from(3); }
+              let fd = file.as_raw_fd();
+              if fd < 3 { return ExitCode::from(4); }
+              let flags = unsafe { fcntl(fd, 1) }; // F_GETFD
+              if flags < 0 || unsafe { fcntl(fd, 2, flags & !1) } < 0 {
+                  return ExitCode::from(4);
+              }
+              // exec replaces this process; the same locked open-file
+              // description stays with the fixed compiled worker.
+              let err = Command::new(env!("TRIADE_SLOT_FIXTURE_WORKER"))
+                  .arg(fd.to_string()).exec();
+              eprintln!("exec_failed: {err}");
+              ExitCode::from(6)
+          }
+          RS
+          rustc +1.90.0 --edition=2021 -O evidence/worker.rs -o /tmp/triade-slot-lifetime-worker
+          TRIADE_SLOT_FIXTURE_WORKER=/tmp/triade-slot-lifetime-worker rustc +1.90.0 --edition=2021 -O evidence/launcher.rs -o /tmp/triade-slot-lifetime-launcher
+      - name: Verify lock survives controller death until worker exits
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import fcntl,json,os,select,signal,subprocess,sys,tempfile,time
+          from pathlib import Path
+          launcher="/tmp/triade-slot-lifetime-launcher"
+          controller="import subprocess,sys; p=subprocess.Popen([sys.argv[1],sys.argv[2]]); sys.exit(p.wait())"
+          with tempfile.TemporaryDirectory(prefix="triade-lifetime-") as root:
+              path=Path(root)/"native.slot"
+              def can_acquire():
+                  with path.open("a+b") as f:
+                      try:
+                          fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                      except BlockingIOError:
+                          return False
+                      return True
+              def denied():
+                  assert not can_acquire()
+                  assert subprocess.run([launcher,str(path)],input="",text=True,capture_output=True,timeout=5).returncode==3
+              rows=[]
+              for exit_kind in ("normal","kill"):
+                  process=subprocess.Popen([sys.executable,"-c",controller,launcher,str(path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+                  worker_pid=None
+                  try:
+                      assert select.select([process.stdout],[],[],5)[0]
+                      label,pid=process.stdout.readline().strip().split()
+                      assert label=="WORKER_READY"
+                      worker_pid=int(pid)
+                      assert worker_pid!=process.pid
+                      inode=path.stat().st_ino
+                      denied()
+                      process.kill()
+                      assert process.wait(timeout=5)<0
+                      # The actual exec'd worker, not the controller, owns the lease.
+                      os.kill(worker_pid,0)
+                      denied()
+                      if exit_kind=="normal":
+                          process.stdin.write("\n")
+                          process.stdin.flush()
+                      else:
+                          os.kill(worker_pid,signal.SIGKILL)
+                      deadline=time.monotonic()+5
+                      while not can_acquire() and time.monotonic()<deadline:
+                          time.sleep(.02)
+                      assert can_acquire()
+                      assert path.stat().st_ino==inode
+                      probe=subprocess.run([launcher,str(path)],input="\n",text=True,capture_output=True,timeout=5)
+                      assert probe.returncode==0 and probe.stdout.startswith("WORKER_READY ")
+                      rows.append({"worker_exit":exit_kind,"controller_killed":True,"worker_retained_exclusive_slot":True,"python_and_rust_contenders_denied":True,"slot_recovered_after_worker_exit":True,"inode_unchanged":True})
+                      worker_pid=None
+                  finally:
+                      if worker_pid is not None:
+                          try: os.kill(worker_pid,signal.SIGKILL)
+                          except ProcessLookupError: pass
+                      if process.poll() is None:
+                          process.kill()
+                          process.wait(timeout=5)
+                      process.stdin.close()
+                      process.stdout.close()
+              result={"cases_passed":len(rows),"rust_exec_worker_owns_slot":True,"controller_death_tested":True,"actual_os_processes":True,"fixture_worker_only":True,"native_model_executed":False,"android_physical_tested":False,"windows_tested":False,"production":False}
+              Path("evidence/cases.json").write_text(json.dumps(rows,indent=2))
+              Path("evidence/result.json").write_text(json.dumps(result,indent=2))
+              print(json.dumps(result,indent=2))
+          PY
+          (cd evidence && sha256sum *.json worker.rs launcher.rs rust-version.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-worker-lifetime-slot
+          path: evidence/
