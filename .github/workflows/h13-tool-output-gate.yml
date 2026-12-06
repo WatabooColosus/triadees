@@ -1,0 +1,73 @@
+name: H13.28 strict model tool-output gate regression
+on:
+  push:
+    branches: [triade-h13-tool-output-gate]
+    paths: ['.github/workflows/h13-tool-output-gate.yml', 'triade/learning/lab_tool_output_gate.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test isolated strict gate without model inference
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python - <<'PY'
+          import importlib.util,json,sys
+          from dataclasses import asdict
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location("lab_tool_output_gate","triade/learning/lab_tool_output_gate.py")
+          module=importlib.util.module_from_spec(spec)
+          sys.modules[spec.name]=module
+          spec.loader.exec_module(module)
+          gate=module.gate_tool_output
+          cases=[
+              ('{"value":39}',39,True,True),
+              ('{"value":38}',39,True,False),
+              ('{"value":null}',39,True,False),
+              ('{"value":null}',None,True,True),
+              ('{"value":39}',None,True,False),
+              ('{"value":true}',1,False,False),
+              ('{"value":39.0}',39,False,False),
+              ('{"value":"39"}',39,False,False),
+              ('{"value":1,"value":39}',39,False,False),
+              ('{"value":39,"extra":0}',39,False,False),
+              ('{"value":NaN}',39,False,False),
+              ('{"value":1000000000000}',39,False,False),
+              ('{"value":39} trailing',39,False,False),
+              ('['*129+']'*129,39,False,False),
+              ('{"value":-17}',-17,True,True),
+              ('{"value":0}',0,True,True),
+              ('',None,False,False),
+          ]
+          rows=[]
+          for raw,verified,schema,agreement in cases:
+              decision=gate(raw,verified_value=verified)
+              assert decision.value==verified and type(decision.value) is type(verified)
+              assert decision.schema_valid is schema and decision.model_agreed is agreement,(raw,decision)
+              assert decision.source==("abstention" if verified is None else "verified_tool")
+              rows.append({"raw":raw,"verified":verified,"decision":asdict(decision)})
+          for invalid in (True,3.0,"3",10**12,-10**12):
+              try:
+                  gate('{"value":3}',verified_value=invalid)
+              except ValueError:
+                  continue
+              raise AssertionError("invalid upstream value accepted")
+          result={"output_cases_passed":len(rows),"invalid_authoritative_values_rejected":5,"model_inference_executed":False,"upstream_receipt_authenticated_here":False,"production":False}
+          Path("evidence/cases.json").write_text(json.dumps(rows,indent=2))
+          Path("evidence/result.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+          (cd evidence && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-tool-output-gate
+          path: evidence/
