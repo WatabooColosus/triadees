@@ -1,4 +1,4 @@
-name: H7 public ATrace and Android log integration experiment
+name: H7 public property and opaque native buffer experiment
 on:
   push:
     branches: [triade-h7-trace-integration-lab]
@@ -119,6 +119,32 @@ jobs:
           if count != 1 or re.search(r'\bLOG_PRI\s*\(', new):
               raise SystemExit('unexpected upstream logging calls')
           Path('evidence/os_misc-public.diff').write_text(''.join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), fromfile='upstream/os_misc.c', tofile='experimental/os_misc.c')))
+          p.write_text(new)
+          PY
+          # Port the exact NULL-default property call, keeping key order and length checks.
+          python3 - <<'PY'
+          import difflib
+          import re
+          from pathlib import Path
+          p = Path('/tmp/mesa-src/src/util/os_misc.c')
+          old = p.read_text()
+          if old.count('<cutils/properties.h>') != 1:
+              raise SystemExit('unexpected property header')
+          new = old.replace('<cutils/properties.h>', '<sys/system_properties.h>').replace('PROPERTY_VALUE_MAX', 'PROP_VALUE_MAX').replace('PROPERTY_KEY_MAX', 'PROP_NAME_MAX')
+          new, n = re.subn(r'\bproperty_get\(\s*([a-zA-Z_]\w*)\s*,\s*os_android_option_value\s*,\s*NULL\s*\)', r'__system_property_get(\1, os_android_option_value)', new)
+          if n != 1 or re.search(r'\bproperty_get\s*\(', new):
+              raise SystemExit('unexpected property call; review required')
+          Path('evidence/os_misc-properties.diff').write_text(''.join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), fromfile='before/os_misc.c', tofile='after/os_misc.c')))
+          p.write_text(new)
+          # Native buffer extension declarations need only the opaque handle type.
+          # Deliberately do not implement native handle operations or expose private ABI.
+          p = Path('/tmp/mesa-src/include/vulkan/vk_android_native_buffer.h')
+          old = p.read_text()
+          Path('evidence/vk_android_native_buffer-original.h').write_text(old)
+          if old.count('#include <cutils/native_handle.h>') != 1:
+              raise SystemExit('unexpected native handle include')
+          new = old.replace('#include <cutils/native_handle.h>', '/* Experimental headless declaration only; no handle ABI or ownership implementation. */\nstruct native_handle;\ntypedef struct native_handle native_handle_t;\ntypedef const native_handle_t *buffer_handle_t;')
+          Path('evidence/native-handle-declaration.diff').write_text(''.join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), fromfile='upstream/vk_android_native_buffer.h', tofile='experimental/vk_android_native_buffer.h')))
           p.write_text(new)
           PY
           # Inventory additional private headers for review, not automatic rewriting.
