@@ -10,8 +10,14 @@ from audit_dynamic import SONAME, audit_dynamic, inspect_dynamic
 
 def fixture(needed="libc.so", soname=SONAME, extra=(), straddr=512):
     strings = b"\0" + soname.encode() + b"\0" + needed.encode() + b"\0"
-    tags = [(5, straddr), (10, len(strings)), (14, 1),
-            (1, len(soname) + 2), *extra, (0, 0)]
+    tags = [
+        (5, straddr),
+        (10, len(strings)),
+        (14, 1),
+        (1, len(soname) + 2),
+        *extra,
+        (0, 0),
+    ]
     table = b"".join(struct.pack("<qQ", *item) for item in tags)
     ident = b"\x7fELF\x02\x01\x01" + bytes(9)
     header = struct.pack(
@@ -21,8 +27,8 @@ def fixture(needed="libc.so", soname=SONAME, extra=(), straddr=512):
     dyn = struct.pack("<IIQQQQQQ", 2, 4, 256, 256, 0, len(table), len(table), 8)
     data = bytearray(1024)
     data[:176] = header + load + dyn
-    data[256:256 + len(table)] = table
-    data[512:512 + len(strings)] = strings
+    data[256 : 256 + len(table)] = table
+    data[512 : 512 + len(strings)] = strings
     return bytes(data)
 
 
@@ -48,8 +54,11 @@ class DynamicAudit(unittest.TestCase):
                 self.check(fixture(extra=(item,)))
 
     def test_bad_mapping_and_duplicates(self):
-        for data in (fixture(straddr=99999), fixture(extra=((14, 1),)),
-                     fixture(extra=((1, len(SONAME) + 2),))):
+        for data in (
+            fixture(straddr=99999),
+            fixture(extra=((14, 1),)),
+            fixture(extra=((1, len(SONAME) + 2),)),
+        ):
             with self.assertRaises(ValueError):
                 self.check(data)
 
