@@ -1,6 +1,6 @@
 """Experimental bridge to the existing QualiaBus, restricted to lab fixtures."""
 import hashlib
-import json
+import itertools
 import re
 import subprocess
 from pathlib import Path
@@ -18,7 +18,7 @@ def validate_packet(packet, graph, executable):
             raise ValueError("scope")
     query = packet.get("query")
     if not isinstance(query, dict):
-        raise ValueError("query")
+        raise TypeError("query")
     subject, target = query.get("individual"), query.get("class")
     if not all(isinstance(x, str) and ID.fullmatch(x) for x in (subject, target)):
         raise ValueError("query identifiers")
@@ -50,7 +50,7 @@ def validate_packet(packet, graph, executable):
         raise ValueError("proof origin")
     if any(r["relation"] != "IS_A" for r in proof[1:]):
         raise ValueError("proof relation")
-    if any(a["object"] != b["subject"] for a, b in zip(proof, proof[1:])) or proof[-1]["object"] != target:
+    if any(a["object"] != b["subject"] for a, b in itertools.pairwise(proof)) or proof[-1]["object"] != target:
         raise ValueError("proof chain")
     digest = hashlib.sha256(graph).hexdigest()
     return subject, target, ids, digest
