@@ -15,10 +15,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install declared project runtime dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -m pip freeze > evidence/python-environment.txt
+          PYTHONPATH="$PWD" python -c 'from triade.qualia import QualiaBus; print("QUALIA_IMPORT_PASS")'
       - name: Compile ontology and test real Qualia persistence
         run: |
           set -euo pipefail
-          mkdir evidence
+          mkdir -p evidence
+          cp labs/h7/ontology/qualia_bridge.py evidence/
           rustc --edition=2021 -D warnings -C opt-level=2 labs/h7/ontology/ontology.rs -o /tmp/ontology
           PYTHONPATH="$PWD:$PWD/labs/h7/ontology" python - <<'PY'
           import copy,json,sqlite3,tempfile
