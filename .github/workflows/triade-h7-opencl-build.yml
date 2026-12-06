@@ -1,0 +1,66 @@
+name: H7.2A isolated Android OpenCL cross-build
+on:
+  push:
+    branches: [triade-h7-opencl-build-lab]
+    paths: ['rust-core/blood-lab/native/**','.github/workflows/triade-h7-opencl-build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Pinned source and build dependencies
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          mkdir -p blood-lab/vendor/llama.cpp target/h7-opencl/{headers,loader,evidence}
+          pin() {
+            git -C "$1" init -q
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          pin blood-lab/vendor/llama.cpp https://github.com/ggml-org/llama.cpp.git 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          pin target/h7-opencl/headers https://github.com/KhronosGroup/OpenCL-Headers.git 669be0b6da0d23988025586045d9514d5a893bcd
+          pin target/h7-opencl/loader https://github.com/KhronosGroup/OpenCL-ICD-Loader.git ad770a1b64c6b8d5f2ed4e153f22e4f45939f27f
+      - name: Build link-only Khronos loader and independent OpenCL engine
+        run: |
+          set -euo pipefail
+          ROOT="$PWD/target/h7-opencl"
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static)
+          cmake -S "$ROOT/loader" -B "$ROOT/loader-build" "${common[@]}" -DOPENCL_ICD_LOADER_HEADERS_DIR="$ROOT/headers" -DBUILD_TESTING=OFF -DENABLE_OPENCL_LAYERS=OFF
+          cmake --build "$ROOT/loader-build" --target OpenCL --parallel 2
+          LINK_LIB=$(find "$ROOT/loader-build" -name libOpenCL.so -print -quit)
+          test -n "$LINK_LIB" && test -f "$LINK_LIB"
+          cmake -S blood-lab/native -B "$ROOT/build" "${common[@]}" -DTRIADE_ANDROID_BENCH_ONLY=ON -DTRIADE_OPENCL_BENCH=ON -DOpenCL_INCLUDE_DIR="$ROOT/headers" -DOpenCL_LIBRARY="$LINK_LIB"
+          cmake --build "$ROOT/build" --target triade_backend_bench --parallel 2
+          RE="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          "$RE" -h -d "$ROOT/build/libtriade_llama_opencl_bridge.so" > "$ROOT/evidence/engine-elf.txt"
+          "$RE" -h -d "$ROOT/build/triade_backend_bench" > "$ROOT/evidence/benchmark-elf.txt"
+          grep -F 'AArch64' "$ROOT/evidence/engine-elf.txt"
+          grep -F 'AArch64' "$ROOT/evidence/benchmark-elf.txt"
+          grep -E 'SONAME.*libtriade_llama_opencl_bridge.so' "$ROOT/evidence/engine-elf.txt"
+          grep -E 'NEEDED.*libOpenCL\.so(\.[0-9]+)*\]' "$ROOT/evidence/engine-elf.txt"
+          grep -E 'NEEDED.*libtriade_llama_opencl_bridge.so' "$ROOT/evidence/benchmark-elf.txt"
+          if grep -E 'NEEDED.*lib(vulkan|triade_llama_bridge)\.so' "$ROOT/evidence/engine-elf.txt"; then exit 1; fi
+          "$RE" --dyn-syms "$ROOT/build/libtriade_llama_opencl_bridge.so" > "$ROOT/evidence/symbols.txt"
+          if grep -F 'Java_co_wataboo' "$ROOT/evidence/symbols.txt"; then exit 1; fi
+          cp "$ROOT/build/libtriade_llama_opencl_bridge.so" "$ROOT/build/triade_backend_bench" "$ROOT/evidence/"
+          (cd "$ROOT/evidence" && sha256sum libtriade_llama_opencl_bridge.so triade_backend_bench > SHA256SUMS.txt)
+          echo 'H7_OPENCL_ARM64_BUILD_PASS compile_only=true vendor_loader_bundled=false physical=false production=false' | tee "$ROOT/evidence/result.txt"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-opencl-arm64-build-only
+          path: rust-core/target/h7-opencl/evidence/
+          if-no-files-found: error
