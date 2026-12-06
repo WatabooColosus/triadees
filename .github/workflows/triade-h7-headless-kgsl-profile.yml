@@ -1,4 +1,4 @@
-name: H7 public property and opaque native buffer experiment
+name: H7 headless AHB guards and fence contract experiment
 on:
   push:
     branches: [triade-h7-trace-integration-lab]
@@ -147,6 +147,147 @@ jobs:
           Path('evidence/native-handle-declaration.diff').write_text(''.join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), fromfile='upstream/vk_android_native_buffer.h', tofile='experimental/vk_android_native_buffer.h')))
           p.write_text(new)
           PY
+          # Limit private AHB import/advertisement to Android WSI, following the
+          # upstream direction. Headless must reject unsupported AHB imports.
+          # Never synthesize a native handle or use a fake successful import.
+          python3 - <<'PY'
+          import difflib,re
+          from pathlib import Path
+          p = Path('/tmp/mesa-src/src/freedreno/vulkan/tu_device.cc')
+          old = p.read_text()
+          Path('evidence/tu_device-original.cc').write_text(old)
+          new = old
+          for marker in ('#include <vndk/hardware_buffer.h>', 'AHardwareBuffer_getNativeHandle(', 'ANDROID_external_memory_android_hardware_buffer = true'):
+              pattern = r'(?m)^([ \t]*#\s*if\s+DETECT_OS_ANDROID[ \t]*)\n(?:(?!^[ \t]*#\s*(?:if|else|elif|endif)\b)[\s\S])*?' + re.escape(marker)
+              matches = list(re.finditer(pattern,new))
+              if len(matches) != 1:
+                  raise SystemExit(f'unexpected private AHB guard for {marker}: {len(matches)}')
+              m = matches[0]
+              a,b = m.span(1)
+              new = new[:a] + '#ifdef VK_USE_PLATFORM_ANDROID_KHR' + new[b:]
+          Path('evidence/tu-device-headless.diff').write_text(''.join(difflib.unified_diff(old.splitlines(True),new.splitlines(True),fromfile='upstream/tu_device.cc',tofile='experimental/tu_device.cc')))
+          p.write_text(new)
+          PY
+          # Candidate fence wait with the documented libsync contract, using
+          # public poll/errno. No fake fences, no device access in CI.
+          cat > /tmp/mesa-src/src/freedreno/vulkan/triade_fence_wait.h <<'EOF'
+          #pragma once
+          #include <errno.h>
+          #include <poll.h>
+          static inline int triade_fence_wait(int fd, int timeout)
+          {
+              if (fd < 0) { errno = EINVAL; return -1; }
+              struct pollfd pfd = {fd, POLLIN, 0};
+              for (;;) {
+                  const int result = poll(&pfd, 1, timeout);
+                  if (result > 0) {
+                      if (pfd.revents & (POLLERR | POLLNVAL)) {
+                          errno = EINVAL; return -1;
+                      }
+                      return 0;
+                  }
+                  if (result == 0) { errno = ETIME; return -1; }
+                  if (errno != EINTR && errno != EAGAIN) return result;
+              }
+          }
+          EOF
+          python3 - <<'PY'
+          import difflib,re
+          from pathlib import Path
+          p = Path('/tmp/mesa-src/src/freedreno/vulkan/tu_knl_kgsl.cc')
+          old = p.read_text()
+          Path('evidence/tu_knl_kgsl-original.cc').write_text(old)
+          new, n = re.subn(r'\bsync_wait(?=\s*\()', 'triade_fence_wait', old)
+          if n != 1:
+              raise SystemExit(f'unexpected sync wait call count: {n}')
+          m = re.search(r'(?m)^#include\s+[<"][^\n]+
+          grep -R -n -E '#[[:space:]]*include[[:space:]]*[<"](cutils/|hardware/|log/|system/|sync/|utils/)' /tmp/mesa-src/src > evidence/private-header-inventory.txt || true
+          # API 34 has public ATrace in libandroid. Link explicitly, without private shims.
+          # Use linker push/pop state so the flag does not affect unrelated dependencies.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('/tmp/android.cross')
+          s = p.read_text()
+          needle = "'-Wl,-z,max-page-size=16384'"
+          if s.count(needle) != 2:
+              raise SystemExit('unexpected cross compiler link configuration')
+          p.write_text(s.replace(needle, needle + ", '-Wl,--push-state,--no-as-needed', '-landroid', '-llog', '-Wl,--pop-state'"))
+          Path('evidence/cross-public-trace.txt').write_text(p.read_text())
+          PY
+          meson setup /tmp/mesa-headless /tmp/mesa-src "${COMMON[@]}" -Dplatforms= -Dandroid-stub=false 2>&1 | tee evidence/headless-configure.txt
+          cp /tmp/mesa-headless/compile_commands.json evidence/headless-commands.json
+          cp /tmp/mesa-headless/meson-logs/meson-log.txt evidence/headless-meson-log.txt
+          meson introspect /tmp/mesa-headless --buildoptions > evidence/headless-options.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          def sources(name):
+              return {str(Path(x['directory'],x['file']).resolve()) for x in json.loads(Path('evidence',name).read_text())}
+          a,b=sources('baseline-commands.json'),sources('headless-commands.json')
+          tokens=('gralloc','vk_android','tu_android','wsi_common_android')
+          related=lambda items: sorted(x for x in items if any(t in x for t in tokens))
+          report={'baseline_count':len(a),'headless_count':len(b),'removed':sorted(a-b),'added':sorted(b-a),'android_related_baseline':related(a),'android_related_headless':related(b),'audit_only':True,'load_authorized':False,'physical':False,'production':False}
+          Path('evidence/build-graph.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps({k:v for k,v in report.items() if k not in ('removed','added')}))
+          PY
+      - name: Build experimental public-trace headless profile and inspect exact staged ELF
+        run: |
+          set -euo pipefail
+          meson compile -C /tmp/mesa-headless -j 2 --ninja-args=-k,8 2>&1 | tee evidence/headless-build.txt
+          meson install -C /tmp/mesa-headless --no-rebuild --destdir /tmp/headless-install 2>&1 | tee evidence/install.txt
+          mapfile -t libs < <(find /tmp/headless-install -type f -name libvulkan_freedreno.so)
+          test "${#libs[@]}" -eq 1
+          LIB="${libs[0]}"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK/llvm-readelf" -h -l -d -Ws "$LIB" > evidence/elf.txt
+          sha256sum "$LIB" > evidence/driver-sha256.txt
+          python3 - <<'PY'
+          import json,re
+          from pathlib import Path
+          t=Path('evidence/elf.txt').read_text()
+          assert 'AArch64' in t
+          deps=sorted(set(re.findall(r'Shared library: \[([^\]]+)\]',t)))
+          assert deps
+          targets=['AHardwareBuffer_getNativeHandle','atrace_begin_body','atrace_end_body','atrace_get_enabled_tags','atrace_init','hw_get_module','property_get','sync_wait']
+          remaining=[s for s in targets if re.search(r'\bUND\s+'+re.escape(s)+r'(?:@|\s|$)',t)]
+          blocked=sorted(set(deps)&{'libcutils.so','libhardware.so'})
+          report={'profile':'android-arm64-api34-kgsl-no-platform-public-trace-experiment','remaining_known_blocked_libraries':blocked,'remaining_known_unresolved_imports':remaining,'dependencies':deps,'status':'KNOWN_BLOCKERS_REMAIN' if blocked or remaining else 'KNOWN_BLOCKERS_ABSENT_REVIEW_REQUIRED','strict_admission_performed':False,'audit_only':True,'load_authorized':False,'physical':False,'production':False}
+          Path('evidence/result.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-public-trace-integration-evidence
+          path: evidence/
+          if-no-files-found: error
+, new)
+          if not m:
+              raise SystemExit('no include anchor')
+          new = new[:m.start()] + '#include "triade_fence_wait.h"\n' + new[m.start():]
+          Path('evidence/kgsl-fence.diff').write_text(''.join(difflib.unified_diff(old.splitlines(True),new.splitlines(True),fromfile='upstream/tu_knl_kgsl.cc',tofile='experimental/tu_knl_kgsl.cc')))
+          p.write_text(new)
+          PY
+          cp /tmp/mesa-src/src/freedreno/vulkan/triade_fence_wait.h evidence/
+          cat > /tmp/fence-test.cc <<'EOF'
+          #include "triade_fence_wait.h"
+          #include <unistd.h>
+          #include <assert.h>
+          int main() {
+              int fds[2];
+              assert(pipe(fds) == 0);
+              assert(triade_fence_wait(-1, 0) == -1 && errno == EINVAL);
+              assert(triade_fence_wait(fds[0], 0) == -1 && errno == ETIME);
+              const char value = 'x';
+              assert(write(fds[1], &value, 1) == 1);
+              assert(triade_fence_wait(fds[0], 0) == 0);
+              close(fds[0]); close(fds[1]);
+              assert(triade_fence_wait(fds[0], 0) == -1 && errno == EINVAL);
+          }
+          EOF
+          c++ -std=c++17 -Wall -Wextra -Werror -I/tmp/mesa-src/src/freedreno/vulkan /tmp/fence-test.cc -o /tmp/fence-test
+          /tmp/fence-test
+          echo 'HOST_PIPE_CONTRACT_PASS; real GPU fence, EINTR and EAGAIN runtime tests pending' | tee evidence/fence-host-test.txt
           # Inventory additional private headers for review, not automatic rewriting.
           grep -R -n -E '#[[:space:]]*include[[:space:]]*[<"](cutils/|hardware/|log/|system/|sync/|utils/)' /tmp/mesa-src/src > evidence/private-header-inventory.txt || true
           # API 34 has public ATrace in libandroid. Link explicitly, without private shims.
