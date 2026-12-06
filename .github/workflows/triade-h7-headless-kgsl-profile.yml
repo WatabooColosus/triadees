@@ -1,4 +1,4 @@
-name: H7.3F.9.1c NDK public logging and trace-isolated KGSL audit
+name: H7.3F.9.1d guarded NDK property adaptation
 on:
   push:
     branches: [triade-h7-ndk-dependency-lab]
@@ -110,13 +110,11 @@ jobs:
           s=re.sub(r'\bLOG_PRI\s*\(', '__android_log_print(', s)
           if '<cutils/properties.h>' in s:
               assert s.count('<cutils/properties.h>')==1
-              pattern=r'\bproperty_get\s*\(\s*key\s*,\s*os_android_option_value\s*,\s*NULL\s*\)'
-              assert len(re.findall(pattern,s))==1, 'Review property semantics'
-              s=s.replace('<cutils/properties.h>','<sys/system_properties.h>')
-              s=re.sub(pattern,'__system_property_get(key, os_android_option_value)',s)
+              pattern=r'\bproperty_get\s*\(\s*(key|full_key)\s*,\s*os_android_option_value\s*,\s*NULL\s*\)'
+              assert len(re.findall(pattern,s))==1, 'Review property semantics; see original source artifact'
+              s=s.replace('<cutils/properties.h>','<sys/system_properties.h>\n#define PROPERTY_VALUE_MAX PROP_VALUE_MAX\n#define PROPERTY_KEY_MAX PROP_NAME_MAX')
+              s=re.sub(pattern,r'__system_property_get(\1, os_android_option_value)',s)
               assert not re.search(r'\bproperty_get\s*\(',s)
-              s=re.sub(r'\bPROPERTY_VALUE_MAX\b','PROP_VALUE_MAX',s)
-              s=re.sub(r'\bPROPERTY_KEY_MAX\b','PROP_NAME_MAX',s)
           p.write_text(s)
           PY
           diff -u evidence/os_misc.original.c "$MISC" > evidence/os-misc-ndk.patch || test "$?" -eq 1
