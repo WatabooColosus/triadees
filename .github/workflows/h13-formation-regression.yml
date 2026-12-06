@@ -28,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence
-          pytest -q -rs tests/test_h13_hypothalamus_guard.py tests/test_domain_admission.py tests/test_central_learning_authority.py --junitxml=evidence/formation.xml | tee evidence/pytest.txt
+          pytest -q -rs tests/test_h13_hypothalamus_guard.py tests/test_domain_admission.py tests/test_central_learning_authority.py --junitxml="$PWD/evidence/formation.xml" | tee evidence/pytest.txt
           python - <<'PY'
           import json,xml.etree.ElementTree as ET
           from pathlib import Path
