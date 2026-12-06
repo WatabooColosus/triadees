@@ -10,7 +10,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Test-package-only, one-shot CPU worker. No user input or path from IPC. */
-public final class IsolatedInferenceService extends Service {
+public class IsolatedInferenceService extends Service {
+    protected String backendName() { return "cpu"; }
+    protected int metricsCount() { return 6; }
+    protected byte[] generate(byte[] path, int testCase, long[] metrics) {
+        System.loadLibrary("triade_isolated_inference");
+        return IsolatedInferenceBridge.runCpuCase(path, testCase, metrics);
+    }
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable retire = () -> android.os.Process.killProcess(android.os.Process.myPid());
     private boolean started;
@@ -74,10 +80,9 @@ public final class IsolatedInferenceService extends Service {
             }
             // Recheck pre-load floor after the watchdog has acknowledged.
             if (!safe()) { result.putString("status", "RESOURCE_GATE"); return result; }
-            System.loadLibrary("triade_isolated_inference");
-            long[] metrics = new long[6];
-            byte[] output = IsolatedInferenceBridge.runCpuCase(
-                model.getAbsolutePath().getBytes(StandardCharsets.UTF_8), testCase, metrics);
+            long[] metrics = new long[metricsCount()];
+            byte[] output = generate(model.getAbsolutePath().getBytes(StandardCharsets.UTF_8),
+                testCase, metrics);
             result.putString("status", output != null && metrics[0] == 0 ? "COMPLETED" : "NATIVE_FAILED");
             result.putLongArray("metrics", metrics);
             if (output != null && output.length <= 256) result.putByteArray("output", output);
@@ -106,6 +111,7 @@ public final class IsolatedInferenceService extends Service {
             main.post(() -> {
                 monitoring = false;
                 main.removeCallbacks(monitor);
+                data.putString("backend", backendName());
                 data.putInt("monitor_samples", monitorSamples.get());
                 data.putInt("pid", android.os.Process.myPid());
                 data.putBoolean("physical_attested", false);
@@ -116,7 +122,7 @@ public final class IsolatedInferenceService extends Service {
                 // Retire after response. Watchdog remains armed until death.
                 main.postDelayed(retire, 1000);
             });
-        }, "isolated-cpu-diagnostic").start();
+        }, "isolated-inference-diagnostic").start();
         return true;
     }));
     @Override public IBinder onBind(Intent intent) { return requests.getBinder(); }

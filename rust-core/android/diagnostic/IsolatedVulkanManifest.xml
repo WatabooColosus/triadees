@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="co.wataboo.triade.h64vulkanfixture">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+    <application android:label="Triade Vulkan H64 laboratory" android:debuggable="true" android:allowBackup="false" android:extractNativeLibs="true">
+        <service android:name="co.wataboo.triade.cognitivelab.IsolatedVulkanService" android:process=":isolated_vulkan" android:exported="false"/>
+    </application>
+    <instrumentation android:name="co.wataboo.triade.cognitivelab.IsolatedVulkanInstrumentation" android:targetPackage="co.wataboo.triade.h64vulkanfixture" android:functionalTest="true"/>
+</manifest>

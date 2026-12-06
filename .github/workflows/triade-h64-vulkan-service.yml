@@ -1,0 +1,78 @@
+name: H6.4 supervised Vulkan ARM64 fixture package
+on:
+  push:
+    branches: [triade-h64-vulkan-service-lab]
+    paths: ['rust-core/android/diagnostic/**','.github/workflows/triade-h64-vulkan-service.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Retrieve exact certified ARM64 library archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/h64-vulkan/{native,classes,dex,lib/arm64-v8a}
+          curl --fail --location --retry 3 --max-time 180 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/15960358873/zip" -o target/h64-vulkan/native.zip
+          printf '%s  %s\n' 9a28a7bddf1c460ca8f0c012e3947ab999114f3459e7ccb28fca197993fbff5b target/h64-vulkan/native.zip | sha256sum -c -
+          unzip -q target/h64-vulkan/native.zip -d target/h64-vulkan/native
+          cd target/h64-vulkan/native
+          sha256sum -c SHA256SUMS.txt
+          grep -Fx cb85804e0c68ceec41a692898888529288f59a69 source-revision.txt
+          grep -Fx 'H64_VULKAN_JNI_BUILD_PASS arm64=true android_runtime=false physical_gpu=false production=false' build-result.txt
+          cp libtriade_llama_bridge.so libtriade_isolated_vulkan.so ../lib/arm64-v8a/
+      - name: Build signed isolated fixture
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          javac --release 8 -cp "$JAR" -d target/h64-vulkan/classes android/diagnostic/{InferenceLease,InferenceResourcePolicy,IsolatedInferenceBridge,IsolatedInferenceService,IsolatedVulkanBridge,IsolatedVulkanService,IsolatedVulkanInstrumentation}.java android/cognitive/BloodResources.java
+          jar cf target/h64-vulkan/classes.jar -C target/h64-vulkan/classes .
+          "$BT/d8" --lib "$JAR" --min-api 29 --output target/h64-vulkan/dex target/h64-vulkan/classes.jar
+          "$BT/aapt2" link -I "$JAR" --manifest android/diagnostic/IsolatedVulkanManifest.xml -o target/h64-vulkan/unsigned.apk
+          cd target/h64-vulkan
+          zip -j unsigned.apk dex/classes.dex
+          zip -r unsigned.apk lib
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore lab.jks -storepass android -keypass android -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Ephemeral CI Vulkan Fixture' -noprompt
+          "$BT/apksigner" sign --ks lab.jks --ks-pass pass:android --key-pass pass:android --out h64-vulkan-fixture.apk aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs h64-vulkan-fixture.apk > signature.txt
+          "$BT/aapt2" dump badging h64-vulkan-fixture.apk > badging.txt
+          grep -F "package: name='co.wataboo.triade.h64vulkanfixture'" badging.txt
+          "$BT/aapt2" dump permissions h64-vulkan-fixture.apk > permissions.txt
+          if grep -F 'uses-permission' permissions.txt; then exit 1; fi
+          unzip -Z1 h64-vulkan-fixture.apk > entries.txt
+          grep -Fx 'lib/arm64-v8a/libtriade_isolated_vulkan.so' entries.txt
+          grep -Fx 'lib/arm64-v8a/libtriade_llama_bridge.so' entries.txt
+          if grep -Ei '\.gguf$|\.jks$|lib/x86|libtriade_isolated_inference.so' entries.txt; then exit 1; fi
+          sha256sum h64-vulkan-fixture.apk > SHA256SUMS.txt
+          echo 'H64_VULKAN_FIXTURE_PACKAGE_PASS arm64=true android_runtime=false physical=false production=false' > package-result.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h64-vulkan-arm64-fixture-package
+          path: |
+            rust-core/target/h64-vulkan/h64-vulkan-fixture.apk
+            rust-core/target/h64-vulkan/SHA256SUMS.txt
+            rust-core/target/h64-vulkan/signature.txt
+            rust-core/target/h64-vulkan/badging.txt
+            rust-core/target/h64-vulkan/permissions.txt
+            rust-core/target/h64-vulkan/package-result.txt
+          if-no-files-found: error
