@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from life_observation_probe import MobileObservationPulse
 from metabolic_continuity import tick
 from resident_mission import execute
-from resident_qualia import DISK_RESERVE, observation_path
+from resident_qualia import DISK_RESERVE, observation_path, observation_read_uri
 from resident_qualia import process as observe_qualia
 
 from triade.db import sqlite3
@@ -50,6 +50,10 @@ def process(directory, mission, reading):
             return {"status": "BLOCKED", "reason": "observation_path_invalid"}
         if not source.is_file():
             return {"status": "BLOCKED", "reason": "observation_missing"}
+        try:
+            source_uri = observation_read_uri(source)
+        except ValueError:
+            return {"status": "BLOCKED", "reason": "observation_path_invalid"}
         legacy = root / "life-observations" / (task_id + ".json")
         folder = legacy.parent
         if source.parent != root / "qualia-observations":
@@ -97,7 +101,7 @@ def process(directory, mission, reading):
             scratch = Path(tmp)
             db = scratch / "life.sqlite3"
             with (
-                sqlite3.connect(source.as_uri() + "?mode=ro", uri=True) as src,
+                sqlite3.connect(source_uri, uri=True) as src,
                 sqlite3.connect(db) as dest,
             ):
                 src.backup(dest)

@@ -45,6 +45,23 @@ def observation_path(root, task_id, cycle):
     return current
 
 
+def observation_read_uri(path):
+    """Read a published observation under the metabolic writer lock.
+
+    A standalone SQLite file can be opened immutable without creating WAL
+    sidecars. If a legacy file has pending journal data, use ordinary
+    read-only SQLite so that committed WAL frames are not ignored.
+    """
+    pending = False
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = path.with_name(path.name + suffix)
+        if sidecar.is_symlink() or (sidecar.exists() and not sidecar.is_file()):
+            raise ValueError("invalid observation sidecar")
+        if suffix != "-shm" and sidecar.exists() and sidecar.stat().st_size:
+            pending = True
+    return path.as_uri() + ("?mode=ro" if pending else "?mode=ro&immutable=1")
+
+
 def process(directory, mission, reading):
     if admission(reading)["status"] != "PASS":
         return {"status": "BLOCKED", "reason": "governor_denied"}
@@ -119,10 +136,20 @@ def process(directory, mission, reading):
                         "INSERT INTO mobile_observation_report VALUES (?,?)",
                         (digest, json.dumps(report, ensure_ascii=False)),
                     )
+                # Publish only a self-contained SQLite image, never a WAL
+                # database whose committed contents depend on a staging file.
+                with sqlite3.connect(staged) as con:
+                    result = con.execute("PRAGMA journal_mode=DELETE").fetchone()
+                    if result[0].lower() != "delete":
+                        return {"status": "BLOCKED", "reason": "observation_journal"}
                 with staged.open("rb") as src:
                     os.fsync(src.fileno())
                 os.replace(staged, target)
-        with sqlite3.connect(target.as_uri() + "?mode=ro", uri=True) as con:
+        try:
+            uri = observation_read_uri(target)
+        except ValueError:
+            return {"status": "BLOCKED", "reason": "observation_path_invalid"}
+        with sqlite3.connect(uri, uri=True) as con:
             stored = con.execute(
                 "SELECT report FROM mobile_observation_report WHERE digest=?",
                 (digest,),

@@ -56,6 +56,14 @@ class ResidentContinuityTests(unittest.TestCase):
             task = first["task_id"]
             source = resident_qualia.observation_path(root, task, first["cycle_id"])
             legacy = root / "qualia-observations"
+            # Reproduce V130's WAL-mode standalone evidence. The write
+            # connection closes before relocation, just as in production.
+            from triade.db import sqlite3
+
+            with sqlite3.connect(source) as con:
+                self.assertEqual(
+                    con.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal"
+                )
             source.rename(legacy / source.name)
             life_root = root / "life-observations"
             report = life_root / "segments-v2" / source.parent.name / (task + ".json")
@@ -67,6 +75,7 @@ class ResidentContinuityTests(unittest.TestCase):
             old_life = hashes(life_root)
             self.assertEqual(len(before), 128)
             self.assertTrue(resident_life.process(root, first, READING)["reused"])
+            self.assertEqual(hashes(legacy), before)
             second = mission(root)
             observed = resident_qualia.process(root, second, READING)
             self.assertEqual(observed["status"], "PASS", observed)
