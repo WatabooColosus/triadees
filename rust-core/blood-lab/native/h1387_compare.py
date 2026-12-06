@@ -21,6 +21,9 @@ for mode in ("cpu", "safe-all", "safe-12"):
             env = {k: v for k, v in os.environ.items() if not k.startswith("GGML_VK_")}
             if mode != "cpu":
                 env.update(safe)
+                # llama.cpp excludes CPU-type Vulkan devices by default.
+                # The workflow pins the lavapipe-only ICD, so index 0 is explicit.
+                env["GGML_VK_VISIBLE_DEVICES"] = "0"
             with prefix.with_suffix(".txt").open("w") as stdout, prefix.with_suffix(".log").open("w") as stderr:
                 try:
                     rc = subprocess.run([str(exe.resolve()), str(model.resolve()), mode, case],
@@ -37,6 +40,9 @@ for mode in ("cpu", "safe-all", "safe-12"):
             elapsed = int(fields.get("elapsed_ms", "0"))
             rss = int(fields.get("peak_rss_kib", "0"))
             verified = correct and elapsed > 0 and rss > 0 and (offload == (mode != "cpu"))
+            print(f"{mode} {case} rep={rep} rc={rc} correct={correct} offload={offload} ms={elapsed} rss={rss}", flush=True)
+            if rc != 0:
+                print(log[-1800:], flush=True)
             rows.append({"case": case, "rep": rep, "rc": rc, "correct": correct,
                          "offload": offload, "elapsed_ms": elapsed, "peak_rss_kib": rss,
                          "verified": verified})
