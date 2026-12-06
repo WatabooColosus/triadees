@@ -30,6 +30,8 @@ def try_symbolic_response(
     packet: Any,
     injection: KnowledgeInjection,
     safety: Any,
+    *,
+    native_reporter: Any = None,
 ) -> OutputPacket | None:
     """Abstain unless a live certified route and independently checked rule exist."""
     if (
@@ -103,6 +105,30 @@ def try_symbolic_response(
             or not route_is_current()
         ):
             return None
+        native_trace: dict[str, Any] = {}
+        if native_reporter is not None:
+            from dataclasses import asdict
+
+            from triade.learning.lab_tool_output_gate import gate_tool_output
+
+            raw = ""
+            called = False
+            try:
+                called = True
+                raw = native_reporter(computed["value"])
+            except (OSError, ValueError, RuntimeError, TimeoutError):
+                pass
+            gated = gate_tool_output(raw, verified_value=computed["value"])
+            # Do not publish a tool result if the route was revoked during inference.
+            if not route_is_current():
+                return None
+            native_trace = {
+                "symbolic_native_report": {
+                    "reporter_called": called,
+                    "decision": asdict(gated),
+                    "authoritative_result_source": "independent_rule_oracle",
+                }
+            }
         return OutputPacket(
             run_id=packet.run_id,
             response=response,
@@ -113,6 +139,7 @@ def try_symbolic_response(
                 "symbolic_certification_id": cert["evaluation_id"],
                 "symbolic_neuron_id": route["neuron_id"],
                 "symbolic_model_inference": False,
+                **native_trace,
             },
             status="ok",
             model_provider="symbolic",
