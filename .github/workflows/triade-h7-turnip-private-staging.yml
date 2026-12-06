@@ -1,0 +1,29 @@
+name: H7.3H private staging snapshot regression
+on:
+  push:
+    branches: [triade-h7-turnip-private-staging-lab]
+    paths: ['rust-core/tools/turnip-provenance/**','.github/workflows/triade-h7-turnip-private-staging.yml','docs/TRIADE_H7_PRIVATE_STAGING.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  staging-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise private directory and evidence boundaries
+        run: |
+          set -euo pipefail
+          mkdir -p target/private-staging
+          cd rust-core/tools/turnip-provenance
+          python3 -m unittest -v test_audit_driver test_audit_dynamic test_review_build test_private_staging 2>&1 | tee ../../../target/private-staging/tests.txt
+          echo 'H7_PRIVATE_SNAPSHOT_REGRESSION_PASS synthetic=true android=false load=false physical=false production=false' > ../../../target/private-staging/result.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-private-snapshot-regression
+          path: target/private-staging/
+          if-no-files-found: error
