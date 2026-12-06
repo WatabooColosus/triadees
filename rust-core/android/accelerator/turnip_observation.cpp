@@ -57,7 +57,7 @@ TurnipObservation observe_turnip(PFN_vkGetInstanceProcAddr dispatch,
     for(uint32_t j=0;j<n;++j){
         if(families[j].queueCount&&(families[j].queueFlags&VK_QUEUE_COMPUTE_BIT))
             return {true,p.vendorID,p.deviceID,static_cast<uint32_t>(driver.driverID),
-                p.apiVersion,p.driverVersion,j};
+                p.apiVersion,p.driverVersion,j,device};
     }
     return {};
 }

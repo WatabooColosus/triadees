@@ -12,8 +12,7 @@ from audit_driver import CATALOG, audit
 def fixture(machine=183, align=16384, flags=5):
     ident = b"\x7fELF\x02\x01\x01" + bytes(9)
     header = struct.pack(
-        "<16sHHIQQQIHHHHHH", ident, 3, machine, 1, 0, 64, 0, 0,
-        64, 56, 2, 0, 0, 0
+        "<16sHHIQQQIHHHHHH", ident, 3, machine, 1, 0, 64, 0, 0, 64, 56, 2, 0, 0, 0
     )
     load = struct.pack("<IIQQQQQQ", 1, flags, 0, 0, 0, 192, 192, align)
     dynamic = struct.pack("<IIQQQQQQ", 2, 4, 176, 176, 0, 16, 16, 8)
@@ -23,16 +22,18 @@ def fixture(machine=183, align=16384, flags=5):
 def catalog(data):
     return {
         "schema": 1,
-        "approved": [{
-            "id": "synthetic",
-            "source": "https://gitlab.freedesktop.org/mesa/mesa.git",
-            "revision": "a" * 40,
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "size": len(data),
-            "abi": "arm64-v8a",
-            "min_api": 29,
-            "license": "reviewed",
-        }],
+        "approved": [
+            {
+                "id": "synthetic",
+                "source": "https://gitlab.freedesktop.org/mesa/mesa.git",
+                "revision": "a" * 40,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "size": len(data),
+                "abi": "arm64-v8a",
+                "min_api": 29,
+                "license": "reviewed",
+            }
+        ],
     }
 
 

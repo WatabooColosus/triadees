@@ -19,15 +19,17 @@ def require(condition, reason):
 
 
 def sha(value, length):
-    return isinstance(value, str) and re.fullmatch(
-        rf"[0-9a-f]{{{length}}}", value
-    ) is not None
+    return (
+        isinstance(value, str)
+        and re.fullmatch(rf"[0-9a-f]{{{length}}}", value) is not None
+    )
 
 
 def validate_entry(entry):
     require(
         isinstance(entry, dict)
-        and set(entry) == {
+        and set(entry)
+        == {
             "id",
             "source",
             "revision",
@@ -161,10 +163,20 @@ def audit(path, catalog, entry_id, api):
         inspect_elf(stream, before.st_size)
         after = os.fstat(stream.fileno())
         require(
-            (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns,
-             before.st_ctime_ns)
-            == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns,
-                after.st_ctime_ns),
+            (
+                before.st_dev,
+                before.st_ino,
+                before.st_size,
+                before.st_mtime_ns,
+                before.st_ctime_ns,
+            )
+            == (
+                after.st_dev,
+                after.st_ino,
+                after.st_size,
+                after.st_mtime_ns,
+                after.st_ctime_ns,
+            ),
             "file changed during audit",
         )
     return {

@@ -1,0 +1,49 @@
+name: H7.3D explicit Turnip compute cross-build
+on:
+  push:
+    branches: [triade-h7-turnip-compute-lab]
+    paths: ['rust-core/android/accelerator/turnip_*','rust-core/tools/turnip-provenance/**','.github/workflows/triade-h7-turnip-compute.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Regression and shader
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y glslc libvulkan-dev
+          cd rust-core/tools/turnip-provenance
+          python -m unittest -v test_audit_driver
+          cd ../../android/accelerator
+          glslc sum.comp -o /tmp/turnip-sum.spv
+          python embed_shader.py /tmp/turnip-sum.spv /tmp/shader_words.h
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -I /tmp -c turnip_compute.c -o /tmp/turnip-compute.o
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror turnip_observation.cpp turnip_compute_identity.cpp turnip_compute_test.cpp /tmp/turnip-compute.o -o /tmp/turnip-compute-test
+          /tmp/turnip-compute-test
+      - name: Compile ARM64 with no direct Vulkan dependency
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p target/turnip-compute
+          cd rust-core/android/accelerator
+          "$NDK/aarch64-linux-android29-clang" -std=c11 -O2 -fPIC -Wall -Wextra -Werror -I /tmp -c turnip_compute.c -o /tmp/turnip-compute-arm.o
+          "$NDK/aarch64-linux-android29-clang++" -std=c++17 -O2 -shared -fPIC -Wall -Wextra -Werror -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--no-undefined turnip_observation.cpp turnip_compute_identity.cpp /tmp/turnip-compute-arm.o -o /tmp/libtriade_turnip_compute.so
+          "$NDK/llvm-readelf" -h -d -Ws /tmp/libtriade_turnip_compute.so > ../../../target/turnip-compute/elf.txt
+          grep -F AArch64 ../../../target/turnip-compute/elf.txt
+          if grep -E 'NEEDED.*libvulkan\.so|UND.* vk[A-Z]' ../../../target/turnip-compute/elf.txt; then exit 1; fi
+          echo 'H7_TURNIP_COMPUTE_BUILD_PASS compile_only=true compute_executed=false physical=false' > ../../../target/turnip-compute/result.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-turnip-compute-build-evidence
+          path: target/turnip-compute/*.txt
+          if-no-files-found: error
