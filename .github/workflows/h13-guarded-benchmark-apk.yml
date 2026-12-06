@@ -1,0 +1,195 @@
+name: H13.44 guarded Android benchmark APK
+on:
+  push:
+    branches: [triade-h13-benchmark-safety]
+    paths: ['.github/workflows/h13-guarded-benchmark-apk.yml', 'labs/h13/android-benchmark/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v4
+      - name: Test real Java output guard on host
+        run: |
+          set -euo pipefail
+          mkdir -p evidence /tmp/wiretests
+          cat > /tmp/WireTest.java <<'JAVA'
+          import triade.benchmark.BenchmarkWire;
+          import java.nio.charset.StandardCharsets;
+          import java.io.IOException;
+          public final class WireTest {
+              static byte[] b(String s){return s.getBytes(StandardCharsets.US_ASCII);}
+              static String good="TRIADE_GENERATION_V1\nTOKEN 1 7b2276616c7565223a33397d\nEND 1\n";
+              static String gpu="offloaded 25/25 layers to GPU\n";
+              static int rejected=0;
+              static void deny(String out,String err,String mode)throws Exception{
+                  try{BenchmarkWire.verify(b(out),b(err),mode);}
+                  catch(IOException expected){rejected++;return;}
+                  throw new AssertionError("invalid report accepted");
+              }
+              public static void main(String[] args)throws Exception{
+                  BenchmarkWire.verify(b(good),b("CPU"),"cpu");
+                  BenchmarkWire.verify(b(good),b(gpu),"vulkan");
+                  deny(good,"","vulkan");
+                  deny(good,gpu,"cpu");
+                  deny(good,gpu,"unknown");
+                  deny(good,"offloaded 26/25 layers to GPU","vulkan");
+                  deny(good.replace("END 1","END 2"),gpu,"vulkan");
+                  deny(good.replace("3339","3430"),gpu,"vulkan");
+                  deny(good.replace("7b22","7b2"),gpu,"vulkan");
+                  deny(good+"EXTRA",gpu,"vulkan");
+                  deny(good.replace("TOKEN 1","TOKEN 4294967296"),gpu,"vulkan");
+                  deny(good.replace("7b22","zzzz"),gpu,"vulkan");
+                  deny(good.replace("7b2276616c7565223a33397d","7b2276616c7565223a33392c2276616c7565223a33397d"),gpu,"vulkan");
+                  System.out.println("valid=2 rejected="+rejected);
+                  if(rejected!=11)throw new AssertionError();
+              }
+          }
+          JAVA
+          javac -d /tmp/wiretests labs/h13/android-benchmark/BenchmarkWire.java /tmp/WireTest.java
+          java -cp /tmp/wiretests WireTest | tee evidence/wire-tests.txt
+      - name: Retrieve certified native workers and telemetry collector
+        run: |
+          set -euo pipefail
+          mkdir -p evidence apkroot/lib/arm64-v8a classes dex
+          sdkmanager 'platforms;android-34' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          gh api "repos/$GH_REPO/actions/runs/47687199129" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/runs/47687355788" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/runs/47675349589" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/artifacts/16003775812/zip" > cpu.zip
+          gh api "repos/$GH_REPO/actions/artifacts/16004151015/zip" > vulkan.zip
+          gh api "repos/$GH_REPO/actions/artifacts/15998960912/zip" > telemetry.zip
+          echo 'd29923b75a0b267189f908b13a2c59e0f8f790ef6237bfd80d5e05c6ae7864f8  cpu.zip' | sha256sum -c
+          echo 'a0681b1d2ca54ca962721deeff3474bab18617647a68503f581a2478b8b1d0b0  vulkan.zip' | sha256sum -c
+          echo 'c99b7d659ddcf5ac04a812d9da8a00f85d9e490300452c97a0886b09300db74c  telemetry.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          for kind in ("cpu","vulkan","telemetry"):
+              with zipfile.ZipFile(kind+".zip") as z:
+                  def get(name):
+                      files=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==name]
+                      assert len(files)==1 and files[0].file_size<150000000
+                      return z.read(files[0])
+                  sums=dict((n.strip().lstrip("*"),h) for h,n in (line.split(maxsplit=1) for line in get("SHA256SUMS").decode().splitlines()))
+                  name="android-admission.jar" if kind=="telemetry" else "triade-generate"
+                  result=json.loads(get("result.json"))
+                  assert result["android_cross_compile" if kind=="telemetry" else "android_arm64_cross_compile"]=="PASS"
+                  data=get(name)
+                  assert hashlib.sha256(data).hexdigest()==sums[name]
+                  target=Path(name) if kind=="telemetry" else Path("apkroot/lib/arm64-v8a/libtriade_"+kind+"_worker.so")
+                  target.write_bytes(data)
+          PY
+      - name: Build fixed Rust exec launcher and Vulkan identity reader
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cat > evidence/launcher.rs <<'RS'
+          use std::{env,fs::OpenOptions,os::fd::AsRawFd,os::unix::process::CommandExt,path::PathBuf,process::{Command,ExitCode}};
+          unsafe extern "C" { fn fcntl(fd:i32, cmd:i32, ...) -> i32; }
+          fn main()->ExitCode {
+              let args:Vec<_>=env::args_os().collect();
+              if args.len()!=4{return ExitCode::from(2)}
+              let name=match args[1].to_str(){Some("cpu")=>"libtriade_cpu_worker.so",Some("vulkan")=>"libtriade_vulkan_worker.so",_=>return ExitCode::from(2)};
+              let model=PathBuf::from(&args[2]);let slot=PathBuf::from(&args[3]);
+              if !model.is_absolute()||!slot.is_absolute()||model.parent()!=slot.parent()||model.file_name().and_then(|x|x.to_str())!=Some("qwen.gguf")||slot.file_name().and_then(|x|x.to_str())!=Some("native.slot"){return ExitCode::from(2)}
+              let dir=match env::current_exe().ok().and_then(|p|p.parent().map(|d|d.to_owned())){Some(d)=>d,None=>return ExitCode::from(4)};
+              let lease=match OpenOptions::new().read(true).write(true).create(true).truncate(false).open(slot){Ok(f)=>f,Err(_)=>return ExitCode::from(4)};
+              if lease.try_lock().is_err(){return ExitCode::from(3)}
+              let fd=lease.as_raw_fd();let flags=unsafe{fcntl(fd,1)};
+              if fd<3||flags<0||unsafe{fcntl(fd,2,flags&!1)}<0{return ExitCode::from(4)}
+              let prompt="<|im_start|>system\nReturn JSON with the verified numeric value.<|im_end|>\n<|im_start|>user\n{\"kind\":\"verified_tool_result\",\"value\":39}\nReport the verified value.<|im_end|>\n<|im_start|>assistant\n";
+              let err=Command::new(dir.join(name)).arg(model).arg(prompt).arg("64").env("TRIADE_TEST_SLOT_FD",fd.to_string()).exec();
+              eprintln!("exec_failed:{err}");ExitCode::from(6)
+          }
+          RS
+          rustup toolchain install 1.90.0 --profile minimal
+          rustup target add --toolchain 1.90.0 aarch64-linux-android
+          rustc +1.90.0 --edition=2021 --target aarch64-linux-android -C opt-level=2 -C linker="$NDK/aarch64-linux-android34-clang" -C link-arg=-Wl,-z,max-page-size=16384 evidence/launcher.rs -o apkroot/lib/arm64-v8a/libtriade_benchmark_launcher.so
+          cat > evidence/identity.c <<'C'
+          #include <jni.h>
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <vulkan/vulkan.h>
+          JNIEXPORT jstring JNICALL Java_triade_benchmark_MainActivity_gpuIdentity(JNIEnv *env,jclass cls){
+              (void)cls;
+              VkApplicationInfo app={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.apiVersion=VK_API_VERSION_1_1};
+              VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&app};
+              VkInstance instance=VK_NULL_HANDLE;
+              if(vkCreateInstance(&ci,NULL,&instance)!=VK_SUCCESS)return NULL;
+              uint32_t n=0;char result[512]={0};uint32_t found=0;
+              if(vkEnumeratePhysicalDevices(instance,&n,NULL)==VK_SUCCESS && n>0 && n<=32){
+                  VkPhysicalDevice devices[32];
+                  if(vkEnumeratePhysicalDevices(instance,&n,devices)==VK_SUCCESS){
+                      for(uint32_t i=0;i<n;i++){
+                          VkPhysicalDeviceProperties p;vkGetPhysicalDeviceProperties(devices[i],&p);
+                          if(p.deviceType!=VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && p.deviceType!=VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)continue;
+                          found++;
+                          char safe[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];size_t j=0;
+                          for(;j+1<sizeof(safe)&&p.deviceName[j];j++){unsigned char c=(unsigned char)p.deviceName[j];safe[j]=(c>=32&&c<127)?(char)c:'_';}
+                          safe[j]=0;
+                          snprintf(result,sizeof(result),"%s vendor=%x device=%x driver=%u api=%u",safe,p.vendorID,p.deviceID,p.driverVersion,p.apiVersion);
+                      }
+                  }
+              }
+              vkDestroyInstance(instance,NULL);
+              return found==1?(*env)->NewStringUTF(env,result):NULL;
+          }
+          C
+          "$NDK/aarch64-linux-android34-clang" -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,-z,max-page-size=16384 evidence/identity.c -lvulkan -o apkroot/lib/arm64-v8a/libtriade_benchmark_identity.so
+      - name: Build separate offline APK with native executable extraction
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          cat > evidence/AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="triade.benchmark" android:versionCode="1" android:versionName="0.1-lab">
+            <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34"/>
+            <application android:label="Tríade Benchmark" android:allowBackup="false" android:debuggable="false" android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          XML
+          javac -source 8 -target 8 -Xlint:-options -cp "$JAR:android-admission.jar" -d classes labs/h13/android-benchmark/*.java
+          jar cf app.jar -C classes .
+          "$BT/d8" --min-api 34 --lib "$JAR" --output dex app.jar android-admission.jar
+          "$BT/aapt2" link -o unsigned.apk -I "$JAR" --manifest evidence/AndroidManifest.xml
+          (cd dex && zip -q -0 ../unsigned.apk classes.dex)
+          (cd apkroot && zip -q -r ../unsigned.apk lib)
+          "$BT/zipalign" -P 16 -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore /tmp/benchmark-signing.jks -storepass labtemporary -keypass labtemporary -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Triade Benchmark Experimental CI' >/dev/null 2>&1
+          "$BT/apksigner" sign --ks /tmp/benchmark-signing.jks --ks-pass pass:labtemporary --key-pass pass:labtemporary --out evidence/triade-benchmark.apk aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs evidence/triade-benchmark.apk > evidence/signature.txt
+          "$BT/zipalign" -c -P 16 4 evidence/triade-benchmark.apk
+          "$BT/aapt2" dump badging evidence/triade-benchmark.apk > evidence/badging.txt
+          grep -F "package: name='triade.benchmark'" evidence/badging.txt
+          ! grep -F "uses-permission:" evidence/badging.txt
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          for f in Path("apkroot/lib/arm64-v8a").glob("*.so"):
+              elf=subprocess.check_output(["readelf","-W","-h","-l","-d",str(f)],text=True)
+              assert "AArch64" in elf and "TEXTREL" not in elf
+              segments=[l.split() for l in elf.splitlines() if l.strip().startswith("LOAD ")]
+              assert segments and all(int(l[-1],16)>=16384 for l in segments)
+              Path("evidence/"+f.name+".elf.txt").write_text(elf)
+          PY
+          cp labs/h13/android-benchmark/*.java evidence/
+          printf '%s\n' '{"apk_build":"PASS","signature_verified":true,"package":"triade.benchmark","model_included":false,"android_runtime":false,"physical_test":false,"native_exec_on_device_verified":false,"ephemeral_ci_signing":true,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum triade-benchmark.apk MainActivity.java BenchmarkWire.java launcher.rs identity.c AndroidManifest.xml result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-guarded-benchmark-apk
+          path: evidence/
+          if-no-files-found: warn
