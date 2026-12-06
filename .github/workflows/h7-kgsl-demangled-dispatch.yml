@@ -1,0 +1,103 @@
+name: H7.3F.9.7 demangle C++ Vulkan dispatch references
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-kgsl-demangled-dispatch.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  demangle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify pinned attribution and Mesa sources
+        run: |
+          set -euo pipefail
+          mkdir evidence mesa
+          gh api "repos/$GH_REPO/actions/runs/47672746577" | jq -e '.conclusion == "success" and .head_sha == "7a862f07abbe35423849f7f8604722eb3395434e"'
+          gh api "repos/$GH_REPO/actions/artifacts/15997437729" | jq -e '.workflow_run.id == 47672746577 and .digest == "sha256:e5a334d43a08ce182ee17fa0a22ae7b52f5e9536113b79555fbff1f3ebd2926a" and .expired == false'
+          gh api "repos/$GH_REPO/actions/artifacts/15997437729/zip" > attribution.zip
+          echo 'e5a334d43a08ce182ee17fa0a22ae7b52f5e9536113b79555fbff1f3ebd2926a  attribution.zip' | sha256sum -c
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 https://archive.mesa3d.org/mesa-25.3.6.tar.xz -o mesa.tar.xz
+          echo '59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206  mesa.tar.xz' | sha256sum -c
+          tar -xJf mesa.tar.xz -C mesa --strip-components=1 --no-same-owner --no-same-permissions
+      - name: Demangle and classify chip-specialized Vulkan references
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections,csv,io,json,re,subprocess,xml.etree.ElementTree as ET,zipfile
+          from pathlib import Path
+          with zipfile.ZipFile('attribution.zip') as z:
+              def read(name):
+                  a=[i for i in z.infolist() if i.filename.rsplit('/',1)[-1]==name]
+                  assert len(a)==1 and 0<a[0].file_size<=8_000_000
+                  return z.read(a[0]).decode()
+              prior=json.loads(read('result.json'))
+              rows=list(csv.DictReader(io.StringIO(read('dispatch-attribution.csv'))))
+              rules=json.loads(read('generator-rules.json'))
+          assert len(rows)==prior['total']==1140
+          assert len({r['index'] for r in rows})==1140
+          assert all(prior[k] is False for k in ('load_authorized','physical','production'))
+          root=Path('mesa')
+          commands={}
+          for xml in root.rglob('vk.xml'):
+              for c in ET.parse(xml).findall('./commands/command'):
+                  name=c.get('name') or c.findtext('proto/name')
+                  if name and name.startswith('vk'): commands[name[2:]]=name
+          assert commands
+          def classify(s):
+              return re.findall(r'\b(tu_([A-Za-z_][A-Za-z_0-9]*))\s*<\s*\(chip\)\s*(\d+)\s*>\s*\(',s)
+          fixture='_Z20tu_GetDeviceProcAddrIL4chip6EEPFvvEP10VkDevice_TPKc'
+          sample=subprocess.check_output(['c++filt',fixture],text=True).strip()
+          assert classify(sample)==[('tu_GetDeviceProcAddr','GetDeviceProcAddr','6')]
+          names=[r['symbol'].split('@')[0] for r in rows]
+          assert all('\n' not in n and n for n in names)
+          demangled=subprocess.check_output(['c++filt'],input='\n'.join(names)+'\n',text=True,timeout=60).splitlines()
+          assert len(demangled)==len(names)
+          out=Path('evidence')
+          source_hits=[]
+          for p in (root/'src/freedreno/vulkan').rglob('*'):
+              if p.is_file() and p.suffix in {'.py','.h','.cc','.c','.build'}:
+                  for line_num,line in enumerate(p.read_text(errors='replace').splitlines(),1):
+                      if any(x in line for x in ('--weak','--device-prefix','vk_entrypoints_gen','entrypoint_table','dispatch_table_from_entrypoints')):
+                          source_hits.append(f'{p.relative_to(root)}:{line_num}: {line.strip()}')
+          (out/'turnip-dispatch-source-candidates.txt').write_text('\n'.join(source_hits)+'\n')
+          counts=collections.Counter()
+          chips=collections.Counter()
+          unmatched=[]
+          by_command=collections.defaultdict(set)
+          with (out/'demangled-dispatch.csv').open('w',newline='') as f:
+              w=csv.writer(f)
+              w.writerow(['index','elf_symbol','demangled','chip','registry_command','classification'])
+              for r,s in zip(rows,demangled):
+                  m=classify(s)
+                  chip,cmd='',''
+                  if len(m)==1 and m[0][1] in commands:
+                      _,base,chip=m[0]
+                      cmd=commands[base]
+                      status='CHIP_TEMPLATE_REGISTRY_MATCH'
+                      chips[chip]+=1
+                      by_command[cmd].add(chip)
+                  else:
+                      status='UNATTRIBUTED'
+                      unmatched.append(r['symbol'])
+                  counts[status]+=1
+                  w.writerow([r['index'],r['symbol'],s,chip,cmd,status])
+          report={'status':'DEMANGLED_REGISTRY_MATCH_ONLY' if not unmatched else 'DEMANGLED_PARTIAL_ATTRIBUTION','total':len(rows),'classification':dict(counts),'chip_counts':dict(chips),'unique_registry_commands':len(by_command),'unmatched_count':len(unmatched),'unmatched_sample':unmatched[:30],'prior_weak_rule_prefixes':sorted(rules),'source_candidate_count':len(source_hits),'weak_semantics_verified':False,'runtime_executed':False,'physical':False,'load_authorized':False,'production':False}
+          (out/'result.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report,indent=2))
+          assert sum(counts.values())==1140
+          if unmatched:
+              raise SystemExit('Attribution incomplete; no admission')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-kgsl-demangled-dispatch
+          path: evidence/
+          if-no-files-found: error
