@@ -148,7 +148,10 @@ def self_test():
  GNU_STACK 0x0000 0x0000 0x0000 0x000 0x000 RW 0x10"""
     assert inspect_segments(valid) == []
     invalid = valid.replace("R E 0x4000", "RWE 0x1000")
-    assert set(inspect_segments(invalid)) == {"LOAD_ALIGNMENT_BELOW_16K", "WRITABLE_EXECUTABLE_LOAD"}
+    assert set(inspect_segments(invalid)) == {
+        "LOAD_ALIGNMENT_BELOW_16K",
+        "WRITABLE_EXECUTABLE_LOAD",
+    }
     print("PARSER_SELF_TEST_PASS")
 
 
