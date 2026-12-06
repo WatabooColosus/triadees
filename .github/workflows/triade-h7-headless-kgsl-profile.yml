@@ -1,4 +1,4 @@
-name: H7.3F.9.1b NDK trace-isolated KGSL build experiment
+name: H7.3F.9.1c NDK public logging and trace-isolated KGSL audit
 on:
   push:
     branches: [triade-h7-ndk-dependency-lab]
@@ -96,7 +96,33 @@ jobs:
           p.write_text(s)
           PY
           diff -u evidence/cpu_trace.original.h "$TRACE" > evidence/cpu-trace-guard.patch || test "$?" -eq 1
+          # NDK public log/property APIs, no synthetic symbols or private headers.
+          MISC=/tmp/mesa-src/src/util/os_misc.c
+          cp "$MISC" evidence/os_misc.original.c
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p=Path('/tmp/mesa-src/src/util/os_misc.c')
+          s=p.read_text()
+          assert s.count('<log/log.h>')==1, 'Review changed logging header'
+          assert len(re.findall(r'\bLOG_PRI\s*\(',s))==1, 'Review changed logging call'
+          s=s.replace('<log/log.h>','<android/log.h>')
+          s=re.sub(r'\bLOG_PRI\s*\(', '__android_log_print(', s)
+          if '<cutils/properties.h>' in s:
+              assert s.count('<cutils/properties.h>')==1
+              pattern=r'\bproperty_get\s*\(\s*key\s*,\s*os_android_option_value\s*,\s*NULL\s*\)'
+              assert len(re.findall(pattern,s))==1, 'Review property semantics'
+              s=s.replace('<cutils/properties.h>','<sys/system_properties.h>')
+              s=re.sub(pattern,'__system_property_get(key, os_android_option_value)',s)
+              assert not re.search(r'\bproperty_get\s*\(',s)
+              s=re.sub(r'\bPROPERTY_VALUE_MAX\b','PROP_VALUE_MAX',s)
+              s=re.sub(r'\bPROPERTY_KEY_MAX\b','PROP_NAME_MAX',s)
+          p.write_text(s)
+          PY
+          diff -u evidence/os_misc.original.c "$MISC" > evidence/os-misc-ndk.patch || test "$?" -eq 1
           cp /tmp/android.cross /tmp/android-headless.cross
+          sed -i '/^c_link_args = /s/]$/, '"'"'-llog'"'"']/' /tmp/android-headless.cross
+          sed -i '/^cpp_link_args = /s/]$/, '"'"'-llog'"'"']/' /tmp/android-headless.cross
           printf '\nc_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27]\ncpp_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27]\n' >> /tmp/android-headless.cross
           cp /tmp/android-headless.cross evidence/headless-cross.txt
           COMMON=(--cross-file /tmp/android-headless.cross --wrap-mode=nodownload --buildtype=release -Dplatform-sdk-version=34 -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Degl=disabled -Dglx=disabled -Dllvm=disabled -Dbuild-tests=false -Dexpat=disabled)
