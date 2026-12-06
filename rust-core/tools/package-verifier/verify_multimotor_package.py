@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Verify a downloaded experimental artifact. No installation, network or device access."""
 import argparse
 import hashlib

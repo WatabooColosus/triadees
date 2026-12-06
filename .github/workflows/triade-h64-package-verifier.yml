@@ -13,4 +13,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 -m unittest discover -s rust-core/tools/package-verifier -v
+      - name: Check verifier lint and host regressions
+        run: |
+          python3 -m pip install ruff==0.17.6
+          ruff check rust-core/tools/package-verifier
+          python3 -m unittest discover -s rust-core/tools/package-verifier -v

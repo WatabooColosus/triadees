@@ -4,7 +4,9 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
-from verify_multimotor_package import verify, APK, REQUIRED, FILES, PERMS, PACKAGE
+
+from verify_multimotor_package import APK, FILES, PACKAGE, PERMS, REQUIRED, verify
+
 
 class PackageTest(unittest.TestCase):
     def test_archive_and_manifest_gates(self):
@@ -25,11 +27,11 @@ class PackageTest(unittest.TestCase):
             with patch("verify_multimotor_package.command",side_effect=[signature,badging,":isolated_cpu :isolated_vulkan"]):
                 self.assertEqual(verify(archive,expected,root)["physical_test"],"NOT_RUN")
             with self.assertRaises(ValueError):verify(archive,"0"*64,root)
-            with patch("verify_multimotor_package.command",side_effect=[signature,badging+"\napplication-debuggable"]):
-                with self.assertRaises(ValueError):verify(archive,expected,root)
-            with patch("verify_multimotor_package.command",side_effect=[signature,badging+"\nuses-permission: name='android.permission.CAMERA'"]):
-                with self.assertRaises(ValueError):verify(archive,expected,root)
-            with patch("verify_multimotor_package.command",side_effect=[signature,badging,"E: instrumentation"]):
-                with self.assertRaises(ValueError):verify(archive,expected,root)
+            with patch("verify_multimotor_package.command",side_effect=[signature,badging+"\napplication-debuggable"]), self.assertRaises(ValueError):
+                verify(archive,expected,root)
+            with patch("verify_multimotor_package.command",side_effect=[signature,badging+"\nuses-permission: name='android.permission.CAMERA'"]), self.assertRaises(ValueError):
+                verify(archive,expected,root)
+            with patch("verify_multimotor_package.command",side_effect=[signature,badging,"E: instrumentation"]), self.assertRaises(ValueError):
+                verify(archive,expected,root)
 
 if __name__=="__main__":unittest.main()
