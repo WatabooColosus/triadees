@@ -1,0 +1,84 @@
+name: H13.47 private GGUF model store
+on:
+  push:
+    branches: [triade-h13-android-runtime-readiness]
+    paths: ['.github/workflows/h13-private-model-store.yml','android-os-google-auth/NativeModelStore.java']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  store:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v4
+      - name: Exercise actual Java store with bounded fixtures
+        run: |
+          set -euo pipefail
+          mkdir -p evidence classes
+          cat > /tmp/StoreTest.java <<'JAVA'
+          package co.wataboo.triade;
+          import java.io.*;
+          import java.nio.file.*;
+          import java.security.MessageDigest;
+          public class StoreTest {
+              static byte[] good=new byte[]{71,71,85,70,1,2,3,4};
+              static String hash(byte[] data)throws Exception{
+                  StringBuilder s=new StringBuilder();
+                  for(byte b:MessageDigest.getInstance("SHA-256").digest(data))s.append(String.format("%02x",b&255));
+                  return s.toString();
+              }
+              static int rejected=0;
+              static void deny(NativeModelStore s,byte[] data,boolean cancel)throws Exception{
+                  try{s.importVerified(new ByteArrayInputStream(data),()->cancel);}
+                  catch(IOException e){rejected++;return;}
+                  throw new AssertionError("invalid import accepted");
+              }
+              public static void main(String[] args)throws Exception{
+                  Path root=Files.createTempDirectory("triade-store");
+                  NativeModelStore s=new NativeModelStore(root.toFile(),good.length,hash(good));
+                  if(s.verified())throw new AssertionError("missing model");
+                  s.importVerified(new ByteArrayInputStream(good),()->false);
+                  if(!s.verified())throw new AssertionError("valid import");
+                  deny(s,new byte[]{71,71,85,70},false);
+                  deny(s,new byte[9],false);
+                  byte[] bad=good.clone();bad[7]=9;
+                  deny(s,bad,false);
+                  deny(s,good,true);
+                  if(!s.verified())throw new AssertionError("prior model lost");
+                  Path model=root.resolve("native-models/qwen.gguf");
+                  Files.write(model,bad);
+                  if(s.verified())throw new AssertionError("tamper accepted");
+                  s.importVerified(new ByteArrayInputStream(good),()->false);
+                  if(!s.verified())throw new AssertionError("repair failed");
+                  Files.delete(model);
+                  Path external=root.resolve("other.gguf");Files.write(external,good);
+                  Files.createSymbolicLink(model,external);
+                  if(s.verified())throw new AssertionError("symlink accepted");
+                  s.importVerified(new ByteArrayInputStream(good),()->false);
+                  if(!s.verified()||Files.isSymbolicLink(model)||!java.util.Arrays.equals(Files.readAllBytes(external),good))throw new AssertionError("unsafe replacement");
+                  try(java.util.stream.Stream<Path> files=Files.list(model.getParent())){
+                      if(files.count()!=1)throw new AssertionError("staging residue");
+                  }
+                  byte[] wrongMagic=good.clone();wrongMagic[0]=0;
+                  NativeModelStore other=new NativeModelStore(root.toFile(),wrongMagic.length,hash(wrongMagic));
+                  deny(other,wrongMagic,false);
+                  if(rejected!=5)throw new AssertionError("count");
+                  System.out.println("PASS: valid import, 5 rejected inputs, preservation, tampering, recovery, symlink rejection and no staging residue");
+              }
+          }
+          JAVA
+          javac -d classes android-os-google-auth/NativeModelStore.java /tmp/StoreTest.java
+          java -cp classes co.wataboo.triade.StoreTest | tee evidence/tests.txt
+          sdkmanager 'platforms;android-34'
+          javac -source 8 -target 8 -Xlint:-options -cp "$ANDROID_HOME/platforms/android-34/android.jar" -d classes android-os-google-auth/NativeModelStore.java
+          cp android-os-google-auth/NativeModelStore.java evidence/
+          printf '%s\n' '{"host_store_tests":"PASS","android_sdk_compile":"PASS","actual_model_import_tested":false,"fixture_only":true,"download_wired":false,"ui_wired":false,"runtime_authorized":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum NativeModelStore.java tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-private-model-store
+          path: evidence/
+          if-no-files-found: warn
