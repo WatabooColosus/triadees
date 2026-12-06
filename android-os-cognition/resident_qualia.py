@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -14,7 +15,35 @@ from resident_mission import SCOPE, _evidence, execute
 
 from triade.db import sqlite3
 
+# Keep the old flat directory readable; partition new observations by
+# monotonic metabolic cycle. At most one verified maintenance task per cycle.
 MAX_RECORDS = 128
+DISK_RESERVE = 2 * 1024**3 + 64 * 1024**2
+
+
+def observation_path(root, task_id, cycle):
+    """Resolve the legacy record or its deterministic cycle segment."""
+    if not re.fullmatch(r"task-[0-9a-f]{32}", task_id):
+        raise ValueError("invalid task identity")
+    if type(cycle) is not int or cycle <= 0:
+        raise ValueError("invalid cycle")
+    folder = root / "qualia-observations"
+    legacy = folder / (task_id + ".sqlite3")
+    segment = folder / "segments-v2" / str((cycle - 1) // MAX_RECORDS)
+    current = segment / legacy.name
+    for path in (folder, segment.parent, segment, legacy, current):
+        if path.is_symlink():
+            raise ValueError("invalid observation path")
+    if legacy.exists() and current.exists():
+        raise ValueError("duplicate observation identity")
+    if legacy.exists():
+        if not legacy.is_file():
+            raise ValueError("invalid legacy observation")
+        return legacy
+    if current.exists() and not current.is_file():
+        raise ValueError("invalid segmented observation")
+    return current
+
 
 
 def process(directory, mission, reading):
@@ -67,13 +96,18 @@ def process(directory, mission, reading):
             or _evidence(artifact, task_id, cycle, receipt) != digest
         ):
             return {"status": "BLOCKED", "reason": "mission_evidence_invalid"}
-        folder = root / "qualia-observations"
-        folder.mkdir(exist_ok=True)
-        target = folder / (task_id + ".sqlite3")
+        try:
+            target = observation_path(root, task_id, cycle)
+        except ValueError:
+            return {"status": "BLOCKED", "reason": "observation_path_invalid"}
+        folder = target.parent
         reused = target.is_file()
         if not reused:
+            if shutil.disk_usage(root).free < DISK_RESERVE:
+                return {"status": "BLOCKED", "reason": "observation_disk_reserve"}
+            folder.mkdir(parents=True, exist_ok=True)
             if len(list(folder.glob("*.sqlite3"))) >= MAX_RECORDS:
-                return {"status": "BLOCKED", "reason": "observation_capacity"}
+                return {"status": "BLOCKED", "reason": "segment_capacity"}
             with TemporaryDirectory(prefix="staging-", dir=folder) as tmp:
                 staged = Path(tmp) / "observation.sqlite3"
                 report = observe(staged, mission)
@@ -176,7 +210,7 @@ def certify(cache, transport):
         second = process(root, mission, reading)
         assert second["status"] == "PASS" and second["reused"], second
         assert first["evidence_ref"] == second["evidence_ref"]
-        target = root / "qualia-observations" / (mission["task_id"] + ".sqlite3")
+        target = observation_path(root, mission["task_id"], mission["cycle_id"])
         assert len(list(target.parent.glob("*.sqlite3"))) == 1
         with sqlite3.connect(target) as con:
             con.execute("UPDATE qualia_storage_packets SET promotion_status='stable'")

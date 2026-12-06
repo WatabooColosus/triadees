@@ -4,12 +4,14 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from life_observation_probe import MobileObservationPulse
 from metabolic_continuity import tick
 from resident_mission import execute
+from resident_qualia import DISK_RESERVE, observation_path
 from resident_qualia import process as observe_qualia
 
 from triade.db import sqlite3
@@ -42,10 +44,25 @@ def process(directory, mission, reading):
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {"status": "BUSY", "reason": "metabolic_ledger_busy"}
-        source = root / "qualia-observations" / (task_id + ".sqlite3")
-        folder = root / "life-observations"
-        folder.mkdir(exist_ok=True)
-        target = folder / (task_id + ".json")
+        try:
+            source = observation_path(root, task_id, qualia["cycle_id"])
+        except ValueError:
+            return {"status": "BLOCKED", "reason": "observation_path_invalid"}
+        if not source.is_file():
+            return {"status": "BLOCKED", "reason": "observation_missing"}
+        legacy = root / "life-observations" / (task_id + ".json")
+        folder = legacy.parent
+        if source.parent != root / "qualia-observations":
+            folder = folder / "segments-v2" / source.parent.name
+        target = folder / legacy.name
+        for path in (legacy.parent, folder.parent, folder, legacy, target):
+            if path.is_symlink():
+                return {"status": "BLOCKED", "reason": "report_path_invalid"}
+        if target != legacy and legacy.exists():
+            if target.exists():
+                return {"status": "BLOCKED", "reason": "duplicate_report"}
+            target = legacy
+            folder = legacy.parent
         if target.exists():
             if target.stat().st_size > 16384:
                 return {"status": "BLOCKED", "reason": "report_size"}
@@ -73,6 +90,9 @@ def process(directory, mission, reading):
             ):
                 return {"status": "BLOCKED", "reason": "report_invalid"}
             return {**report, "reused": True}
+        if shutil.disk_usage(root).free < DISK_RESERVE:
+            return {"status": "BLOCKED", "reason": "observation_disk_reserve"}
+        folder.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix="staging-", dir=folder) as tmp:
             scratch = Path(tmp)
             db = scratch / "life.sqlite3"
@@ -164,14 +184,14 @@ def certify(cache, transport):
         observation = observe_qualia(root, mission, reading)
         assert observation["status"] == "PASS", observation
         task_id = mission["task_id"]
-        source = root / "qualia-observations" / (task_id + ".sqlite3")
+        source = observation_path(root, task_id, mission["cycle_id"])
         original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
         first = process(root, mission, reading)
         assert first["status"] == "PASS" and not first["reused"], first
         second = process(root, mission, reading)
         assert second == {**first, "reused": True}
         assert hashlib.sha256(source.read_bytes()).hexdigest() == original_hash
-        target = root / "life-observations" / (task_id + ".json")
+        target = root / "life-observations" / "segments-v2" / source.parent.name / (task_id + ".json")
         assert len(list(target.parent.glob("*.json"))) == 1
         report = json.loads(target.read_text(encoding="utf-8"))
         target.write_text(

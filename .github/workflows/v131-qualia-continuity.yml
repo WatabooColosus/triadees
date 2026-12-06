@@ -1,0 +1,41 @@
+name: V131 Qualia capacity and LifePulse continuity
+on:
+  push:
+    branches: [triade-v131-qualia-continuity]
+    paths: ['android-os-cognition/**','android-os-bridge/android_native_provider.py','.github/workflows/v131-qualia-continuity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Host-only dependency and original-module integrity tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m pip check
+          cp android-os-bridge/android_native_provider.py triade/models/
+          export PYTHONPATH="$PWD:$PWD/android-os-cognition"
+          export PYTHONDONTWRITEBYTECODE=1 TRIADE_RUNTIME_SCOPE=test TRIADE_DISABLE_BACKGROUND=1 TRIADE_POST_RUN_LEARNING=0
+          python -m unittest discover -s android-os-cognition -p 'test_*.py' -v 2>&1 | tee cognitive-contracts.txt
+          git diff --exit-code -- triade/core triade/db triade/hypothalamus triade/memory
+          grep -F 'test_legacy_saturation_and_life_recovery' cognitive-contracts.txt
+          grep -F 'test_original_qualia_and_life_contracts' cognitive-contracts.txt
+          grep -Fx OK cognitive-contracts.txt
+          printf 'HOST_CONTRACTS: PASS\nTRANSPORT: SYNTHETIC\nANDROID_RUNTIME: NOT_TESTED\nFULL_RUNNER: NOT_INTEGRATED\nLEGACY_OBSERVATIONS_PRESERVED: PASS\nSEGMENTED_OBSERVATION: PASS\nLIFE_RECOVERY: PASS\nPERSONAL_MEMORY_CHANGED: NO\n' > STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v131-qualia-continuity-evidence
+          path: |
+            cognitive-contracts.txt
+            STATUS.txt
