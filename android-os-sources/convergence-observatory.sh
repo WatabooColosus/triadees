@@ -13,6 +13,9 @@ cp -a "$src/app/src/main/java/co/wataboo/triade/standalone/." app/src/main/java/
 cp -a "$src/app/src/main/python" app/src/main/
 cp -a "$src/app/src/main/cpp" app/src/main/
 cp -a "$src/app/src/main/assets/." app/src/main/assets/
+if [ "${TRIADE_MODEL_BUNDLE:-1}" = 0 ]; then
+  rm -f app/src/main/assets/qwen.gguf app/src/main/assets/qwen.gguf.part
+fi
 # Keep CMake relative path valid in android-native. The vendor sources are not duplicated.
 python3 - <<'PY'
 from pathlib import Path

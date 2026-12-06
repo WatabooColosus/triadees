@@ -52,7 +52,10 @@ final class VerifiedModelStore {
   File target=new File(folder,m.filename);
   if(verified(target,m.size,m.sha))return target;
   if(folder.getUsableSpace()<m.limit+100L*1048576)throw new IOException("Insufficient storage");
-  return install(target,m.sha,m.limit,()->c.getAssets().open(m.asset));
+  return install(target,m.sha,m.limit,()->{
+   try{return c.getAssets().open(m.asset);}
+   catch(FileNotFoundException e){throw new IOException("Model acquisition required: "+m.name(),e);}
+  });
  }
  static File install(File target,String expected,long limit,Source source)throws Exception{
   File partial=new File(target.getParentFile(),target.getName()+"."+UUID.randomUUID()+".part");

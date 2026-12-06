@@ -4,6 +4,9 @@ set -euo pipefail
 cp ../android-os-profiles/local_profiles.py ../android-os-profiles/semantic_memory.py app/src/main/python/
 # Embedded Nomic diagnostic; no additional app, no runtime download.
 MODEL=app/src/main/assets/nomic.gguf
+case "${TRIADE_MODEL_BUNDLE:-1}" in
+ 0) rm -f "$MODEL" "$MODEL.part"; echo 'NOMIC_BUNDLE: OMITTED';;
+ 1)
 SHA=b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22
 if [ ! -f "$MODEL" ] || ! printf '%s  %s\n' "$SHA" "$MODEL" | sha256sum -c -; then
   curl --fail --location --retry 3 --max-time 600 \
@@ -12,7 +15,10 @@ if [ ! -f "$MODEL" ] || ! printf '%s  %s\n' "$SHA" "$MODEL" | sha256sum -c -; th
   printf '%s  %s\n' "$SHA" "$MODEL.part" | sha256sum -c -
   mv "$MODEL.part" "$MODEL"
 fi
-cp app/src/main/assets/QWEN-LICENSE.txt app/src/main/assets/NOMIC-LICENSE.txt
+
+ ;;
+ *) echo 'Invalid TRIADE_MODEL_BUNDLE (expected 0 or 1)' >&2; exit 1;;
+esaccp app/src/main/assets/QWEN-LICENSE.txt app/src/main/assets/NOMIC-LICENSE.txt
 cat ../android-os-profiles/nomic_jni.cpp >> app/src/main/cpp/inference.cpp
 cp ../android-os-profiles/NomicProbe.java ../android-os-profiles/VerifiedModelStore.java app/src/main/java/co/wataboo/triade/standalone/
 cp ../android-os-profiles/ModelAcquisition.java app/src/main/java/co/wataboo/triade/standalone/
@@ -96,8 +102,8 @@ edit(java,[
      if(ev!=null&&"verified".equals(ev.optString("trace_integrity"))&&ev.optInt("generated_tokens")>0)android.util.Log.i("TriadeProfiles","LOCAL_CHAT_NATIVE_PASS tokens="+ev.optInt("generated_tokens")+" trace=verified");
     }
     if("localStatus".equals(op)){
-     try(android.content.res.AssetFileDescriptor fd=getAssets().openFd("qwen.gguf")){output.put("modelAssetBytes",fd.getLength());}
-     try(android.content.res.AssetFileDescriptor fd=getAssets().openFd("nomic.gguf")){output.put("nomicAssetBytes",fd.getLength());}catch(Exception ignored){}
+     try(android.content.res.AssetFileDescriptor fd=getAssets().openFd("qwen.gguf")){output.put("modelAssetBytes",fd.getLength()).put("modelAssetIncluded",true);}catch(java.io.IOException absent){output.put("modelAssetBytes",0).put("modelAssetIncluded",false);}
+     try(android.content.res.AssetFileDescriptor fd=getAssets().openFd("nomic.gguf")){output.put("nomicAssetBytes",fd.getLength()).put("nomicAssetIncluded",true);}catch(java.io.IOException absent){output.put("nomicAssetBytes",0).put("nomicAssetIncluded",false);}
      output.put("processPssMiB",android.os.Debug.getPss()/1024.0);
      output.put("pythonStarted",com.chaquo.python.Python.isStarted());
     }

@@ -1,0 +1,145 @@
+name: H13.67 V129 exact-base full Light APK
+on:
+  push:
+    branches: [triade-h13-v129-convergence]
+    paths: ['.github/workflows/h13-v129-light-full.yml','android-os-google-auth/bootstrap.sh','android-os-profiles/bootstrap.sh','android-standalone/inference-bootstrap.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: h13-v129-light-full
+  cancel-in-progress: true
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d518b08cee3730eea6d0db73f621ca9d8909b400
+          path: observatory-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1835ba4834c30d9c7b56c1a6e3ee15b582495195
+          path: updater-source
+          sparse-checkout: android-os-updater/progress.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Prepare SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Generate full Android OS with compile-only identity fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          CFG="$(mktemp)"
+          trap 'rm -f "$CFG" "$GITHUB_WORKSPACE/android-native/app/google-services.json"' EXIT
+          python3 - "$CFG" <<'PY'
+          import json,sys
+          data={
+              "project_info":{"project_number":"123456789000","project_id":"triadeos-b1df1","storage_bucket":"compile-fixture.invalid"},
+              "client":[{"client_info":{"mobilesdk_app_id":"1:123456789000:android:0000000000000000000000","android_client_info":{"package_name":"co.wataboo.triade"}},
+              "oauth_client":[{"client_type":1,"client_id":"123456789000-compilefixtureandroid.apps.googleusercontent.com","android_info":{"package_name":"co.wataboo.triade","certificate_hash":"44570885d15915cdfb5e0ab3202c4b43b76281e9"}},{"client_type":3,"client_id":"123456789000-compilefixtureweb.apps.googleusercontent.com"}],
+              "api_key":[{"current_key":"COMPILE_ONLY_NOT_A_REAL_API_KEY"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],
+              "configuration_version":"1"}
+          open(sys.argv[1],"w").write(json.dumps(data))
+          PY
+          export TRIADE_ADMIN_EMAIL=compile-admin@example.test
+          echo 'FIREBASE_CONFIG: COMPILE_FIXTURE_ONLY'
+          export TRIADE_ADMIN_EMAIL
+          cd android-native
+          export TRIADE_VERSION_CODE=30
+          export TRIADE_MODEL_BUNDLE=0
+          bash ../android-os-cognition/bootstrap.sh
+          bash "$GITHUB_WORKSPACE/updater-source/android-os-updater/progress.sh"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("app/src/main/java/co/wataboo/triade/Updates.java")
+          s=p.read_text()
+          old="LIMIT=768L*1024*1024;"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"LIMIT=1024L*1024*1024;",1))
+          PY
+          bash ../android-os-profiles/bootstrap.sh
+          curl --fail --location --retry 3 --max-time 60 https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/NOMIC-LICENSE.txt
+          printf '%s\n' 'Nomic AI: nomic-embed-text-v2-moe, Q4_K_M GGUF distribution by nomic-ai; Apache-2.0. Source: https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe-GGUF. Model is separately acquired in Light builds.' > app/src/main/assets/NOMIC-NOTICE.txt
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
+          TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
+          unset TRIADE_ADMIN_EMAIL
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_profiles.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-google-auth" -p test_google_profiles.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_semantic_memory.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v)
+          node --test ../android-os-profiles/health-policy.test.mjs
+          for f in semantic_memory.py mobile_governor.py metabolic_continuity.py resident_mission.py resident_qualia.py resident_life.py; do
+            test -s "app/src/main/python/$f"
+          done
+          test ! -e app/src/main/assets/nomic.gguf
+          npm install --no-audit --no-fund
+          npm run build
+          test ! -e app/src/main/assets/qwen.gguf
+          gradle --no-daemon --max-workers=2 :app:assembleRelease :app:lintRelease > "$GITHUB_WORKSPACE/full-light-gradle.log" 2>&1 || { tail -n 100 "$GITHUB_WORKSPACE/full-light-gradle.log"; exit 1; }
+          echo 'GOOGLE_SDK_COMPILE: PASS'
+          echo 'GOOGLE_LIVE_SIGN_IN: NOT_TESTED'
+          echo 'PRODUCTION_PUBLICATION: NOT_ATTEMPTED'
+      - name: Inspect actual unsigned APK and record size and continuity contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          APK=android-native/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$APK"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/aapt" dump badging "$APK" > evidence/badging.txt
+          "$BT/aapt" dump permissions "$APK" > evidence/permissions.txt
+          grep -F "package: name='co.wataboo.triade'" evidence/badging.txt
+          grep -F "versionCode='130'" evidence/badging.txt
+          if "$BT/apksigner" verify "$APK" >/dev/null 2>&1; then echo 'Unexpected signed candidate'; exit 1; fi
+          python - <<'PY'
+          import json,hashlib,zipfile
+          from pathlib import Path
+          p=Path("android-native/app/build/outputs/apk/release/app-release-unsigned.apk")
+          with zipfile.ZipFile(p) as z:
+              names=z.namelist()
+              assert not any(n.lower().endswith(".gguf") for n in names)
+              for n in ("lib/arm64-v8a/libtriade_inference.so","lib/arm64-v8a/libpython3.13.so","lib/x86_64/libtriade_inference.so","classes.dex"):
+                  assert n in names,n
+              for n in ("assets/NOMIC-LICENSE.txt","assets/NOMIC-NOTICE.txt","assets/model.sha256"):
+                  assert n in names,n
+              Path("evidence/contents.txt").write_text("\n".join(names)+"\n")
+          j={"full_apk_build":"PASS","apk_bytes":p.stat().st_size,"apk_sha256":hashlib.file_digest(p.open("rb"),"sha256").hexdigest(),"model_bundled":False,"nomic_bundled":False,"v129_source_base":"660d6491e7b44a6b3998e2b9ca7107e665e0a37c","v129_host_regressions":"PASS","unsigned":True,"identity_fixture":True,"version_code_compile_only":130,"package_id":"co.wataboo.triade","upgrade_data_preservation_tested":False,"physical_test":False,"production":False}
+          Path("evidence/result.json").write_text(json.dumps(j,indent=2))
+          print(json.dumps(j))
+          PY
+          (cd evidence && sha256sum badging.txt permissions.txt contents.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-v129-full-light-evidence
+          path: |
+            evidence/
+            full-light-gradle.log
+          if-no-files-found: warn
+
