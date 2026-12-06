@@ -98,5 +98,7 @@ report["validated_software_profiles"] = [
     p for p in ("safe-all", "safe-12") if report["profiles"][p]["complete"]
 ]
 (out / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
-assert report["validated_software_profiles"], "No validated software Vulkan inference profile"
+assert report["validated_software_profiles"], (
+    "No validated software Vulkan inference profile"
+)
 print("H1387_SOFTWARE_VULKAN_PASS physical_gpu=false activation_allowed=false")
