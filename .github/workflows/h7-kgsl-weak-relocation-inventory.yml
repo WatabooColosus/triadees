@@ -1,0 +1,78 @@
+name: H7.3F.9.4 weak relocation inventory (audit only)
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-kgsl-weak-relocation-inventory.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify independent review evidence
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api "repos/$GH_REPO/actions/runs/47672245447" | jq -e '.conclusion == "success" and .head_sha == "9e7f75cc3a304ed33e19566675e9cf6e69a661ef"'
+          gh api "repos/$GH_REPO/actions/artifacts/15997636053" | jq -e '.workflow_run.id == 47672245447 and .digest == "sha256:5c7bb4e1491453480446ef279a6859e9b70cd968028b2fbf40148231661c781b" and .expired == false'
+          gh api "repos/$GH_REPO/actions/artifacts/15997636053/zip" > review.zip
+          echo '5c7bb4e1491453480446ef279a6859e9b70cd968028b2fbf40148231661c781b  review.zip' | sha256sum -c
+      - name: Classify exact dynamic symbol indexes and relocation types
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections, csv, json, re, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile('review.zip') as z:
+              def read(name):
+                  items = [i for i in z.infolist() if i.filename.rsplit('/',1)[-1] == name]
+                  assert len(items) == 1 and 0 < items[0].file_size <= 64_000_000
+                  return z.read(items[0]).decode()
+              prior = json.loads(read('result.json'))
+              syms, rel = read('dynsym.txt'), read('relocations.txt')
+          assert all(prior['checks'].values())
+          assert prior['sha256'] == '49f1919c93ea33284e872899d45568bc4ce99674b0d5be9c34f218fbbf267a1b'
+          assert all(prior[k] is False for k in ('load_authorized','physical','production'))
+          weak = {}
+          for line in syms.splitlines():
+              r = line.split()
+              if len(r)>=8 and re.fullmatch(r'\d+:',r[0]) and r[4]=='WEAK' and r[6]=='UND':
+                  weak[int(r[0][:-1])] = (r[7],r[3],r[5])
+          assert len(weak)==prior['weak_import_count']
+          refs = collections.defaultdict(list)
+          section = ''
+          for line in rel.splitlines():
+              m = re.match(r"Relocation section '([^']+)'",line)
+              if m:
+                  section = m[1]
+                  continue
+              r = line.split()
+              if len(r)<3 or not r[2].startswith('R_AARCH64_') or not re.fullmatch(r'[0-9a-fA-F]+',r[1]):
+                  continue
+              index = int(r[1],16)>>32
+              if index in weak:
+                  refs[index].append((section,r[2],r[0]))
+          out = Path('evidence')
+          with (out/'weak-inventory.csv').open('w',newline='') as f:
+              w = csv.writer(f)
+              w.writerow(['symbol_index','symbol','type','visibility','relocation_count','relocation_types','sections','semantic_status'])
+              for idx,(name,kind,vis) in sorted(weak.items()):
+                  rr = refs[idx]
+                  w.writerow([idx,name,kind,vis,len(rr),';'.join(sorted({x[1] for x in rr})),';'.join(sorted({x[0] for x in rr})),'REVIEW_REQUIRED'])
+          report = {'status':'INVENTORY_ONLY_NOT_RUNTIME_ADMISSION','weak_count':len(weak),'weak_with_indexed_relocation':sum(bool(refs[i]) for i in weak),'relocation_type_counts':dict(collections.Counter(x[1] for rr in refs.values() for x in rr)),'symbol_type_counts':dict(collections.Counter(x[1] for x in weak.values())),'weak_semantics_verified':False,'runtime_executed':False,'physical':False,'load_authorized':False,'production':False}
+          (out/'inventory.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report,indent=2))
+          assert report['weak_with_indexed_relocation']==prior['prior_unresolved_weak_with_relocation_count'], 'Indexed references differ from prior textual inventory; investigate'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-kgsl-weak-relocation-inventory
+          path: evidence/
+          if-no-files-found: error
