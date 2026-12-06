@@ -4,6 +4,7 @@ on:
     branches: [triade-rust-physical-evidence-h64]
     paths:
       - 'rust-core/android/diagnostic/InferenceLease*.java'
+      - 'rust-core/android/diagnostic/ResidentInferenceGate*.java'
       - '.github/workflows/triade-h64-inference-lease.yml'
   workflow_dispatch:
 permissions:
@@ -24,5 +25,6 @@ jobs:
         working-directory: rust-core/android/diagnostic
         run: |
           set -euo pipefail
-          javac --release 8 -d /tmp/triade-lease InferenceLease.java InferenceLeaseTest.java
+          javac --release 8 -d /tmp/triade-lease InferenceLease.java InferenceLeaseTest.java ResidentInferenceGate.java ResidentInferenceGateTest.java
           timeout 30 java -cp /tmp/triade-lease co.wataboo.triade.cognitivelab.InferenceLeaseTest
+          timeout 30 java -cp /tmp/triade-lease co.wataboo.triade.cognitivelab.ResidentInferenceGateTest

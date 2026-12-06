@@ -47,7 +47,7 @@ JNIEXPORT jint JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_callN
 }
 
 extern int32_t triade_llama_resident_control_v1(int32_t);
-JNIEXPORT jint JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_residentControl(JNIEnv *env,jclass klass,jint op){(void)env;(void)klass;return triade_llama_resident_control_v1(op);}
+JNIEXPORT jint JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_residentControlNative(JNIEnv *env,jclass klass,jint op){(void)env;(void)klass;return triade_llama_resident_control_v1(op);}
 typedef int32_t (*generate_fn)(const char*,const char*,const char*,int32_t,uint8_t*,size_t,int32_t*);
 extern int32_t triade_llama_generate_resident_v1(const char*,const char*,const char*,int32_t,uint8_t*,size_t,int32_t*);
 extern int32_t triade_cognitive_blood(const uint8_t*,size_t,const uint8_t*,size_t,const uint8_t*,size_t,const uint8_t*,size_t,int64_t,int64_t,int64_t,int32_t,int32_t,int32_t,int32_t,int32_t,int32_t,int32_t,generate_fn);

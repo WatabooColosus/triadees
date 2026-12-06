@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 /** Package-private lab transport; no exported service or external path input. */
 final class CognitiveBridge {
     static { System.loadLibrary("triade_cognitive"); }
+    private static final ResidentInferenceGate INFERENCE = new ResidentInferenceGate();
     private final byte[] root;
     private final Context context;
     CognitiveBridge(Context context) throws IOException {
@@ -29,6 +30,10 @@ final class CognitiveBridge {
         return new long[]{android.os.SystemClock.elapsedRealtime(),m.availMem/1024L};
     }
     long pulse(int op){
+        try{return pulseWithResources(op);}
+        finally{INFERENCE.reconcile(()->residentControlNative(0));}
+    }
+    private long pulseWithResources(int op){
         if(op!=1)return pulseNative(root,op,0,0,0,0,0,false);
         BloodResources.Sample s=new BloodResources.Sample(context);
         // Reject delayed snapshots rather than relabeling them fresh.
@@ -37,7 +42,12 @@ final class CognitiveBridge {
     }
     private static native long[] dashboardNative(byte[] root);
     long[] dashboard(){return dashboardNative(root);}
-    static native int residentControl(int op);
+    private static native int residentControlNative(int op);
+    static int residentControl(int op){
+        int result=residentControlNative(op);
+        INFERENCE.reconcile(()->residentControlNative(0));
+        return result;
+    }
     private static native int bloodNative(byte[] root,byte[] model,byte[] ref,byte[] input,long now,long sampled,long ram,int thermal,int battery,int plugged,boolean low,boolean verified,boolean authorized);
     synchronized int blood(String reference,String input,boolean authorized,boolean forceMissing) throws Exception{
         boolean ui=reference.startsWith("ui-blood:");
@@ -46,9 +56,13 @@ final class CognitiveBridge {
         File model=new File(context.getFilesDir(),"qwen.gguf");
         if(!BloodResources.verify(model)){residentControl(1);return -5;}
         if(ui&&LocalIdentity.session(context)!=session){residentControl(1);return -1;}
-        BloodResources.Sample sample=new BloodResources.Sample(context);
-        return bloodNative(root,model.getAbsolutePath().getBytes(StandardCharsets.UTF_8),reference.getBytes(StandardCharsets.UTF_8),input.getBytes(StandardCharsets.UTF_8),
-            android.os.SystemClock.elapsedRealtime(),sample.time,sample.memory,forceMissing?-1:sample.thermal,sample.battery,sample.plugged,sample.low,true,true);
+        if(!INFERENCE.begin(context.getNoBackupFilesDir()))return 31;
+        try{
+            if(ui&&LocalIdentity.session(context)!=session){residentControlNative(1);return -1;}
+            BloodResources.Sample sample=new BloodResources.Sample(context);
+            return bloodNative(root,model.getAbsolutePath().getBytes(StandardCharsets.UTF_8),reference.getBytes(StandardCharsets.UTF_8),input.getBytes(StandardCharsets.UTF_8),
+                android.os.SystemClock.elapsedRealtime(),sample.time,sample.memory,forceMissing?-1:sample.thermal,sample.battery,sample.plugged,sample.low,true,true);
+        }finally{INFERENCE.end(()->residentControlNative(0));}
     }
     private native int callNative(byte[] root,int op,boolean authorized,byte[] ref,byte[] input);
     synchronized int call(int op,boolean authorized,String reference,String input){
