@@ -1,0 +1,84 @@
+name: H7.3F.11.4 real GGUF engine baseline and Android Vulkan build
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-gguf-engine-baseline.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [host-cpu, android-vulkan]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Resolve fixed upstream release and verify fixture
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          git init llama
+          git -C llama remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C llama fetch --depth=1 origin refs/tags/b7944
+          git -C llama checkout --detach FETCH_HEAD
+          sha=$(git -C llama rev-parse HEAD)
+          case "$sha" in 3409ab8*) ;; *) echo "Unexpected source revision: $sha"; exit 3;; esac
+          printf '%s\n' "$sha" > evidence/upstream-commit.txt
+          cp llama/LICENSE evidence/LLAMA-LICENSE.txt
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 120 --retry 2 --max-filesize 4000000 https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf -o stories260K.gguf
+          echo '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b  stories260K.gguf' | sha256sum -c
+          python3 - <<'PY'
+          import struct
+          from pathlib import Path
+          p=Path('stories260K.gguf')
+          with p.open('rb') as f:
+              magic,version,tensors,metadata=struct.unpack('<4sIQQ',f.read(24))
+          assert magic==b'GGUF' and version in (2,3) and tensors>0 and metadata>0
+          print('GGUF verified',version,tensors,metadata,p.stat().st_size)
+          PY
+      - name: Host CPU build and actual GGUF token benchmark
+        if: matrix.mode == 'host-cpu'
+        run: |
+          set -euo pipefail
+          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON
+          cmake --build build --target llama-bench -j 2
+          timeout 120s build/bin/llama-bench -m "$PWD/stories260K.gguf" -p 16 -n 8 -r 1 -t 2 -ngl 0 -o json > evidence/bench.json 2> evidence/bench.stderr
+          python3 - <<'PY'
+          import json,math
+          from pathlib import Path
+          rows=json.loads(Path('evidence/bench.json').read_text())
+          assert isinstance(rows,list) and rows
+          assert any(r['n_prompt']==16 and r['avg_ts']>0 and math.isfinite(r['avg_ts']) for r in rows)
+          assert any(r['n_gen']==8 and r['avg_ts']>0 and math.isfinite(r['avg_ts']) for r in rows)
+          assert all(r['n_gpu_layers']==0 for r in rows)
+          print('GGUF_CPU_TOKEN_BENCH_PASS')
+          Path('evidence/result.json').write_text(json.dumps({'actual_gguf_cpu_benchmark':'PASS','prompt_tokens':16,'generation_tokens':8,'android_runtime':False,'physical_gpu':False,'production':False})+'\n')
+          PY
+      - name: Cross compile real model engine for Android system Vulkan
+        if: matrix.mode == 'android-vulkan'
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          sudo apt-get update
+          sudo apt-get install -y glslc glslang-tools libvulkan-dev spirv-headers
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          SYS="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-34 -DANDROID_STL=c++_static -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF -DGGML_VULKAN=ON -DVulkan_INCLUDE_DIR="$SYS/usr/include" -DVulkan_LIBRARY="$SYS/usr/lib/aarch64-linux-android/34/libvulkan.so" -DVulkan_GLSLC_EXECUTABLE="$(command -v glslc)" -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+          cmake --build build --target llama-bench -j 2
+          cp build/bin/llama-bench evidence/llama-bench-android
+          cp build/CMakeCache.txt evidence/
+          grep -Fx 'GGML_VULKAN:BOOL=ON' evidence/CMakeCache.txt
+          readelf -h -l -d evidence/llama-bench-android > evidence/android-elf.txt
+          grep -F AArch64 evidence/android-elf.txt
+          grep -F libvulkan.so evidence/android-elf.txt
+          (cd evidence && sha256sum llama-bench-android > SHA256SUMS)
+          printf '%s\n' '{"android_vulkan_cross_compile":"PASS","android_runtime":false,"physical_gpu":false,"experimental_kgsl_loaded":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-gguf-engine-${{ matrix.mode }}
+          path: evidence/
+          if-no-files-found: error
