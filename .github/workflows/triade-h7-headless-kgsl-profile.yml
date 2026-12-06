@@ -1,4 +1,4 @@
-name: H7.3F.9.1 corrected headless KGSL build experiment
+name: H7.3F.9.1b NDK trace-isolated KGSL build experiment
 on:
   push:
     branches: [triade-h7-ndk-dependency-lab]
@@ -78,11 +78,43 @@ jobs:
           Path('evidence/build-graph.json').write_text(json.dumps(report,indent=2)+'\n')
           print(json.dumps({k:v for k,v in report.items() if k not in ('removed','added')}))
           PY
-      - name: Build unmodified headless profile and inspect exact staged ELF
+      - name: Isolate private CPU tracing for experimental NDK profile
         run: |
           set -euo pipefail
-          meson compile -C /tmp/mesa-headless -j 2 2>&1 | tee evidence/headless-build.txt
-          meson install -C /tmp/mesa-headless --no-rebuild --destdir /tmp/headless-install 2>&1 | tee evidence/install.txt
+          TRACE=/tmp/mesa-src/src/util/perf/cpu_trace.h
+          cp "$TRACE" evidence/cpu_trace.original.h
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/mesa-src/src/util/perf/cpu_trace.h')
+          s=p.read_text()
+          guard='#elif DETECT_OS_ANDROID && !defined(__cplusplus)'
+          assert s.count(guard)==2, 'Unexpected upstream trace guards; review source'
+          assert s.count('#include <cutils/trace.h>')==1
+          # Select the existing upstream no-trace branch in this lab only.
+          # This disables private ATrace instrumentation, not GPU execution.
+          s=s.replace(guard,guard+' && !defined(TRIADE_NDK_TRACE_AUDIT_ONLY)')
+          p.write_text(s)
+          PY
+          diff -u evidence/cpu_trace.original.h "$TRACE" > evidence/cpu-trace-guard.patch || test "$?" -eq 1
+          cp /tmp/android.cross /tmp/android-headless.cross
+          printf '\nc_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27]\ncpp_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27]\n' >> /tmp/android-headless.cross
+          cp /tmp/android-headless.cross evidence/headless-cross.txt
+          COMMON=(--cross-file /tmp/android-headless.cross --wrap-mode=nodownload --buildtype=release -Dplatform-sdk-version=34 -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Degl=disabled -Dglx=disabled -Dllvm=disabled -Dbuild-tests=false -Dexpat=disabled)
+          meson setup /tmp/mesa-headless-trace-audit /tmp/mesa-src "${COMMON[@]}" -Dplatforms= -Dandroid-stub=false 2>&1 | tee evidence/headless-trace-configure.txt
+          cp /tmp/mesa-headless-trace-audit/compile_commands.json evidence/headless-trace-commands.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          cmds=json.loads(Path('evidence/headless-trace-commands.json').read_text())
+          relevant=[x for x in cmds if x['file'].endswith('/compress.c')]
+          assert relevant and all('-DTRIADE_NDK_TRACE_AUDIT_ONLY=1' in x.get('command',' '.join(x.get('arguments',[]))) for x in relevant)
+          Path('evidence/trace-policy.json').write_text(json.dumps({'private_cpu_trace_disabled':True,'upstream_fallback':True,'audit_only':True,'load_authorized':False,'physical':False,'production':False},indent=2)+'\n')
+          PY
+      - name: Build trace-isolated headless profile and inspect exact staged ELF
+        run: |
+          set -euo pipefail
+          meson compile -C /tmp/mesa-headless-trace-audit -j 2 2>&1 | tee evidence/headless-build.txt
+          meson install -C /tmp/mesa-headless-trace-audit --no-rebuild --destdir /tmp/headless-install 2>&1 | tee evidence/install.txt
           mapfile -t libs < <(find /tmp/headless-install -type f -name libvulkan_freedreno.so)
           test "${#libs[@]}" -eq 1
           LIB="${libs[0]}"
@@ -99,7 +131,7 @@ jobs:
           targets=['AHardwareBuffer_getNativeHandle','atrace_begin_body','atrace_end_body','atrace_get_enabled_tags','atrace_init','hw_get_module','property_get','sync_wait']
           remaining=[s for s in targets if re.search(r'\bUND\s+'+re.escape(s)+r'(?:@|\s|$)',t)]
           blocked=sorted(set(deps)&{'libcutils.so','libhardware.so'})
-          report={'profile':'android-arm64-api34-kgsl-no-platform','remaining_known_blocked_libraries':blocked,'remaining_known_unresolved_imports':remaining,'dependencies':deps,'status':'KNOWN_BLOCKERS_REMAIN' if blocked or remaining else 'KNOWN_BLOCKERS_ABSENT_REVIEW_REQUIRED','strict_admission_performed':False,'audit_only':True,'load_authorized':False,'physical':False,'production':False}
+          report={'profile':'android-arm64-api34-kgsl-no-platform-trace-audit','private_cpu_trace_disabled':True,'remaining_known_blocked_libraries':blocked,'remaining_known_unresolved_imports':remaining,'dependencies':deps,'status':'KNOWN_BLOCKERS_REMAIN' if blocked or remaining else 'KNOWN_BLOCKERS_ABSENT_REVIEW_REQUIRED','strict_admission_performed':False,'audit_only':True,'load_authorized':False,'physical':False,'production':False}
           Path('evidence/result.json').write_text(json.dumps(report,indent=2)+'\n')
           print(json.dumps(report))
           PY
