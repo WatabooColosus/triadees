@@ -1,0 +1,93 @@
+name: H13.49 neuronal acquisition lifecycle
+on:
+  push:
+    branches: [triade-h13-android-runtime-readiness]
+    paths: ['.github/workflows/h13-model-lifecycle.yml','android-os-google-auth/NativeModelLifecycle.java']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v4
+      - name: Test catalog, storage lifecycle and admission
+        run: |
+          set -euo pipefail
+          mkdir classes evidence
+          cat > /tmp/LifecycleTest.java <<'JAVA'
+          package co.wataboo.triade;
+          import java.io.*;
+          import java.nio.file.*;
+          import java.security.MessageDigest;
+          import java.util.concurrent.atomic.AtomicInteger;
+          public class LifecycleTest {
+              static int count=0;
+              static final byte[] GOOD={71,71,85,70,1,2,3,4};
+              static final String ID=NativeModelStore.MODEL_ID;
+              static void check(boolean b){if(!b)throw new AssertionError();count++;}
+              static NativeModelLifecycle.Sample s(long age,long disk,long ram,int battery,int thermal,boolean low,boolean metered,boolean valid){
+                  return new NativeModelLifecycle.Sample(age,disk,ram,battery,thermal,low,metered,valid);
+              }
+              static NativeModelLifecycle.Sample good(){return s(0,1024L*1024*1024,2048,80,0,false,false,true);}
+              static void denied(NativeModelLifecycle.Outcome o,String reason){check(o.reason.equals(reason)&&!o.inferenceAuthorized);}
+              public static void main(String[] args)throws Exception{
+                  StringBuilder hash=new StringBuilder();
+                  for(byte b:MessageDigest.getInstance("SHA-256").digest(GOOD))hash.append(String.format("%02x",b&255));
+                  Path root=Files.createTempDirectory("lifecycle");
+                  NativeModelStore store=new NativeModelStore(root.toFile(),8,hash.toString());
+                  NativeModelLifecycle l=new NativeModelLifecycle(store);
+                  check(store.storageState().equals("missing"));
+                  NativeModelLifecycle.Resources never=()->{throw new AssertionError("unexpected resource query");};
+                  NativeModelStore.DownloadSource offline=o->{throw new AssertionError("unexpected network call");};
+                  denied(l.request("other",true,false,never,offline,()->false),"model_not_in_catalog");
+                  denied(l.request(ID,false,false,never,offline,()->false),"explicit_request_required");
+                  denied(l.request(ID,true,false,never,offline,()->true),"cancelled");
+                  denied(l.request(ID,true,false,()->null,offline,()->false),"telemetry_unknown_or_stale");
+                  denied(l.request(ID,true,false,()->s(5001,999999999,2048,80,0,false,false,true),offline,()->false),"telemetry_unknown_or_stale");
+                  denied(l.request(ID,true,false,()->s(0,999999999,2048,80,0,false,false,false),offline,()->false),"network_not_validated");
+                  denied(l.request(ID,true,false,()->s(0,999999999,2048,80,0,false,true,true),offline,()->false),"metered_network_denied");
+                  denied(l.request(ID,true,false,()->s(0,999999999,2048,24,0,false,false,true),offline,()->false),"battery_denied");
+                  denied(l.request(ID,true,false,()->s(0,999999999,2048,80,1,false,false,true),offline,()->false),"thermal_denied");
+                  denied(l.request(ID,true,false,()->s(0,999999999,256,80,0,false,false,true),offline,()->false),"ram_denied");
+                  denied(l.request(ID,true,false,()->s(0,999999999,2048,80,0,true,false,true),offline,()->false),"ram_denied");
+                  denied(l.request(ID,true,false,()->s(0,0,2048,80,0,false,false,true),offline,()->false),"disk_denied");
+                  check(NativeModelLifecycle.policy(s(0,999999999,2048,80,0,false,true,true),true).equals("allowed"));
+                  AtomicInteger calls=new AtomicInteger();
+                  try{
+                      l.request(ID,true,false,()->calls.incrementAndGet()==1?good():null,offline,()->false);
+                      throw new AssertionError("changed gate accepted");
+                  }catch(IOException expected){check(expected.getMessage().equals("resource_gate_changed"));}
+                  check(calls.get()==2);
+                  Path partial=root.resolve("native-models/qwen.download");
+                  Files.write(partial,new byte[]{71,71,85,70});
+                  check(store.storageState().equals("staging_partial"));
+                  NativeModelLifecycle.Outcome acquired=l.request(ID,true,false,LifecycleTest::good,offset->{
+                      check(offset==4);
+                      denied(l.request(ID,true,false,never,offline,()->false),"acquisition_in_progress");
+                      return new NativeModelStore.DownloadResponse(206,4,"bytes 4-7/8","identity",new ByteArrayInputStream(new byte[]{1,2,3,4}),null);
+                  },()->false);
+                  check(acquired.state.equals("stored_verified")&&!acquired.inferenceAuthorized);
+                  check(store.storageState().equals("stored_verified"));
+                  denied(l.request(ID,true,false,never,offline,()->false),"already_verified");
+                  Files.write(root.resolve("native-models/qwen.gguf"),new byte[8]);
+                  check(store.storageState().equals("stored_invalid"));
+                  System.out.println("PASS assertions="+count);
+              }
+          }
+          JAVA
+          javac -d classes android-os-google-auth/NativeModelStore.java android-os-google-auth/NativeModelLifecycle.java /tmp/LifecycleTest.java
+          java -cp classes co.wataboo.triade.LifecycleTest | tee evidence/tests.txt
+          sdkmanager 'platforms;android-34'
+          javac -source 8 -target 8 -Xlint:-options -cp "$ANDROID_HOME/platforms/android-34/android.jar" -d classes android-os-google-auth/NativeModelStore.java android-os-google-auth/NativeModelLifecycle.java
+          cp android-os-google-auth/NativeModelStore.java android-os-google-auth/NativeModelLifecycle.java evidence/
+          printf '%s\n' '{"host_lifecycle_tests":"PASS","android_sdk_compile":"PASS","fixture_telemetry":true,"live_network":false,"android_collector_wired":false,"central_wired":false,"inference_authorized":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum NativeModelStore.java NativeModelLifecycle.java tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-model-lifecycle
+          path: evidence/
+          if-no-files-found: warn
