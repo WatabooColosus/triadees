@@ -25,7 +25,11 @@ jobs:
           mkdir -p target/mesa-evidence
           E="$PWD/target/mesa-evidence"
           sudo apt-get update
-          sudo apt-get install -y meson ninja-build python3-mako python3-packaging python3-yaml python3-ply flex bison glslang-tools pkg-config
+          sudo apt-get install -y python3-venv ninja-build python3-mako python3-packaging python3-yaml python3-ply flex bison glslang-tools pkg-config
+          /usr/bin/python3 -m venv --system-site-packages /tmp/triade-mesa-venv
+          /tmp/triade-mesa-venv/bin/pip install --disable-pip-version-check --no-deps meson==1.9.1
+          echo /tmp/triade-mesa-venv/bin >> "$GITHUB_PATH"
+          export PATH="/tmp/triade-mesa-venv/bin:$PATH"
           sdkmanager "ndk;$NDK_VERSION"
           curl --fail --location --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 "https://archive.mesa3d.org/mesa-$MESA_VERSION.tar.xz" -o /tmp/mesa-release.tar.xz
           echo "$MESA_SHA256  /tmp/mesa-release.tar.xz" | sha256sum -c | tee "$E/source-check.txt"
@@ -37,6 +41,7 @@ jobs:
           test -s "$E/license-file-hashes.txt"
           dpkg-query -W > "$E/host-packages.txt"
           meson --version > "$E/meson-version.txt"
+          python3 -m pip freeze > "$E/python-packages.txt"
       - name: Cross-build unmodified KGSL Vulkan driver
         run: |
           set -euo pipefail
