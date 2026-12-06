@@ -1,0 +1,117 @@
+name: H7.3F.11.7 gated hybrid GGUF diagnostic bundle
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-gguf-hybrid-bundle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Gate on exact upstream workflow runs and verify artifact archives
+        run: |
+          set -euo pipefail
+          mkdir -p bundle evidence
+          cat > evidence/sources.tsv <<'TSV'
+          47676839863 9d48ea347606385c1f0e342ed3eccdee0ba487b2 h7-gguf-android-cpu-reference cpu
+          47676967708 c6b2a4c2615353e84172496e7f244cf0860ff535 h7-gguf-engine-android-vulkan vulkan
+          TSV
+          deadline=$((SECONDS+1050))
+          while read -r run commit artifact mode; do
+            while true; do
+              gh api "repos/$GH_REPO/actions/runs/$run" > "evidence/$mode-run.json"
+              jq -e --arg sha "$commit" '.head_sha==$sha and .head_branch=="triade-h7-ndk-dependency-lab"' "evidence/$mode-run.json" >/dev/null
+              status=$(jq -r .status "evidence/$mode-run.json")
+              if [ "$status" = completed ]; then
+                jq -e '.conclusion=="success"' "evidence/$mode-run.json" >/dev/null || { echo "Dependency $run failed"; exit 5; }
+                break
+              fi
+              [ "$SECONDS" -lt "$deadline" ] || { echo 'Dependency gate timeout'; exit 6; }
+              sleep 30
+            done
+            gh api "repos/$GH_REPO/actions/runs/$run/artifacts?per_page=100" | jq -e --arg n "$artifact" '[.artifacts[]|select(.name==$n and .expired==false)] | if length==1 then .[0] else error("artifact not unique") end' > "evidence/$mode-artifact.json"
+            id=$(jq -r .id "evidence/$mode-artifact.json")
+            digest=$(jq -r .digest "evidence/$mode-artifact.json")
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$mode.zip"
+            echo "${digest#sha256:}  $mode.zip" | sha256sum -c
+          done < evidence/sources.tsv
+      - name: Assemble binaries and independently check payload hashes
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          records=[]
+          commits=[]
+          for mode,names,claim in [
+              ('cpu',['llama-bench-cpu-android','run-pair.sh','validate-pair.py','LLAMA-LICENSE.txt'],'android_cpu_cross_compile'),
+              ('vulkan',['llama-bench-android'],'android_vulkan_cross_compile')]:
+              with zipfile.ZipFile(mode+'.zip') as z:
+                  def read(name):
+                      a=[i for i in z.infolist() if i.filename.rsplit('/',1)[-1]==name]
+                      assert len(a)==1 and 0<a[0].file_size<=256*1024*1024,name
+                      return z.read(a[0])
+                  r=json.loads(read('result.json'))
+                  assert r[claim]=='PASS' and r['android_runtime'] is False and r['production'] is False
+                  if mode=='cpu': assert r['protocol_fixture_tests']=='PASS'
+                  commits.append(read('upstream-commit.txt').decode().strip())
+                  sums={n.strip().lstrip('*'):h for h,n in (line.split(maxsplit=1) for line in read('SHA256SUMS').decode().splitlines())}
+                  meta=json.loads(Path('evidence/'+mode+'-artifact.json').read_text())
+                  for name in names:
+                      data=read(name)
+                      sha=hashlib.sha256(data).hexdigest()
+                      if name!='LLAMA-LICENSE.txt': assert sums[name]==sha,name
+                      Path('bundle',name).write_bytes(data)
+                      records.append({'file':name,'sha256':sha,'artifact':meta['id'],'archive_digest':meta['digest']})
+          assert commits[0]==commits[1] and len(commits[0])==40 and commits[0].startswith('3409ab8')
+          Path('bundle/provenance.json').write_text(json.dumps({'schema':'TRIADE_GGUF_HYBRID_V1','upstream_commit':commits[0],'files':records,'model_included':False,'physical_certified':False,'production':False},indent=2)+'\n')
+          PY
+          for f in bundle/llama-bench*; do
+            readelf -h -l -d "$f" > "evidence/$(basename "$f").elf.txt"
+            grep -F AArch64 "evidence/$(basename "$f").elf.txt"
+          done
+          ! grep -F libvulkan.so evidence/llama-bench-cpu-android.elf.txt
+          grep -F libvulkan.so evidence/llama-bench-android.elf.txt
+          chmod 700 bundle/llama-bench* bundle/run-pair.sh
+          sh -n bundle/run-pair.sh
+          python3 -m py_compile bundle/validate-pair.py
+          rm -rf bundle/__pycache__
+      - name: Document model acquisition and physical test boundaries
+        run: |
+          set -euo pipefail
+          cat > bundle/LEEME.txt <<'TXT'
+          TRIADE - Agencia Digital Wataboo - laboratorio GGUF hibrido.
+          ARM64 Android API 34+. No root. No instala controladores.
+          Modelo separado de los binarios. Desde un PC o Termux con curl:
+          curl -fL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 4000000 https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf -o stories260K.gguf
+          echo '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b  stories260K.gguf' | sha256sum -c
+          Colocar el modelo verificado junto a ambos binarios.
+          ADB autorizado: copiar a carpeta nueva /data/local/tmp/triade-gguf-lab
+          Ejecutar sh run-pair.sh dentro de esa carpeta. No ejecutar desde /sdcard.
+          Usar bateria suficiente, dispositivo frio y sin otras cargas intensivas.
+          Detener ante calentamiento, fallo o comportamiento inesperado.
+          Copiar la carpeta pair.* al PC y ejecutar python3 validate-pair.py pair.XXXXXXXX
+          El modelo diminuto es una prueba de motor, no una IA conversacional.
+          La comparacion usa 2 hilos y 3 repeticiones; no prueba eficiencia energetica.
+          Una descarga positiva de capas y tiempos validos no prueban identidad fisica GPU.
+          Se exige revisar evidencia del laboratorio 0.2 y los logs del controlador.
+          No incluye controlador Turnip experimental ni cambia V129.
+          TXT
+          (cd bundle && sha256sum llama-bench-cpu-android llama-bench-android run-pair.sh validate-pair.py LLAMA-LICENSE.txt provenance.json LEEME.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --transform='s,^bundle,triade-gguf-lab,' -cf - bundle | gzip -n > evidence/triade-gguf-lab.tar.gz
+          (cd evidence && sha256sum triade-gguf-lab.tar.gz > BUNDLE.sha256)
+          printf '%s\n' '{"hybrid_bundle":"PASS","same_upstream_commit":true,"model_included":false,"physical_runtime":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-gguf-hybrid-bundle
+          path: evidence/
+          if-no-files-found: error
