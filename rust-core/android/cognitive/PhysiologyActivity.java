@@ -23,7 +23,7 @@ public final class PhysiologyActivity extends Activity{
     private Button diagnostic,showPresence,hidePresence,minimize;
     private TextView presenceStatus,modelStatus,hardwareStatus,permissionStatus,hardwareAdvice;
     private Button reviewHardware,reviewTools,launchTool,probeGpu,probeOpencl;
-    private TextView gpuStatus;
+    private TextView gpuStatus,motorLearningStatus;
     private GpuProbeClient gpuClient;
     private boolean gpuAdmission;
     private TextView toolsStatus;
@@ -170,6 +170,8 @@ public final class PhysiologyActivity extends Activity{
         gpuClient=new GpuProbeClient(this);
         probeGpu=button("probeGpu","Comprobar cómputo Vulkan",v->beginGpuProbe(false));
         probeOpencl=button("probeOpencl","Comprobar cómputo OpenCL",v->beginGpuProbe(true));
+        motorLearningStatus=section("motorLearningStatus","FORMATIVA · APRENDIZAJE MULTIMOTOR");
+        body.addView(text("Los motores aislados están incluidos. La prueba de inferencia y su registro permanecen en certificación; no existe selección GPU automática.",13,MUTED));
         hardwareAdvice=section("hardwareAdvice","QUALIA · REVISIÓN DE RECURSOS");
         reviewHardware=button("reviewHardware","Evaluar capacidades con Qualia",v->action(PhysiologyService.HARDWARE_REVIEW));
         toolsStatus=section("toolsStatus","QUALIA · HERRAMIENTAS DEL SISTEMA");
@@ -341,6 +343,7 @@ public final class PhysiologyActivity extends Activity{
         minimize.setEnabled(ready);
         start.setEnabled(authenticated&&("stopped".equals(state)||"failed".equals(state)));stop.setEnabled(authenticated&&!"stopped".equals(state));
         learn.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.queryPending());cancel.setEnabled(ready&&!PhysiologyService.queryPending());send.setEnabled(ready&&!PhysiologyService.queryPending());allowBlood.setEnabled(ready&&!PhysiologyService.queryPending());diagnostic.setEnabled(ready&&"running".equals(state)&&!PhysiologyService.diagnosticPending()&&!PhysiologyService.queryPending());
+        textIfChanged(motorLearningStatus,ready?PhysiologyService.motorReview():"Sin lectura actual");
         textIfChanged(hardwareAdvice,ready?PhysiologyService.hardwareAdvice():"Sin lectura actual");
         probeGpu.setEnabled(ready&&!gpuAdmission&&!GpuProbeClient.busy()&&!PhysiologyService.queryPending()&&!PhysiologyService.onboardingPending()&&!PhysiologyService.diagnosticPending()&&!ModelProvisioner.busy()&&snap.blood==0&&snap.values[17]==0);
         probeOpencl.setEnabled(probeGpu.isEnabled());

@@ -82,8 +82,12 @@ final class CognitiveBridge {
         if(reference==null||!reference.startsWith("lab-observation:")||reference.length()>96||wire==null||wire.length()>2048)return -2;
         return callNative(root,25,true,reference.getBytes(StandardCharsets.UTF_8),wire.getBytes(StandardCharsets.UTF_8));
     }
+    synchronized int diagnosticCount(){
+        if(!LocalIdentity.unlocked(context))return -1;
+        return callNative(root,26,true,new byte[0],new byte[0]);
+    }
     synchronized int call(int op,boolean authorized,String reference,String input){
-        if(op==25)return -1;
+        if(op==25||op==26)return -1;
         if(!authorized)return -1;
         if(reference==null||input==null||reference.length()>96||input.length()>2048)return -2;
         return callNative(root,op,true,reference.getBytes(StandardCharsets.UTF_8),input.getBytes(StandardCharsets.UTF_8));

@@ -273,6 +273,47 @@ public final class CognitiveInstrumentation extends Instrumentation {
         runOnMainSync(a::finish);
         result.putString("central","FORMATIVE_CURRICULUM_PASS baseline=1/4 post=4/4 transfer=1 reviewed=2 regressions=0 retained=true model_calls=0 runtime_web=false production=false\nCURRICULUM_CATALOG_PASS curricula=2 transfer=true withdrawal=true remaining_edge=true production=false");
     }
+    private void motorIngressPhase(CognitiveBridge b,Bundle result)throws Exception{
+        android.content.Context c=getTargetContext();
+        PhysiologyActivity activity=(PhysiologyActivity)startActivitySync(new android.content.Intent(c,PhysiologyActivity.class)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        runOnMainSync(activity::startPulse);
+        await(()->PhysiologyService.snapshot()!=null,"motor ingress pulse");
+        int before=b.diagnosticCount();
+        if(before<0)throw new IllegalStateException("count "+before);
+        if(phase.equals("motor-ingress")){
+            final long session=LocalIdentity.session(c);
+            final java.util.concurrent.CountDownLatch received=new java.util.concurrent.CountDownLatch(1);
+            final java.util.concurrent.atomic.AtomicReference<Bundle> receipt=new java.util.concurrent.atomic.AtomicReference<>();
+            final java.util.concurrent.atomic.AtomicReference<String> status=new java.util.concurrent.atomic.AtomicReference<>();
+            DiagnosticReceiptClient client=new DiagnosticReceiptClient(c);
+            runOnMainSync(()->{
+                if(!client.start(false,0,true,(transport,data)->{status.set(transport);receipt.set(data);received.countDown();}))
+                    throw new IllegalStateException("client start");
+            });
+            if(!received.await(190,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("receipt timeout");
+            Bundle data=receipt.get();
+            if(!"CORRELATED_LAB_RECEIPT".equals(status.get())||data==null||!"COMPLETED".equals(data.getString("status")))
+                throw new IllegalStateException("receipt "+status.get()+" "+data);
+            if(!"blue".equals(new String(data.getByteArray("output"),java.nio.charset.StandardCharsets.UTF_8).trim().toLowerCase(java.util.Locale.ROOT).replaceFirst("\\.$","")))
+                throw new IllegalStateException("semantic color");
+            DiagnosticBatchWire wire=new DiagnosticBatchWire(false,LocalIdentity.installation(c));
+            wire.completed(0,data.getInt("monitor_samples"),data.getLongArray("metrics"),data.getByteArray("output"));
+            eq(b.recordDiagnosticBatch(session,"lab-observation:ci-cpu-ingress",wire.snapshot()),0);
+            eq(b.diagnosticCount(),before+1);
+            eq(b.recordDiagnosticBatch(session,"lab-observation:ci-cpu-ingress",wire.snapshot()),-3);
+            LocalIdentity.lock();
+            eq(b.recordDiagnosticBatch(session,"lab-observation:denied",wire.snapshot()),-1);
+            LocalIdentity.acceptDeviceCredential(c);
+            result.putString("central","H64_RESIDENT_INGRESS_PASS native_cpu=true partial=true duplicate_denied=true revoked_denied=true physical=false production=false");
+        }else{
+            if(before!=1)throw new IllegalStateException("persisted count "+before);
+            result.putString("central","H64_RESIDENT_INGRESS_RECOVERY_PASS count=1 physical=false production=false");
+        }
+        c.stopService(new android.content.Intent(c,PhysiologyService.class));
+        await(()->"stopped".equals(PhysiologyService.state()),"motor ingress stop");
+        runOnMainSync(activity::finish);
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
@@ -280,6 +321,7 @@ public final class CognitiveInstrumentation extends Instrumentation {
             if(!phase.equals("identity"))LocalIdentity.acceptDeviceCredential(getTargetContext());
             eq(b.call(1,false,"",""),-1);
             switch(phase){
+                case "motor-ingress":case "motor-ingress-recover":motorIngressPhase(b,result);break;
                 case "identity":{
                     LocalIdentity.lock();
                     if(!LocalIdentity.configured(getTargetContext()))throw new IllegalStateException("CI device credential missing");

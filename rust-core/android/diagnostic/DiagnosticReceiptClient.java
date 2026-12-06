@@ -29,6 +29,8 @@ final class DiagnosticReceiptClient {
     boolean start(boolean vulkan,int testCase,boolean explicitConsent,Result result){
         mainOnly();
         if(active!=null||!explicitConsent||result==null||testCase<0||testCase>3)return false;
+        if(vulkan&&(Build.VERSION.SDK_INT<29||!java.util.Arrays.asList(Build.SUPPORTED_ABIS).contains("arm64-v8a")
+            ||!new java.io.File(context.getApplicationInfo().nativeLibraryDir,"libtriade_isolated_vulkan.so").isFile()))return false;
         long session=LocalIdentity.session(context),now=SystemClock.elapsedRealtime();
         // One trial must finish within the current owner session.
         if(session==0||session-now<195000)return false;
