@@ -1,0 +1,48 @@
+name: H13.73 bounded Android ontology storage contract
+on:
+  push:
+    branches: [triade-h13-v129-ontology-storage]
+    paths: ['.github/workflows/h13-v129-ontology-private.yml','rust-core/storage-lab/src/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and exercise restartable private curriculum
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          rustup toolchain install 1.85.1 --profile minimal
+          cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml --bin android-ontology-private-probe
+          B="$PWD/rust-core/storage-lab/target/release/android-ontology-private-probe"
+          D="$(mktemp -d)"
+          trap 'rm -rf "$D"' EXIT
+          "$B" "$D/denied.sqlite3" denied 0 | tee evidence/contract.txt
+          "$B" "$D/knowledge.sqlite3" verify 0 | tee -a evidence/contract.txt
+          "$B" "$D/knowledge.sqlite3" advance 3 | tee -a evidence/contract.txt
+          "$B" "$D/knowledge.sqlite3" verify 3 | tee -a evidence/contract.txt
+          "$B" "$D/knowledge.sqlite3" advance 3 | tee -a evidence/contract.txt
+          "$B" "$D/knowledge.sqlite3" revoke 4 | tee -a evidence/contract.txt
+          "$B" "$D/knowledge.sqlite3" verify 4 | tee -a evidence/contract.txt
+          "$B" "$D/knowledge.sqlite3" revoke 4 | tee -a evidence/contract.txt
+          "$B" "$D/knowledge.sqlite3" advance 4 | tee -a evidence/contract.txt
+          python3 - "$D/knowledge.sqlite3" <<'PY'
+          import sqlite3,sys
+          with sqlite3.connect(sys.argv[1]) as c:
+              assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+              assert c.execute("SELECT count(*) FROM events").fetchone()[0]==4
+          PY
+          printf '%s\n' '{"host_contract":"PASS","separate_private_ontology":true,"idempotent_replay":true,"revocation_persists":true,"jni_connected":false,"android_runtime_tested":false,"personal_memory_connected":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum contract.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-v129-ontology-private-evidence
+          path: evidence/
+          if-no-files-found: warn

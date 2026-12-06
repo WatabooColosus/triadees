@@ -7,6 +7,7 @@ mod engine_evidence_store;
 pub mod life;
 pub mod metabolism;
 pub mod ontology_store;
+pub mod android_ontology_lab;
 pub mod physiology;
 pub mod runtime;
 mod curriculum_catalog;
