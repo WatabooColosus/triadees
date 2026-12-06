@@ -1,4 +1,4 @@
-name: H7.3F.9.1e scoped native handle declarations audit
+name: H7.3F.9.1f headless Android buffer capability isolation
 on:
   push:
     branches: [triade-h7-ndk-dependency-lab]
@@ -127,6 +127,45 @@ jobs:
           cp "$NATIVE" evidence/native_handle.upstream.h
           sha256sum "$NATIVE" > evidence/native-handle-header-sha256.txt
           grep -nE 'native_handle|buffer_handle' /tmp/mesa-src/include/vulkan/vk_android_native_buffer.h > evidence/native-buffer-uses.txt
+          # Headless compute does not advertise or import Android hardware buffers.
+          # Reuse the upstream platform-gating approach; never fake a VNDK symbol.
+          TU=/tmp/mesa-src/src/freedreno/vulkan/tu_device.cc
+          cp "$TU" evidence/tu_device.original.cc
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p=Path('/tmp/mesa-src/src/freedreno/vulkan/tu_device.cc')
+          lines=p.read_text().splitlines(keepends=True)
+          tokens=('vndk/hardware_buffer.h','AHardwareBuffer_getNativeHandle',
+                  'vk_android_get_ahb_layout','ext->ANDROID_external_memory_android_hardware_buffer',
+                  'ext->ANDROID_native_buffer')
+          stack=[]
+          guards={}
+          hits={t:0 for t in tokens}
+          for i,line in enumerate(lines):
+              if re.match(r'\s*#\s*(if|ifdef|ifndef)\b',line):
+                  stack.append(i)
+              elif re.match(r'\s*#\s*endif\b',line):
+                  assert stack
+                  stack.pop()
+              for t in tokens:
+                  if t not in line:
+                      continue
+                  hits[t]+=1
+                  candidates=[j for j in stack if re.fullmatch(r'\s*#\s*if\s+DETECT_OS_ANDROID\s*',lines[j]) or re.fullmatch(r'\s*#\s*ifdef\s+VK_USE_PLATFORM_ANDROID_KHR\s*',lines[j])]
+                  assert candidates, f'Unreviewed platform guard: {t}'
+                  guards.setdefault(candidates[-1],set()).add(t)
+          assert hits[tokens[0]]==1 and hits[tokens[1]]==1
+          for i,ts in guards.items():
+              if 'AHardwareBuffer_getNativeHandle' in ts:
+                  region=''.join(lines[i:i+25])
+                  assert '#else' in region and 'VK_ERROR_FEATURE_NOT_PRESENT' in region, 'No verified rejection fallback'
+              lines[i]='#ifdef VK_USE_PLATFORM_ANDROID_KHR\n'
+          assert not stack
+          p.write_text(''.join(lines))
+          Path('evidence/android-buffer-guard-audit.txt').write_text(repr(hits)+'\n'+repr(guards)+'\n')
+          PY
+          diff -u evidence/tu_device.original.cc "$TU" > evidence/headless-android-buffer.patch || test "$?" -eq 1
           cp /tmp/android.cross /tmp/android-headless.cross
           sed -i '/^c_link_args = /s/]$/, '"'"'-llog'"'"']/' /tmp/android-headless.cross
           sed -i '/^cpp_link_args = /s/]$/, '"'"'-llog'"'"']/' /tmp/android-headless.cross
@@ -141,6 +180,8 @@ jobs:
           cmds=json.loads(Path('evidence/headless-trace-commands.json').read_text())
           relevant=[x for x in cmds if x['file'].endswith('/compress.c')]
           assert relevant and all('-DTRIADE_NDK_TRACE_AUDIT_ONLY=1' in x.get('command',' '.join(x.get('arguments',[]))) for x in relevant)
+          tu=[x for x in cmds if x['file'].endswith('/tu_device.cc')]
+          assert tu and all('-DVK_USE_PLATFORM_ANDROID_KHR' not in x.get('command',' '.join(x.get('arguments',[]))) for x in tu), 'Android WSI unexpectedly enabled'
           Path('evidence/trace-policy.json').write_text(json.dumps({'private_cpu_trace_disabled':True,'upstream_fallback':True,'audit_only':True,'load_authorized':False,'physical':False,'production':False},indent=2)+'\n')
           PY
       - name: Build trace-isolated headless profile and inspect exact staged ELF
