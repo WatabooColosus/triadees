@@ -560,6 +560,23 @@ impl Central{
         let gpu2=self.engine_evidence.receipt(confirmation_gpu)?;
         Ok(Some(assess(&h,confirmation_cpu,&cpu2,confirmation_gpu,&gpu2).map_err(|_|Error::InvalidInput)?))
     }
+    /// Experimental durable Creator proposal; no execution or route authority.
+    pub fn persist_motor_hypothesis(&mut self,g:Grants<'_>,id:&str,cpu:&str,gpu:&str)->Result<()>{
+        self.check(g,false)?;
+        if !g.diagnostic||!g.learning{return Err(Error::NotOwner);}
+        self.engine_evidence.persist_hypothesis(id,cpu,gpu)
+    }
+    /// Formative assessment of a stored proposal from distinct later receipts.
+    pub fn persist_motor_assessment(&mut self,g:Grants<'_>,id:&str,cpu:&str,gpu:&str)->Result<triade_core::engine_learning::Assessment>{
+        self.check(g,false)?;
+        if !g.diagnostic||!g.learning{return Err(Error::NotOwner);}
+        self.engine_evidence.persist_assessment(id,cpu,gpu)
+    }
+    pub fn motor_assessment(&self,g:Grants<'_>,id:&str)->Result<Option<triade_core::engine_learning::Assessment>>{
+        self.check(g,false)?;
+        if !g.diagnostic||!g.learning{return Err(Error::NotOwner);}
+        self.engine_evidence.learning_assessment(id)
+    }
     pub fn engine_evidence_count(&self,g:Grants<'_>)->Result<i64>{
         self.check(g,false)?;
         if !g.diagnostic{return Err(Error::NotOwner);}
@@ -650,6 +667,47 @@ mod certification_tests{
         assert_eq!(central.engine_evidence_count(g()).unwrap(),4);
         assert!(central.integrity(g()).unwrap());
         println!("H64_ENGINE_LEARNING_PASS discovery=true confirmation=true restart=true synthetic=true production=false");
+    }
+
+    #[test]
+    fn motor_learning_persists_proposal_and_assessment(){
+        use triade_core::diagnostic_receipt::{Backend,DiagnosticBatch};
+        use triade_core::engine_learning::Verdict;
+        let root=Temp::new();
+        let mut central=Central::open(&root.0,"lab",g()).unwrap();
+        let answers:[&[u8];4]=[b"blue",b"4",b"a","cálido".as_bytes()];
+        for (reference,backend,time,ms) in [
+            ("lab-observation:c1",Backend::Cpu,1,1000),
+            ("lab-observation:g1",Backend::VulkanSafe12,2,700),
+            ("lab-observation:c2",Backend::Cpu,3,1000),
+            ("lab-observation:g2",Backend::VulkanSafe12,4,800)]{
+            let mut batch=DiagnosticBatch::new(backend,"fixture".into());
+            for case in 0..4{for rep in 0..3{
+                let mut metrics=vec![0,12,1,ms,512000,0];
+                if backend==Backend::VulkanSafe12{metrics[5]=12;metrics.extend([12,25,1048576]);}
+                batch.completed(case,rep,&metrics,answers[case as usize],1).unwrap();
+            }}
+            central.record_lab_observations(g(),reference,batch.into_collector(),time).unwrap();
+        }
+        assert!(central.persist_motor_hypothesis(Grants{learning:false,..g()},"h1","lab-observation:c1","lab-observation:g1").is_err());
+        central.persist_motor_hypothesis(g(),"h1","lab-observation:c1","lab-observation:g1").unwrap();
+        assert!(central.persist_motor_hypothesis(g(),"h2","lab-observation:c1","lab-observation:g1").is_err());
+        assert!(central.motor_assessment(g(),"h1").unwrap().is_none());
+        drop(central);
+        let mut central=Central::open(&root.0,"lab",g()).unwrap();
+        assert!(central.persist_motor_assessment(g(),"h1","lab-observation:c1","lab-observation:g1").is_err());
+        let report=central.persist_motor_assessment(g(),"h1","lab-observation:c2","lab-observation:g2").unwrap();
+        assert_eq!(report.verdict,Verdict::SupportedExperimental);
+        assert!(central.persist_motor_assessment(g(),"h1","lab-observation:c2","lab-observation:g2").is_err());
+        drop(central);
+        let central=Central::open(&root.0,"lab",g()).unwrap();
+        assert_eq!(central.motor_assessment(g(),"h1").unwrap().unwrap(),report);
+        let assess=|grant|central.assess_engine_learning(grant,"lab-observation:c1","lab-observation:g1","lab-observation:c2","lab-observation:g2");
+        assert_eq!(assess(g()).unwrap().unwrap().verdict,Verdict::SupportedExperimental);
+        assert!(assess(Grants{learning:false,..g()}).is_err());
+        assert_eq!(central.engine_evidence_count(g()).unwrap(),4);
+        assert!(central.integrity(g()).unwrap());
+        println!("H64_MOTOR_MEMORY_PASS proposal=true assessment=true restart=true synthetic=true production=false");
     }
 
     #[test]

@@ -1,0 +1,25 @@
+name: H6.4 durable motor learning memory
+on:
+  push:
+    branches: [triade-h64-learning-memory-lab]
+    paths: ['rust-core/core/**','rust-core/storage-lab/**','.github/workflows/triade-h64-learning-memory.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  memory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --manifest-path rust-core/core/Cargo.toml --offline
+      - name: Verify persistent proposal and assessment
+        run: |
+          set -euo pipefail
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml motor_learning_persists_proposal_and_assessment -- --nocapture | tee /tmp/h64-memory.txt
+          grep -Fx 'H64_MOTOR_MEMORY_PASS proposal=true assessment=true restart=true synthetic=true production=false' /tmp/h64-memory.txt
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml engine_learning_reads_scoped_journal_without_promotion
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml diagnostic_receipt_projects_to_cognition

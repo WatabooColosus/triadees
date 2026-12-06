@@ -67,12 +67,70 @@ fn replay(conn:&Connection)->Result<(EvidenceRegistry,i64)>{
     }
     Ok((registry,seq))
 }
+
+const LEARNING_SCHEMA:&str="
+CREATE TABLE motor_hypotheses(
+ id TEXT PRIMARY KEY CHECK(length(id) BETWEEN 1 AND 128),
+ cpu TEXT NOT NULL REFERENCES receipts(ref),
+ gpu TEXT NOT NULL REFERENCES receipts(ref),
+ UNIQUE(cpu,gpu), CHECK(cpu<>gpu)
+);
+CREATE TABLE motor_assessments(
+ id TEXT PRIMARY KEY REFERENCES motor_hypotheses(id),
+ cpu TEXT NOT NULL REFERENCES receipts(ref),
+ gpu TEXT NOT NULL REFERENCES receipts(ref),
+ verdict TEXT NOT NULL CHECK(verdict IN ('supported-experimental','rejected-regression','rejected-no-gain')),
+ CHECK(cpu<>gpu)
+);
+";
+use triade_core::engine_learning::{Hypothesis,Assessment,Verdict,propose,assess};
+
+fn get_receipt(conn:&Connection,reference:&str)->Result<Batch>{
+    if !label(reference){return Err(Error::InvalidInput);}
+    let payload:String=conn.query_row("SELECT payload FROM receipts WHERE ref=?1",[reference],|r|r.get(0))?;
+    decode(&payload)
+}
+fn get_hypothesis(conn:&Connection,id:&str)->Result<Hypothesis>{
+    if !label(id){return Err(Error::InvalidInput);}
+    let (cpu,gpu):(String,String)=conn.query_row("SELECT cpu,gpu FROM motor_hypotheses WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    propose(&cpu,&get_receipt(conn,&cpu)?,&gpu,&get_receipt(conn,&gpu)?)
+        .map_err(|_|Error::Conflict)?.ok_or(Error::Conflict)
+}
+fn verdict_name(v:Verdict)->&'static str{
+    match v{Verdict::SupportedExperimental=>"supported-experimental",
+        Verdict::RejectedRegression=>"rejected-regression",Verdict::RejectedNoGain=>"rejected-no-gain"}
+}
+fn get_assessment(conn:&Connection,id:&str)->Result<Option<Assessment>>{
+    use rusqlite::OptionalExtension;
+    let row:Option<(String,String,String)>=conn.query_row(
+        "SELECT cpu,gpu,verdict FROM motor_assessments WHERE id=?1",[id],
+        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+    let h=get_hypothesis(conn,id)?;
+    let Some((cpu,gpu,saved))=row else{return Ok(None);};
+    let report=assess(&h,&cpu,&get_receipt(conn,&cpu)?,&gpu,&get_receipt(conn,&gpu)?)
+        .map_err(|_|Error::Conflict)?;
+    if verdict_name(report.verdict)!=saved{return Err(Error::Conflict);}
+    Ok(Some(report))
+}
+fn verify_learning(conn:&Connection)->Result<()>{
+    let n:i64=conn.query_row("SELECT count(*) FROM motor_hypotheses",[],|r|r.get(0))?;
+    let m:i64=conn.query_row("SELECT count(*) FROM motor_assessments",[],|r|r.get(0))?;
+    if n>32||m>n{return Err(Error::Conflict);}
+    let mut fk=conn.prepare("PRAGMA foreign_key_check")?;
+    if fk.query([])?.next()?.is_some(){return Err(Error::Conflict);}
+    let mut stmt=conn.prepare("SELECT id FROM motor_hypotheses ORDER BY id LIMIT 33")?;
+    let ids=stmt.query_map([],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;
+    for id in ids{get_assessment(conn,&id)?;}
+    Ok(())
+}
+
 pub(crate) struct EvidenceJournal{conn:Connection}
 impl EvidenceJournal{
     pub(crate) fn open(path:&Path,scope:&str)->Result<Self>{
         if !label(scope){return Err(Error::InvalidInput);}
         let mut conn=Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
+        conn.pragma_update(None,"foreign_keys",true)?;
         let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let app:i32=tx.query_row("PRAGMA application_id",[],|r|r.get(0))?;
         let version:i32=tx.query_row("PRAGMA user_version",[],|r|r.get(0))?;
@@ -82,10 +140,15 @@ impl EvidenceJournal{
             tx.pragma_update(None,"user_version",1)?;
             tx.execute_batch(SCHEMA)?;
             tx.execute("INSERT INTO identity VALUES(1,?1)",[scope])?;
-        }else if app!=APP_ID||version!=1{return Err(Error::ForeignDatabase);}
+        }else if app!=APP_ID||!(1..=2).contains(&version){return Err(Error::ForeignDatabase);}
         let saved:String=tx.query_row("SELECT scope FROM identity WHERE id=1",[],|r|r.get(0))?;
         if saved!=scope{return Err(Error::NotOwner);}
         replay(&tx)?;
+        if version<2{
+            tx.execute_batch(LEARNING_SCHEMA)?;
+            tx.pragma_update(None,"user_version",2)?;
+        }
+        verify_learning(&tx)?;
         tx.commit()?;
         conn.pragma_update(None,"journal_mode","WAL")?;
         conn.pragma_update(None,"synchronous","FULL")?;
@@ -131,6 +194,29 @@ impl EvidenceJournal{
         }
         Ok(episodes)
     }
+    pub(crate) fn persist_hypothesis(&mut self,id:&str,cpu:&str,gpu:&str)->Result<()>{
+        if !label(id)||!label(cpu)||!label(gpu){return Err(Error::InvalidInput);}
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        replay(&tx)?;verify_learning(&tx)?;
+        let n:i64=tx.query_row("SELECT count(*) FROM motor_hypotheses",[],|r|r.get(0))?;
+        if n>=32{return Err(Error::Conflict);}
+        propose(cpu,&get_receipt(&tx,cpu)?,gpu,&get_receipt(&tx,gpu)?)
+            .map_err(|_|Error::InvalidInput)?.ok_or(Error::InvalidInput)?;
+        tx.execute("INSERT INTO motor_hypotheses VALUES(?1,?2,?3)",params![id,cpu,gpu])?;
+        tx.commit()?;Ok(())
+    }
+    pub(crate) fn persist_assessment(&mut self,id:&str,cpu:&str,gpu:&str)->Result<Assessment>{
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        replay(&tx)?;verify_learning(&tx)?;
+        let h=get_hypothesis(&tx,id)?;
+        let a=assess(&h,cpu,&get_receipt(&tx,cpu)?,gpu,&get_receipt(&tx,gpu)?)
+            .map_err(|_|Error::InvalidInput)?;
+        tx.execute("INSERT INTO motor_assessments VALUES(?1,?2,?3,?4)",params![id,cpu,gpu,verdict_name(a.verdict)])?;
+        tx.commit()?;Ok(a)
+    }
+    pub(crate) fn learning_assessment(&self,id:&str)->Result<Option<Assessment>>{
+        replay(&self.conn)?;verify_learning(&self.conn)?;get_assessment(&self.conn,id)
+    }
     pub(crate) fn receipt(&self,reference:&str)->Result<Batch>{
         if !label(reference){return Err(Error::InvalidInput);}
         replay(&self.conn)?;
@@ -141,6 +227,6 @@ impl EvidenceJournal{
     pub(crate) fn count(&self)->Result<i64>{Ok(replay(&self.conn)?.1)}
     pub(crate) fn integrity(&self)->Result<bool>{
         let sqlite:String=self.conn.query_row("PRAGMA integrity_check",[],|r|r.get(0))?;
-        Ok(sqlite=="ok"&&replay(&self.conn).is_ok())
+        Ok(sqlite=="ok"&&replay(&self.conn).is_ok()&&verify_learning(&self.conn).is_ok())
     }
 }
