@@ -355,6 +355,14 @@ public final class CognitiveInstrumentation extends Instrumentation {
         result.putString("central","H64_MOTOR_UI_PASS controls=true empty_save_denied=true cancel=true inference_run=false production=false");
     }
     private void motorDraftPhase(Bundle result)throws Exception{
+        // Recorder and client are main-thread owned, just as in the real UI.
+        checkedMain(()->{
+            try{motorDraftChecks();}
+            catch(java.io.IOException e){throw new IllegalStateException("draft checkpoint",e);}
+        });
+        result.putString("central","H64_MOTOR_DRAFT_PASS restored=true locked_denied=true interrupted_no_replay=true commit_frozen=true synthetic=true production=false");
+    }
+    private void motorDraftChecks()throws java.io.IOException{
         android.content.Context c=getTargetContext();
         DiagnosticDraft.delete(c);
         String installation=LocalIdentity.installation(c);
@@ -375,10 +383,9 @@ public final class CognitiveInstrumentation extends Instrumentation {
         stopped.pause();
         new DiagnosticDraft(ref,"committing",wire.checkpoint()).save(c);
         DiagnosticBatchRecorder frozen=DiagnosticBatchRecorder.restore(c);
-        if(frozen.canContinue()||frozen.canCommit()||!frozen.frozen())throw new IllegalStateException("uncertain commit");
+        if(frozen.canContinue()||frozen.canCommit()||!frozen.frozen()||!frozen.canReconcile())throw new IllegalStateException("uncertain commit");
         frozen.discard();
         if(DiagnosticDraft.exists(c))throw new IllegalStateException("discard");
-        result.putString("central","H64_MOTOR_DRAFT_PASS restored=true locked_denied=true interrupted_no_replay=true commit_frozen=true synthetic=true production=false");
     }
     @Override public void onStart(){
         Bundle result=new Bundle();
@@ -622,7 +629,7 @@ public final class CognitiveInstrumentation extends Instrumentation {
             result.putString("stream","\n"+result.getString("blood","")+"\n"+result.getString("central","")+"\nCOGNITIVE_JNI_PASS phase="+phase+" pid="+Process.myPid()+" private=true production=false\n");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){
-            result.putString("stream","\nCOGNITIVE_JNI_FAIL "+e.getClass().getSimpleName()+": "+e.getMessage()+"\n");
+            result.putString("stream","\nCOGNITIVE_JNI_FAIL "+e.getClass().getSimpleName()+": "+e.getMessage()+"\n"+android.util.Log.getStackTraceString(e)+"\n");
             finish(Activity.RESULT_CANCELED,result);
         }
     }
