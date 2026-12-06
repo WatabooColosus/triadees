@@ -1,0 +1,153 @@
+name: H7.3F.12.1 cognitive mission broker and resource boundary
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-cognitive-mission-broker.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  broker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify certified generation and resource policy inputs
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          for item in '47677586830 15998204964 537633eeb3bbe8ae3a1d8cd96d6644080dc5c652dee6dcecbe2813900f83ebf7 generation' '47674633264 15998686138 98e9d19f7ea0bc19d0503b7cd68076204cf023740dd429a7f3dc5edefc14122a policy'; do
+            read -r run id hash name <<< "$item"
+            gh api "repos/$GH_REPO/actions/runs/$run" | jq -e '.conclusion=="success"' >/dev/null
+            gh api "repos/$GH_REPO/actions/artifacts/$id" | jq -e --argjson r "$run" --arg h "sha256:$hash" '.workflow_run.id==$r and .digest==$h and .expired==false' >/dev/null
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$name.zip"
+            echo "$hash  $name.zip" | sha256sum -c
+          done
+          python3 - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          for archive,names in [('generation',['generate.cpp','adapter.rs','upstream-commit.txt']),('policy',['policy.rs'])]:
+              with zipfile.ZipFile(archive+'.zip') as z:
+                  def get(n):
+                      a=[i for i in z.infolist() if i.filename.rsplit('/',1)[-1]==n]
+                      assert len(a)==1 and 0<a[0].file_size<=2000000,n
+                      return z.read(a[0])
+                  result=json.loads(get('result.json'))
+                  assert result['production'] is False
+                  assert result['real_text_generation' if archive=='generation' else 'policy_unit_tests']=='PASS'
+                  sums={n.strip().lstrip('*'):h for h,n in (l.split(maxsplit=1) for l in get('SHA256SUMS').decode().splitlines())}
+                  for n in names:
+                      b=get(n)
+                      if n!='upstream-commit.txt': assert hashlib.sha256(b).hexdigest()==sums[n]
+                      Path('evidence',n).write_bytes(b)
+          s=Path('evidence/adapter.rs').read_text()
+          start=s.index('#[derive(Debug,PartialEq,Eq)]')
+          end=s.index('fn run()->Result<(),String>')
+          Path('evidence/protocol.rs').write_text(s[start:end])
+          PY
+          git init llama
+          git -C llama remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C llama fetch --depth=1 origin refs/tags/b7944
+          git -C llama checkout --detach FETCH_HEAD
+          test "$(git -C llama rev-parse HEAD)" = "$(cat evidence/upstream-commit.txt)"
+          cp llama/LICENSE evidence/LLAMA-LICENSE.txt
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 4000000 https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf -o stories260K.gguf
+          echo '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b  stories260K.gguf' | sha256sum -c
+      - name: Implement mission contracts and conservative dispatch
+        run: |
+          set -euo pipefail
+          cat > evidence/broker.rs <<'RS'
+          #![forbid(unsafe_code)]
+          #[allow(dead_code)]
+          mod policy;
+          include!("protocol.rs");
+          use std::process::{Command,ExitCode};
+          #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+          enum Role { Central, Creadora, Formativa }
+          #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+          enum Scope { Lab, Production }
+          #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+          enum Gate { LabCpu, Blocked }
+          #[derive(Clone,Copy,Debug)]
+          struct Mission { id:u64, role:Role, scope:Scope, tokens:usize, working_mib:u64 }
+          fn admit(m:Mission)->Gate{
+              if m.id==0 || m.tokens==0 || m.tokens>16 || m.working_mib!=32{return Gate::Blocked;}
+              // Production must go through the verified-resource policy.
+              // There is deliberately no trusted physical evidence provider here.
+              let decision=policy::select(&[],policy::Request{
+                  working_mib:m.working_mib,reserve_mib:128,thermal:policy::Thermal::Unknown,
+                  battery_pct:None,charging:false,epoch:0});
+              if decision.selected.is_some(){return Gate::Blocked;}
+              match m.scope {Scope::Lab=>Gate::LabCpu,Scope::Production=>Gate::Blocked}
+          }
+          fn fixture_prompt(role:Role)->&'static str{
+              match role {
+                  Role::Central=>"Once upon a time",
+                  Role::Creadora=>"Once there was a little robot",
+                  Role::Formativa=>"Once there was a little girl",
+              }
+          }
+          fn execute(m:Mission,worker:&std::ffi::OsStr,model:&std::ffi::OsStr)->Result<Response,String>{
+              if admit(m)!=Gate::LabCpu{return Err("mission blocked".into());}
+              let out=Command::new(worker).arg(model).arg(fixture_prompt(m.role)).arg(m.tokens.to_string()).output().map_err(|e|e.to_string())?;
+              if !out.status.success(){return Err(format!("worker exit {}",out.status));}
+              parse(std::str::from_utf8(&out.stdout).map_err(|e|e.to_string())?,m.tokens).map_err(str::to_owned)
+          }
+          fn run()->Result<(),String>{
+              let args:Vec<_>=std::env::args_os().collect();
+              if args.len()!=3{return Err("usage: broker WORKER VERIFIED_MODEL".into());}
+              for (i,role) in [Role::Central,Role::Creadora,Role::Formativa].into_iter().enumerate(){
+                  let m=Mission{id:(i+1) as u64,role,scope:Scope::Lab,tokens:16,working_mib:32};
+                  let production=Mission{scope:Scope::Production,..m};
+                  if admit(production)!=Gate::Blocked{return Err("production gate failed".into());}
+                  let response=execute(m,&args[1],&args[2])?;
+                  println!("MISSION_PASS id={} role={:?} tokens={} scope=LAB production=false",m.id,m.role,response.tokens.len());
+              }
+              println!("BROKER_LAB_PASS 3/3");
+              Ok(())
+          }
+          fn main()->ExitCode{match run(){Ok(())=>ExitCode::SUCCESS,Err(e)=>{eprintln!("{e}");ExitCode::FAILURE}}}
+          #[cfg(test)]
+          mod tests{
+              use super::*;
+              fn m()->Mission{Mission{id:1,role:Role::Central,scope:Scope::Lab,tokens:16,working_mib:32}}
+              #[test]fn lab_allowed(){assert_eq!(admit(m()),Gate::LabCpu);}
+              #[test]fn production_denied(){assert_eq!(admit(Mission{scope:Scope::Production,..m()}),Gate::Blocked);}
+              #[test]fn zero_id(){assert_eq!(admit(Mission{id:0,..m()}),Gate::Blocked);}
+              #[test]fn zero_tokens(){assert_eq!(admit(Mission{tokens:0,..m()}),Gate::Blocked);}
+              #[test]fn excessive_tokens(){assert_eq!(admit(Mission{tokens:17,..m()}),Gate::Blocked);}
+              #[test]fn excessive_memory(){assert_eq!(admit(Mission{working_mib:u64::MAX,..m()}),Gate::Blocked);}
+              #[test]fn distinct_role_fixtures(){assert_ne!(fixture_prompt(Role::Central),fixture_prompt(Role::Creadora));assert_ne!(fixture_prompt(Role::Creadora),fixture_prompt(Role::Formativa));}
+              #[test]fn denied_does_not_spawn(){assert!(execute(Mission{scope:Scope::Production,..m()},std::ffi::OsStr::new("/nonexistent"),std::ffi::OsStr::new("/nonexistent")).unwrap_err()=="mission blocked");}
+              #[test]fn failed_worker(){assert!(execute(m(),std::ffi::OsStr::new("/bin/false"),std::ffi::OsStr::new("/nonexistent")).is_err());}
+          }
+          RS
+          rustc --edition=2021 -D warnings --test evidence/broker.rs -o /tmp/broker-tests
+          /tmp/broker-tests | tee evidence/rust-tests.txt
+          rustc --edition=2021 -D warnings -C opt-level=2 evidence/broker.rs -o /tmp/broker
+          cp evidence/generate.cpp llama/triade-generate.cpp
+          cat >> llama/CMakeLists.txt <<'CMAKE'
+          add_executable(triade-generate triade-generate.cpp)
+          target_link_libraries(triade-generate PRIVATE llama)
+          CMAKE
+      - name: Exercise all three mission roles through real CPU inference
+        run: |
+          set -euo pipefail
+          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=OFF
+          cmake --build build --target triade-generate -j 2
+          mapfile -t workers < <(find build -type f -name triade-generate -executable)
+          test "${#workers[@]}" -eq 1
+          timeout 90s /tmp/broker "${workers[0]}" "$PWD/stories260K.gguf" | tee evidence/mission-results.txt
+          test "$(grep -c '^MISSION_PASS ' evidence/mission-results.txt)" -eq 3
+          grep -Fx 'BROKER_LAB_PASS 3/3' evidence/mission-results.txt
+          (cd evidence && sha256sum broker.rs protocol.rs policy.rs generate.cpp > SHA256SUMS)
+          printf '%s\n' '{"mission_broker":"PASS","real_fixture_inference_roles":3,"host_cpu":true,"physical_evidence_provider":false,"production_gate":"BLOCKED","central_runtime_wired":false,"android_runtime":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-cognitive-mission-broker
+          path: evidence/
+          if-no-files-found: error
