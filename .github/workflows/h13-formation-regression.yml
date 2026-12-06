@@ -1,0 +1,51 @@
+name: H13.7 creator formative governed learning regression
+on:
+  push:
+    branches: [triade-h13-hypothalamus-guard]
+    paths:
+      - '.github/workflows/h13-formation-regression.yml'
+      - 'triade/core/neuron_*.py'
+      - 'triade/neurons/domain_admission.py'
+      - 'triade/core/learning_planner.py'
+      - 'tests/test_h13_hypothalamus_guard.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  governed-learning:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install project test dependencies
+        run: |
+          python -m pip install -e '.[dev]'
+          python -m pip check
+      - name: Test actual formation, learning authority and risk floor
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          pytest -q -rs tests/test_h13_hypothalamus_guard.py tests/test_domain_admission.py tests/test_central_learning_authority.py --junitxml=evidence/formation.xml | tee evidence/pytest.txt
+          python - <<'PY'
+          import json,xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=ET.parse("evidence/formation.xml").getroot()
+          cases=list(root.iter("testcase"))
+          failures=sum(c.find("failure") is not None or c.find("error") is not None for c in cases)
+          skipped=sum(c.find("skipped") is not None for c in cases)
+          assert cases and failures==0
+          for name in ("test_neural_risk_cannot_lower_rule_floor","test_routing_gap_persists_candidate_design_without_activation","test_certification_cannot_replace_missing_training_with_structural_review","test_central_planifica_el_aprendizaje_de_una_experiencia_real","test_un_worker_no_puede_ejecutar_una_etapa_con_dependencias_abiertas"):
+              matches=[c for c in cases if c.attrib["name"].startswith(name)]
+              assert matches and all(c.find("skipped") is None for c in matches), name
+          Path("evidence/result.json").write_text(json.dumps({"tests":len(cases),"passed":len(cases)-skipped,"skipped":skipped,"failed":failures,"scope":"governed_learning_regression","native_inference_certified":False,"android_runtime":False,"production":False},indent=2))
+          PY
+          (cd evidence && sha256sum formation.xml pytest.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-formation-regression
+          path: evidence/
+          if-no-files-found: warn
