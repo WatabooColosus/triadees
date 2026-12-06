@@ -1,0 +1,100 @@
+name: H7.3F.4 NDK dependency classification (offline evidence)
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/triade-h7-ndk-dependency-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NDK_VERSION: '28.2.13676358'
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Verify exact rejected build evidence and prepare NDK
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = WatabooColosus/triadees
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47602619047" > /tmp/run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15967519662" > /tmp/artifact.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('/tmp/run.json'))
+          a=json.load(open('/tmp/artifact.json'))
+          assert r['head_sha']=='263e3db7463fecc14336ba319fd7c2c43ef5f271'
+          assert r['status']=='completed' and r['conclusion']=='failure'
+          assert r['head_branch']=='triade-h7-turnip-mesa-build-lab'
+          assert a['workflow_run']['id']==r['id']
+          assert a['name']=='h7-mesa-build-audit-evidence' and not a['expired']
+          assert a['size_in_bytes']==839135
+          assert a['digest']=='sha256:774002677ebddac50db128ff25be63ca81e3b61c8cc051ad9762c48b48fe3cd8'
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15967519662/zip" > /tmp/evidence.zip
+          test "$(stat -c %s /tmp/evidence.zip)" = 839135
+          echo '774002677ebddac50db128ff25be63ca81e3b61c8cc051ad9762c48b48fe3cd8  /tmp/evidence.zip' | sha256sum -c
+          sdkmanager "ndk;$NDK_VERSION"
+      - name: Compare reported direct dependencies and imports with pinned NDK
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY'
+          import json, os, re, subprocess, zipfile
+          from pathlib import Path
+          ndk=Path(os.environ['ANDROID_HOME'])/'ndk'/os.environ['NDK_VERSION']
+          revision=re.search(r'^Pkg\.Revision\s*=\s*(\S+)',(ndk/'source.properties').read_text(),re.M)
+          assert revision and revision[1]==os.environ['NDK_VERSION']
+          meta=json.loads((ndk/'meta/system_libs.json').read_text())
+          assert isinstance(meta,dict)
+          with zipfile.ZipFile('/tmp/evidence.zip') as z:
+              assert z.namelist().count('elf.txt')==1
+              info=z.getinfo('elf.txt')
+              assert 0<info.file_size<=32*1024*1024
+              data=z.read(info).decode('utf-8')
+          needed=re.findall(r'^\s*0x[0-9a-fA-F]+\s+\(NEEDED\)\s+Shared library: \[([A-Za-z0-9_.+-]+)\]\s*$',data,re.M)
+          assert needed and len(needed)==len(set(needed))<=32
+          tc=ndk/'toolchains/llvm/prebuilt/linux-x86_64'
+          sysroot=tc/'sysroot/usr/lib/aarch64-linux-android/34'
+          def dynsyms(text):
+              active=False
+              rows=[]
+              for line in text.splitlines():
+                  if line.startswith('Symbol table '):
+                      active=line.startswith("Symbol table '.dynsym'")
+                      continue
+                  if not active: continue
+                  m=re.match(r'^\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(\S+)\s+\S+\s+(\S+)\s+(\S+)',line)
+                  if m: rows.append(m.groups())
+              return rows
+          # Parser contract: do not accidentally include the regular symbol table.
+          assert dynsyms("Symbol table '.dynsym' contains 1 entries:\n 1: 0000 0 FUNC GLOBAL DEFAULT UND foo@V (2)\nSymbol table '.symtab' contains 1 entries:\n 1: 0000 0 FUNC GLOBAL DEFAULT UND hidden")==[('GLOBAL','UND','foo@V')]
+          imports=sorted({(name,bind) for bind,index,name in dynsyms(data) if index=='UND' and bind in ('GLOBAL','WEAK')})
+          assert imports and len(imports)<=50000
+          providers={}
+          classification={}
+          for lib in sorted(needed):
+              api=meta.get(lib)
+              stub=sysroot/lib
+              available=api is not None and int(api)<=34 and stub.is_file()
+              classification[lib]={'ndk_public_min_api':int(api) if api is not None else None,'api34_stub_present':stub.is_file(),'status':'PUBLIC_NDK_CANDIDATE' if available else 'NOT_VERIFIED_PUBLIC_API34'}
+              if not available: continue
+              output=subprocess.check_output([str(tc/'bin/llvm-readelf'),'--wide','--dyn-syms',str(stub)],text=True)
+              for bind,index,name in dynsyms(output):
+                  if index!='UND' and bind in ('GLOBAL','WEAK'):
+                      providers.setdefault(name.split('@',1)[0],set()).add(lib)
+          details=[{'symbol':name,'binding':bind,'candidate_direct_public_providers':sorted(providers.get(name.split('@',1)[0],set()))} for name,bind in imports]
+          report={'ndk_revision':revision[1],'api':34,'source_run':47602619047,'source_kind':'rejected_build_readelf_text_not_binary','dependencies':classification,'imports':details,'unmatched_strong_imports':sum(x['binding']=='GLOBAL' and not x['candidate_direct_public_providers'] for x in details),'symbol_matching':'base names only; no version, transitive closure or runtime namespace proof','audit_only':True,'load_authorized':False,'physical':False,'production':False}
+          Path('evidence/ndk-review.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps({k:v for k,v in report.items() if k!='imports'},indent=2))
+          print('H7_NDK_DIAGNOSTIC_ONLY load=false physical=false production=false')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-ndk-dependency-diagnostic
+          path: evidence/ndk-review.json
+          if-no-files-found: error
