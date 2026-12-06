@@ -1,0 +1,106 @@
+name: H7.3F.8.3 headless KGSL build and dependency experiment
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/triade-h7-headless-kgsl-profile.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      NDK_VERSION: '28.2.13676358'
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Pin source and prepare cross compiler
+        run: |
+          set -euo pipefail
+          mkdir -p evidence /tmp/mesa-src /tmp/empty-pkgconfig
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 https://archive.mesa3d.org/mesa-25.3.6.tar.xz -o /tmp/mesa.tar.xz
+          echo '59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206  /tmp/mesa.tar.xz' | sha256sum -c | tee evidence/source-check.txt
+          tar -xJf /tmp/mesa.tar.xz -C /tmp/mesa-src --strip-components=1 --no-same-owner --no-same-permissions
+          test "$(cat /tmp/mesa-src/VERSION)" = 25.3.6
+          sudo apt-get update
+          sudo apt-get install -y python3-venv ninja-build python3-mako python3-packaging python3-yaml python3-ply flex bison glslang-tools pkg-config
+          /usr/bin/python3 -m venv --system-site-packages /tmp/mesa-venv
+          /tmp/mesa-venv/bin/pip install --disable-pip-version-check --no-deps meson==1.9.1
+          echo /tmp/mesa-venv/bin >> "$GITHUB_PATH"
+          sdkmanager "ndk;$NDK_VERSION"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK/aarch64-linux-android34-clang" --version > evidence/compiler.txt
+          cat > /tmp/android.cross <<EOF
+          [binaries]
+          c = '$NDK/aarch64-linux-android34-clang'
+          cpp = ['$NDK/aarch64-linux-android34-clang++', '-static-libstdc++', '-Wno-error=c++11-narrowing']
+          ar = '$NDK/llvm-ar'
+          strip = '$NDK/llvm-strip'
+          c_ld = 'lld'
+          cpp_ld = 'lld'
+          pkg-config = '/usr/bin/pkg-config'
+          [properties]
+          needs_exe_wrapper = true
+          pkg_config_libdir = '/tmp/empty-pkgconfig'
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8'
+          endian = 'little'
+          [built-in options]
+          c_link_args = ['-Wl,-z,max-page-size=16384']
+          cpp_link_args = ['-Wl,-z,max-page-size=16384']
+          EOF
+          cp /tmp/android.cross evidence/cross.txt
+      - name: Compare Android WSI and no-platform build graphs
+        run: |
+          set -euo pipefail
+          COMMON=(--cross-file /tmp/android.cross --wrap-mode=nodownload --buildtype=release -Dplatform-sdk-version=34 -Dandroid-stub=true -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Degl=disabled -Dglx=disabled -Dllvm=disabled -Dbuild-tests=false -Dexpat=disabled)
+          meson setup /tmp/mesa-baseline /tmp/mesa-src "${COMMON[@]}" -Dplatforms=android 2>&1 | tee evidence/baseline-configure.txt
+          cp /tmp/mesa-baseline/compile_commands.json evidence/baseline-commands.json
+          meson setup /tmp/mesa-headless /tmp/mesa-src "${COMMON[@]}" -Dplatforms= 2>&1 | tee evidence/headless-configure.txt
+          cp /tmp/mesa-headless/compile_commands.json evidence/headless-commands.json
+          meson introspect /tmp/mesa-headless --buildoptions > evidence/headless-options.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          def sources(name):
+              return {str(Path(x['directory'],x['file']).resolve()) for x in json.loads(Path('evidence',name).read_text())}
+          a,b=sources('baseline-commands.json'),sources('headless-commands.json')
+          tokens=('gralloc','vk_android','tu_android','wsi_common_android')
+          related=lambda items: sorted(x for x in items if any(t in x for t in tokens))
+          report={'baseline_count':len(a),'headless_count':len(b),'removed':sorted(a-b),'added':sorted(b-a),'android_related_baseline':related(a),'android_related_headless':related(b),'audit_only':True,'load_authorized':False,'physical':False,'production':False}
+          Path('evidence/build-graph.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps({k:v for k,v in report.items() if k not in ('removed','added')}))
+          PY
+      - name: Build unmodified headless profile and inspect exact staged ELF
+        run: |
+          set -euo pipefail
+          meson compile -C /tmp/mesa-headless -j 2 2>&1 | tee evidence/headless-build.txt
+          meson install -C /tmp/mesa-headless --no-rebuild --destdir /tmp/headless-install 2>&1 | tee evidence/install.txt
+          mapfile -t libs < <(find /tmp/headless-install -type f -name libvulkan_freedreno.so)
+          test "${#libs[@]}" -eq 1
+          LIB="${libs[0]}"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK/llvm-readelf" -h -l -d -Ws "$LIB" > evidence/elf.txt
+          sha256sum "$LIB" > evidence/driver-sha256.txt
+          python3 - <<'PY'
+          import json,re
+          from pathlib import Path
+          t=Path('evidence/elf.txt').read_text()
+          assert 'AArch64' in t
+          deps=sorted(set(re.findall(r'Shared library: \[([^\]]+)\]',t)))
+          assert deps
+          targets=['AHardwareBuffer_getNativeHandle','atrace_begin_body','atrace_end_body','atrace_get_enabled_tags','atrace_init','hw_get_module','property_get','sync_wait']
+          remaining=[s for s in targets if re.search(r'\bUND\s+'+re.escape(s)+r'(?:@|\s|$)',t)]
+          blocked=sorted(set(deps)&{'libcutils.so','libhardware.so'})
+          report={'profile':'android-arm64-api34-kgsl-no-platform','remaining_known_blocked_libraries':blocked,'remaining_known_unresolved_imports':remaining,'dependencies':deps,'status':'KNOWN_BLOCKERS_REMAIN' if blocked or remaining else 'KNOWN_BLOCKERS_ABSENT_REVIEW_REQUIRED','strict_admission_performed':False,'audit_only':True,'load_authorized':False,'physical':False,'production':False}
+          Path('evidence/result.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-headless-kgsl-evidence
+          path: evidence/
+          if-no-files-found: error
