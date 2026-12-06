@@ -1,0 +1,57 @@
+package co.wataboo.triade;
+
+import java.io.IOException;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** Bounded acquisition lifecycle. No execution authorization or background scheduler. */
+final class NativeModelLifecycle {
+ interface Resources { Sample current()throws IOException; }
+ static final class Sample {
+  final long ageMillis,freeDiskBytes,availableRamMiB;
+  final int battery,thermal;
+  final boolean lowMemory,metered,networkValidated;
+  Sample(long age,long disk,long ram,int battery,int thermal,boolean lowMemory,boolean metered,boolean networkValidated){
+   ageMillis=age;freeDiskBytes=disk;availableRamMiB=ram;this.battery=battery;this.thermal=thermal;
+   this.lowMemory=lowMemory;this.metered=metered;this.networkValidated=networkValidated;
+  }
+ }
+ static String policy(Sample s,boolean allowMetered){
+  if(s==null||s.ageMillis<0||s.ageMillis>5000)return "telemetry_unknown_or_stale";
+  if(!s.networkValidated)return "network_not_validated";
+  if(s.metered&&!allowMetered)return "metered_network_denied";
+  if(s.battery<25||s.battery>100)return "battery_denied";
+  if(s.thermal!=0)return "thermal_denied";
+  if(s.lowMemory||s.availableRamMiB<512)return "ram_denied";
+  if(s.freeDiskBytes<128L*1024*1024)return "disk_denied";
+  return "allowed";
+ }
+ static final class Outcome {
+  final String state,reason;
+  final boolean inferenceAuthorized=false;
+  Outcome(String state,String reason){this.state=state;this.reason=reason;}
+ }
+ private final NativeModelStore store;
+ private final AtomicBoolean busy=new AtomicBoolean();
+ NativeModelLifecycle(NativeModelStore store){this.store=store;}
+ /** No supplier or network call if not requested, or if verified model exists. */
+ Outcome request(String modelId,boolean explicitRequest,boolean allowMetered,Resources resources,NativeModelStore.DownloadSource source,NativeModelStore.Cancellation cancellation)throws IOException{
+  if(!NativeModelStore.MODEL_ID.equals(modelId))return new Outcome("denied","model_not_in_catalog");
+  if(!explicitRequest)return new Outcome("denied","explicit_request_required");
+  if(cancellation==null||cancellation.cancelled())return new Outcome("denied","cancelled");
+  if(!busy.compareAndSet(false,true))return new Outcome("busy","acquisition_in_progress");
+  try{
+   if(store.verified())return new Outcome("stored_verified","already_verified");
+   if(resources==null||source==null)return new Outcome("deferred","resource_or_transport_unavailable");
+   String decision=policy(resources.current(),allowMetered);
+   if(!decision.equals("allowed"))return new Outcome("deferred",decision);
+   // Check again immediately before the transport opens. The store checks
+   // cancellation between chunks and commits only a fully verified model.
+   NativeModelStore.DownloadSource guarded=offset->{
+    if(cancellation.cancelled()||!policy(resources.current(),allowMetered).equals("allowed"))throw new IOException("resource_gate_changed");
+    return source.open(offset);
+   };
+   String result=store.acquire(guarded,cancellation);
+   return new Outcome("stored_verified",result);
+  }finally{busy.set(false);}
+ }
+}
