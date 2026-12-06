@@ -1,0 +1,94 @@
+name: H7.3F.9.8 exact ELF dispatch implementation coverage
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-kgsl-dispatch-coverage.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Retrieve verified binary and demangled inventory
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api "repos/$GH_REPO/actions/runs/47672929981" | jq -e '.conclusion == "success" and .head_sha == "9da920a7361278d04fa52a82fba6fc0065621dac"'
+          gh api "repos/$GH_REPO/actions/artifacts/15997975280" | jq -e '.workflow_run.id == 47672929981 and .digest == "sha256:eb27bcf6af31b773c2f4155468acfc92b282885ed438bb85eee3357ecab9e5c5" and .expired == false'
+          gh api "repos/$GH_REPO/actions/artifacts/15997975280/zip" > dispatch.zip
+          gh api "repos/$GH_REPO/actions/artifacts/15996338450" | jq -e '.workflow_run.id == 47671723051 and .digest == "sha256:d4bc8e8cc6a34adedda202e8c16c3c527f3cea9796a659191f6ad9b9143a9a96" and .expired == false'
+          gh api "repos/$GH_REPO/actions/artifacts/15996338450/zip" > binary.zip
+          echo 'eb27bcf6af31b773c2f4155468acfc92b282885ed438bb85eee3357ecab9e5c5  dispatch.zip' | sha256sum -c
+          echo 'd4bc8e8cc6a34adedda202e8c16c3c527f3cea9796a659191f6ad9b9143a9a96  binary.zip' | sha256sum -c
+      - name: Inventory defined function candidates and paired weak references
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections,csv,hashlib,io,json,re,subprocess,zipfile
+          from pathlib import Path
+          def read(archive,name,limit):
+              with zipfile.ZipFile(archive) as z:
+                  a=[i for i in z.infolist() if i.filename.rsplit('/',1)[-1]==name]
+                  assert len(a)==1 and 0<a[0].file_size<=limit
+                  return z.read(a[0])
+          prior=json.loads(read('dispatch.zip','result.json',1000000))
+          rows=list(csv.DictReader(io.StringIO(read('dispatch.zip','demangled-dispatch.csv',8000000).decode())))
+          assert prior['unmatched_count']==0 and len(rows)==1140
+          assert all(prior[k] is False for k in ('load_authorized','physical','production'))
+          pairs=collections.defaultdict(set)
+          for r in rows:
+              assert r['classification']=='CHIP_TEMPLATE_REGISTRY_MATCH'
+              assert r['chip'] in ('6','7')
+              assert r['chip'] not in pairs[r['registry_command']]
+              pairs[r['registry_command']].add(r['chip'])
+          assert len(pairs)==570 and all(v=={'6','7'} for v in pairs.values())
+          binary=read('binary.zip','libvulkan_freedreno.so',64000000)
+          digest=hashlib.sha256(binary).hexdigest()
+          assert digest=='49f1919c93ea33284e872899d45568bc4ce99674b0d5be9c34f218fbbf267a1b'
+          Path('audit.so').write_bytes(binary)
+          sym=subprocess.check_output(['readelf','-sW','audit.so'],text=True,timeout=60)
+          out=Path('evidence')
+          (out/'symbols.txt').write_text(sym)
+          defined={}
+          symtab=False
+          for line in sym.splitlines():
+              if "Symbol table '.symtab'" in line: symtab=True
+              m=re.match(r'^\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+FUNC\s+(\S+)\s+\S+\s+(\S+)\s+(\S+)',line)
+              if m and m[2].isdigit():
+                  defined[m[3].split('@')[0]]=m[1]
+          assert defined
+          names=sorted(defined)
+          dem=subprocess.check_output(['c++filt'],input='\n'.join(names)+'\n',text=True,timeout=60).splitlines()
+          assert len(dem)==len(names)
+          candidates=collections.defaultdict(set)
+          for raw,s in zip(names,dem):
+              for prefix,base in re.findall(r'\b(tu|vk_common|wsi)_([A-Za-z_][A-Za-z_0-9]*)\s*(?=<|\()',s):
+                  cmd='vk'+base
+                  if cmd in pairs:
+                      candidates[cmd].add((prefix,s,defined[raw]))
+          counts=collections.Counter()
+          with (out/'implementation-coverage.csv').open('w',newline='') as f:
+              w=csv.writer(f)
+              w.writerow(['command','weak_chips','defined_candidates','status'])
+              for cmd,chips in sorted(pairs.items()):
+                  c=sorted(candidates[cmd])
+                  status='DEFINED_CANDIDATE_REVIEW_REQUIRED' if c else 'NO_DEFINED_CANDIDATE_VISIBLE'
+                  counts[status]+=1
+                  w.writerow([cmd,';'.join(sorted(chips)),json.dumps(c),status])
+          report={'status':'IMPLEMENTATION_CANDIDATES_ONLY','sha256':digest,'paired_commands':len(pairs),'weak_references':len(rows),'full_symbol_table_visible':symtab,'defined_functions_visible':len(defined),'classification':dict(counts),'weak_semantics_verified':False,'runtime_executed':False,'physical':False,'load_authorized':False,'production':False}
+          (out/'result.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report,indent=2))
+          assert sum(counts.values())==570
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-kgsl-dispatch-coverage
+          path: evidence/
+          if-no-files-found: error
