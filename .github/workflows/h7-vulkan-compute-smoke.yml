@@ -1,0 +1,158 @@
+name: H7.3F.10 portable Vulkan compute smoke harness
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-vulkan-compute-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Install host Vulkan software reference and Android NDK
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools
+          sdkmanager 'ndk;28.2.13676358'
+          mkdir -p evidence
+          dpkg-query -W libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools > evidence/host-versions.txt
+      - name: Generate deterministic compute shader and portable test
+        run: |
+          set -euo pipefail
+          cat > evidence/vector.comp <<'GLSL'
+          #version 450
+          layout(local_size_x=64) in;
+          layout(set=0,binding=0,std430) buffer Data { uint v[]; } data;
+          void main() {
+              uint i=gl_GlobalInvocationID.x;
+              if(i<256u) data.v[i]=data.v[i]*3u+7u;
+          }
+          GLSL
+          glslangValidator -V --target-env vulkan1.0 -S comp evidence/vector.comp -o evidence/vector.spv
+          spirv-val --target-env vulkan1.0 evidence/vector.spv
+          python3 - <<'PY'
+          import struct
+          from pathlib import Path
+          b=Path('evidence/vector.spv').read_bytes()
+          assert len(b)%4==0
+          words=struct.unpack('<'+'I'*(len(b)//4),b)
+          Path('evidence/shader.h').write_text('#include <stdint.h>\nstatic const uint32_t shader[] = {'+','.join(hex(w) for w in words)+'};\n')
+          PY
+          cat > evidence/smoke.c <<'C'
+          #include <vulkan/vulkan.h>
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include "shader.h"
+          #define V(call) do { VkResult r=(call); if(r!=VK_SUCCESS){fprintf(stderr,"%s: %d\n",#call,(int)r);return 2;} } while(0)
+          #define REQUIRE(c) do { if(!(c)){fprintf(stderr,"requirement failed: %s\n",#c);return 3;} } while(0)
+          int main(void) {
+              VkApplicationInfo app={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.pApplicationName="triade-smoke",.apiVersion=VK_API_VERSION_1_0};
+              VkInstanceCreateInfo ici={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&app};
+              VkInstance instance; V(vkCreateInstance(&ici,NULL,&instance));
+              uint32_t count=0; V(vkEnumeratePhysicalDevices(instance,&count,NULL));
+              REQUIRE(count>0 && count<=64);
+              VkPhysicalDevice pd[64]; V(vkEnumeratePhysicalDevices(instance,&count,pd));
+              VkPhysicalDevice chosen=VK_NULL_HANDLE; uint32_t family=0;
+              VkPhysicalDeviceProperties props;
+              for(uint32_t i=0;i<count && !chosen;i++){
+                  vkGetPhysicalDeviceProperties(pd[i],&props);
+          #ifdef HOST_REFERENCE
+                  if(props.deviceType!=VK_PHYSICAL_DEVICE_TYPE_CPU)continue;
+          #endif
+                  uint32_t n=0;vkGetPhysicalDeviceQueueFamilyProperties(pd[i],&n,NULL);
+                  if(!n || n>128)continue;
+                  VkQueueFamilyProperties q[128];vkGetPhysicalDeviceQueueFamilyProperties(pd[i],&n,q);
+                  for(uint32_t k=0;k<n;k++)if(q[k].queueCount && (q[k].queueFlags&VK_QUEUE_COMPUTE_BIT)){chosen=pd[i];family=k;break;}
+              }
+              REQUIRE(chosen!=VK_NULL_HANDLE);
+              printf("device=%s vendor=0x%x type=%u api=%u\n",props.deviceName,props.vendorID,(unsigned)props.deviceType,props.apiVersion);
+              float priority=1;
+              VkDeviceQueueCreateInfo qi={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueFamilyIndex=family,.queueCount=1,.pQueuePriorities=&priority};
+              VkDeviceCreateInfo di={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.queueCreateInfoCount=1,.pQueueCreateInfos=&qi};
+              VkDevice dev;V(vkCreateDevice(chosen,&di,NULL,&dev));
+              VkQueue queue;vkGetDeviceQueue(dev,family,0,&queue);
+              const VkDeviceSize bytes=256*sizeof(uint32_t);
+              VkBufferCreateInfo bi={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=bytes,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE};
+              VkBuffer buffer;V(vkCreateBuffer(dev,&bi,NULL,&buffer));
+              VkMemoryRequirements mr;vkGetBufferMemoryRequirements(dev,buffer,&mr);
+              VkPhysicalDeviceMemoryProperties mp;vkGetPhysicalDeviceMemoryProperties(chosen,&mp);
+              uint32_t mt=UINT32_MAX;
+              VkMemoryPropertyFlags flags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+              for(uint32_t i=0;i<mp.memoryTypeCount;i++)if((mr.memoryTypeBits&(1u<<i)) && (mp.memoryTypes[i].propertyFlags&flags)==flags){mt=i;break;}
+              REQUIRE(mt!=UINT32_MAX);
+              VkMemoryAllocateInfo mi={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=mr.size,.memoryTypeIndex=mt};
+              VkDeviceMemory mem;V(vkAllocateMemory(dev,&mi,NULL,&mem));V(vkBindBufferMemory(dev,buffer,mem,0));
+              void *mapped=NULL;V(vkMapMemory(dev,mem,0,bytes,0,&mapped));
+              uint32_t *v=mapped;for(uint32_t i=0;i<256;i++)v[i]=i;
+              VkDescriptorSetLayoutBinding binding={.binding=0,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT};
+              VkDescriptorSetLayoutCreateInfo dl={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=1,.pBindings=&binding};
+              VkDescriptorSetLayout layout;V(vkCreateDescriptorSetLayout(dev,&dl,NULL,&layout));
+              VkPipelineLayoutCreateInfo pli={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&layout};
+              VkPipelineLayout pl;V(vkCreatePipelineLayout(dev,&pli,NULL,&pl));
+              VkShaderModuleCreateInfo smi={.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=sizeof(shader),.pCode=shader};
+              VkShaderModule sm;V(vkCreateShaderModule(dev,&smi,NULL,&sm));
+              VkComputePipelineCreateInfo pi={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,.stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=sm,.pName="main"},.layout=pl};
+              VkPipeline pipeline;V(vkCreateComputePipelines(dev,VK_NULL_HANDLE,1,&pi,NULL,&pipeline));
+              VkDescriptorPoolSize ps={.type=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1};
+              VkDescriptorPoolCreateInfo dpi={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=1,.poolSizeCount=1,.pPoolSizes=&ps};
+              VkDescriptorPool pool;V(vkCreateDescriptorPool(dev,&dpi,NULL,&pool));
+              VkDescriptorSetAllocateInfo dsa={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorPool=pool,.descriptorSetCount=1,.pSetLayouts=&layout};
+              VkDescriptorSet set;V(vkAllocateDescriptorSets(dev,&dsa,&set));
+              VkDescriptorBufferInfo db={.buffer=buffer,.offset=0,.range=bytes};
+              VkWriteDescriptorSet write={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=set,.dstBinding=0,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&db};
+              vkUpdateDescriptorSets(dev,1,&write,0,NULL);
+              VkCommandPoolCreateInfo cpi={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=family};
+              VkCommandPool cp;V(vkCreateCommandPool(dev,&cpi,NULL,&cp));
+              VkCommandBufferAllocateInfo cai={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,.commandPool=cp,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=1};
+              VkCommandBuffer cmd;V(vkAllocateCommandBuffers(dev,&cai,&cmd));
+              VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+              V(vkBeginCommandBuffer(cmd,&begin));
+              vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
+              vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pl,0,1,&set,0,NULL);
+              vkCmdDispatch(cmd,4,1,1);
+              VkMemoryBarrier barrier={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_HOST_READ_BIT};
+              vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&barrier,0,NULL,0,NULL);
+              V(vkEndCommandBuffer(cmd));
+              VkFenceCreateInfo fi={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+              VkFence fence;V(vkCreateFence(dev,&fi,NULL,&fence));
+              VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd};
+              V(vkQueueSubmit(queue,1,&submit,fence));V(vkWaitForFences(dev,1,&fence,VK_TRUE,5000000000ULL));
+              for(uint32_t i=0;i<256;i++)if(v[i]!=3*i+7){fprintf(stderr,"mismatch at %u\n",i);return 4;}
+              vkDestroyFence(dev,fence,NULL);vkDestroyCommandPool(dev,cp,NULL);
+              vkDestroyDescriptorPool(dev,pool,NULL);vkDestroyPipeline(dev,pipeline,NULL);vkDestroyShaderModule(dev,sm,NULL);
+              vkDestroyPipelineLayout(dev,pl,NULL);vkDestroyDescriptorSetLayout(dev,layout,NULL);
+              vkUnmapMemory(dev,mem);vkDestroyBuffer(dev,buffer,NULL);vkFreeMemory(dev,mem,NULL);
+              vkDestroyDevice(dev,NULL);vkDestroyInstance(instance,NULL);
+              puts("VECTOR_COMPUTE_PASS 256/256");
+              return 0;
+          }
+          C
+      - name: Execute CPU Vulkan reference only
+        run: |
+          set -euo pipefail
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -DHOST_REFERENCE evidence/smoke.c -lvulkan -o /tmp/triade-smoke
+          mapfile -t manifests < <(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json')
+          test "${#manifests[@]}" -eq 1
+          VK_DRIVER_FILES="${manifests[0]}" timeout 30s /tmp/triade-smoke | tee evidence/host-result.txt
+          grep -Fx 'VECTOR_COMPUTE_PASS 256/256' evidence/host-result.txt
+      - name: Cross compile Android system Vulkan probe without execution
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK/aarch64-linux-android34-clang" -std=c11 -O2 -Wall -Wextra -Werror -fPIE -pie -Wl,-z,max-page-size=16384 evidence/smoke.c -lvulkan -o evidence/triade-vulkan-system-probe
+          "$NDK/llvm-readelf" -h -l -d evidence/triade-vulkan-system-probe > evidence/android-elf.txt
+          grep -F AArch64 evidence/android-elf.txt
+          grep -F libvulkan.so evidence/android-elf.txt
+          (cd evidence && sha256sum triade-vulkan-system-probe vector.spv smoke.c > SHA256SUMS)
+          printf '%s\n' '{"host_software_reference":"PASS","android_cross_compile":"PASS","android_runtime":false,"experimental_kgsl_loaded":false,"physical_gpu":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-vulkan-compute-smoke
+          path: evidence/
+          if-no-files-found: error
