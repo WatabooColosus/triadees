@@ -28,6 +28,10 @@ jobs:
               ast.parse(block);blocks.append(block)
           assert len(blocks)==3
           generated=blocks[-1]
+          replacements=[ast.literal_eval(n) for n in ast.walk(ast.parse(generated)) if isinstance(n,ast.Constant) and isinstance(n.value,str) and 'j.put("nativeModelNotice",modelNotice)' in n.value]
+          assert len(replacements)==1
+          assert 'modelNotice);\n    j.put("residentRequested"' in replacements[0]
+          assert 'modelNotice);\\n' not in replacements[0]
           assert "if(localToken.isEmpty()&&!java.util.Arrays.asList" in generated
           assert generated.index("if(localToken.isEmpty()&&!java.util.Arrays.asList")<generated.index('if("nativeModelAcquire".equals(action))')
           assert "setPositiveButton" in generated and '"Autorizar"' in generated

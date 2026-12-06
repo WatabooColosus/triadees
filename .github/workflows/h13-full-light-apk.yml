@@ -2,7 +2,7 @@ name: H13.56 full model-free Android OS compile and packaging
 on:
   push:
     branches: [triade-h13-android-runtime-readiness]
-    paths: ['.github/workflows/h13-full-light-apk.yml']
+    paths: ['.github/workflows/h13-full-light-apk.yml','android-os-google-auth/bootstrap.sh']
   workflow_dispatch:
 permissions:
   contents: read
