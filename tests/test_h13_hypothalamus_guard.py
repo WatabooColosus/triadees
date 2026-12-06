@@ -15,7 +15,12 @@ from triade.models.ollama_client import ModelResult
 
 @pytest.mark.parametrize(
     ("proposed_risk", "expected"),
-    [("low", "medium"), ("medium", "medium"), ("high", "high"), ("critical", "critical")],
+    [
+        ("low", "medium"),
+        ("medium", "medium"),
+        ("high", "high"),
+        ("critical", "critical"),
+    ],
 )
 def test_neural_risk_cannot_lower_rule_floor(
     tmp_path: Path, proposed_risk: str, expected: str
