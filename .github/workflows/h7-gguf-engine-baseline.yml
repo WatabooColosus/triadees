@@ -66,7 +66,18 @@ jobs:
           sudo apt-get install -y glslc glslang-tools libvulkan-dev spirv-headers
           NDK="$ANDROID_HOME/ndk/28.2.13676358"
           SYS="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
-          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-34 -DANDROID_STL=c++_static -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF -DGGML_VULKAN=ON -DVulkan_INCLUDE_DIR="$SYS/usr/include" -DVulkan_LIBRARY="$SYS/usr/lib/aarch64-linux-android/34/libvulkan.so" -DVulkan_GLSLC_EXECUTABLE="$(command -v glslc)" -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+          # Use isolated upstream headers, never copy host headers into the NDK sysroot.
+          git clone --depth=1 --branch v1.4.335 https://github.com/KhronosGroup/Vulkan-Headers.git vkheaders
+          git -C vkheaders rev-parse HEAD > evidence/vulkan-headers-commit.txt
+          test -f vkheaders/include/vulkan/vulkan.hpp
+          mkdir -p third-party-include
+          cp -a vkheaders/include/vulkan vkheaders/include/vk_video third-party-include/
+          cp -a /usr/include/spirv third-party-include/
+          test -f third-party-include/spirv/unified1/spirv.hpp
+          INCLUDE="$PWD/third-party-include"
+          printf '#include <vulkan/vulkan.hpp>\n#include <spirv/unified1/spirv.hpp>\n' | "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++" -std=c++17 -I"$INCLUDE" -x c++ -fsyntax-only -
+          dpkg-query -W spirv-headers glslc > evidence/shader-toolchain.txt
+          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-34 -DANDROID_STL=c++_static -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF -DGGML_VULKAN=ON -DCMAKE_CXX_FLAGS="-I$INCLUDE" -DVulkan_INCLUDE_DIR="$INCLUDE" -DVulkan_LIBRARY="$SYS/usr/lib/aarch64-linux-android/34/libvulkan.so" -DVulkan_GLSLC_EXECUTABLE="$(command -v glslc)" -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
           cmake --build build --target llama-bench -j 2
           cp build/bin/llama-bench evidence/llama-bench-android
           cp build/CMakeCache.txt evidence/
