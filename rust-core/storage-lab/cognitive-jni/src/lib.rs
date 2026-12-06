@@ -296,6 +296,22 @@ fn pulse(root:&Path,op:i32,now:i64,ram:i64,thermal:i32,battery:i32,plugged:i32,l
             *central_slot=None;
             *slot=None;Ok(0)
         }
+        6=>{
+            // Java adapter checks current local owner session and holds the
+            // shared inference lease. This ABI alone is not authentication.
+            if resident!=0||now<0||ram<2048||!(0..=1).contains(&thermal)
+                ||!(0..=100).contains(&battery)||!(0..=1).contains(&plugged)
+                ||low!=0||(plugged==0&&battery<30){return Ok(4);}
+            if slot.is_none(){return Ok(4);}
+            let mut central_slot=match CENTRAL.try_lock(){Ok(s)=>s,Err(std::sync::TryLockError::WouldBlock)=>return Ok(4),Err(_)=>return Err(())};
+            let central=central_slot.as_mut().filter(|c|c.root==root).ok_or(())?;
+            if central.education_budget!=0{return Ok(4);}
+            let g=Grants{scope:"android-cognitive-lab",query:true,learning:true,diagnostic:true};
+            let result=central.central.motor_learning_step(g).map_err(|_|())?;
+            Ok(if result=="idle"{0}else if result.starts_with("waiting:"){1}
+                else if result.starts_with("blocked-incomplete:"){2}
+                else if result.starts_with("evaluated:"){3}else{return Err(());})
+        }
         3|4|5=>{
             // During a live service read its own Ledger, otherwise inspect
             // persisted state with a read-compatible new connection.
@@ -356,4 +372,20 @@ pub unsafe extern "C" fn triade_cognitive_call_android(root:*const u8,len:usize,
 pub unsafe extern "C" fn triade_cognitive_pulse_android(root:*const u8,len:usize,op:i32,now:i64,ram:i64,thermal:i32,battery:i32,plugged:i32,low:i32,resident:i32,
     ctx:*mut std::ffi::c_void,read:PlatformRead)->i64{
     catch_unwind(AssertUnwindSafe(||platform_call(ctx,read,||unsafe{triade_cognitive_pulse(root,len,op,now,ram,thermal,battery,plugged,low,resident)}))).unwrap_or(-4)
+}
+
+#[cfg(test)]
+mod motor_pulse_tests{
+    use super::*;
+    #[test]
+    fn motor_pulse_denies_unsafe_or_missing_resident(){
+        let root=Path::new("not-opened");
+        for (ram,thermal,battery,plugged,low,resident) in [
+            (2047,0,90,1,0,0),(4096,2,90,1,0,0),(4096,0,29,0,0,0),
+            (4096,0,90,1,1,0),(4096,0,90,1,0,1),(4096,0,90,1,0,-1),
+            (4096,0,90,1,0,0)]{
+            assert_eq!(pulse(root,6,100,ram,thermal,battery,plugged,low,resident),Ok(4));
+        }
+        println!("H64_MOTOR_PULSE_GATE_PASS host=true physical=false production=false");
+    }
 }

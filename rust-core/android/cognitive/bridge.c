@@ -79,7 +79,7 @@ JNIEXPORT jlong JNICALL Java_co_wataboo_triade_cognitivelab_CognitiveBridge_puls
  jsize len=(*env)->GetArrayLength(env,root);if(len<1||len>1024)return -2;
  uint8_t data[1024];(*env)->GetByteArrayRegion(env,root,0,len,(jbyte*)data);
  if((*env)->ExceptionCheck(env))return -2;
- int32_t resident=op==1?triade_llama_resident_control_v1(0):0;
+ int32_t resident=(op==1||op==6)?triade_llama_resident_control_v1(0):0;
  platform_context ctx;if(platform_init(env,self,&ctx)!=0)return -2;
  int64_t result=triade_cognitive_pulse_android(data,(size_t)len,op,now,ram,thermal,battery,plugged,low,resident,&ctx,read_platform);
  if(op==1&&(result==1||result<0))triade_llama_resident_control_v1(1);

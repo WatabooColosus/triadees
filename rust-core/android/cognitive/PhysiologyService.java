@@ -37,6 +37,9 @@ public final class PhysiologyService extends Service{
     private CognitiveBridge bridge;
     private volatile boolean active;
     private boolean opened;
+    private long nextMotorReview;
+    private static volatile String motorReview="Sin evaluación en esta sesión";
+    static String motorReview(){return motorReview;}
     private static volatile long cycles;
     private static volatile String state="stopped";
     private static volatile String failure="";
@@ -74,6 +77,7 @@ public final class PhysiologyService extends Service{
             .setContentText("Laboratorio activo · sin inferencia automática")
             .setOngoing(true).addAction(new Notification.Action.Builder(null,"Detener",pi).build()).build();
         startForeground(613,notification);
+        nextMotorReview=SystemClock.elapsedRealtime()+60000;motorReview="Sin evaluación en esta sesión";
         state="starting";hardwareAdvice="Sin revisión solicitada";failure="";cycles=0;snapshot=null;queryResult="Sin consulta";queryRoute="Sin ruta";queryPending=false;actionResult="Sin acción";diagnosticPending=false;diagnosticResult="Sin diagnóstico solicitado en esta sesión";onboardingPending=false;onboardingResult="Sin hipótesis enviada";
         thread=new HandlerThread("triade-pulse");thread.start();worker=new Handler(thread.getLooper());
     }
@@ -245,6 +249,20 @@ public final class PhysiologyService extends Service{
                 long[] data=bridge.dashboard();
                 snapshot=data!=null&&data.length==18&&data[0]==1?
                     new Snapshot(cycle,data,new BloodResources.Sample(getApplicationContext()),CognitiveBridge.residentControl(0)):null;
+                long now=SystemClock.elapsedRealtime();
+                if(now>=nextMotorReview){
+                    nextMotorReview=now+60000;
+                    if(policy==0&&!queryPending&&!diagnosticPending&&!onboardingPending
+                        &&!GpuProbeClient.busy()&&LocalIdentity.unlocked(PhysiologyService.this)){
+                        try{
+                            long result=bridge.motorMaintenance();
+                            motorReview=result==0?"Sin hipótesis pendientes":result==1?"Esperando evidencia":
+                                result==2?"Evidencia incompleta":result==3?"Evaluación experimental registrada":
+                                result==4?"Revisión diferida":"Revisión no confirmada";
+                            android.util.Log.i("TriadeMotorLearning","maintenance="+result);
+                        }catch(Exception error){motorReview="Revisión no confirmada";}
+                    }
+                }
                 if(active)worker.postDelayed(this,2000);
             }catch(Throwable e){fail(e);}
         }

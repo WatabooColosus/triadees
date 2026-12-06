@@ -40,6 +40,18 @@ final class CognitiveBridge {
         long now=android.os.SystemClock.elapsedRealtime();
         return pulseNative(root,op,s.time,s.memory,now-s.time>5000?-1:s.thermal,s.battery,s.plugged,s.low);
     }
+    /** Maintenance only; do not grant a session or load a model. */
+    long motorMaintenance() throws IOException {
+        long session=LocalIdentity.session(context);
+        if(session==0)return 4;
+        try(InferenceLease lease=InferenceLease.tryAcquire(context.getNoBackupFilesDir())){
+            if(lease==null||LocalIdentity.session(context)!=session)return 4;
+            BloodResources.Sample s=new BloodResources.Sample(context);
+            long now=android.os.SystemClock.elapsedRealtime();
+            if(now<s.time||now-s.time>5000||LocalIdentity.session(context)!=session)return 4;
+            return pulseNative(root,6,s.time,s.memory,s.thermal,s.battery,s.plugged,s.low);
+        }
+    }
     private static native long[] dashboardNative(byte[] root);
     long[] dashboard(){return dashboardNative(root);}
     private static native int residentControlNative(int op);
