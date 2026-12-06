@@ -1,0 +1,277 @@
+name: H7.3F.11.3 Android physical evidence laboratory APK
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-android-evidence-apk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Retrieve certified JNI and compute inputs
+        run: |
+          set -euo pipefail
+          mkdir -p evidence src/triade/lab native classes dex apkroot/lib/arm64-v8a
+          sdkmanager 'platforms;android-34' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          gh api "repos/$GH_REPO/actions/runs/47675349589" | jq -e '.conclusion == "success"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47674456726" | jq -e '.conclusion == "success"' >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/15998960912" | jq -e '.workflow_run.id == 47675349589 and .digest == "sha256:c99b7d659ddcf5ac04a812d9da8a00f85d9e490300452c97a0886b09300db74c" and .expired == false'
+          gh api "repos/$GH_REPO/actions/artifacts/15998461291" | jq -e '.workflow_run.id == 47674456726 and .digest == "sha256:d90ace8733b16111d01702c6d9421f2ef06e90c0d0bb116d148a7493b4909725" and .expired == false'
+          gh api "repos/$GH_REPO/actions/artifacts/15998960912/zip" > jni.zip
+          gh api "repos/$GH_REPO/actions/artifacts/15998461291/zip" > compute.zip
+          echo 'c99b7d659ddcf5ac04a812d9da8a00f85d9e490300452c97a0886b09300db74c  jni.zip' | sha256sum -c
+          echo 'd90ace8733b16111d01702c6d9421f2ef06e90c0d0bb116d148a7493b4909725  compute.zip' | sha256sum -c
+          python3 - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          def get(z,n):
+              a=[i for i in z.infolist() if i.filename.rsplit('/',1)[-1]==n]
+              assert len(a)==1 and 0<a[0].file_size<=32000000,n
+              return z.read(a[0])
+          for archive,files in [('jni.zip',{'android-admission.jar':'android-admission.jar','libtriade_telemetry_bridge.so':'apkroot/lib/arm64-v8a/libtriade_telemetry_bridge.so'}),('compute.zip',{'smoke.c':'native/smoke.c','dense.spv':'native/dense.spv'})]:
+              with zipfile.ZipFile(archive) as z:
+                  assert json.loads(get(z,'result.json'))['android_cross_compile']=='PASS'
+                  hashes={n.strip().lstrip('*'):h for h,n in (l.split(maxsplit=1) for l in get(z,'SHA256SUMS').decode().splitlines())}
+                  for name,target in files.items():
+                      b=get(z,name)
+                      assert hashlib.sha256(b).hexdigest()==hashes[name],name
+                      Path(target).write_bytes(b)
+          import struct
+          b=Path('native/dense.spv').read_bytes()
+          assert len(b)%4==0
+          words=struct.unpack('<'+'I'*(len(b)//4),b)
+          Path('native/shader.h').write_text('#include <stdint.h>\nstatic const uint32_t shader[] = {'+','.join(hex(w) for w in words)+'};\n')
+          # Only actual GPU device types may enter this app's compute test.
+          p=Path('native/smoke.c')
+          s=p.read_text()
+          needle='vkGetPhysicalDeviceProperties(pd[i],&props);'
+          assert s.count(needle)==1
+          s=s.replace(needle,needle+'\n        if(props.deviceType!=VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && props.deviceType!=VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)continue;')
+          anchor='REQUIRE(chosen!=VK_NULL_HANDLE);'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,anchor+'\n    triade_capture_identity(&props);')
+          anchor='#include "shader.h"'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,anchor+'''
+          static char lab_identity[512]="device=UNKNOWN";
+          const char *triade_lab_identity(void){return lab_identity;}
+          static void triade_capture_identity(const VkPhysicalDeviceProperties *p){
+              char name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
+              size_t i=0;
+              for(;i+1<sizeof(name) && p->deviceName[i];i++){
+                  unsigned char ch=(unsigned char)p->deviceName[i];
+                  name[i]=(ch>=32 && ch<127 && ch!='|' && ch!='=')?(char)ch:'_';
+              }
+              name[i]=0;
+              snprintf(lab_identity,sizeof(lab_identity),"device=%s | vendor=0x%x | device_id=0x%x | type=%u | api=%u | driver=%u",name,p->vendorID,p->deviceID,(unsigned)p->deviceType,p->apiVersion,p->driverVersion);
+          }
+          ''')
+          p.write_text(s)
+          PY
+      - name: Generate isolated Android UI and compute activity
+        run: |
+          set -euo pipefail
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="triade.lab" android:versionCode="2" android:versionName="0.2-lab">
+            <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34"/>
+            <application android:label="Tríade Laboratorio" android:allowBackup="false" android:debuggable="false" android:extractNativeLibs="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+              <activity android:name=".ComputeActivity" android:exported="false" android:process=":compute"/>
+            </application>
+          </manifest>
+          XML
+          cat > src/triade/lab/MainActivity.java <<'JAVA'
+          package triade.lab;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.os.SystemClock;
+          import android.widget.*;
+          import triade.telemetry.AndroidCollector;
+          import triade.telemetry.NativeAdmission;
+          public final class MainActivity extends Activity {
+              private TextView report;
+              private Button compute;
+              private boolean running;
+              @Override public void onCreate(Bundle state){
+                  super.onCreate(state);
+                  LinearLayout panel=new LinearLayout(this);
+                  panel.setOrientation(LinearLayout.VERTICAL);
+                  panel.setPadding(24,24,24,24);
+                  TextView title=new TextView(this);
+                  title.setText("TRÍADE • Laboratorio de hardware");
+                  title.setTextSize(24);
+                  panel.addView(title);
+                  TextView notice=new TextView(this);
+                  notice.setText("Agencia Digital Wataboo. Experimental. Sin acceso root, sin red, sin reemplazar el controlador. No certifica producción.");
+                  panel.addView(notice);
+                  Button telemetry=new Button(this);
+                  telemetry.setText("Leer telemetría y gobernador");
+                  panel.addView(telemetry);
+                  compute=new Button(this);
+                  compute.setText("Probar cómputo Vulkan (2 capas)");
+                  panel.addView(compute);
+                  report=new TextView(this);
+                  report.setTextIsSelectable(true);
+                  report.setText(getPreferences(MODE_PRIVATE).getString("last_report","Sin pruebas ejecutadas."));
+                  panel.addView(report);
+                  Button copy=new Button(this);copy.setText("Copiar informe");
+                  panel.addView(copy);
+                  copy.setOnClickListener(v->{
+                      android.content.ClipboardManager cb=getSystemService(android.content.ClipboardManager.class);
+                      if(cb!=null)cb.setPrimaryClip(android.content.ClipData.newPlainText("Tríade laboratorio",report.getText()));
+                  });
+                  ScrollView scroll=new ScrollView(this);scroll.addView(panel);setContentView(scroll);
+                  telemetry.setOnClickListener(v->{
+                      try{
+                          String wire=AndroidCollector.collect(this);
+                          int decision=NativeAdmission.evaluate(wire,SystemClock.elapsedRealtime(),32,128);
+                          showReport(wire+"\nAdmisión Rust: "+decision+"\n0 = ninguna capacidad certificada");
+                      }catch(RuntimeException|LinkageError e){report.setText("ERROR TELEMETRÍA: "+e.getClass().getSimpleName());}
+                  });
+                  compute.setOnClickListener(v->{
+                      if(running)return;
+                      running=true;compute.setEnabled(false);
+                      startActivityForResult(new Intent(this,ComputeActivity.class),7);
+                  });
+              }
+              @Override protected void onActivityResult(int request,int result,Intent data){
+                  super.onActivityResult(request,result,data);
+                  if(request!=7)return;
+                  running=false;compute.setEnabled(true);
+                  showReport(result==RESULT_OK && data!=null ? data.getStringExtra("report") : "Prueba cancelada o proceso de cómputo terminado. Sin certificación.");
+              }
+              private void showReport(String text){
+                  if(text==null)text="Sin informe válido.";
+                  report.setText(text);
+                  getPreferences(MODE_PRIVATE).edit().putString("last_report",text).apply();
+              }
+          }
+          JAVA
+          cat > src/triade/lab/ComputeActivity.java <<'JAVA'
+          package triade.lab;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.os.Process;
+          import android.widget.TextView;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import android.os.SystemClock;
+          import android.os.Build;
+          import triade.telemetry.AndroidCollector;
+          public final class ComputeActivity extends Activity {
+              private static native String runCompute();
+              private static final AtomicBoolean processUsed=new AtomicBoolean(false);
+              private static boolean safe(String wire){
+                  try{
+                      String[] p=wire.split(",",-1);
+                      return p.length==7 && p[0].equals("TRIADE_TELEMETRY_V1") &&
+                          Long.parseLong(p[2])>=160 && p[3].equals("0") &&
+                          Integer.parseInt(p[4])>=20 && Integer.parseInt(p[4])<=100 &&
+                          (p[6].equals("0") || p[6].equals("1"));
+                  }catch(RuntimeException e){return false;}
+              }
+              private final AtomicBoolean done=new AtomicBoolean(false);
+              @Override public void onCreate(Bundle state){
+                  super.onCreate(state);
+                  TextView t=new TextView(this);
+                  t.setText("Prueba aislada de Vulkan del sistema. Máximo 25 segundos.");
+                  setContentView(t);
+                  if(!processUsed.compareAndSet(false,true)){
+                      done.set(true);
+                      setResult(RESULT_OK,new Intent().putExtra("report","Proceso previo aún activo. Reintentar después de cerrar el laboratorio."));
+                      finish();return;
+                  }
+                  final String before=AndroidCollector.collect(this);
+                  if(!safe(before)){
+                      done.set(true);
+                      setResult(RESULT_OK,new Intent().putExtra("report","BLOCKED: condiciones de memoria, batería o temperatura.\n"+before));
+                      finish();return;
+                  }
+                  Handler timer=new Handler(Looper.getMainLooper());
+                  timer.postDelayed(()->{
+                      if(done.compareAndSet(false,true))Process.killProcess(Process.myPid());
+                  },25000);
+                  new Thread(()->{
+                      long start=SystemClock.elapsedRealtime();
+                      String result;
+                      try{System.loadLibrary("triade_lab_compute");result=runCompute();}
+                      catch(RuntimeException|LinkageError e){result="COMPUTE_FAIL "+e.getClass().getSimpleName();}
+                      long elapsed=SystemClock.elapsedRealtime()-start;
+                      final String after=AndroidCollector.collect(this);
+                      final String msg="TRIADE_PHYSICAL_EVIDENCE_V1\nAndroid API="+Build.VERSION.SDK_INT+"\n"+result+"\nElapsed_ms="+elapsed+"\nBefore="+before+"\nAfter="+after+"\nphysical_certified=false\nproduction=false";
+                      runOnUiThread(()->{
+                          if(!done.compareAndSet(false,true))return;
+                          setResult(RESULT_OK,new Intent().putExtra("report",msg));
+                          finish();
+                      });
+                  },"triade-compute").start();
+              }
+              @Override protected void onDestroy(){
+                  super.onDestroy();
+                  // Abort this private worker process if activity is destroyed during execution.
+                  if(done.compareAndSet(false,true))Process.killProcess(Process.myPid());
+                  else new Handler(Looper.getMainLooper()).postDelayed(()->Process.killProcess(Process.myPid()),500);
+              }
+          }
+          JAVA
+          cat > native/compute_jni.c <<'C'
+          #include <jni.h>
+          #include <stdint.h>
+          #include <stdio.h>
+          extern int32_t triade_vulkan_smoke(uint32_t,uint32_t*);
+          extern const char *triade_lab_identity(void);
+          JNIEXPORT jstring JNICALL Java_triade_lab_ComputeActivity_runCompute(JNIEnv *env,jclass cls){
+              (void)cls;
+              uint32_t verified=0;
+              int32_t status=triade_vulkan_smoke(1,&verified);
+              char report[768];
+              snprintf(report,sizeof(report),"%s status=%d verified=%u/2048 | %s",status==0 && verified==2048?"COMPUTE_PASS":"COMPUTE_FAIL",(int)status,verified,triade_lab_identity());
+              return (*env)->NewStringUTF(env,report);
+          }
+          C
+      - name: Build ARM64 native library and standalone APK
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          "$NDK/aarch64-linux-android34-clang" -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,-z,max-page-size=16384 native/smoke.c native/compute_jni.c -lvulkan -o apkroot/lib/arm64-v8a/libtriade_lab_compute.so
+          javac -source 8 -target 8 -Xlint:-options -cp "$JAR:android-admission.jar" -d classes src/triade/lab/*.java
+          jar cf app.jar -C classes .
+          "$BT/d8" --min-api 34 --lib "$JAR" --output dex app.jar android-admission.jar
+          "$BT/aapt2" link -o unsigned.apk -I "$JAR" --manifest AndroidManifest.xml
+          (cd dex && zip -q -0 ../unsigned.apk classes.dex)
+          (cd apkroot && zip -q -0 -r ../unsigned.apk lib)
+          "$BT/zipalign" -P 16 -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore /tmp/lab-signing.jks -storepass labtemporary -keypass labtemporary -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Triade Experimental CI' >/dev/null 2>&1
+          "$BT/apksigner" sign --ks /tmp/lab-signing.jks --ks-pass pass:labtemporary --key-pass pass:labtemporary --out evidence/triade-hardware-lab.apk aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs evidence/triade-hardware-lab.apk > evidence/signature.txt
+          "$BT/zipalign" -c -P 16 4 evidence/triade-hardware-lab.apk
+          "$BT/aapt2" dump badging evidence/triade-hardware-lab.apk > evidence/badging.txt
+          grep -F "package: name='triade.lab'" evidence/badging.txt
+          for f in apkroot/lib/arm64-v8a/*.so; do
+            "$NDK/llvm-readelf" -h -l -d "$f" > "evidence/$(basename "$f").elf.txt"
+            grep -F AArch64 "evidence/$(basename "$f").elf.txt"
+          done
+          cp AndroidManifest.xml evidence/
+          cp -r src native evidence/
+          (cd evidence && sha256sum triade-hardware-lab.apk > SHA256SUMS)
+          printf '%s\n' '{"apk_build":"PASS","signature_verified":true,"package":"triade.lab","ephemeral_ci_signing":true,"compute_process_isolated":true,"physical_test":false,"identity_and_elapsed_report":true,"preflight_guard":true,"local_report_copy":true,"experimental_kgsl_loaded":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: h7-android-physical-evidence-apk
+          path: evidence/
+          if-no-files-found: error
