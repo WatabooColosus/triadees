@@ -1,4 +1,4 @@
-name: H13.21 certified neuron routing and quarantine regression
+name: H13.22 certified neuron routing implicit and explicit quarantine regression
 on:
   push:
     branches: [triade-h13-operational-routing]
@@ -149,13 +149,15 @@ jobs:
               runner=TriadeRunner(db_path=db,runs_dir=root/"runs",use_ollama=False)
               probe=build_transfer_probe(db,cid,97)
               assert probe is not None
-              def inject(label):
-                  packet=SimpleNamespace(run_id=label,user_input=probe.question,context={})
+              def inject(label, explicit=False):
+                  packet=SimpleNamespace(run_id=label,user_input=probe.question,context={"learning_candidate_ids":[cid]} if explicit else {})
                   injection=runner._inject_verified_knowledge(packet)
                   return injection,packet.context
               allowed,ctx=inject("operational-before-quarantine")
               assert cid in allowed.injected_ids and cid in ctx["verified_knowledge_ids"]
               assert allowed.neural_routes[cid]["neuron_id"]==formed["neuron_id"]
+              explicit_allowed,explicit_ctx=inject("explicit-before-quarantine",True)
+              assert cid in explicit_allowed.injected_ids and explicit_allowed.neural_routes[cid]["neuron_id"]==formed["neuron_id"]
               name=assignment["neuron_name"]
               registry=NeuronRegistry(db)
               registry.update_status(name,"quarantined")
@@ -163,10 +165,12 @@ jobs:
               assert router.has_learning_neurons()
               blocked,blocked_ctx=inject("operational-during-quarantine")
               assert cid not in blocked.injected_ids and not blocked_ctx.get("verified_knowledge_block")
+              explicit_blocked,explicit_blocked_ctx=inject("explicit-during-quarantine",True)
+              assert cid not in explicit_blocked.injected_ids and not explicit_blocked_ctx.get("verified_knowledge_block")
               with sqlite3.connect(db) as conn:
                   assert conn.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
-              result.update({"actual_runner_pre_response_injection":True,"routed_neuron_id":formed["neuron_id"],"quarantine_blocks_implicit_route":True,"central_final_response_executed":False,"explicit_candidate_override_tested":False})
-              Path("evidence/routing.json").write_text(json.dumps({"before":allowed.to_trace(),"during":blocked.to_trace()},indent=2))
+              result.update({"actual_runner_pre_response_injection":True,"routed_neuron_id":formed["neuron_id"],"quarantine_blocks_implicit_route":True,"central_final_response_executed":False,"explicit_candidate_override_tested":True,"quarantine_blocks_explicit_route":True})
+              Path("evidence/routing.json").write_text(json.dumps({"before":allowed.to_trace(),"during":blocked.to_trace(),"explicit_before":explicit_allowed.to_trace(),"explicit_during":explicit_blocked.to_trace()},indent=2))
               Path("evidence/result.json").write_text(json.dumps(result,indent=2))
               Path("evidence/training.json").write_text(json.dumps(trained,indent=2))
               Path("evidence/certification.json").write_text(json.dumps(certified,indent=2))
