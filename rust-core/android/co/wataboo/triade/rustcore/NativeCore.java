@@ -10,6 +10,8 @@ public final class NativeCore {
 
     public static native int contractVersion();
     public static native int selfTest();
+    // Six fixture checks, mask 63 means all passed; no production claims.
+    public static native int ontologyDiagnostic();
     // 0 allowed, 1 unauthorized, 2 missing, 3 invalid, 4 thermal, 5 memory.
     public static native int evaluateResources(long availableMiB, int thermal, int workload, boolean authorized);
 
@@ -21,6 +23,8 @@ public final class NativeCore {
         if (contractVersion() != 1 || selfTest() != 1) {
             throw new IllegalStateException("Rust JNI contract failed");
         }
+        if (ontologyDiagnostic() != 63) throw new IllegalStateException("Ontology fixture failed");
+        System.out.println("TRIADE_RUST_ONTOLOGY_JNI_6_OF_6_PASS");
         System.out.println("TRIADE_RUST_JNI_PASS");
     }
 }

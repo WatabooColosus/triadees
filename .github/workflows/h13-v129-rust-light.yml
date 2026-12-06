@@ -1,4 +1,4 @@
-name: H13.69 V129 Light Rust JNI diagnostic integration
+name: H13.70 V129 Rust ontology diagnostic integration
 on:
   push:
     branches: [triade-h13-v129-rust-convergence]
@@ -85,7 +85,8 @@ jobs:
           cargo +1.85.1 build --locked --manifest-path rust-core/Cargo.toml -p triade-native --release
           mkdir -p /tmp/rust-java
           javac -d /tmp/rust-java rust-core/android/co/wataboo/triade/rustcore/NativeCore.java
-          java -Djava.library.path="$PWD/rust-core/target/release" -cp /tmp/rust-java co.wataboo.triade.rustcore.NativeCore
+          java -Djava.library.path="$PWD/rust-core/target/release" -cp /tmp/rust-java co.wataboo.triade.rustcore.NativeCore | tee /tmp/rust-jni.log
+          grep -Fx TRIADE_RUST_ONTOLOGY_JNI_6_OF_6_PASS /tmp/rust-jni.log
           NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android28-clang"
           export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android28-clang"
@@ -180,7 +181,7 @@ jobs:
               for n in ("lib/arm64-v8a/libtriade_native.so","lib/x86_64/libtriade_native.so","assets/NOMIC-LICENSE.txt","assets/NOMIC-NOTICE.txt","assets/model.sha256"):
                   assert n in names,n
               Path("evidence/contents.txt").write_text("\n".join(names)+"\n")
-          j={"full_apk_build":"PASS","apk_bytes":p.stat().st_size,"apk_sha256":hashlib.file_digest(p.open("rb"),"sha256").hexdigest(),"model_bundled":False,"nomic_bundled":False,"v129_source_base":"660d6491e7b44a6b3998e2b9ca7107e665e0a37c","v129_host_regressions":"PASS","rust_host_tests_and_jni":"PASS","rust_android_cross_compile":"PASS","rust_android_jni_runtime_tested":False,"rust_scope":"diagnostic_only","unsigned":True,"identity_fixture":True,"version_code_compile_only":130,"package_id":"co.wataboo.triade","upgrade_data_preservation_tested":False,"physical_test":False,"production":False}
+          j={"full_apk_build":"PASS","apk_bytes":p.stat().st_size,"apk_sha256":hashlib.file_digest(p.open("rb"),"sha256").hexdigest(),"model_bundled":False,"nomic_bundled":False,"v129_source_base":"660d6491e7b44a6b3998e2b9ca7107e665e0a37c","v129_host_regressions":"PASS","rust_host_tests_and_jni":"PASS","rust_android_cross_compile":"PASS","rust_android_jni_runtime_tested":False,"rust_scope":"diagnostic_only","ontology_host_jni_fixture_cases":6,"ontology_personal_memory_connected":False,"unsigned":True,"identity_fixture":True,"version_code_compile_only":130,"package_id":"co.wataboo.triade","upgrade_data_preservation_tested":False,"physical_test":False,"production":False}
           Path("evidence/result.json").write_text(json.dumps(j,indent=2))
           print(json.dumps(j))
           PY

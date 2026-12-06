@@ -109,6 +109,52 @@ pub extern "system" fn Java_co_wataboo_triade_rustcore_NativeCore_planBloodDiagn
     }
 }
 
+/// Execute actual ontology and Qualia algorithms on a fresh synthetic graph.
+ /// No personal data, persistence, model calls, or authority is exposed.
+fn ontology_probe() -> Result<i32, triade_core::ontology::Error> {
+    use triade_core::ontology::{Answer, Error, Matrix, Polarity, Relation, Triple};
+    use triade_core::ontology_qualia::{Action, Qualia};
+    let scope = "android-fixture";
+    let mut m = Matrix::new(scope)?;
+    for id in ["instance", "subtype", "category", "unknown"] {
+        m.concept(scope, id, id)?;
+    }
+    let t = |a: &str, relation, b: &str| Triple {
+        subject: a.into(), relation, object: b.into(),
+    };
+    let first = t("instance", Relation::InstanceOf, "subtype");
+    let second = t("subtype", Relation::IsA, "category");
+    let wanted = t("instance", Relation::InstanceOf, "category");
+    let mut mask = 0;
+    m.propose(scope, "a", first, Polarity::Supports, "source:a")?;
+    m.propose(scope, "b", second, Polarity::Supports, "source:b")?;
+    if m.query(scope, &wanted)? == Answer::Unknown { mask |= 1; }
+    m.review_from_trusted_adapter(scope, "a", "review:a")?;
+    m.review_from_trusted_adapter(scope, "b", "review:b")?;
+    if matches!(m.query(scope, &wanted)?, Answer::Supported(p) if p.len()==2 && p[0].claim_id=="a" && p[1].claim_id=="b") { mask |= 2; }
+    m.propose(scope, "c", wanted.clone(), Polarity::Refutes, "source:c")?;
+    m.review_from_trusted_adapter(scope, "c", "review:c")?;
+    if m.query(scope, &wanted)? == Answer::Conflict { mask |= 4; }
+    m.revoke(scope, "c")?;
+    m.revoke(scope, "b")?;
+    if m.query(scope, &wanted)? == Answer::Unknown { mask |= 8; }
+    if m.query("other", &wanted) == Err(Error::WrongScope) { mask |= 16; }
+    let mut q = Qualia::new(scope).map_err(|_| Error::Invalid)?;
+    q.observe(scope, &m, &wanted, "obs:1").map_err(|_| Error::Invalid)?;
+    let before = q.missions(scope, &m).map_err(|_| Error::Invalid)?;
+    q.observe(scope, &m, &wanted, "obs:2").map_err(|_| Error::Invalid)?;
+    let after = q.missions(scope, &m).map_err(|_| Error::Invalid)?;
+    if before.is_empty() && after.len()==1 && after[0].action==Action::Research && after[0].observations==2 { mask |= 32; }
+    Ok(mask)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_co_wataboo_triade_rustcore_NativeCore_ontologyDiagnostic(
+    _env: *mut c_void, _class: *mut c_void,
+) -> i32 {
+    std::panic::catch_unwind(|| ontology_probe().unwrap_or(-1)).unwrap_or(-1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +192,11 @@ mod tests {
         assert_ne!(eval(100, 100, 4096, 3, 90, 1, 0, 1, 1), 0);
         assert_ne!(eval(100, 100, 4096, 0, 15, 0, 0, 1, 1), 0);
         assert_ne!(eval(100, 100, 4096, 0, 90, 1, 1, 1, 1), 0);
+    }
+
+    #[test]
+    fn ontology_abi_executes_six_real_fixture_checks() {
+        assert_eq!(Java_co_wataboo_triade_rustcore_NativeCore_ontologyDiagnostic(null_mut(), null_mut()), 63);
     }
 
     #[test]
