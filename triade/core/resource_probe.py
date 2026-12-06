@@ -280,6 +280,8 @@ def build_resource_probe() -> dict[str, Any]:
         if _PROBE_CACHE is not None and now - _PROBE_CACHE[0] < ttl:
             return copy.deepcopy(_PROBE_CACHE[1])
     sample = _build_resource_probe_uncached()
+    # Preserve acquisition start across cached copies; consumers can reject stale data.
+    sample["sample_monotonic"] = now
     with _PROBE_CACHE_LOCK:
         _PROBE_CACHE = (time.monotonic(), sample)
     return copy.deepcopy(sample)
