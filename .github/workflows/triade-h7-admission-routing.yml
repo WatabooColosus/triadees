@@ -1,0 +1,18 @@
+name: H7.1.1 independent engine admission regression
+on:
+  push:
+    branches: [triade-h7-admission-routing-lab]
+    paths: ['rust-core/core/**','.github/workflows/triade-h7-admission-routing.yml','docs/TRIADE_H7_ADMISSION_ROUTING.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --offline --manifest-path rust-core/core/Cargo.toml
