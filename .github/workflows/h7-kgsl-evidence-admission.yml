@@ -1,0 +1,89 @@
+name: H7.3F.9.2 independent KGSL evidence admission
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-kgsl-evidence-admission.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_RUN: '47670261313'
+      SOURCE_ARTIFACT: '15996232908'
+      SOURCE_SHA: '1907b1a0e977b403c2d47684e5986888ca1155f2'
+      ZIP_SHA: '72159f70c6ca3aa393d45aa44fde0465227f5bad6831548bebe2ebc7fd0b8604'
+    steps:
+      - name: Pin successful run and artifact identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p review
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > review/run.json
+          gh api "repos/$GH_REPO/actions/artifacts/$SOURCE_ARTIFACT" > review/artifact.json
+          jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .conclusion == "success" and .head_branch == "triade-h7-ndk-dependency-lab"' review/run.json
+          jq -e --arg sha "$SOURCE_SHA" --arg digest "sha256:$ZIP_SHA" --argjson run "$SOURCE_RUN" '.workflow_run.id == $run and .workflow_run.head_sha == $sha and .digest == $digest and .expired == false and .name == "h7-headless-kgsl-evidence"' review/artifact.json
+          gh api "repos/$GH_REPO/actions/artifacts/$SOURCE_ARTIFACT/zip" > evidence.zip
+          echo "$ZIP_SHA  evidence.zip" | sha256sum -c | tee review/archive-check.txt
+      - name: Independent static review of archived ELF metadata (not binary admission)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, re, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile('evidence.zip') as z:
+              def read(name):
+                  matches = [n for n in z.namelist() if n.rsplit('/',1)[-1] == name]
+                  if len(matches) != 1:
+                      raise ValueError(f'Expected exactly one {name}: {matches}')
+                  if z.getinfo(matches[0]).file_size > 30_000_000:
+                      raise ValueError('Unexpected evidence size')
+                  return z.read(matches[0]).decode('utf-8')
+              elf = read('elf.txt')
+              original = json.loads(read('result.json'))
+              driver_hash = read('driver-sha256.txt').split()[0]
+              build = read('headless-build.txt')
+          deps = sorted(set(re.findall(r'Shared library: \[([^\]]+)\]', elf)))
+          allowed = {'libc.so','libdl.so','liblog.so','libm.so','libsync.so','libz.so'}
+          loads = []
+          for line in elf.splitlines():
+              if re.match(r'^\s*LOAD\s+', line):
+                  p = line.split()
+                  try:
+                      offset, va, align = int(p[1],16), int(p[2],16), int(p[-1],16)
+                      flags = ''.join(p[6:-1])
+                      loads.append({'offset':offset,'vaddr':va,'align':align,'flags':flags})
+                  except (IndexError, ValueError):
+                      loads.append({'invalid':True})
+          stack = [l.split() for l in elf.splitlines() if re.match(r'^\s*GNU_STACK\s+',l)]
+          checks = {
+              'elf64': bool(re.search(r'Class:\s+ELF64\b',elf)),
+              'little_endian': bool(re.search(r'Data:.*little endian',elf)),
+              'aarch64': bool(re.search(r'Machine:\s+AArch64\b',elf)),
+              'shared_object': bool(re.search(r'Type:\s+DYN\b',elf)),
+              'public_dependency_allowlist': bool(deps) and set(deps) <= allowed and 'libsync.so' in deps,
+              'load_16k': bool(loads) and all(not l.get('invalid') and l['align']>=16384 and l['align'] & (l['align']-1)==0 and (l['offset']-l['vaddr'])%16384==0 for l in loads),
+              'no_wx_load': bool(loads) and all(not l.get('invalid') and not ('W' in l['flags'] and 'E' in l['flags']) for l in loads),
+              'non_executable_stack': len(stack)==1 and 'E' not in ''.join(stack[0][6:-1]),
+              'no_textrel': not bool(re.search(r'\bTEXTREL\b',elf)),
+              'declared_binary_hash_format': bool(re.fullmatch(r'[0-9a-f]{64}',driver_hash)),
+              'build_completed': '[660/660]' in build and 'libvulkan_freedreno.so' in build,
+              'prior_audit_only': original.get('audit_only') is True and original.get('load_authorized') is False and original.get('physical') is False and original.get('production') is False and original.get('remaining_known_blocked_libraries') == [] and original.get('remaining_known_unresolved_imports') == [],
+          }
+          report = {'source_run':47670261313,'source_artifact':15996232908,'checks':checks,'dependencies':deps,'load_segments':loads,'declared_driver_sha256':driver_hash,'binary_hash_recomputed':False,'all_symbol_providers_verified':False,'strict_admission_performed':False,'physical':False,'load_authorized':False,'production':False,'status':'EVIDENCE_STATIC_PASS_BINARY_REQUIRED' if all(checks.values()) else 'EVIDENCE_STATIC_BLOCKED'}
+          Path('review/result.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report,indent=2))
+          raise SystemExit(0 if all(checks.values()) else 1)
+          PY
+      - name: Preserve independent review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h7-kgsl-independent-evidence-review
+          path: review/
+          if-no-files-found: error
