@@ -1,4 +1,4 @@
-name: H7.3F.8.3 headless KGSL build and dependency experiment
+name: H7.3F.9.1 corrected headless KGSL build experiment
 on:
   push:
     branches: [triade-h7-ndk-dependency-lab]
@@ -55,11 +55,16 @@ jobs:
       - name: Compare Android WSI and no-platform build graphs
         run: |
           set -euo pipefail
-          COMMON=(--cross-file /tmp/android.cross --wrap-mode=nodownload --buildtype=release -Dplatform-sdk-version=34 -Dandroid-stub=true -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Degl=disabled -Dglx=disabled -Dllvm=disabled -Dbuild-tests=false -Dexpat=disabled)
-          meson setup /tmp/mesa-baseline /tmp/mesa-src "${COMMON[@]}" -Dplatforms=android 2>&1 | tee evidence/baseline-configure.txt
+          COMMON=(--cross-file /tmp/android.cross --wrap-mode=nodownload --buildtype=release -Dplatform-sdk-version=34 -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Degl=disabled -Dglx=disabled -Dllvm=disabled -Dbuild-tests=false -Dexpat=disabled)
+          meson setup /tmp/mesa-baseline /tmp/mesa-src "${COMMON[@]}" -Dplatforms=android -Dandroid-stub=true 2>&1 | tee evidence/baseline-configure.txt
           cp /tmp/mesa-baseline/compile_commands.json evidence/baseline-commands.json
-          meson setup /tmp/mesa-headless /tmp/mesa-src "${COMMON[@]}" -Dplatforms= 2>&1 | tee evidence/headless-configure.txt
+          # The upstream source rejects android-stub=true without platforms=android.
+          # Preserve the actual configuration rules instead of patching out the guard.
+          sed -n '850,930p' /tmp/mesa-src/meson.build > evidence/android-platform-guard.txt
+          grep -n -E 'with_platform_android|android_stub|with_android_stub|with_freedreno_kgsl|with_kgsl' /tmp/mesa-src/meson.build /tmp/mesa-src/src/freedreno/vulkan/meson.build > evidence/android-build-conditions.txt || true
+          meson setup /tmp/mesa-headless /tmp/mesa-src "${COMMON[@]}" -Dplatforms= -Dandroid-stub=false 2>&1 | tee evidence/headless-configure.txt
           cp /tmp/mesa-headless/compile_commands.json evidence/headless-commands.json
+          cp /tmp/mesa-headless/meson-logs/meson-log.txt evidence/headless-meson-log.txt
           meson introspect /tmp/mesa-headless --buildoptions > evidence/headless-options.json
           python3 - <<'PY'
           import json
