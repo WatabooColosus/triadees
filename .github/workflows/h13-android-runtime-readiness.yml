@@ -1,0 +1,95 @@
+name: H13.46 Android OS native readiness truth gate
+on:
+  push:
+    branches: [triade-h13-android-runtime-readiness]
+    paths: ['.github/workflows/h13-android-runtime-readiness.yml','android-os-google-auth/HardwareAudit.java']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v4
+      - name: Verify laboratory provenance and compile actual OS audit
+        run: |
+          set -euo pipefail
+          mkdir evidence classes
+          gh api "repos/$GH_REPO/actions/runs/47688521478" | jq -e '.conclusion=="success" and .head_sha=="ce57208b8427ef768b953cc50ce8820e34dbf39b"'
+          gh api "repos/$GH_REPO/actions/artifacts/16004276501/zip" > lab.zip
+          echo '18e819a865d3df247d13611959379de0f5a8bb26a1d3198ad6a7a78b1f2c9fe2  lab.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("lab.zip") as z:
+              def get(n):
+                  a=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==n]
+                  assert len(a)==1 and a[0].file_size<100000000
+                  return z.read(a[0])
+              r=json.loads(get("result.json"))
+              assert r["apk_build"]=="PASS" and r["signature_verified"] and r["package"]=="triade.benchmark"
+              assert not r["physical_test"] and not r["android_runtime"] and not r["production"]
+              sums=dict((n.strip(),h) for h,n in (l.split(maxsplit=1) for l in get("SHA256SUMS").decode().splitlines()))
+              assert hashlib.sha256(get("triade-benchmark.apk")).hexdigest()==sums["triade-benchmark.apk"]
+              Path("evidence/lab-provenance.json").write_text(json.dumps(r,indent=2))
+          PY
+          sdkmanager 'platforms;android-34'
+          JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          javac -source 8 -target 8 -Xlint:-options -cp "$JAR" -d classes android-os-google-auth/HardwareAudit.java
+      - name: Test actual compiled audit readiness without Android execution
+        run: |
+          set -euo pipefail
+          # Host JSONObject implementation; Android framework classes stay
+          # stubs. Only the pure readiness method is invoked, never hardware.
+          mkdir -p host/org/json
+          cat > host/org/json/JSONObject.java <<'JAVA'
+          package org.json;
+          public class JSONObject {
+              private final java.util.Map<String,Object> data=new java.util.HashMap<>();
+              public JSONObject put(String key,Object value){data.put(key,value);return this;}
+              public Object get(String key){return data.get(key);}
+          }
+          JAVA
+          cat > host/ReadinessTest.java <<'JAVA'
+          package co.wataboo.triade;
+          import org.json.JSONObject;
+          public class ReadinessTest {
+              static void check(int api,String[] abis,boolean compatible)throws Exception{
+                  JSONObject r=HardwareAudit.nativeInferenceReadiness(api,abis);
+                  if(!Boolean.valueOf(compatible).equals(r.get("labAbiApiCompatible")))throw new AssertionError("compatibility");
+                  for(String key:new String[]{"androidSlotPhysicalProof","physicalCpuVerified","physicalGpuVerified","nativeRuntimeIntegrated","autoGpuEnabled","inferenceAuthorized","modelIncluded"}){
+                      if(!Boolean.FALSE.equals(r.get(key)))throw new AssertionError(key);
+                  }
+                  if(!"PASS".equals(r.get("cpuBuild"))||!"PASS".equals(r.get("vulkanBuild")))throw new AssertionError("build proof");
+                  if(!"16004276501".equals(r.get("labArtifactId")))throw new AssertionError("artifact identity");
+              }
+              public static void main(String[] args)throws Exception{
+                  check(34,new String[]{"arm64-v8a"},true);
+                  check(36,new String[]{"arm64-v8a","armeabi-v7a"},true);
+                  check(26,new String[]{"arm64-v8a"},false);
+                  check(33,new String[]{"arm64-v8a"},false);
+                  check(34,new String[]{"x86_64"},false);
+                  check(34,new String[0],false);
+                  check(34,null,false);
+                  System.out.println("7/7 readiness cases; authorization remains false");
+              }
+          }
+          JAVA
+          JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          javac -cp "classes:$JAR" -d host host/org/json/JSONObject.java host/ReadinessTest.java
+          java -cp "host:classes:$JAR" co.wataboo.triade.ReadinessTest | tee evidence/tests.txt
+          cp android-os-google-auth/HardwareAudit.java evidence/
+          printf '%s\n' '{"actual_os_audit_compiled":true,"host_readiness_cases":7,"build_evidence_only":true,"physical_test":false,"runtime_integrated":false,"inference_authorized":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum HardwareAudit.java lab-provenance.json tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-android-runtime-readiness
+          path: evidence/
+          if-no-files-found: warn
