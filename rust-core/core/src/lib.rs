@@ -11,6 +11,7 @@ pub mod education;
 pub mod engine_evidence;
 pub mod engine_learning;
 pub mod diagnostic_receipt;
+pub mod diagnostic_wire;
 pub mod engine_observation;
 pub mod experience_ontology;
 pub mod governance;

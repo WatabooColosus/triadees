@@ -1,0 +1,35 @@
+name: H6.4 diagnostic journal ingress
+on:
+  push:
+    branches: [triade-h64-journal-ingress-lab]
+    paths: ['rust-core/**','.github/workflows/triade-h64-journal-ingress.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ingress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - name: Rust codec and resident ABI compilation
+        run: |
+          set -euo pipefail
+          cargo +1.85.1 test --manifest-path rust-core/core/Cargo.toml --offline
+          cargo +1.85.1 test --locked --workspace --manifest-path rust-core/storage-lab/Cargo.toml
+      - name: Java wire fixture and Android compilation
+        run: |
+          set -euo pipefail
+          cd rust-core
+          javac --release 8 -d /tmp/h64-wire android/diagnostic/{DiagnosticBatchWire,DiagnosticBatchWireTest}.java
+          java -cp /tmp/h64-wire co.wataboo.triade.cognitivelab.DiagnosticBatchWireTest
+          sdkmanager 'platforms;android-35'
+          javac --release 8 -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/h64-ingress android/diagnostic/{DiagnosticBatchWire,DiagnosticBatchRecorder,DiagnosticReceiptGate,DiagnosticReceiptClient,InferenceLease,ResidentInferenceGate,InferenceResourcePolicy,IsolatedInferenceBridge,IsolatedInferenceService,IsolatedVulkanBridge,IsolatedVulkanService}.java android/cognitive/{LocalIdentity,BloodResources,CognitiveBridge}.java

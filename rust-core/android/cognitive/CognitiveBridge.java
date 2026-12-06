@@ -77,7 +77,13 @@ final class CognitiveBridge {
         }finally{INFERENCE.end(()->residentControlNative(0));}
     }
     private native int callNative(byte[] root,int op,boolean authorized,byte[] ref,byte[] input);
+    synchronized int recordDiagnosticBatch(long session,String reference,String wire){
+        if(session==0||LocalIdentity.session(context)!=session)return -1;
+        if(reference==null||!reference.startsWith("lab-observation:")||reference.length()>96||wire==null||wire.length()>2048)return -2;
+        return callNative(root,25,true,reference.getBytes(StandardCharsets.UTF_8),wire.getBytes(StandardCharsets.UTF_8));
+    }
     synchronized int call(int op,boolean authorized,String reference,String input){
+        if(op==25)return -1;
         if(!authorized)return -1;
         if(reference==null||input==null||reference.length()>96||input.length()>2048)return -2;
         return callNative(root,op,true,reference.getBytes(StandardCharsets.UTF_8),input.getBytes(StandardCharsets.UTF_8));
