@@ -1,0 +1,66 @@
+name: H7.3F.7 Mesa source callsite review
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/triade-h7-mesa-source-symbol-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify exact upstream source and inventory callsites
+        run: |
+          set -euo pipefail
+          mkdir -p evidence /tmp/mesa-src
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 https://archive.mesa3d.org/mesa-25.3.6.tar.xz -o /tmp/mesa.tar.xz
+          echo '59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206  /tmp/mesa.tar.xz' | sha256sum -c
+          tar -xJf /tmp/mesa.tar.xz -C /tmp/mesa-src --strip-components=1 --no-same-owner --no-same-permissions
+          test "$(cat /tmp/mesa-src/VERSION)" = 25.3.6
+          python3 - <<'PY'
+          import hashlib,json,re
+          from pathlib import Path
+          root=Path('/tmp/mesa-src')
+          groups={
+            'AHardwareBuffer_getNativeHandle': ['AHardwareBuffer_getNativeHandle'],
+            'atrace_begin_body':['atrace_begin_body','ATRACE_BEGIN','ATRACE_NAME','ATRACE_CALL','atrace_begin'],
+            'atrace_end_body':['atrace_end_body','ATRACE_END','atrace_end'],
+            'atrace_get_enabled_tags':['atrace_get_enabled_tags','atrace_is_tag_enabled','ATRACE_ENABLED'],
+            'atrace_init':['atrace_init','atrace_setup','ATRACE_INIT'],
+            'hw_get_module':['hw_get_module'],
+            'property_get':['property_get'],
+            'sync_wait':['sync_wait'],
+            'android_stub':['android-stub','android_stub','libcutils','libhardware','libsync','libnativewindow']
+          }
+          patterns={k:re.compile(r'(?<![A-Za-z0-9_])(?:'+'|'.join(map(re.escape,v))+r')(?![A-Za-z0-9_])') for k,v in groups.items()}
+          hits={k:[] for k in groups}
+          total=0
+          for p in sorted(root.rglob('*')):
+              if not p.is_file() or p.is_symlink() or p.stat().st_size>2*1024*1024: continue
+              if p.suffix not in {'.c','.cc','.cpp','.h','.hpp','.py','.rs','.build','.txt'} and p.name not in {'meson.build','meson_options.txt'}: continue
+              raw=p.read_bytes()
+              try: lines=raw.decode('utf-8').splitlines()
+              except UnicodeDecodeError: continue
+              digest=hashlib.sha256(raw).hexdigest()
+              for n,line in enumerate(lines,1):
+                  for k,pat in patterns.items():
+                      if pat.search(line):
+                          assert len(hits[k])<3000
+                          hits[k].append({'path':p.relative_to(root).as_posix(),'line':n,'text':line[:400],'file_sha256':digest})
+                          total+=1
+          report={'source_version':'25.3.6','source_archive_sha256':'59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206','matches':hits,'limitations':'Textual source inventory including macro aliases, not an actual compiled callgraph or proof of replacement semantics. Missing matches can originate in headers or external code.','audit_only':True,'load_authorized':False,'physical':False,'production':False}
+          Path('evidence/source-review.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps({'counts':{k:len(v) for k,v in hits.items()},'total':total}))
+          for k,items in hits.items():
+              print(k)
+              for item in items[:12]: print(item['path'],item['line'],item['text'])
+          print('H7_MESA_SOURCE_INVENTORY_ONLY load=false physical=false production=false')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-mesa-source-symbol-review
+          path: evidence/source-review.json
+          if-no-files-found: error
