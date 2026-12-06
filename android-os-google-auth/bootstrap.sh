@@ -37,7 +37,7 @@ cp ../android-os-google-auth/DocumentInbox.java app/src/main/java/co/wataboo/tri
 # Rust diagnostic bridge exists only on this experimental convergence line.
 mkdir -p app/src/main/java/co/wataboo/triade/rustcore
 cp ../rust-core/android/co/wataboo/triade/rustcore/NativeCore.java app/src/main/java/co/wataboo/triade/rustcore/
-cp ../android-os-full/RustObservation.java app/src/main/java/co/wataboo/triade/rustcore/
+cp ../android-os-full/RustObservation.java ../android-os-full/PrivateOntology.java app/src/main/java/co/wataboo/triade/rustcore/
 python3 - <<'PY'
 from pathlib import Path
 def edit(p, replacements):
@@ -76,6 +76,34 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     (' private volatile boolean localBusy=false;', ''' private volatile boolean localBusy=false;
  private final co.wataboo.triade.auth.GoogleIdentity googleIdentity=new co.wataboo.triade.auth.GoogleIdentity();
 
+ private volatile String ontologyNotice="";
+ private final java.util.concurrent.atomic.AtomicBoolean ontologyBusy=new java.util.concurrent.atomic.AtomicBoolean();
+ private void ontologyLab(int op){
+  runOnUiThread(()->{
+   if(closed||isFinishing()||isDestroyed()||!ResidentOverlay.appVisible||localToken.isEmpty()||localBusy||modelBusy.get()||ontologyBusy.get())return;
+   String session=localToken;
+   new AlertDialog.Builder(MainActivity.this).setTitle("Laboratorio ontológico privado")
+    .setMessage(op==2?"Revocar la lección sintética conservando su registro.":"Ejecutar o consultar una lección sintética aislada. No se leen conversaciones ni se modifican los modelos.")
+    .setNegativeButton("Cancelar",null).setPositiveButton("Autorizar",(dialog,which)->{
+     if(closed||!ResidentOverlay.appVisible||!session.equals(localToken)||localBusy||modelBusy.get()||!ontologyBusy.compareAndSet(false,true))return;
+     ontologyNotice="Consultando laboratorio";
+     io.execute(()->{
+      Monitor.profileLock.lock();
+      try{
+       if(closed||!ResidentOverlay.appVisible||!session.equals(localToken))return;
+       android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();
+       getSystemService(android.app.ActivityManager.class).getMemoryInfo(mem);
+       android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
+       if(mem.lowMemory||mem.availMem<1536L*1048576||android.os.Build.VERSION.SDK_INT<29||pm.getCurrentThermalStatus()!=0||pm.isPowerSaveMode()||getFilesDir().getUsableSpace()<2L*1073741824){ontologyNotice="Recursos insuficientes";return;}
+       if(!session.equals(localToken)||closed||!ResidentOverlay.appVisible)return;
+       int code=co.wataboo.triade.rustcore.PrivateOntology.run(MainActivity.this,op,true);
+       if(session.equals(localToken)&&!closed)ontologyNotice=code==3?"Lección experimental recuperada: 3/3, transferencia verificada":code==4?"Lección revocada; registro conservado":code==0?"Sin lección":code==1?"Lección incompleta":"Laboratorio bloqueado";
+      }catch(Exception|LinkageError e){if(session.equals(localToken)&&!closed)ontologyNotice="Laboratorio bloqueado";}
+      finally{Monitor.profileLock.unlock();ontologyBusy.set(false);}
+     });
+    }).show();
+  });
+ }
  private final java.util.concurrent.atomic.AtomicBoolean modelBusy=new java.util.concurrent.atomic.AtomicBoolean();
  private volatile boolean modelCancelled=true;
  private volatile String modelNotice="";
@@ -245,9 +273,12 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
   super.onBackPressed();
  }'''),
     ('    j.put("localUser",localUser);','    android.content.pm.PackageManager inventoryPm=getPackageManager();JSONObject hardware=new JSONObject();hardware.put("vulkan",inventoryPm.hasSystemFeature("android.hardware.vulkan.version"));hardware.put("camera",inventoryPm.hasSystemFeature("android.hardware.camera.any"));hardware.put("microphone",inventoryPm.hasSystemFeature("android.hardware.microphone"));hardware.put("bluetooth",inventoryPm.hasSystemFeature("android.hardware.bluetooth"));hardware.put("usbHost",inventoryPm.hasSystemFeature("android.hardware.usb.host"));hardware.put("location",inventoryPm.hasSystemFeature("android.hardware.location"));hardware.put("soc",Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE);j.put("hardwareInventory",hardware);\n    j.put("localUser",localUser);'),
-    ('    j.put("localUser",localUser);','    j.put("modelAcquisitionBusy",modelBusy.get());j.put("modelAcquisitionNotice",localToken.isEmpty()?"":modelNotice);j.put("residentRequested",ResidentOverlay.requested(MainActivity.this));j.put("overlayGranted",Settings.canDrawOverlays(MainActivity.this));j.put("overlayAttached",ResidentOverlay.attached);\n    j.put("localUser",localUser);'),
+    ('    j.put("localUser",localUser);','    j.put("ontologyBusy",ontologyBusy.get());j.put("ontologyNotice",localToken.isEmpty()?"":ontologyNotice);j.put("modelAcquisitionBusy",modelBusy.get());j.put("modelAcquisitionNotice",localToken.isEmpty()?"":modelNotice);j.put("residentRequested",ResidentOverlay.requested(MainActivity.this));j.put("overlayGranted",Settings.canDrawOverlays(MainActivity.this));j.put("overlayAttached",ResidentOverlay.attached);\n    j.put("localUser",localUser);'),
     ('   if(localToken.isEmpty())return;\n   if(!java.util.Arrays.asList', '''   if("googleSignIn".equals(action)){runOnUiThread(()->beginGoogleLogin());return;}
    if(localToken.isEmpty()&&!java.util.Arrays.asList("updateCheck","updateInstall","installer").contains(action))return;
+   if("ontologyLab:verify".equals(action)){ontologyLab(0);return;}
+   if("ontologyLab:advance".equals(action)){ontologyLab(1);return;}
+   if("ontologyLab:revoke".equals(action)){ontologyLab(2);return;}
    if("modelAcquire:qwen".equals(action)){requestModel("qwen");return;}
    if("modelAcquire:nomic".equals(action)){requestModel("nomic");return;}
    if("modelAcquire:cancel".equals(action)){modelCancelled=true;return;}
@@ -304,7 +335,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
 ])
 # Serialize foreground profile requests against resident embeddings.
 edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
-    ('   io.execute(()->{localBusy=true;try{', '''   if("localLogout".equals(op)){modelCancelled=true;modelNotice="";Monitor.revokeBodega();}
+    ('   io.execute(()->{localBusy=true;try{', '''   if("localLogout".equals(op)){modelCancelled=true;modelNotice="";ontologyNotice="";Monitor.revokeBodega();}
    io.execute(()->{localBusy=true;Monitor.profileLock.lock();try{'''),
     ('   finally{localBusy=false;}});\n  }\n  private void legacyCall', '   finally{Monitor.profileLock.unlock();localBusy=false;}});\n  }\n  private void legacyCall'),
 ])
