@@ -32,9 +32,7 @@ class ToolOutputDecision:
     reason: str
 
 
-def gate_tool_output(
-    raw: str, *, verified_value: int | None
-) -> ToolOutputDecision:
+def gate_tool_output(raw: str, *, verified_value: int | None) -> ToolOutputDecision:
     """Return only the trusted value or abstain; never substitute a model guess."""
     if verified_value is not None and (
         type(verified_value) is not int or abs(verified_value) > _LIMIT
@@ -47,9 +45,7 @@ def gate_tool_output(
             obj = json.loads(raw, object_pairs_hook=_unique_object)
             if type(obj) is dict and set(obj) == {"value"}:
                 value = obj["value"]
-                if value is None or (
-                    type(value) is int and abs(value) <= _LIMIT
-                ):
+                if value is None or (type(value) is int and abs(value) <= _LIMIT):
                     schema_valid = True
                     model_value = value
         except (ValueError, RecursionError):
