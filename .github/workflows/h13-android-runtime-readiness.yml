@@ -53,6 +53,8 @@ jobs:
           public class JSONObject {
               private final java.util.Map<String,Object> data=new java.util.HashMap<>();
               public JSONObject put(String key,Object value){data.put(key,value);return this;}
+              public JSONObject put(String key,boolean value){return put(key,Boolean.valueOf(value));}
+              public JSONObject put(String key,int value){return put(key,Integer.valueOf(value));}
               public Object get(String key){return data.get(key);}
           }
           JAVA
