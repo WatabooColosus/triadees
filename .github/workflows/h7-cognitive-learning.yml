@@ -1,0 +1,56 @@
+name: H7.3F.12.4 independently evaluated symbolic learning
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['labs/h7/cognitive-learning/**', '.github/workflows/h7-cognitive-learning.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  learning:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test rule induction and evidence revalidation
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          src=labs/h7/cognitive-learning/rule_learning.rs
+          rustc --edition=2021 -D warnings --test "$src" -o /tmp/learning-tests
+          /tmp/learning-tests | tee evidence/unit-tests.txt
+          rustc --edition=2021 -D warnings -C opt-level=2 "$src" -o /tmp/learning
+          cp "$src" evidence/
+      - name: Demonstrate new-process transfer on independent unseen samples
+        run: |
+          set -euo pipefail
+          printf 'T -3 -7\nT 0 5\nT 2 13\nH 1 9\nH 4 21\n' > evidence/training.tsv
+          /tmp/learning learn evidence/training.tsv evidence/learned.rule | tee evidence/learn.log
+          printf '%s\n' '-5 -15' '3 17' '7 33' '10 45' > evidence/unseen.tsv
+          python3 - <<'PY'
+          import subprocess,json
+          from pathlib import Path
+          rows=[]
+          for line in Path('evidence/unseen.tsv').read_text().splitlines():
+              x,y=map(int,line.split())
+              predicted=int(subprocess.check_output(['/tmp/learning','predict','evidence/learned.rule',str(x)],text=True))
+              rows.append({'input':x,'expected':y,'baseline_identity':x,'learned':predicted})
+          baseline=sum(r['baseline_identity']==r['expected'] for r in rows)
+          learned=sum(r['learned']==r['expected'] for r in rows)
+          assert baseline==0 and learned==len(rows)==4
+          Path('evidence/transfer.json').write_text(json.dumps({'rows':rows,'baseline_correct':baseline,'learned_correct':learned,'held_out':True,'new_process':True,'production':False},indent=2))
+          PY
+          cp evidence/learned.rule /tmp/original.rule
+          if /tmp/learning learn evidence/training.tsv evidence/learned.rule; then exit 4; fi
+          cmp /tmp/original.rule evidence/learned.rule
+          sed 's/TRIADE_RULE_V1 4 5/TRIADE_RULE_V1 4 6/' evidence/learned.rule > /tmp/tampered.rule
+          if /tmp/learning predict /tmp/tampered.rule 3; then exit 5; fi
+          if /tmp/learning predict evidence/learned.rule 1; then exit 6; fi
+          (cd evidence && sha256sum rule_learning.rs learned.rule training.tsv unseen.tsv transfer.json > SHA256SUMS)
+          printf '%s\n' '{"symbolic_transfer":"PASS","unseen_cases":4,"baseline_correct":0,"learned_correct":4,"new_process":true,"hypothesis_class":"bounded_affine_integer","model_weights_changed":false,"role_runtime_wired":false,"bodega_wired":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-cognitive-learning
+          path: evidence/
+          if-no-files-found: error
