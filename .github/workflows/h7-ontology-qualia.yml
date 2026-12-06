@@ -1,0 +1,72 @@
+name: H7.3F.12.6 ontology integration with existing QualiaBus
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['labs/h7/ontology/**','.github/workflows/h7-ontology-qualia.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualia:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile ontology and test real Qualia persistence
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          rustc --edition=2021 -D warnings -C opt-level=2 labs/h7/ontology/ontology.rs -o /tmp/ontology
+          PYTHONPATH="$PWD:$PWD/labs/h7/ontology" python - <<'PY'
+          import copy,json,sqlite3,tempfile
+          from pathlib import Path
+          from qualia_bridge import publish_fixture,validate_packet
+          from triade.qualia.adapters import qualia_context_for_memory
+          graph=b"IS_A VulkanWorker ComputeWorker e1\nIS_A ComputeWorker ResourceConsumer e2\nINSTANCE_OF worker7 VulkanWorker e3\nDISJOINT ComputeWorker StorageOnly e4\n"
+          packet={"schema":"TRIADE_ONTOLOGY_EVIDENCE_V1","query":{"individual":"worker7","class":"ResourceConsumer"},"status":"ENTAILED","proof":[{"id":"e3","relation":"INSTANCE_OF","subject":"worker7","object":"VulkanWorker"},{"id":"e1","relation":"IS_A","subject":"VulkanWorker","object":"ComputeWorker"},{"id":"e2","relation":"IS_A","subject":"ComputeWorker","object":"ResourceConsumer"}],"fixture_only":True,"external_truth_verified":False,"qualia_wired":False,"production":False}
+          with tempfile.TemporaryDirectory() as d:
+              result=publish_fixture(packet,graph,"/tmp/ontology",d)
+              db=Path(d)/"qualia-ontology-lab.sqlite"
+              assert db.is_file()
+              with sqlite3.connect(db) as conn:
+                  assert conn.execute("PRAGMA integrity_check").fetchone()==("ok",)
+                  assert conn.execute("SELECT status FROM qualia_central_packets").fetchall()==[("hypothesis",)]
+                  assert conn.execute("SELECT verification_status,promotion_status FROM qualia_storage_packets").fetchall()==[("unverified","candidate")]
+                  assert conn.execute("SELECT count(*) FROM qualia_experiences").fetchone()==(1,)
+              recall=qualia_context_for_memory(db,run_id="h7-ontology-fixture")
+              assert recall["status"]=="ok"
+              assert len(recall["central_knowledge_packets"])==1
+              assert recall["central_knowledge_packets"][0]["status"]=="hypothesis"
+              try:publish_fixture(packet,graph,"/tmp/ontology",d)
+              except ValueError:pass
+              else:raise AssertionError("repeated publication")
+          invalid=[]
+          for change in ("scope","proof","unknown","schema","conflict"):
+              p=copy.deepcopy(packet);g=graph
+              if change=="scope":p["production"]=True
+              if change=="proof":p["proof"][0]["id"]="fake"
+              if change=="unknown":p["query"]["class"]="StorageOnly"
+              if change=="schema":p["schema"]="INVALID"
+              if change=="conflict":g+=b"INSTANCE_OF worker7 StorageOnly e5\n"
+              with tempfile.TemporaryDirectory() as d:
+                  try:publish_fixture(p,g,"/tmp/ontology",d)
+                  except (ValueError, __import__("subprocess").CalledProcessError):invalid.append(change)
+                  else:raise AssertionError(change)
+                  assert not list(Path(d).iterdir())
+          assert len(invalid)==5
+          Path("evidence/result.json").write_text(json.dumps({"qualia_fixture_integration":"PASS","actual_bus":True,"sqlite_integrity":"PASS","context_recall":"PASS","invalid_packets_rejected":invalid,"stable_promotion":False,"learning_ingested":False,"external_truth_verified":False,"android_runtime":False,"production":False},indent=2))
+          Path("evidence/qualia-result.json").write_text(json.dumps(result,indent=2))
+          Path("evidence/recall.json").write_text(json.dumps(recall,indent=2))
+          print("QUALIA_ONTOLOGY_FIXTURE_PASS")
+          PY
+          cp labs/h7/ontology/qualia_bridge.py evidence/
+          (cd evidence && sha256sum qualia_bridge.py result.json qualia-result.json recall.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-ontology-qualia-integration
+          path: evidence/
+          if-no-files-found: error
