@@ -1,0 +1,112 @@
+name: H13.86 actual Blood CPU inference and resident reuse
+on:
+  push:
+    branches: [triade-h13-v129-blood-inference]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Build coordinated Rust JNI and isolated instrumentation APK
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          rustup toolchain install 1.85.1 --profile minimal
+          rustup target add --toolchain 1.85.1 x86_64-linux-android aarch64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android28-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android28-clang"
+          export CC_x86_64_linux_android="$NDK/x86_64-linux-android28-clang"
+          export CC_aarch64_linux_android="$NDK/aarch64-linux-android28-clang"
+          export AR_x86_64_linux_android="$NDK/llvm-ar"
+          export AR_aarch64_linux_android="$NDK/llvm-ar"
+          PIN=8b8de44c287ae2390adbb7a6d7e251f514602c43
+          vendor=rust-core/blood-lab/vendor/llama.cpp
+          git init -q "$vendor"
+          git -C "$vendor" remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C "$vendor" fetch --depth=1 origin "$PIN"
+          git -C "$vendor" checkout --detach FETCH_HEAD
+          test "$(git -C "$vendor" rev-parse HEAD)" = "$PIN"
+          src=rust-core/android/h1386
+          mkdir -p stage/lib/x86_64 stage/lib/arm64-v8a classes evidence
+          for arch in x86_64 aarch64; do
+            target="$arch-linux-android"
+            abi=x86_64
+            if [ "$arch" = aarch64 ]; then abi=arm64-v8a; fi
+            CMAKE="$ANDROID_HOME/cmake/3.22.1/bin/cmake"
+            "$CMAKE" -S rust-core/blood-lab/native -B "native-$abi" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+            "$CMAKE" --build "native-$abi" --target triade_llama_bridge --parallel 2
+            cp "native-$abi/libtriade_llama_bridge.so" "stage/lib/$abi/"
+            cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml -p triade-cognitive-jni --target "$target"
+            "$NDK/$arch-linux-android28-clang" -shared -fPIC -Wl,--no-undefined -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL "$src/bridge.c" "rust-core/storage-lab/target/$target/release/libtriade_cognitive_jni.a" -L"stage/lib/$abi" -ltriade_llama_bridge -ldl -llog -lm -o "stage/lib/$abi/libtriade_cognitive.so"
+            "$NDK/llvm-readelf" -h -lW -d "stage/lib/$abi/libtriade_cognitive.so" > "evidence/$abi.elf.txt"
+          done
+          javac -source 8 -target 8 -cp "$JAR" -d classes "$src/"*.java
+          "$BT/d8" --lib "$JAR" --min-api 28 --output stage $(find classes -name '*.class')
+          "$BT/aapt2" link -I "$JAR" --manifest "$src/AndroidManifest.xml" -o fixture-unsigned.apk
+          (cd stage && zip -q -0 ../fixture-unsigned.apk classes.dex lib/x86_64/*.so lib/arm64-v8a/*.so)
+          "$BT/zipalign" -f -P 16 4 fixture-unsigned.apk fixture-aligned.apk
+          keytool -genkeypair -keystore fixture.jks -storepass fixturepass -keypass fixturepass -alias fixture -keyalg RSA -keysize 2048 -validity 30 -dname CN=TestOnly
+          "$BT/apksigner" sign --ks fixture.jks --ks-pass pass:fixturepass --key-pass pass:fixturepass --out fixture.apk fixture-aligned.apk
+          "$BT/apksigner" verify --verbose fixture.apk
+          sha256sum fixture.apk stage/lib/*/*.so > evidence/native.sha256
+      - name: Acquire exact model separately from APK
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf -o qwen.gguf
+          printf '%s  %s\n' 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db qwen.gguf | sha256sum -c -
+          if unzip -Z1 fixture.apk | grep -i '\.gguf
+        run: |
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+      - name: Execute real CPU inference and verified model residency
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 6144M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash rust-core/android/h1386/check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-86-blood-inference-evidence
+          path: evidence/
+          if-no-files-found: warn
+; then exit 1; fi
+      - name: Enable emulator acceleration
+        run: |
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+      - name: Execute resident service lifecycle and interruption recovery
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash rust-core/android/h1386/check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-85-resident-service-evidence
+          path: evidence/
+          if-no-files-found: warn
