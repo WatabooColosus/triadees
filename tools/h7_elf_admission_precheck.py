@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
 """H7.3F.9.2: conservative static NDK ELF precheck; never authorizes loading."""
+
 import argparse
 import hashlib
 import json
@@ -7,15 +7,36 @@ import re
 import subprocess
 from pathlib import Path
 
-PRIVATE_LIBS = {"libcutils.so", "libhardware.so", "libutils.so",
-                "libbinder.so", "libui.so", "libgui.so", "libsync.so"}
-PRIVATE_SYMBOLS = {"AHardwareBuffer_getNativeHandle", "atrace_begin_body",
-                   "atrace_end_body", "atrace_get_enabled_tags", "atrace_init",
-                   "hw_get_module", "property_get", "sync_wait"}
+PRIVATE_LIBS = {
+    "libcutils.so",
+    "libhardware.so",
+    "libutils.so",
+    "libbinder.so",
+    "libui.so",
+    "libgui.so",
+    "libsync.so",
+}
+PRIVATE_SYMBOLS = {
+    "AHardwareBuffer_getNativeHandle",
+    "atrace_begin_body",
+    "atrace_end_body",
+    "atrace_get_enabled_tags",
+    "atrace_init",
+    "hw_get_module",
+    "property_get",
+    "sync_wait",
+}
+
 
 def readelf(tool, flag, path):
-    return subprocess.run([str(tool), "-W", flag, str(path)], check=True,
-                          capture_output=True, text=True, timeout=60).stdout
+    return subprocess.run(
+        [str(tool), "-W", flag, str(path)],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    ).stdout
+
 
 def symbols(output, undefined):
     result = set()
@@ -36,6 +57,7 @@ def symbols(output, undefined):
         if not undefined and "@@" in name:
             result.add(name.split("@@", 1)[0])
     return result
+
 
 def inspect_segments(output):
     issues, loads, stacks = [], 0, 0
@@ -61,6 +83,7 @@ def inspect_segments(output):
     if stacks != 1:
         issues.append("MISSING_OR_DUPLICATE_GNU_STACK")
     return issues
+
 
 def audit(tool, ndk_libdir, lib):
     h = readelf(tool, "-h", lib)
@@ -97,12 +120,21 @@ def audit(tool, ndk_libdir, lib):
         issues.append("KNOWN_PRIVATE_SYMBOLS")
     if unresolved:
         issues.append("IMPORTS_NOT_RESOLVED_BY_DIRECT_NDK_STUBS")
-    return {"status": "STATIC_PRECHECK_BLOCKED" if issues else "STATIC_PRECHECK_PASS",
-            "issues": sorted(set(issues)), "sha256": hashlib.sha256(lib.read_bytes()).hexdigest(),
-            "needed": needed, "unreviewed_dependencies": absent,
-            "known_private_imports": blocked_symbols, "unresolved_imports": unresolved,
-            "reviewed_ndk_libdir": str(ndk_libdir), "audit_only": True,
-            "load_authorized": False, "physical": False, "production": False}
+    return {
+        "status": "STATIC_PRECHECK_BLOCKED" if issues else "STATIC_PRECHECK_PASS",
+        "issues": sorted(set(issues)),
+        "sha256": hashlib.sha256(lib.read_bytes()).hexdigest(),
+        "needed": needed,
+        "unreviewed_dependencies": absent,
+        "known_private_imports": blocked_symbols,
+        "unresolved_imports": unresolved,
+        "reviewed_ndk_libdir": str(ndk_libdir),
+        "audit_only": True,
+        "load_authorized": False,
+        "physical": False,
+        "production": False,
+    }
+
 
 def self_test():
     table = """  1: 0000 0 FUNC GLOBAL DEFAULT UND foo@LIBC (2)
@@ -118,6 +150,7 @@ def self_test():
     invalid = valid.replace("R E 0x4000", "RWE 0x1000")
     assert set(inspect_segments(invalid)) == {"LOAD_ALIGNMENT_BELOW_16K", "WRITABLE_EXECUTABLE_LOAD"}
     print("PARSER_SELF_TEST_PASS")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -137,12 +170,18 @@ def main():
             raise ValueError("missing reviewed NDK library directory or ELF")
         report = audit(args.readelf, args.ndk_libdir, args.elf)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        report = {"status": "STATIC_PRECHECK_BLOCKED", "issues": [str(exc)],
-                  "audit_only": True, "load_authorized": False, "physical": False,
-                  "production": False}
+        report = {
+            "status": "STATIC_PRECHECK_BLOCKED",
+            "issues": [str(exc)],
+            "audit_only": True,
+            "load_authorized": False,
+            "physical": False,
+            "production": False,
+        }
     args.report.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
     return 0 if report["status"] == "STATIC_PRECHECK_PASS" else 1
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
