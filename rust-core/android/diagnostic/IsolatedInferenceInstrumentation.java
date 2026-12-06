@@ -29,9 +29,14 @@ public final class IsolatedInferenceInstrumentation extends Instrumentation {
             } else if ("missing".equals(phase)) {
                 result = invoke(context);
                 require("MODEL_MISSING".equals(result.getString("status")), "missing model");
+            } else if ("resource".equals(phase)) {
+                result = invoke(context);
+                require("RESOURCE_GATE".equals(result.getString("status")), "resource gate " + result.getString("status"));
+                require(result.getInt("monitor_samples") == 0, "no native monitor on denied admission");
             } else if ("cpu".equals(phase)) {
                 result = invoke(context);
                 require("COMPLETED".equals(result.getString("status")), "native result " + result.getString("status"));
+                require(result.getInt("monitor_samples") >= 1, "monitor not armed");
                 long[] m = result.getLongArray("metrics");
                 byte[] out = result.getByteArray("output");
                 require(m != null && m.length == 6 && m[0] == 0 && m[5] == 0 && m[4] > 0 && m[3] > 0, "metrics");
@@ -39,6 +44,7 @@ public final class IsolatedInferenceInstrumentation extends Instrumentation {
             } else throw new AssertionError("unknown phase");
             require(result.getInt("pid") > 0 && result.getInt("pid") != android.os.Process.myPid(), "isolated process");
             require(!result.getBoolean("physical_attested", true) && !result.getBoolean("route_approved", true), "authority");
+            android.util.Log.i("TriadeH64Fixture", "phase=" + phase + " monitor_samples=" + result.getInt("monitor_samples"));
             report.putString("stream", "\nH64_ISOLATED_SERVICE_PASS phase=" + phase
                 + " separate_process=true physical=false production=false\n");
             finish(-1, report);

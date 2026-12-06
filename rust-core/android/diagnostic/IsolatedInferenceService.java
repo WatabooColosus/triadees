@@ -5,6 +5,9 @@ import android.content.Intent;
 import android.os.*;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Test-package-only, one-shot CPU worker. No user input or path from IPC. */
 public final class IsolatedInferenceService extends Service {
@@ -12,6 +15,7 @@ public final class IsolatedInferenceService extends Service {
     private final Runnable retire = () -> android.os.Process.killProcess(android.os.Process.myPid());
     private boolean started;
     private boolean monitoring;
+    private final AtomicInteger monitorSamples = new AtomicInteger();
     private InferenceResourcePolicy.Decision resourceDecision(boolean active) {
         BloodResources.Sample s = new BloodResources.Sample(this);
         return InferenceResourcePolicy.evaluate(SystemClock.elapsedRealtime(), s.time,
@@ -38,6 +42,7 @@ public final class IsolatedInferenceService extends Service {
                 retire.run();
                 return;
             }
+            monitorSamples.incrementAndGet();
             main.postDelayed(this, 1000);
         }
     };
@@ -46,8 +51,12 @@ public final class IsolatedInferenceService extends Service {
         result.putString("status", "BLOCKED");
         try (InferenceLease lease = InferenceLease.tryAcquire(getNoBackupFilesDir())) {
             if (lease == null) { result.putString("status", "BUSY"); return result; }
-            File model = new File(getFilesDir(), "qwen.gguf");
-            if (!model.equals(model.getCanonicalFile()) || !model.isFile()) {
+            File root = getFilesDir().getCanonicalFile();
+            File model = new File(root, "qwen.gguf");
+            if (!model.equals(model.getCanonicalFile())) {
+                result.putString("status", "MODEL_PATH_REJECTED"); return result;
+            }
+            if (!model.isFile()) {
                 result.putString("status", "MODEL_MISSING"); return result;
             }
             if (!safe()) { result.putString("status", "RESOURCE_GATE"); return result; }
@@ -55,7 +64,16 @@ public final class IsolatedInferenceService extends Service {
                 result.putString("status", "MODEL_UNVERIFIED"); return result;
             }
             if (!safe()) { result.putString("status", "RESOURCE_GATE"); return result; }
-            main.post(() -> { monitoring = true; main.post(monitor); });
+            CountDownLatch armed = new CountDownLatch(1);
+            if (!main.post(() -> {
+                monitoring = true;
+                monitor.run();
+                armed.countDown();
+            }) || !armed.await(5, TimeUnit.SECONDS) || monitorSamples.get() < 1) {
+                result.putString("status", "MONITOR_UNAVAILABLE"); return result;
+            }
+            // Recheck pre-load floor after the watchdog has acknowledged.
+            if (!safe()) { result.putString("status", "RESOURCE_GATE"); return result; }
             System.loadLibrary("triade_isolated_inference");
             long[] metrics = new long[6];
             byte[] output = IsolatedInferenceBridge.runCpuCase(
@@ -88,6 +106,7 @@ public final class IsolatedInferenceService extends Service {
             main.post(() -> {
                 monitoring = false;
                 main.removeCallbacks(monitor);
+                data.putInt("monitor_samples", monitorSamples.get());
                 data.putInt("pid", android.os.Process.myPid());
                 data.putBoolean("physical_attested", false);
                 data.putBoolean("route_approved", false);

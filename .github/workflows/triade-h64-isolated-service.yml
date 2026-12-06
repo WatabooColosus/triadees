@@ -1,8 +1,8 @@
-name: H6.4 isolated CPU service Android fixture
+name: H6.4 monitored CPU service Android fixture
 on:
   push:
-    branches: [triade-h64-isolated-service-lab]
-    paths: ['rust-core/android/diagnostic/**','.github/workflows/triade-h64-isolated-service.yml']
+    branches: [triade-h64-resource-watchdog-lab]
+    paths: ['rust-core/android/diagnostic/IsolatedInference*.java','rust-core/android/diagnostic/InferenceResourcePolicy.java','.github/workflows/triade-h64-isolated-service.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -75,6 +75,14 @@ jobs:
           adb shell am force-stop "$P"
           adb shell run-as "$P" mkdir -p files
           adb shell -T "run-as $P sh -c 'cat > files/qwen.gguf'" < target/h64/qwen.gguf
+          adb shell run-as "$P" sha256sum files/qwen.gguf | grep -F 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
+          adb shell dumpsys battery unplug
+          adb shell dumpsys battery set level 29
+          timeout 220 adb shell am instrument -w -r -e phase resource "$P/co.wataboo.triade.cognitivelab.IsolatedInferenceInstrumentation" | tr -d '\r' | tee target/h64/resource.txt
+          grep -Fx 'H64_ISOLATED_SERVICE_PASS phase=resource separate_process=true physical=false production=false' target/h64/resource.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/h64/resource.txt
+          adb shell am force-stop "$P"
+          adb shell dumpsys battery reset
           adb shell svc wifi disable
           adb shell svc data disable
           timeout 220 adb shell am instrument -w -r -e phase cpu "$P/co.wataboo.triade.cognitivelab.IsolatedInferenceInstrumentation" | tr -d '\r' | tee target/h64/cpu.txt
@@ -83,7 +91,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: h64-isolated-cpu-fixture-evidence
+          name: h64-monitored-cpu-fixture-evidence
           path: |
             rust-core/target/h64/*.txt
             rust-core/target/h64/emulator.log
