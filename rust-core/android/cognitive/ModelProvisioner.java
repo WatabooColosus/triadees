@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Fixed catalog, no arbitrary remote URL, no model bytes in the APK. */
 final class ModelProvisioner {
     private static final long MAX=600L*1024*1024;
-    private static final String SOURCE="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf";
+    private static final String SOURCE="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf";
     private static final AtomicBoolean busy=new AtomicBoolean();
     private static final AtomicBoolean cancel=new AtomicBoolean();
     private static volatile String status="Sin verificar";
