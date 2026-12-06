@@ -1,4 +1,4 @@
-name: H7.3F.9.2 strict static ELF admission audit
+name: H7.3F.9.2b strict static ELF and binary evidence audit
 on:
   push:
     branches: [triade-h7-ndk-dependency-lab]
@@ -316,7 +316,7 @@ jobs:
           set -euo pipefail
           NDKROOT="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64"
           python3 - "$NDKROOT" <<'PY'
-          import hashlib, json, re, subprocess, sys
+          import hashlib, json, re, shutil, subprocess, sys
           from pathlib import Path
           libs = list(Path('/tmp/headless-install').rglob('libvulkan_freedreno.so'))
           assert len(libs)==1 and libs[0].is_file()
@@ -362,6 +362,9 @@ jobs:
                   flags = ''.join(fields[6:-1])
                   loads.append({'offset':offset,'vaddr':addr,'align':align,'flags':flags,
                                 'pass':align>=16384 and align&(align-1)==0 and (addr-offset)%align==0})
+          stack = [line.split() for line in ph.splitlines() if line.split() and line.split()[0] == 'GNU_STACK']
+          driver_digest = hashlib.sha256(lib.read_bytes()).hexdigest()
+          declared_digest = (ev/'driver-sha256.txt').read_text().split()[0]
           deps = sorted(set(re.findall(r'Shared library: \[([^\]]+)\]',dyn)))
           allowed = {'libc.so','libdl.so','liblog.so','libm.so','libsync.so','libz.so'}
           unexpected = sorted(set(deps)-allowed)
@@ -391,11 +394,13 @@ jobs:
               'strong_imports_resolved_in_api34_ndk_stubs': bool(strong) and not unresolved,
               'icd_entrypoints_exported': required <= driver_exports,
               'no_textrel_or_rpath': not re.search(r'\((?:TEXTREL|RPATH|RUNPATH)\)|\bTEXTREL\b',dyn),
-              'no_writable_executable_load_segment': not any('W' in x['flags'] and 'E' in x['flags'] for x in loads),
+              'no_writable_executable_load_segment': bool(loads) and not any('W' in x['flags'] and 'E' in x['flags'] for x in loads),
+              'non_executable_stack': len(stack)==1 and 'E' not in ''.join(stack[0][6:-1]),
+              'staged_binary_hash_matches_prior_inspection': driver_digest == declared_digest,
           }
           passed = all(checks.values())
           report = {'status':'STATIC_PASS_RUNTIME_NOT_RUN' if passed else 'STATIC_FAIL',
-                    'checks':checks,'sha256':hashlib.sha256(lib.read_bytes()).hexdigest(),
+                    'checks':checks,'sha256':driver_digest,
                     'dependencies':deps,'unexpected_dependencies':unexpected,'missing_ndk_stubs':missing_stubs,
                     'load_segments':loads,'strong_import_count':len(strong),'unresolved_strong_imports':unresolved,
                     'unresolved_weak_imports_for_review':unresolved_weak,'missing_icd_exports':sorted(required-driver_exports),
@@ -404,7 +409,25 @@ jobs:
           print(json.dumps(report,indent=2))
           if not passed:
               raise SystemExit('Static admission failed; no loading authorized')
+          # Preserve exact bytes separately for independent offline inspection.
+          # No loading, deployment, packaging or production admission is authorized.
+          archive = Path('binary-audit')
+          archive.mkdir(exist_ok=False)
+          staged = archive/'libvulkan_freedreno.so'
+          shutil.copyfile(lib, staged)
+          assert hashlib.sha256(staged.read_bytes()).hexdigest() == driver_digest
+          (archive/'SHA256SUMS').write_text(driver_digest+'  libvulkan_freedreno.so\n')
+          shutil.copyfile(ev/'strict-static-admission.json', archive/'strict-static-admission.json')
+          shutil.copyfile(ev/'source-check.txt', archive/'source-check.txt')
           PY
+      - name: Preserve exact ELF for offline audit only
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-kgsl-binary-audit-only
+          path: binary-audit/
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
