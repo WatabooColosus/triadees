@@ -23,8 +23,14 @@ public final class IsolatedInferenceService extends Service {
         result.putString("status", "BLOCKED");
         try (InferenceLease lease = InferenceLease.tryAcquire(getNoBackupFilesDir())) {
             if (lease == null) { result.putString("status", "BUSY"); return result; }
-            File model = new File(getFilesDir(), "qwen.gguf");
-            if (!model.equals(model.getCanonicalFile()) || !model.isFile()) {
+            // Android may expose the same private data directory through
+            // /data/data and /data/user/0. Normalize the parent first.
+            File root = getFilesDir().getCanonicalFile();
+            File model = new File(root, "qwen.gguf");
+            if (!model.equals(model.getCanonicalFile())) {
+                result.putString("status", "MODEL_PATH_REJECTED"); return result;
+            }
+            if (!model.isFile()) {
                 result.putString("status", "MODEL_MISSING"); return result;
             }
             if (!safe()) { result.putString("status", "RESOURCE_GATE"); return result; }
