@@ -1,0 +1,125 @@
+name: H7.3F.11.5 Android GGUF CPU reference and benchmark protocol
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-gguf-android-cpu-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Build separate Android CPU-only engine
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          git init llama
+          git -C llama remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C llama fetch --depth=1 origin refs/tags/b7944
+          git -C llama checkout --detach FETCH_HEAD
+          sha=$(git -C llama rev-parse HEAD)
+          case "$sha" in 3409ab8*) ;; *) echo "Unexpected revision: $sha"; exit 3;; esac
+          echo "$sha" > evidence/upstream-commit.txt
+          cp llama/LICENSE evidence/LLAMA-LICENSE.txt
+          sdkmanager 'ndk;28.2.13676358'
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-34 -DANDROID_STL=c++_static -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF -DGGML_VULKAN=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"
+          cmake --build build --target llama-bench -j 2
+          cp build/bin/llama-bench evidence/llama-bench-cpu-android
+          cp build/CMakeCache.txt evidence/
+          grep -Fx 'GGML_VULKAN:BOOL=OFF' evidence/CMakeCache.txt
+          readelf -h -l -d evidence/llama-bench-cpu-android > evidence/android-elf.txt
+          grep -F AArch64 evidence/android-elf.txt
+          if grep -F libvulkan.so evidence/android-elf.txt; then exit 4; fi
+      - name: Build bounded paired benchmark protocol
+        run: |
+          set -euo pipefail
+          cat > evidence/run-pair.sh <<'SH'
+          #!/system/bin/sh
+          set -eu
+          umask 077
+          cd "$(dirname "$0")"
+          [ "$(uname -m)" = aarch64 ] || exit 2
+          command -v timeout >/dev/null || exit 2
+          [ -f SHA256SUMS ] && sha256sum -c SHA256SUMS || exit 3
+          echo '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b  stories260K.gguf' | sha256sum -c || exit 3
+          [ -x llama-bench-cpu-android ] && [ -x llama-bench-android ] || exit 4
+          out=$(mktemp -d "$PWD/pair.XXXXXXXX")
+          printf 'TRIADE_GGUF_PAIR_V1\nphysical_certified=false\nproduction=false\n' > "$out/scope.txt"
+          getprop ro.build.version.sdk > "$out/android-sdk.txt"
+          for mode in cpu vulkan; do
+            case "$mode" in
+              cpu) exe=llama-bench-cpu-android; layers=0;;
+              vulkan) exe=llama-bench-android; layers=99;;
+            esac
+            rc=0
+            timeout 90s "./$exe" -m stories260K.gguf -p 16 -n 8 -r 3 -t 2 -ngl "$layers" -v -o json > "$out/$mode.json" 2> "$out/$mode.stderr" || rc=$?
+            printf '%s\n' "$rc" > "$out/$mode.exit"
+            if [ "$rc" -ne 0 ]; then echo "Failed: $mode; report $out"; exit 5; fi
+          done
+          printf 'Report: %s\nReview on PC with validate-pair.py.\n' "$out"
+          SH
+          cat > evidence/validate-pair.py <<'PY'
+          import json,math,re,sys
+          from pathlib import Path
+          def validate(cpu,gpu,log):
+              def metrics(rows,layers):
+                  assert isinstance(rows,list) and len(rows)==2,'expected two benchmark rows'
+                  out={}
+                  for r in rows:
+                      assert type(r['n_gpu_layers']) is int and r['n_gpu_layers']==layers,'wrong requested backend'
+                      assert r['n_threads']==2,'wrong thread count'
+                      key=(r['n_prompt'],r['n_gen'])
+                      assert key in ((16,0),(0,8)) and key not in out,'unexpected workload'
+                      speed=r['avg_ts']
+                      assert type(speed) in (int,float) and speed>0 and math.isfinite(speed),'invalid throughput'
+                      assert isinstance(r['model_n_params'],int) and r['model_n_params']>0
+                      out[key]=(speed,r['model_n_params'],r['model_size'],r['build_commit'])
+                  assert len(out)==2
+                  return out
+              a,b=metrics(cpu,0),metrics(gpu,99)
+              for k in a: assert a[k][1:]==b[k][1:],'different model or source'
+              assert re.search(r'offloaded\s+[1-9][0-9]*/[1-9][0-9]*\s+layers to GPU',log,re.I),'no positive layer offload evidence'
+              assert re.search(r'Vulkan[0-9]*',log,re.I),'no Vulkan backend evidence'
+              return {'cpu_prompt_tps':a[(16,0)][0],'cpu_generation_tps':a[(0,8)][0],
+                      'vulkan_prompt_tps':b[(16,0)][0],'vulkan_generation_tps':b[(0,8)][0],
+                      'generation_ratio':b[(0,8)][0]/a[(0,8)][0],
+                      'layer_offload_log_present':True,'physical_certified':False,'production':False}
+          if __name__=='__main__':
+              p=Path(sys.argv[1])
+              assert all((p/f'{m}.exit').read_text().strip()=='0' for m in ('cpu','vulkan'))
+              print(json.dumps(validate(json.loads((p/'cpu.json').read_text()),json.loads((p/'vulkan.json').read_text()),(p/'vulkan.stderr').read_text()),indent=2,allow_nan=False))
+          PY
+          cat > evidence/test-validator.py <<'PY'
+          import importlib.util
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('validator',Path(__file__).with_name('validate-pair.py'))
+          v=importlib.util.module_from_spec(spec);spec.loader.exec_module(v)
+          def rows(layers):
+              return [dict(n_gpu_layers=layers,n_threads=2,n_prompt=p,n_gen=g,avg_ts=10.0,model_n_params=260000,model_size=1180000,build_commit='3409ab8') for p,g in [(16,0),(0,8)]]
+          good='Vulkan0\noffloaded 5/5 layers to GPU'
+          assert v.validate(rows(0),rows(99),good)['physical_certified'] is False
+          for invalid in ['', 'Vulkan0\noffloaded 0/5 layers to GPU','offloaded 5/5 layers to GPU']:
+              try:v.validate(rows(0),rows(99),invalid)
+              except AssertionError:pass
+              else:raise AssertionError('false offload accepted')
+          for field,value in [('avg_ts',float('nan')),('model_size',42),('n_threads',4),('n_gpu_layers',0)]:
+              bad=rows(99);bad[0][field]=value
+              try:v.validate(rows(0),bad,good)
+              except AssertionError:pass
+              else:raise AssertionError('invalid comparison accepted')
+          print('PAIR_VALIDATOR_FIXTURES_PASS 8/8')
+          PY
+          sh -n evidence/run-pair.sh
+          python3 evidence/test-validator.py | tee evidence/protocol-tests.txt
+          (cd evidence && sha256sum llama-bench-cpu-android run-pair.sh validate-pair.py > SHA256SUMS)
+          printf '%s\n' '{"android_cpu_cross_compile":"PASS","protocol_fixture_tests":"PASS","android_runtime":false,"physical_gpu":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-gguf-android-cpu-reference
+          path: evidence/
+          if-no-files-found: error
