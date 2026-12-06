@@ -34,6 +34,10 @@ cp ../android-os-google-auth/Monitor.java app/src/main/java/co/wataboo/triade/Mo
 cp ../android-os-google-auth/ResidentOverlay.java app/src/main/java/co/wataboo/triade/ResidentOverlay.java
 cp ../android-os-google-auth/HardwareAudit.java app/src/main/java/co/wataboo/triade/HardwareAudit.java
 cp ../android-os-google-auth/DocumentInbox.java app/src/main/java/co/wataboo/triade/DocumentInbox.java
+# Rust diagnostic bridge exists only on this experimental convergence line.
+mkdir -p app/src/main/java/co/wataboo/triade/rustcore
+cp ../rust-core/android/co/wataboo/triade/rustcore/NativeCore.java app/src/main/java/co/wataboo/triade/rustcore/
+cp ../android-os-full/RustObservation.java app/src/main/java/co/wataboo/triade/rustcore/
 python3 - <<'PY'
 from pathlib import Path
 def edit(p, replacements):

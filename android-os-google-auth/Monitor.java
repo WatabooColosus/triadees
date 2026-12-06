@@ -185,6 +185,7 @@ public final class Monitor extends Service {
     ?co.wataboo.triade.standalone.ModelAcquisition.observation()
     :new JSONObject().put("state","unknown").put("reason","session_not_restored")
       .put("authorizesDownload",false).put("authorizesInference",false));
+   j.put("rustCore",co.wataboo.triade.rustcore.RustObservation.observe(m.availMem/1048576,t,authorizedInProcess&&!bodegaToken.isEmpty()));
    j.put("metabolic",metabolic);
    j.put("governor",governor);
    j.put("mission",authorizedInProcess?mission:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));

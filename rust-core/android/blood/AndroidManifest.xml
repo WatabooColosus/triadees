@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="co.wataboo.triade.rustcore">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <application android:label="Triade Blood Metabolism Lab" android:debuggable="true" android:extractNativeLibs="true" android:allowBackup="false"/>
+    <instrumentation android:name=".BloodInstrumentation" android:targetPackage="co.wataboo.triade.rustcore" android:functionalTest="true"/>
+</manifest>

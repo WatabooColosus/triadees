@@ -1,0 +1,12 @@
+[package]
+name = "triade-native"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+
+[lib]
+name = "triade_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+triade-core = { path = "../core" }
