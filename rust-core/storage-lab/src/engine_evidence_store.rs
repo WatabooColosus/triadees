@@ -168,6 +168,49 @@ fn verify_metabolic(conn:&Connection)->Result<()>{
     Ok(())
 }
 
+
+/// Read-only observational comparison; never a physical certificate.
+/// Energy is whole-device and only compared as an observed counter delta.
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct MetabolicAssessment{
+    pub conditions_match:bool,
+    pub latency_supported:bool,
+    pub thermal_regression:bool,
+    pub available_ram_regression:bool,
+    pub device_energy_delta_nwh:Option<(u64,u64)>,
+}
+fn compare_metabolic(cpu:&Batch,gpu:&Batch,c:&str,g:&str)->Result<MetabolicAssessment>{
+    if cpu.key.context!=gpu.key.context||cpu.key.engine!=Engine::Cpu||gpu.key.engine!=Engine::VulkanSystem
+        ||cpu.key.profile!="cpu"||gpu.key.profile!="safe-12"
+        ||!triade_core::engine_evidence::inference_batch_complete(cpu)
+        ||!triade_core::engine_evidence::inference_batch_complete(gpu){return Err(Error::InvalidInput);}
+    if validate_telemetry(c,cpu)?!=12||validate_telemetry(g,gpu)?!=12{return Err(Error::InvalidInput);}
+    let rows=|s:&str|->Result<Vec<Vec<i64>>>{
+        s.lines().skip(1).map(|line|{
+            let (_,v)=line.split_once(':').ok_or(Error::InvalidInput)?;
+            v.split(',').map(num).collect::<Result<Vec<i64>>>()
+        }).collect()
+    };
+    let a=rows(c)?;let b=rows(g)?;
+    let mut matched=true;let mut thermal=false;let mut ram=false;let mut energy=true;
+    let mut totals=(0u64,0u64);
+    for (x,y) in a.iter().zip(&b){
+        // Require matching thermal start, battery temperature within 2C,
+        // battery level within 5 points, continuously unplugged observations.
+        // The recorded minimum RAM is NOT an initial RAM baseline.
+        matched &= x[4]==y[4]&&x[7]>=0&&y[7]>=0&&(x[7]-y[7]).abs()<=20
+            &&(x[10]-y[10]).abs()<=5&&x[16]==1&&y[16]==1;
+        thermal |= y[5]>x[5]||(x[8]>=0&&y[8]>=0&&y[8]-y[7]>x[8]-x[7]+20);
+        ram |= y[3]<x[3].saturating_sub(256);
+        energy &= x[14]>0&&y[14]>0;
+        if x[14]>0&&y[14]>0{totals.0+=x[14] as u64;totals.1+=y[14] as u64;}
+    }
+    let latency=propose("comparison-cpu",cpu,"comparison-gpu",gpu).map_err(|_|Error::InvalidInput)?.is_some();
+    Ok(MetabolicAssessment{conditions_match:matched,latency_supported:latency,
+        thermal_regression:thermal,available_ram_regression:ram,
+        device_energy_delta_nwh:if matched&&energy{Some(totals)}else{None}})
+}
+
 pub(crate) struct EvidenceJournal{conn:Connection}
 impl EvidenceJournal{
     pub(crate) fn open(path:&Path,scope:&str)->Result<Self>{
@@ -317,6 +360,14 @@ impl EvidenceJournal{
         }
         tx.execute("INSERT INTO motor_telemetry VALUES(?1,?2)",params![reference,payload])?;
         tx.commit()?;Ok(count)
+    }
+    pub(crate) fn compare_metabolic(&self,cpu:&str,gpu:&str)->Result<MetabolicAssessment>{
+        if cpu==gpu{return Err(Error::InvalidInput);}
+        replay(&self.conn)?;verify_learning(&self.conn)?;verify_metabolic(&self.conn)?;
+        let c=get_receipt(&self.conn,cpu)?;let g=get_receipt(&self.conn,gpu)?;
+        let payload=|r:&str|->Result<String>{Ok(self.conn.query_row(
+            "SELECT payload FROM motor_telemetry WHERE ref=?1",[r],|row|row.get(0))?)};
+        compare_metabolic(&c,&g,&payload(cpu)?,&payload(gpu)?)
     }
     pub(crate) fn telemetry_count(&self,reference:&str)->Result<usize>{
         use rusqlite::OptionalExtension;

@@ -16,7 +16,12 @@ final class DiagnosticDraft {
         this.reference=reference;this.state=state;this.payload=payload;
     }
     private static AtomicFile file(Context c){return new AtomicFile(new File(c.getNoBackupFilesDir(),"motor-draft-v1.txt"));}
-    static boolean exists(Context c){return file(c).exists();}
+    static boolean exists(Context c){
+        File base=file(c).getBaseFile();
+        // Include legacy backup and an interrupted atomic write. Do not
+        // silently start a new draft over an uncertain prior checkpoint.
+        return base.exists()||new File(base.getPath()+".bak").exists()||new File(base.getPath()+".new").exists();
+    }
     static DiagnosticDraft load(Context c)throws IOException{
         AtomicFile f=file(c);
         try(FileInputStream input=f.openRead()){

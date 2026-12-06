@@ -552,6 +552,11 @@ impl Central{
         if !reference.starts_with("lab-observation:"){return Err(Error::InvalidInput);}
         self.engine_evidence.attach_telemetry(reference,payload)
     }
+    pub fn compare_motor_metabolism(&self,g:Grants<'_>,cpu:&str,gpu:&str)->Result<crate::engine_evidence_store::MetabolicAssessment>{
+        self.check(g,false)?;
+        if !g.diagnostic||!g.learning{return Err(Error::NotOwner);}
+        self.engine_evidence.compare_metabolic(cpu,gpu)
+    }
     pub fn motor_telemetry_count(&self,g:Grants<'_>,reference:&str)->Result<usize>{
         self.check(g,false)?;
         if !g.diagnostic{return Err(Error::NotOwner);}
@@ -735,6 +740,35 @@ mod certification_tests{
         assert_eq!(central.engine_evidence_count(g()).unwrap(),4);
         assert!(central.integrity(g()).unwrap());
         println!("H64_MOTOR_MEMORY_PASS proposal=true assessment=true restart=true synthetic=true production=false");
+    }
+
+    #[test]
+    fn metabolic_comparison_requires_complete_matching_observations(){
+        use triade_core::diagnostic_receipt::{Backend,DiagnosticBatch};
+        let root=Temp::new();let mut c=Central::open(&root.0,"lab",g()).unwrap();
+        let answers:[&[u8];4]=[b"blue",b"4",b"a","caliente".as_bytes()];
+        let cr="lab-observation:mc";let gr="lab-observation:mg";
+        for (r,backend,time,ms) in [(cr,Backend::Cpu,1,1000),(gr,Backend::VulkanSafe12,2,700)]{
+            let mut batch=DiagnosticBatch::new(backend,"fixture".into());
+            for case in 0..4{for rep in 0..3{
+                let mut metrics=vec![0,12,1,ms,512000,0];
+                if backend==Backend::VulkanSafe12{metrics[5]=12;metrics.extend([12,25,1048576]);}
+                batch.completed(case,rep,&metrics,answers[case as usize],1).unwrap();
+            }}
+            c.record_lab_observations(g(),r,batch.into_collector(),time).unwrap();
+        }
+        assert!(c.compare_motor_metabolism(g(),cr,gr).is_err());
+        for (r,energy,temp) in [(cr,100,320),(gr,80,350)]{
+            let mut payload="metabolic-v1".to_string();
+            for i in 0..12{payload.push_str(&format!("\n{i}:2,1000,1000,2048,0,1,1,300,{temp},{temp},80,80,0,0,{energy},10,1"));}
+            c.attach_motor_telemetry(g(),r,&payload).unwrap();
+        }
+        let a=c.compare_motor_metabolism(g(),cr,gr).unwrap();
+        assert!(a.conditions_match&&a.latency_supported&&a.thermal_regression&&!a.available_ram_regression);
+        assert_eq!(a.device_energy_delta_nwh,Some((1200,960)));
+        assert!(c.compare_motor_metabolism(Grants{learning:false,..g()},cr,gr).is_err());
+        assert_eq!(c.engine_evidence_count(g()).unwrap(),2);
+        println!("H64_METABOLIC_ASSESSMENT_PASS read_only=true thermal_regression=true complete_only=true physical=false");
     }
 
     #[test]
