@@ -5,7 +5,15 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from verify_multimotor_package import APK, FILES, MARKER, PACKAGE, PERMS, REQUIRED, verify
+from verify_multimotor_package import (
+    APK,
+    FILES,
+    MARKER,
+    PACKAGE,
+    PERMS,
+    REQUIRED,
+    verify,
+)
 
 
 class PackageTest(unittest.TestCase):
@@ -46,7 +54,10 @@ class PackageTest(unittest.TestCase):
                 verify(archive, "0" * 64, root)
             for outputs in (
                 [signature, badging + "\napplication-debuggable"],
-                [signature, badging + "\nuses-permission: name='android.permission.CAMERA'"],
+                [
+                    signature,
+                    badging + "\nuses-permission: name='android.permission.CAMERA'",
+                ],
                 [signature, badging, "E: instrumentation"],
             ):
                 with (

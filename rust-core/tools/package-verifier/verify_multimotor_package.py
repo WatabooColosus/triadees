@@ -76,20 +76,27 @@ def command(tool, *args):
 
 
 def cert(text):
-    found = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})", text)
+    found = re.findall(
+        r"Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})", text
+    )
     require(len(found) == 1, "expected one signer")
     return found[0].lower()
 
 
 def verify(archive, expected, tools):
-    require(re.fullmatch(r"[a-f0-9]{64}", expected) is not None, "invalid expected digest")
+    require(
+        re.fullmatch(r"[a-f0-9]{64}", expected) is not None, "invalid expected digest"
+    )
     require(archive.stat().st_size <= 200 * 1024 * 1024, "archive too large")
     require(digest(archive) == expected, "ZIP digest mismatch")
     with tempfile.TemporaryDirectory() as temp:
         apk = Path(temp) / APK
         with zipfile.ZipFile(archive) as z:
             names = z.namelist()
-            require(len(names) == len(FILES) and set(names) == FILES, "unexpected ZIP entries")
+            require(
+                len(names) == len(FILES) and set(names) == FILES,
+                "unexpected ZIP entries",
+            )
             require(
                 all(i.file_size <= 160 * 1024 * 1024 for i in z.infolist()),
                 "oversized entry",
@@ -103,23 +110,34 @@ def verify(archive, expected, tools):
             receipt = z.read("SHA256SUMS.txt").decode("ascii").strip()
             require(receipt == digest(apk) + "  " + APK, "APK digest mismatch")
             prior_cert = cert(z.read("signature.txt").decode("utf-8"))
-            require(MARKER in z.read("package-result.txt").decode(), "missing package gate")
+            require(
+                MARKER in z.read("package-result.txt").decode(), "missing package gate"
+            )
         with zipfile.ZipFile(apk) as z:
             names = z.namelist()
             require(len(names) == len(set(names)), "duplicate APK entry")
             require(REQUIRED.issubset(names), "missing native library or dex")
             require(
-                not any(n.lower().endswith((".gguf", ".sqlite3", ".jks", ".db")) for n in names),
+                not any(
+                    n.lower().endswith((".gguf", ".sqlite3", ".jks", ".db"))
+                    for n in names
+                ),
                 "forbidden packaged data",
             )
-        signer = command(tools / "apksigner", "verify", "--verbose", "--print-certs", apk)
+        signer = command(
+            tools / "apksigner", "verify", "--verbose", "--print-certs", apk
+        )
         require(cert(signer) == prior_cert, "signer mismatch")
         badging = command(tools / "aapt2", "dump", "badging", apk)
         require("package: name='" + PACKAGE + "'" in badging, "wrong package")
         require("application-debuggable" not in badging, "debuggable")
-        permissions = set(re.findall(r"uses-permission(?:-sdk-\d+)?: name='([^']+)'", badging))
+        permissions = set(
+            re.findall(r"uses-permission(?:-sdk-\d+)?: name='([^']+)'", badging)
+        )
         require(permissions == PERMS, "unexpected permission set")
-        manifest = command(tools / "aapt2", "dump", "xmltree", "--file", "AndroidManifest.xml", apk)
+        manifest = command(
+            tools / "aapt2", "dump", "xmltree", "--file", "AndroidManifest.xml", apk
+        )
         require("E: instrumentation" not in manifest, "instrumentation packaged")
         require(
             ":isolated_cpu" in manifest and ":isolated_vulkan" in manifest,
@@ -143,7 +161,12 @@ def main():
     parser.add_argument("--expected-zip-sha256", default=PINNED_ZIP)
     args = parser.parse_args()
     try:
-        print(json.dumps(verify(args.archive, args.expected_zip_sha256, args.build_tools), indent=2))
+        print(
+            json.dumps(
+                verify(args.archive, args.expected_zip_sha256, args.build_tools),
+                indent=2,
+            )
+        )
     except (ValueError, OSError, zipfile.BadZipFile, subprocess.SubprocessError) as e:
         parser.exit(1, f"PACKAGE_VERIFICATION_FAIL: {e}\n")
 
