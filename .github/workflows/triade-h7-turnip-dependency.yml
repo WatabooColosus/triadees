@@ -1,0 +1,39 @@
+name: H7.3E Turnip dynamic dependency audit
+on:
+  push:
+    branches: [triade-h7-turnip-dependency-lab]
+    paths: ['rust-core/tools/turnip-provenance/**','.github/workflows/triade-h7-turnip-dependency.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Synthetic regression and real ARM64 ELF fixture
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          ROOT="$PWD"
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p "$ROOT/target/turnip-dependencies"
+          cd rust-core/tools/turnip-provenance
+          python3 -m unittest -v test_audit_driver test_audit_dynamic
+          printf 'int triade_fixture(void) { return 42; }\n' > /tmp/fixture.c
+          "$NDK/aarch64-linux-android29-clang" -shared -fPIC -nostdlib -Wl,-soname,libvulkan_freedreno.so -Wl,-z,max-page-size=16384 /tmp/fixture.c -o /tmp/libvulkan_freedreno.so
+          DIGEST=$(sha256sum /tmp/libvulkan_freedreno.so | cut -d ' ' -f 1)
+          python3 audit_dynamic.py "$DIGEST" /tmp/libvulkan_freedreno.so | tee "$ROOT/target/turnip-dependencies/audit.json"
+          "$NDK/llvm-readelf" -h -l -d /tmp/libvulkan_freedreno.so > "$ROOT/target/turnip-dependencies/elf.txt"
+          python3 -c 'import json; d=json.load(open("../../../target/turnip-dependencies/audit.json")); assert d["audit_only"] and not d["load_authorized"] and not d["source_provenance_verified"] and not d["physical"]'
+          echo 'H7_TURNIP_DEPENDENCY_FIXTURE_PASS mesa_build=false driver_load=false physical=false production=false' > "$ROOT/target/turnip-dependencies/result.txt"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-turnip-dependency-audit-evidence
+          path: target/turnip-dependencies/
+          if-no-files-found: error
