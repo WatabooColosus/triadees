@@ -1,0 +1,149 @@
+name: H7.3F.10.9 Android hardware inventory probe
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h7-android-hardware-inventory.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Install Android NDK and host Vulkan reference
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers
+          mkdir evidence
+      - name: Generate read-only hardware inventory
+        run: |
+          set -euo pipefail
+          cat > evidence/inventory.c <<'C'
+          #define _POSIX_C_SOURCE 200809L
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <string.h>
+          #include <unistd.h>
+          #include <vulkan/vulkan.h>
+          #ifdef __ANDROID__
+          #include <android/NeuralNetworks.h>
+          #endif
+          static void json_string(const char *s) {
+              putchar('"');
+              for(const unsigned char *p=(const unsigned char*)s;*p;p++){
+                  if(*p=='"' || *p=='\\')printf("\\%c",*p);
+                  else if(*p<32 || *p>=127)printf("\\u%04x",(unsigned)*p);
+                  else putchar(*p);
+              }
+              putchar('"');
+          }
+          static void vulkan_inventory(void) {
+              VkApplicationInfo ai={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.pApplicationName="triade-inventory",.apiVersion=VK_API_VERSION_1_0};
+              VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&ai};
+              VkInstance instance=VK_NULL_HANDLE;
+              VkResult r=vkCreateInstance(&ci,NULL,&instance);
+              if(r!=VK_SUCCESS){printf("{\"status\":\"UNAVAILABLE\",\"result\":%d,\"devices\":[]}",(int)r);return;}
+              uint32_t n=0;
+              r=vkEnumeratePhysicalDevices(instance,&n,NULL);
+              if(r!=VK_SUCCESS || n>64){printf("{\"status\":\"ENUMERATION_ERROR\",\"devices\":[]}");vkDestroyInstance(instance,NULL);return;}
+              VkPhysicalDevice devices[64];
+              if(n && vkEnumeratePhysicalDevices(instance,&n,devices)!=VK_SUCCESS){
+                  printf("{\"status\":\"ENUMERATION_ERROR\",\"devices\":[]}");vkDestroyInstance(instance,NULL);return;
+              }
+              printf("{\"status\":\"DETECTION_ONLY\",\"devices\":[");
+              for(uint32_t i=0;i<n;i++){
+                  VkPhysicalDeviceProperties p;vkGetPhysicalDeviceProperties(devices[i],&p);
+                  VkPhysicalDeviceMemoryProperties m;vkGetPhysicalDeviceMemoryProperties(devices[i],&m);
+                  uint32_t qn=0;vkGetPhysicalDeviceQueueFamilyProperties(devices[i],&qn,NULL);
+                  int compute=-1;
+                  if(qn<=128){
+                      VkQueueFamilyProperties q[128];vkGetPhysicalDeviceQueueFamilyProperties(devices[i],&qn,q);
+                      compute=0;
+                      for(uint32_t k=0;k<qn;k++)if(q[k].queueCount && (q[k].queueFlags&VK_QUEUE_COMPUTE_BIT))compute=1;
+                  }
+                  if(i)putchar(',');
+                  printf("{\"name\":");json_string(p.deviceName);
+                  printf(",\"vendor_id\":%u,\"device_id\":%u,\"device_type\":%u,\"api_version\":%u,\"driver_version\":%u,\"compute_queue\":%d,\"max_storage_buffer_bytes\":%u,\"heaps\":[",p.vendorID,p.deviceID,(unsigned)p.deviceType,p.apiVersion,p.driverVersion,compute,p.limits.maxStorageBufferRange);
+                  for(uint32_t k=0;k<m.memoryHeapCount;k++){
+                      if(k)putchar(',');
+                      printf("{\"capacity_bytes\":%llu,\"flags\":%u}",(unsigned long long)m.memoryHeaps[k].size,(unsigned)m.memoryHeaps[k].flags);
+                  }
+                  printf("],\"available_heap_bytes\":null,\"functional_proof\":false}");
+              }
+              printf("]}");vkDestroyInstance(instance,NULL);
+          }
+          static void nnapi_inventory(void){
+          #ifdef __ANDROID__
+              uint32_t n=0;
+              int r=ANeuralNetworks_getDeviceCount(&n);
+              if(r!=ANEURALNETWORKS_NO_ERROR || n>128){printf("{\"status\":\"ENUMERATION_ERROR\",\"devices\":[]}");return;}
+              printf("{\"status\":\"DETECTION_ONLY\",\"devices\":[");
+              for(uint32_t i=0;i<n;i++){
+                  if(i)putchar(',');
+                  ANeuralNetworksDevice *d=NULL;
+                  const char *name=NULL;int32_t type=-1;int64_t feature=-1;
+                  if(ANeuralNetworks_getDevice(i,&d)!=ANEURALNETWORKS_NO_ERROR || !d){
+                      printf("{\"status\":\"DEVICE_ERROR\",\"functional_proof\":false}");continue;
+                  }
+                  if(ANeuralNetworksDevice_getName(d,&name)!=ANEURALNETWORKS_NO_ERROR)name=NULL;
+                  if(ANeuralNetworksDevice_getType(d,&type)!=ANEURALNETWORKS_NO_ERROR)type=-1;
+                  if(ANeuralNetworksDevice_getFeatureLevel(d,&feature)!=ANEURALNETWORKS_NO_ERROR)feature=-1;
+                  printf("{\"name\":");if(name)json_string(name);else printf("null");
+                  printf(",\"nnapi_type\":%d,\"feature_level\":%lld,\"functional_proof\":false}",type,(long long)feature);
+              }
+              printf("]}");
+          #else
+              printf("{\"status\":\"NOT_ANDROID\",\"devices\":[]}");
+          #endif
+          }
+          int main(void){
+              long cpus=sysconf(_SC_NPROCESSORS_ONLN);
+              printf("{\"schema\":\"TRIADE_HARDWARE_V1\",\"cpu_online\":%ld,\"vulkan\":",cpus);
+              vulkan_inventory();
+              printf(",\"nnapi\":");nnapi_inventory();
+              printf(",\"runtime_proof\":false,\"production_admission\":false}\n");
+              return 0;
+          }
+          C
+      - name: Execute software inventory and verify conservative semantics
+        run: |
+          set -euo pipefail
+          gcc -std=c11 -O2 -Wall -Wextra -Werror evidence/inventory.c -lvulkan -o /tmp/inventory
+          mapfile -t manifests < <(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json')
+          test "${#manifests[@]}" -eq 1
+          VK_DRIVER_FILES="${manifests[0]}" timeout 30s /tmp/inventory > evidence/host-inventory.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path('evidence/host-inventory.json').read_text())
+          assert d['schema']=='TRIADE_HARDWARE_V1' and d['cpu_online']>0
+          assert d['runtime_proof'] is False and d['production_admission'] is False
+          assert d['vulkan']['status']=='DETECTION_ONLY'
+          devices=d['vulkan']['devices']
+          assert devices and all(v['device_type']==4 for v in devices)
+          assert all(v['functional_proof'] is False and v['available_heap_bytes'] is None for v in devices)
+          assert any(v['compute_queue']==1 for v in devices)
+          assert d['nnapi']['status']=='NOT_ANDROID'
+          print('HOST_INVENTORY_PASS; DETECTION_IS_NOT_CERTIFICATION')
+          PY
+      - name: Cross compile public Android inventory probe
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK/aarch64-linux-android34-clang" -std=c11 -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations -fPIE -pie -Wl,-z,max-page-size=16384 evidence/inventory.c -lvulkan -lneuralnetworks -o evidence/triade-hardware-inventory
+          "$NDK/llvm-readelf" -h -l -d evidence/triade-hardware-inventory > evidence/android-elf.txt
+          grep -F AArch64 evidence/android-elf.txt
+          grep -F libvulkan.so evidence/android-elf.txt
+          grep -F libneuralnetworks.so evidence/android-elf.txt
+          (cd evidence && sha256sum triade-hardware-inventory inventory.c > SHA256SUMS)
+          printf '%s\n' '{"host_inventory":"PASS","android_cross_compile":"PASS","android_runtime":false,"physical_gpu":false,"physical_npu":false,"production_admission":false,"experimental_kgsl_loaded":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-android-hardware-inventory
+          path: evidence/
+          if-no-files-found: error
