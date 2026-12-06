@@ -1,0 +1,61 @@
+name: H7.3F.12.5 bounded ontology and evidence transfer
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['labs/h7/ontology/**', '.github/workflows/h7-ontology.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ontology:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify inference and contradiction rejection
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          src=labs/h7/ontology/ontology.rs
+          rustc --edition=2021 -D warnings --test "$src" -o /tmp/ontology-tests
+          /tmp/ontology-tests | tee evidence/unit-tests.txt
+          rustc --edition=2021 -D warnings -C opt-level=2 "$src" -o /tmp/ontology
+          cp "$src" evidence/
+      - name: Verify new-process semantic retrieval with proof
+        run: |
+          set -euo pipefail
+          cat > evidence/graph.tsv <<'GRAPH'
+          IS_A VulkanWorker ComputeWorker e1
+          IS_A ComputeWorker ResourceConsumer e2
+          INSTANCE_OF worker7 VulkanWorker e3
+          DISJOINT ComputeWorker StorageOnly e4
+          GRAPH
+          /tmp/ontology evidence/graph.tsv worker7 ResourceConsumer | tee evidence/inferred.txt
+          grep -Fx 'ENTAILED e3 e1 e2' evidence/inferred.txt
+          /tmp/ontology evidence/graph.tsv worker7 StorageOnly | tee evidence/unknown.txt
+          grep -Fx UNKNOWN evidence/unknown.txt
+          cp evidence/graph.tsv /tmp/conflicting.tsv
+          printf '%s\n' 'INSTANCE_OF worker7 StorageOnly e5' >> /tmp/conflicting.tsv
+          if /tmp/ontology /tmp/conflicting.tsv worker7 ResourceConsumer > /tmp/invalid.out 2> evidence/conflict.txt; then exit 4; fi
+          grep -Fx 'disjointness conflict' evidence/conflict.txt
+          test ! -s /tmp/invalid.out
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          rows={p[3]:{'relation':p[0],'subject':p[1],'object':p[2]} for p in (l.split() for l in Path('evidence/graph.tsv').read_text().splitlines())}
+          ids=Path('evidence/inferred.txt').read_text().split()[1:]
+          assert ids==['e3','e1','e2']
+          assert rows[ids[0]]['subject']=='worker7'
+          assert all(rows[a]['object']==rows[b]['subject'] for a,b in zip(ids,ids[1:]))
+          assert rows[ids[-1]]['object']=='ResourceConsumer'
+          packet={'schema':'TRIADE_ONTOLOGY_EVIDENCE_V1','query':{'individual':'worker7','class':'ResourceConsumer'},'status':'ENTAILED','proof':[{'id':i,**rows[i]} for i in ids],'fixture_only':True,'external_truth_verified':False,'qualia_wired':False,'production':False}
+          Path('evidence/qualia-evidence.json').write_text(json.dumps(packet,indent=2)+'\n')
+          PY
+          (cd evidence && sha256sum ontology.rs graph.tsv inferred.txt unknown.txt conflict.txt qualia-evidence.json > SHA256SUMS)
+          printf '%s\n' '{"ontology":"PASS","new_process_retrieval":"PASS","proof_chain":"PASS","contradiction_rejection":"PASS","unknown_preserved":true,"qualia_wired":false,"bodega_wired":false,"production":false}' > evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-ontology-evidence
+          path: evidence/
+          if-no-files-found: error
