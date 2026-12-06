@@ -1,0 +1,67 @@
+name: H13.61 consolidated Light evidence gate
+on:
+  push:
+    branches: [triade-h13-real-model-recovery]
+    paths: ['.github/workflows/h13-light-evidence-gate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify immutable evidence and report release blockers
+        run: |
+          set -euo pipefail
+          mkdir -p evidence inputs
+          fetch(){
+            local name="$1" run="$2" artifact="$3" head="$4" digest="$5"
+            gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg head "$head" '.head_sha==$head and .conclusion=="success"' >/dev/null
+            gh api "repos/$GH_REPO/actions/artifacts/$artifact" | jq -e --arg digest "sha256:$digest" --argjson run "$run" '.digest==$digest and .workflow_run.id==$run and .expired==false' >/dev/null
+            gh api "repos/$GH_REPO/actions/artifacts/$artifact/zip" > "inputs/$name.zip"
+            printf '%s  %s\n' "$digest" "inputs/$name.zip" | sha256sum -c -
+          }
+          fetch light 47691558371 16005796065 f18588d8f128d6885da59cd399ffec00d34d614d 38d7183486462d14e29538e88c86c1a3f2e9f3953665eab5e05e37f8831dd39b
+          fetch recovery 47692177045 16004798105 dabb3a73e9ca0119903c0f102fb204a3797a2800 9df7fcd433dbf6a96843551eff9f8eb35607af5237bb2cc790a8a2a5ee4df611
+          fetch continuity 47691492061 16004938932 e943febda0758fb380864d016fb85630d231bb80 11fedfa44dc9c59ddc74cf6c737af887ab46159534f6fa64173767bd38c6ea18
+          python - <<'PY'
+          import json,zipfile,hashlib
+          from pathlib import Path
+          def verified_result(name):
+              with zipfile.ZipFile(Path("inputs")/(name+".zip")) as z:
+                  items=[x for x in z.infolist() if x.filename.rsplit("/",1)[-1]=="result.json"]
+                  assert len(items)==1 and items[0].file_size<16384
+                  item=items[0]; prefix=item.filename[:-len("result.json")]
+                  raw=z.read(item)
+                  sums=z.read(prefix+"SHA256SUMS").decode().splitlines()
+                  matches=[line.split()[0] for line in sums if line.split()[-1]=="result.json"]
+                  assert matches==[hashlib.sha256(raw).hexdigest()]
+                  return json.loads(raw)
+          light=verified_result("light")
+          recovery=verified_result("recovery")
+          continuity=verified_result("continuity")
+          assert light["full_apk_build"]=="PASS" and light["apk_bytes"]==54649854
+          assert light["apk_sha256"]=="482836e23a4562edc760eb48a397320f2275176478d19cfed3adaded69f82a0c"
+          assert light["model_bundled"] is False and light["unsigned"] is True and light["identity_fixture"] is True
+          assert light["version_code_compile_only"]==130 and light["package_id"]=="co.wataboo.triade"
+          assert recovery["host_recovery"]=="PASS" and recovery["real_model_bytes"]==491400032 and recovery["same_inode"] is True
+          assert recovery["provider_selection"]=="PASS" and recovery["acquisition_network_calls"]==0
+          assert continuity["cross_source_process_continuity"]=="PASS" and continuity["fixture_only"] is True
+          assert all(x["production"] is False for x in (light,recovery,continuity))
+          result={"technical_evidence":"PASS","version_code":130,"apk_bytes":light["apk_bytes"],"model_bytes_excluded":recovery["real_model_bytes"],"unsigned_apk_sha256":light["apk_sha256"],"evidence_runs":[47691558371,47692177045,47691492061],"emulator_upgrade_evidence_accepted":False,"physical_inference_evidence_accepted":False,"official_identity_and_signing_verified":False,"release_authorized":False,"production":False,"blockers":["Android update evidence not included in this pinned bundle","Physical Bodega inference and backend verification","Official identity and signing validation"]}
+          Path("evidence/result.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result))
+          PY
+          (cd evidence && sha256sum result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-light-evidence-gate
+          path: evidence/
+          if-no-files-found: warn
