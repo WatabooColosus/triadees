@@ -31,6 +31,11 @@ jobs:
           sparse-checkout: android-os-updater/progress.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 68fb45f499f88194837bae8fef18583294d235e7
+          path: prior-os
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -68,11 +73,11 @@ jobs:
               "configuration_version":"1"}
           open(sys.argv[1],"w").write(json.dumps(data))
           PY
-          # Worktree pinned to prior source, not a claim that it is the
+          # Separate checkout pinned to prior source, not a claim that it is the
           # exact binary already installed on the user's device.
-          git worktree add --detach "$RUNNER_TEMP/prior-os" 68fb45f499f88194837bae8fef18583294d235e7
+          test "$(git -C "$GITHUB_WORKSPACE/prior-os" rev-parse HEAD)" = 68fb45f499f88194837bae8fef18583294d235e7
           for source in observatory-source updater-source; do
-            cp -a "$GITHUB_WORKSPACE/$source" "$RUNNER_TEMP/prior-os/$source"
+            cp -a "$GITHUB_WORKSPACE/$source" "$GITHUB_WORKSPACE/prior-os/$source"
           done
           build(){
             local checkout="$1" code="$2" bundle="$3" output="$4"
@@ -90,7 +95,7 @@ jobs:
               cp app/build/outputs/apk/debug/app-debug.apk "$output"
             )
           }
-          build "$RUNNER_TEMP/prior-os" 29 1 "$GITHUB_WORKSPACE/dist/prior.apk" > evidence/prior-build.log 2>&1 || { tail -n 100 evidence/prior-build.log; exit 1; }
+          build "$GITHUB_WORKSPACE/prior-os" 29 1 "$GITHUB_WORKSPACE/dist/prior.apk" > evidence/prior-build.log 2>&1 || { tail -n 100 evidence/prior-build.log; exit 1; }
           build "$GITHUB_WORKSPACE" 30 0 "$GITHUB_WORKSPACE/dist/candidate.apk" > evidence/candidate-build.log 2>&1 || { tail -n 100 evidence/candidate-build.log; exit 1; }
           BT="$ANDROID_HOME/build-tools/35.0.0"
           for name in prior candidate; do
@@ -115,7 +120,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fixture
-          PYTHONPATH="$RUNNER_TEMP/prior-os/android-os-profiles:$RUNNER_TEMP/prior-os/android-os-google-auth" python - <<'PY'
+          PYTHONPATH="$GITHUB_WORKSPACE/prior-os/android-os-profiles:$GITHUB_WORKSPACE/prior-os/android-os-google-auth" python - <<'PY'
           import google_profiles as g,local_profiles as l,hashlib,json,sqlite3
           from pathlib import Path
           root=Path("fixture").resolve()
