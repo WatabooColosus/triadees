@@ -1,0 +1,7 @@
+# H7.3F.2 — Actual Turnip binary rejected by dependency policy
+
+Agencia Digital Wataboo. Source run 47602619047, commit 263e3db7463fecc14336ba319fd7c2c43ef5f271. Source acquisition and ARM64 compilation/link PASS (681/681); audit FAIL. All 13 dependency regression tests PASS. Retrieved artifact 15967519662 and independently checked ZIP SHA-256 774002677ebddac50db128ff25be63ca81e3b61c8cc051ad9762c48b48fe3cd8.
+
+Reported binary (bytes not retained): 16199400 bytes; SHA-256 731cefbce072a118a45e2187d0a2c180570e66cf798367df7a7e8b9e39c3b423. ELF report contains DT_RUNPATH [$ORIGIN/../../android_stub]. DT_NEEDED: libcutils.so, libhardware.so, liblog.so, libnativewindow.so, libsync.so, libm.so, libz.so, libdl.so, libc.so. Existing strict policy rejects RUNPATH and non-allowlisted dependencies. Android stub libraries are build-time interfaces, not evidence of supported application-runtime access. Do not bundle stubs or bypass Android linker restrictions. 359 occurrences of narrowing warnings in the build log; count is not unique source sites.
+
+Decision: compile success is not runtime eligibility. Keep driver catalog empty; no binary admission, no loader integration, no physical or production claim. Investigate upstream-supported public-API compute-only configuration or newer fixed upstream releases in an isolated lab; if not viable, prefer system Vulkan/OpenCL and CPU fallback. No change to V129, certified H6.4 APK or Bodega. H7.4 routing can proceed independently with unverified drivers denied.
