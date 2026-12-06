@@ -1,0 +1,19 @@
+name: H7.4A NPU task evidence contract
+on:
+  push:
+    branches: [triade-h7-npu-contract-lab]
+    paths: ['rust-core/core/**','docs/TRIADE_H7_NPU_CONTRACT.md','.github/workflows/triade-h7-npu-contract.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --offline --manifest-path rust-core/core/Cargo.toml
+      - run: echo 'H7_NPU_CONTRACT_TEST_PASS synthetic=true delegate_executed=false physical=false production=false'
