@@ -1,0 +1,64 @@
+name: H7.3G.3 classify rejected real Mesa build
+on:
+  push:
+    branches: [triade-h7-turnip-evidence-lab]
+    paths: ['.github/workflows/triade-h7-turnip-rejection.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rejection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify retained failed-run evidence and classify denial
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = WatabooColosus/triadees
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47602619047" > /tmp/run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47602619047/artifacts" > /tmp/artifacts.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('/tmp/run.json'))
+          assert r['head_sha']=='263e3db7463fecc14336ba319fd7c2c43ef5f271'
+          assert r['status']=='completed' and r['conclusion']=='failure'
+          a=[a for a in json.load(open('/tmp/artifacts.json'))['artifacts'] if a['id']==15967519662]
+          assert len(a)==1 and not a[0]['expired']
+          assert a[0]['name']=='h7-mesa-build-audit-evidence'
+          assert a[0]['size_in_bytes']==839135
+          assert a[0]['digest']=='sha256:774002677ebddac50db128ff25be63ca81e3b61c8cc051ad9762c48b48fe3cd8'
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15967519662/zip" > /tmp/rejected.zip
+          echo '774002677ebddac50db128ff25be63ca81e3b61c8cc051ad9762c48b48fe3cd8  /tmp/rejected.zip' | sha256sum -c
+          mkdir -p target/mesa-rejection
+          PYTHONPATH=rust-core/tools/turnip-provenance python3 - <<'PY' | tee target/mesa-rejection/report.json
+          import json, re, zipfile
+          from audit_dynamic import ALLOWED
+          with zipfile.ZipFile('/tmp/rejected.zip') as z:
+              names=z.namelist()
+              assert len(names)==len(set(names)) and 'result.txt' not in names
+              assert z.getinfo('elf.txt').file_size<=32*1024*1024
+              elf=z.read('elf.txt').decode()
+              dynamic=elf.split('Dynamic section',1)[1].split('Symbol table',1)[0]
+              needed=sorted(re.findall(r'\(NEEDED\).*?\[([^\]]+)\]',dynamic))
+              runpath=re.findall(r'\((?:RUNPATH|RPATH)\).*?\[([^\]]+)\]',dynamic)
+              denied=sorted(set(needed)-ALLOWED)
+              assert runpath==['$ORIGIN/../../android_stub']
+              assert denied==['libcutils.so','libhardware.so','libnativewindow.so','libsync.so']
+              assert z.read('driver-sha256.txt').decode().strip()=='731cefbce072a118a45e2187d0a2c180570e66cf798367df7a7e8b9e39c3b423'
+              assert int(z.read('driver-size.txt'))==16199400
+              assert z.read('dependency-audit.json')==b''
+              print(json.dumps({'source_run':47602619047,'build_completed':True,'evidence_type':'retained_metadata','reported_driver_sha256':'731cefbce072a118a45e2187d0a2c180570e66cf798367df7a7e8b9e39c3b423','runpath':runpath,'needed':needed,'outside_current_policy':denied,'admission':'DENIED','binary_independently_verified':False,'load_authorized':False,'physical':False,'production':False},sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-mesa-rejection-classification
+          path: target/mesa-rejection/
+          if-no-files-found: error
