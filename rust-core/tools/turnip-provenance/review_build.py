@@ -64,7 +64,8 @@ def review(path, zip_sha):
                     kind in (0, stat.S_IFREG)
                     and 0 < item.file_size <= MAX_MEMBER
                     and not item.flag_bits & 1
-                    and item.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED),
+                    and item.compress_type
+                    in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED),
                     "unsafe archive member",
                 )
 
