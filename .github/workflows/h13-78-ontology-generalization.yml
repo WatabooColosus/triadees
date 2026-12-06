@@ -1,0 +1,95 @@
+name: H13.78 native ontology generalization certification
+on:
+  push:
+    branches: [triade-h13-v129-ontology-generalization]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Host transfer baseline and independent process replay
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          mkdir -p evidence
+          data="$(mktemp -d)"
+          cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml --bin ontology-generalization-probe
+          exe=rust-core/storage-lab/target/release/ontology-generalization-probe
+          for phase in baseline teach retention revoke revoked; do
+            "$exe" "$data" "$phase"
+          done | tee evidence/host.txt
+          grep -Fx 'GENERALIZATION_PASS phase=baseline domains=3 correct=9/12 supported=3 model_calls=0 synthetic=true production=false' evidence/host.txt
+          grep -Fx 'GENERALIZATION_PASS phase=retention domains=3 correct=12/12 supported=6 model_calls=0 synthetic=true production=false' evidence/host.txt
+          grep -Fx 'GENERALIZATION_PASS phase=revoked domains=3 correct=9/12 supported=3 model_calls=0 synthetic=true production=false' evidence/host.txt
+      - name: Cross compile existing transfer probe for both Android ABIs
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android28-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android28-clang"
+          export CC_aarch64_linux_android="$NDK/aarch64-linux-android28-clang"
+          export CC_x86_64_linux_android="$NDK/x86_64-linux-android28-clang"
+          export AR_aarch64_linux_android="$NDK/llvm-ar"
+          export AR_x86_64_linux_android="$NDK/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          for arch in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml --target "$arch" --bin ontology-generalization-probe
+            exe="rust-core/storage-lab/target/$arch/release/ontology-generalization-probe"
+            "$NDK/llvm-readelf" -h -lW -d "$exe" > "evidence/$arch.elf.txt"
+            sha256sum "$exe" >> evidence/native.sha256
+          done
+      - name: Prepare isolated Android replay and assertions
+        run: |
+          set -euo pipefail
+          cat > /tmp/triade-h1378.sh <<'SH'
+          set -euo pipefail
+          exe=rust-core/storage-lab/target/x86_64-linux-android/release/ontology-generalization-probe
+          remote="/data/local/tmp/triade-h1378-$(date +%s)-$$"
+          adb shell "mkdir -m 700 '$remote' && mkdir -m 700 '$remote/data'"
+          adb push "$exe" "$remote/probe"
+          adb shell "chmod 700 '$remote/probe'"
+          expected="$(sha256sum "$exe" | cut -d' ' -f1)"
+          actual="$(adb shell "sha256sum '$remote/probe'" | tr -d '\r' | cut -d' ' -f1)"
+          test "$expected" = "$actual"
+          adb shell getprop ro.product.cpu.abi | tr -d '\r' | tee evidence/android-abi.txt
+          grep -Fx x86_64 evidence/android-abi.txt
+          for phase in baseline teach retention revoke revoked; do
+            adb shell "'$remote/probe' '$remote/data' '$phase'"
+          done | tr -d '\r' | tee evidence/android.txt
+          grep -Fx 'GENERALIZATION_PASS phase=baseline domains=3 correct=9/12 supported=3 model_calls=0 synthetic=true production=false' evidence/android.txt
+          grep -Fx 'GENERALIZATION_PASS phase=retention domains=3 correct=12/12 supported=6 model_calls=0 synthetic=true production=false' evidence/android.txt
+          grep -Fx 'GENERALIZATION_PASS phase=revoked domains=3 correct=9/12 supported=3 model_calls=0 synthetic=true production=false' evidence/android.txt
+          printf '%s\n' '{"scope":"synthetic_native_shell","domains":3,"heldout_correct":12,"heldout_total":12,"baseline_correct":9,"revoked_correct":9,"model_calls":0,"android_x86_64_execution":true,"arm64_cross_compile":true,"app_jni_generalization":false,"physical_test":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum *.txt *.sha256 result.json > SHA256SUMS)
+          SH
+          bash -n /tmp/triade-h1378.sh
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-triade-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android x86_64 native held-out transfer
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash /tmp/triade-h1378.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-78-generalization-evidence
+          path: evidence/
+          if-no-files-found: warn
