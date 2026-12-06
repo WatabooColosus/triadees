@@ -24,6 +24,7 @@ public final class MainActivity extends Activity {
     private static final String[] ORDER={"cpu","vulkan","vulkan","cpu","cpu","vulkan"};
     private static final AtomicBoolean BUSY=new AtomicBoolean();
     private volatile boolean cancelled;
+    private volatile boolean benchmarking;
     private volatile java.lang.Process child;
     private TextView status;
     private Button importModel, run, export;
@@ -53,7 +54,10 @@ public final class MainActivity extends Activity {
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");
             startActivityForResult(i,1);
         });
-        run.setOnClickListener(v->launch(this::benchmark));
+        run.setOnClickListener(v->launch(()->{
+            benchmarking=true;
+            try{benchmark();}finally{benchmarking=false;}
+        }));
         export.setOnClickListener(v->{
             Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/zip");i.putExtra(Intent.EXTRA_TITLE,"triade-benchmark.zip");startActivityForResult(i,2);
         });
@@ -66,6 +70,7 @@ public final class MainActivity extends Activity {
     private interface Job{void run()throws Exception;}
     private void launch(Job job){
         if(!BUSY.compareAndSet(false,true))return;
+        cancelled=false;
         refresh("Procesando. Mantén abierto el laboratorio.");
         new Thread(()->{
             String message;
@@ -167,6 +172,8 @@ public final class MainActivity extends Activity {
             }
             long elapsed=SystemClock.elapsedRealtime()-start;
             if(exit!=0||stdout.length()>1000000||stderr.length()>1000000)throw new IOException("Motor "+mode+" exit="+exit);
+            if(cancelled)throw new IOException("Cancelado.");
+            BenchmarkWire.verify(java.nio.file.Files.readAllBytes(stdout.toPath()),java.nio.file.Files.readAllBytes(stderr.toPath()),mode);
             Sample after=sample(1024);
             if(!driver.equals(gpuIdentity()))throw new IOException("Identidad GPU cambió.");
             JSONObject row=new JSONObject();
@@ -202,6 +209,13 @@ public final class MainActivity extends Activity {
                 }
             }
         }
+    }
+    @Override protected void onStop(){
+        if(benchmarking){
+            cancelled=true;
+            java.lang.Process p=child;if(p!=null&&p.isAlive())p.destroyForcibly();
+        }
+        super.onStop();
     }
     @Override protected void onDestroy(){
         cancelled=true;
