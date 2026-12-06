@@ -1,0 +1,34 @@
+name: H6.4 diagnostic receipt channel
+on:
+  push:
+    branches: [triade-h64-receipt-channel-lab]
+    paths: ['rust-core/android/diagnostic/**','.github/workflows/triade-h64-receipt-channel.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  channel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Host correlation regressions
+        run: |
+          set -euo pipefail
+          cd rust-core
+          javac --release 8 -d /tmp/h64-channel android/diagnostic/{DiagnosticReceiptGate,DiagnosticReceiptGateTest}.java
+          java -cp /tmp/h64-channel co.wataboo.triade.cognitivelab.DiagnosticReceiptGateTest | tee /tmp/h64-channel.txt
+          grep -Fx 'H64_RECEIPT_CHANNEL_GATE_PASS checks=15 synthetic=true physical=false production=false' /tmp/h64-channel.txt
+      - name: Compile Android client and real services
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35'
+          cd rust-core
+          javac --release 8 -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/h64-channel-android android/diagnostic/{DiagnosticReceiptGate,DiagnosticReceiptClient,InferenceLease,InferenceResourcePolicy,IsolatedInferenceBridge,IsolatedInferenceService,IsolatedVulkanBridge,IsolatedVulkanService}.java android/cognitive/{LocalIdentity,BloodResources}.java
