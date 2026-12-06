@@ -1,0 +1,24 @@
+name: H6.4 engine learning discovery and confirmation
+on:
+  push:
+    branches: [triade-h64-contention-lab]
+    paths: ['rust-core/core/**','rust-core/storage-lab/**','.github/workflows/triade-h64-engine-learning.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  learning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --manifest-path rust-core/core/Cargo.toml --offline
+      - name: Evaluate distinct later journal receipts
+        run: |
+          set -euo pipefail
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml engine_learning_reads_scoped_journal_without_promotion -- --nocapture | tee /tmp/h64-learning.txt
+          grep -Fx 'H64_ENGINE_LEARNING_PASS discovery=true confirmation=true restart=true synthetic=true production=false' /tmp/h64-learning.txt
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml diagnostic_receipt_projects_to_cognition

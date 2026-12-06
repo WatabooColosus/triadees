@@ -546,6 +546,20 @@ impl Central{
         }
         self.engine_evidence.append(reference,batch)
     }
+    /// Creator/Trainer lab evaluation of four existing journal receipts.
+    /// Read-only: no dispatch, persistence of hypothesis, or route promotion.
+    pub fn assess_engine_learning(&self,g:Grants<'_>,discovery_cpu:&str,discovery_gpu:&str,
+        confirmation_cpu:&str,confirmation_gpu:&str)->Result<Option<triade_core::engine_learning::Assessment>>{
+        self.check(g,false)?;
+        if !g.diagnostic||!g.learning{return Err(Error::NotOwner);}
+        use triade_core::engine_learning::{propose,assess};
+        let cpu=self.engine_evidence.receipt(discovery_cpu)?;
+        let gpu=self.engine_evidence.receipt(discovery_gpu)?;
+        let Some(h)=propose(discovery_cpu,&cpu,discovery_gpu,&gpu).map_err(|_|Error::InvalidInput)? else{return Ok(None);};
+        let cpu2=self.engine_evidence.receipt(confirmation_cpu)?;
+        let gpu2=self.engine_evidence.receipt(confirmation_gpu)?;
+        Ok(Some(assess(&h,confirmation_cpu,&cpu2,confirmation_gpu,&gpu2).map_err(|_|Error::InvalidInput)?))
+    }
     pub fn engine_evidence_count(&self,g:Grants<'_>)->Result<i64>{
         self.check(g,false)?;
         if !g.diagnostic{return Err(Error::NotOwner);}
@@ -607,6 +621,36 @@ mod certification_tests{
         }
     }
     impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+
+    #[test]
+    fn engine_learning_reads_scoped_journal_without_promotion(){
+        use triade_core::diagnostic_receipt::{Backend,DiagnosticBatch};
+        use triade_core::engine_learning::Verdict;
+        let root=Temp::new();
+        let mut central=Central::open(&root.0,"lab",g()).unwrap();
+        let answers:[&[u8];4]=[b"blue",b"4",b"a","cálido".as_bytes()];
+        for (reference,backend,time,ms) in [
+            ("lab-observation:c1",Backend::Cpu,1,1000),
+            ("lab-observation:g1",Backend::VulkanSafe12,2,700),
+            ("lab-observation:c2",Backend::Cpu,3,1000),
+            ("lab-observation:g2",Backend::VulkanSafe12,4,800)]{
+            let mut batch=DiagnosticBatch::new(backend,"fixture".into());
+            for case in 0..4{for rep in 0..3{
+                let mut metrics=vec![0,12,1,ms,512000,0];
+                if backend==Backend::VulkanSafe12{metrics[5]=12;metrics.extend([12,25,1048576]);}
+                batch.completed(case,rep,&metrics,answers[case as usize],1).unwrap();
+            }}
+            central.record_lab_observations(g(),reference,batch.into_collector(),time).unwrap();
+        }
+        drop(central);
+        let central=Central::open(&root.0,"lab",g()).unwrap();
+        let assess=|grant|central.assess_engine_learning(grant,"lab-observation:c1","lab-observation:g1","lab-observation:c2","lab-observation:g2");
+        assert_eq!(assess(g()).unwrap().unwrap().verdict,Verdict::SupportedExperimental);
+        assert!(assess(Grants{learning:false,..g()}).is_err());
+        assert_eq!(central.engine_evidence_count(g()).unwrap(),4);
+        assert!(central.integrity(g()).unwrap());
+        println!("H64_ENGINE_LEARNING_PASS discovery=true confirmation=true restart=true synthetic=true production=false");
+    }
 
     #[test]
     fn diagnostic_receipt_projects_to_cognition(){

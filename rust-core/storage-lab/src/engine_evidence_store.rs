@@ -131,6 +131,12 @@ impl EvidenceJournal{
         }
         Ok(episodes)
     }
+    pub(crate) fn receipt(&self,reference:&str)->Result<Batch>{
+        if !label(reference){return Err(Error::InvalidInput);}
+        replay(&self.conn)?;
+        let payload:String=self.conn.query_row("SELECT payload FROM receipts WHERE ref=?1",[reference],|r|r.get(0))?;
+        decode(&payload)
+    }
     pub(crate) fn snapshot(&self)->Result<EvidenceRegistry>{Ok(replay(&self.conn)?.0)}
     pub(crate) fn count(&self)->Result<i64>{Ok(replay(&self.conn)?.1)}
     pub(crate) fn integrity(&self)->Result<bool>{

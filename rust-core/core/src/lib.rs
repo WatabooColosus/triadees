@@ -9,6 +9,7 @@ pub mod crystal;
 pub mod creator;
 pub mod education;
 pub mod engine_evidence;
+pub mod engine_learning;
 pub mod diagnostic_receipt;
 pub mod engine_observation;
 pub mod experience_ontology;
