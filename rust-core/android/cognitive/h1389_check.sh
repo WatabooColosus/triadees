@@ -34,10 +34,37 @@ grep -F 'CURRICULUM_PASS' evidence/phase-curriculum.txt
 adb install candidate/Triade-OS-Experimental-H1389.apk
 adb shell am start -W -n "$candidate/co.wataboo.triade.cognitivelab.PhysiologyActivity" | tee evidence/candidate-launch.txt
 grep -F 'Status: ok' evidence/candidate-launch.txt
-adb shell uiautomator dump /sdcard/h1389-window.xml
-adb exec-out cat /sdcard/h1389-window.xml > evidence/candidate-window.xml
-grep -F 'Acceso bloqueado' evidence/candidate-window.xml
-adb exec-out screencap -p > evidence/candidate-locked.png
+# A Pixel Launcher ANR covered the candidate on the previous run.
+# Only recover that exact external dialog. Never dismiss candidate crashes.
+# Require actual candidate nodes and the locked credential control.
+locked=0
+for attempt in 1 2 3 4 5; do
+  adb shell uiautomator dump /sdcard/h1389-window.xml
+  adb exec-out cat /sdcard/h1389-window.xml > "evidence/candidate-window-$attempt.xml"
+  adb exec-out screencap -p > "evidence/candidate-screen-$attempt.png"
+  if python3 - "evidence/candidate-window-$attempt.xml" "$candidate" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+nodes = list(ET.parse(sys.argv[1]).iter("node"))
+texts = {n.get("text", "") for n in nodes if n.get("package") == sys.argv[2]}
+assert any(t.startswith("Acceso bloqueado") for t in texts), texts
+assert "Desbloquear con credencial del dispositivo" in texts, texts
+assert "Activar organismo" not in texts, texts
+PY
+  then
+    cp "evidence/candidate-window-$attempt.xml" evidence/candidate-window.xml
+    cp "evidence/candidate-screen-$attempt.png" evidence/candidate-locked.png
+    locked=1
+    break
+  fi
+  if grep -F "Pixel Launcher isn't responding" "evidence/candidate-window-$attempt.xml"; then
+    adb shell am force-stop com.google.android.apps.nexuslauncher
+    adb shell am start -W -n "$candidate/co.wataboo.triade.cognitivelab.PhysiologyActivity"
+  fi
+  sleep 2
+done
+test "$locked" = 1
 if adb shell run-as "$candidate" id > evidence/candidate-private.txt 2>&1; then exit 1; fi
 adb shell am start-foreground-service -n "$candidate/co.wataboo.triade.cognitivelab.PhysiologyService" > evidence/candidate-service-denied.txt 2>&1 || true
 grep -Ei 'not exported|Permission Denial' evidence/candidate-service-denied.txt
