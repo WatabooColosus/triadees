@@ -1,0 +1,75 @@
+name: H13.63 V129 shared Qwen Nomic Bodega
+on:
+  push:
+    branches: [triade-h13-v129-convergence]
+    paths: ['.github/workflows/h13-v129-model-store.yml','android-os-profiles/VerifiedModelStore.java']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  store:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Test actual V129 store with two independent fixture models
+        run: |
+          set -euo pipefail
+          mkdir -p classes evidence
+          sdkmanager 'platforms;android-35'
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          cat > /tmp/SharedStoreTest.java <<'JAVA'
+          package co.wataboo.triade.standalone;
+          import java.io.*;
+          import java.nio.file.*;
+          import java.security.MessageDigest;
+          public class SharedStoreTest {
+              static void check(boolean b){if(!b)throw new AssertionError();}
+              static String hash(byte[] b)throws Exception{
+                  StringBuilder s=new StringBuilder();
+                  for(byte v:MessageDigest.getInstance("SHA-256").digest(b))s.append(String.format("%02x",v&255));
+                  return s.toString();
+              }
+              static VerifiedModelStore.Response r(int code,long length,String range,byte[] b){
+                  return new VerifiedModelStore.Response(code,length,range,"identity",new ByteArrayInputStream(b),null);
+              }
+              interface Action{void run()throws Exception;}
+              static void deny(Action a)throws Exception{try{a.run();}catch(IOException e){return;}throw new AssertionError("accepted invalid input");}
+              public static void main(String[] args)throws Exception{
+                  Path root=Files.createTempDirectory("v129-store");
+                  Path dir=Files.createDirectory(root.resolve("models"));
+                  byte[] q={71,71,85,70,1,2,3,4},n={71,71,85,70,5,6,7,8};
+                  String qh=hash(q),nh=hash(n);
+                  Files.write(dir.resolve("qwen.gguf"),q);
+                  check(VerifiedModelStore.acquireExplicit(root.toFile(),"qwen.gguf",8,qh,o->{throw new AssertionError("network on cache hit");},()->false).equals("already_verified"));
+                  deny(()->VerifiedModelStore.acquireExplicit(root.toFile(),"nomic-v2.gguf",8,nh,o->r(200,8,null,new byte[]{71,71,85,70}),()->false));
+                  check(Files.size(dir.resolve("nomic-v2.gguf.download"))==4);
+                  deny(()->VerifiedModelStore.acquireExplicit(root.toFile(),"nomic-v2.gguf",8,nh,o->r(206,4,"bytes 3-6/8",new byte[]{5,6,7,8}),()->false));
+                  check(VerifiedModelStore.acquireExplicit(root.toFile(),"nomic-v2.gguf",8,nh,o->{
+                      check(o==4);return r(206,4,"bytes 4-7/8",new byte[]{5,6,7,8});
+                  },()->false).equals("download_verified"));
+                  check(VerifiedModelStore.verified(dir.resolve("nomic-v2.gguf").toFile(),8,nh));
+                  check(VerifiedModelStore.verified(dir.resolve("qwen.gguf").toFile(),8,qh));
+                  check(!Files.exists(dir.resolve("nomic-v2.gguf.download")));
+                  deny(()->VerifiedModelStore.acquireExplicit(root.toFile(),"../bad",8,qh,o->r(200,8,null,q),()->false));
+                  deny(()->VerifiedModelStore.acquireExplicit(root.toFile(),"qwen.gguf",8,qh,o->r(200,8,null,q),()->true));
+                  check(VerifiedModelStore.Model.QWEN.size==491400032L&&VerifiedModelStore.Model.NOMIC.size==344120288L);
+                  System.out.println("PASS: existing Qwen reused, Nomic resumed independently, both canonical files verified, bad range/path/cancellation denied");
+              }
+          }
+          JAVA
+          javac -cp "$JAR" -d classes android-os-profiles/VerifiedModelStore.java /tmp/SharedStoreTest.java
+          java -cp "classes:$JAR" co.wataboo.triade.standalone.SharedStoreTest | tee evidence/tests.txt
+          git diff --exit-code 660d6491e7b44a6b3998e2b9ca7107e665e0a37c -- android-os-cognition android-os-profiles/semantic_memory.py android-os-profiles/local_profiles.py android-os-profiles/NomicProbe.java android-os-google-auth/Monitor.java
+          printf '%s\n' '{"shared_store_host_fixtures":"PASS","canonical_v129_paths":true,"v129_resident_and_memory_sources_unchanged":true,"actual_network":false,"physical_test":false,"full_apk_build":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-v129-model-store
+          path: evidence/
+          if-no-files-found: warn

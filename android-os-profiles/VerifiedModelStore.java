@@ -9,16 +9,16 @@ import java.util.UUID;
 
 /** Shared app-private GGUF store. Independent from APK version.
  * Only known models are admitted. An incomplete or corrupt file is never
- * returned to inference. No network transport in this first laboratory.
+ * returned to inference. Explicit acquisition only; no automatic network from inference.
  */
 final class VerifiedModelStore {
  enum Model {
-  QWEN("qwen.gguf","qwen.gguf",600L*1048576,
+  QWEN("qwen.gguf","qwen.gguf",600L*1048576,491400032L,
     "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"),
-  NOMIC("nomic-v2.gguf","nomic.gguf",400L*1048576,
+  NOMIC("nomic-v2.gguf","nomic.gguf",400L*1048576,344120288L,
     "b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22");
-  final String filename,asset,sha; final long limit;
-  Model(String f,String a,long l,String s){filename=f;asset=a;limit=l;sha=s;}
+  final String filename,asset,sha; final long limit,size;
+  Model(String f,String a,long l,long n,String s){filename=f;asset=a;limit=l;size=n;sha=s;}
  }
  interface Source { InputStream open() throws Exception; }
  private static String hex(byte[] bytes){
@@ -34,11 +34,23 @@ final class VerifiedModelStore {
   }
   return hex(d.digest());
  }
+ private static File folder(File root)throws IOException{
+  File dir=new File(root.getCanonicalFile(),"models");
+  if(!dir.isDirectory()&&!dir.mkdir())throw new IOException("model directory");
+  if(Files.isSymbolicLink(dir.toPath())||!dir.getCanonicalFile().equals(dir))throw new IOException("invalid model directory");
+  return dir;
+ }
+ static boolean verified(File f,long size,String sha)throws Exception{
+  if(Files.isSymbolicLink(f.toPath())||!f.isFile()||f.length()!=size)return false;
+  try(InputStream in=new FileInputStream(f)){
+   if(in.read()!='G'||in.read()!='G'||in.read()!='U'||in.read()!='F')return false;
+  }
+  return sha.equals(digest(f));
+ }
  static synchronized File acquire(Context c,Model m)throws Exception{
-  File folder=new File(c.getFilesDir(),"models");
-  if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("model directory");
+  File folder=folder(c.getFilesDir());
   File target=new File(folder,m.filename);
-  if(target.isFile()&&target.length()>0&&target.length()<=m.limit&&m.sha.equals(digest(target)))return target;
+  if(verified(target,m.size,m.sha))return target;
   if(folder.getUsableSpace()<m.limit+100L*1048576)throw new IOException("Insufficient storage");
   return install(target,m.sha,m.limit,()->c.getAssets().open(m.asset));
  }
@@ -60,6 +72,75 @@ final class VerifiedModelStore {
    Files.move(partial.toPath(),target.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
    return target;
   }finally{partial.delete();}
+ }
+ interface Cancellation { boolean cancelled(); }
+ interface Transfer { Response open(long offset)throws IOException; }
+ static final class Response implements Closeable {
+  final int status; final long length; final String range,encoding;
+  final InputStream body; final Closeable connection;
+  Response(int status,long length,String range,String encoding,InputStream body,Closeable connection){
+   this.status=status;this.length=length;this.range=range;this.encoding=encoding;this.body=body;this.connection=connection;
+  }
+  public void close()throws IOException{try{if(body!=null)body.close();}finally{if(connection!=null)connection.close();}}
+ }
+ private static final java.util.concurrent.locks.ReentrantLock DOWNLOAD=new java.util.concurrent.locks.ReentrantLock();
+ static String acquireExplicit(Context c,Model model,Transfer source,Cancellation cancel)throws Exception{
+  return acquireExplicit(c.getFilesDir(),model.filename,model.size,model.sha,source,cancel);
+ }
+ /** Same canonical directory used by V129 CPU and Nomic. No writes to memory DB. */
+ static String acquireExplicit(File root,String name,long size,String sha,Transfer source,Cancellation cancel)throws Exception{
+  if(!name.matches("qwen\\.gguf|nomic-v2\\.gguf")||size<4||size>600L*1048576||!sha.matches("[a-f0-9]{64}")||source==null||cancel==null)throw new IOException("invalid contract");
+  if(cancel.cancelled())throw new IOException("cancelled");
+  if(DOWNLOAD.isHeldByCurrentThread()||!DOWNLOAD.tryLock())throw new IOException("download_busy");
+  try{
+   File dir=folder(root),target=new File(dir,name),partial=new File(dir,name+".download"),lock=new File(dir,"acquisition.lock");
+   if(verified(target,size,sha))return "already_verified";
+   if(Files.isSymbolicLink(lock.toPath())||Files.isSymbolicLink(partial.toPath())||(partial.exists()&&!partial.isFile()))throw new IOException("invalid staging");
+   try(RandomAccessFile lf=new RandomAccessFile(lock,"rw")){
+    java.nio.channels.FileLock lease;
+    try{lease=lf.getChannel().tryLock();}catch(java.nio.channels.OverlappingFileLockException e){throw new IOException("download_busy",e);}
+    if(lease==null)throw new IOException("download_busy");
+    try(java.nio.channels.FileLock held=lease){
+     if(verified(target,size,sha))return "already_verified";
+     long offset=partial.length();
+     if(offset>size){Files.delete(partial.toPath());throw new IOException("partial_oversize");}
+     if(offset<size){
+      if(dir.getUsableSpace()<size-offset+128L*1048576)throw new IOException("disk_reserve");
+      try(Response r=source.open(offset)){
+       if(r==null||r.body==null||r.encoding!=null&&!r.encoding.equalsIgnoreCase("identity"))throw new IOException("invalid_response");
+       if(r.status==206){
+        if(!("bytes "+offset+"-"+(size-1)+"/"+size).equals(r.range))throw new IOException("invalid_range");
+       }else if(r.status==200){
+        if(r.range!=null&&!r.range.isEmpty())throw new IOException("unexpected_range");
+        offset=0;
+       }else throw new IOException("http_status");
+       if(r.length!=-1&&r.length!=size-offset)throw new IOException("invalid_length");
+       if(dir.getUsableSpace()<size-offset+128L*1048576||cancel.cancelled())throw new IOException("deferred");
+       try(RandomAccessFile out=new RandomAccessFile(partial,"rw")){
+        out.setLength(offset);out.seek(offset);long count=offset;byte[] b=new byte[65536];
+        try{
+         while(count<size){
+          if(cancel.cancelled())throw new IOException("cancelled");
+          int n=r.body.read(b,0,(int)Math.min(b.length,size-count));
+          if(n<=0)throw new IOException("interrupted");
+          out.write(b,0,n);count+=n;
+         }
+         if(r.body.read()!=-1){out.setLength(0);throw new IOException("oversize");}
+        }finally{out.getFD().sync();}
+       }
+      }
+     }
+     if(!verified(partial,size,sha)){Files.deleteIfExists(partial.toPath());throw new IOException("integrity");}
+     if(cancel.cancelled())throw new IOException("cancelled");
+     // Existing asset extraction and final promotion share this monitor.
+     synchronized(VerifiedModelStore.class){
+      if(verified(target,size,sha)){Files.deleteIfExists(partial.toPath());return "already_verified";}
+      Files.move(partial.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+     }
+     return "download_verified";
+    }
+   }
+  }finally{DOWNLOAD.unlock();}
  }
  static void certify(Context c)throws Exception{
   File folder=new File(c.getCacheDir(),"model-store-"+UUID.randomUUID());
