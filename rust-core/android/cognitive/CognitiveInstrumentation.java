@@ -297,6 +297,8 @@ public final class CognitiveInstrumentation extends Instrumentation {
                 throw new IllegalStateException("receipt "+status.get()+" "+data);
             if(!"blue".equals(new String(data.getByteArray("output"),java.nio.charset.StandardCharsets.UTF_8).trim().toLowerCase(java.util.Locale.ROOT).replaceFirst("\\.$","")))
                 throw new IllegalStateException("semantic color");
+            long[] observed=data.getLongArray("device_telemetry_v1");
+            if(observed!=null&&!MotorTelemetry.valid(observed))throw new IllegalStateException("invalid telemetry");
             DiagnosticBatchWire wire=new DiagnosticBatchWire(false,LocalIdentity.installation(c));
             wire.completed(0,data.getInt("monitor_samples"),data.getLongArray("metrics"),data.getByteArray("output"));
             eq(b.recordDiagnosticBatch(session,"lab-observation:ci-cpu-ingress",wire.snapshot()),0);

@@ -21,6 +21,7 @@ public class IsolatedInferenceService extends Service {
     private final Runnable retire = () -> android.os.Process.killProcess(android.os.Process.myPid());
     private boolean started;
     private boolean monitoring;
+    private final MotorTelemetry telemetry=new MotorTelemetry();
     private final AtomicInteger monitorSamples = new AtomicInteger();
     private InferenceResourcePolicy.Decision resourceDecision(boolean active) {
         BloodResources.Sample s = new BloodResources.Sample(this);
@@ -37,12 +38,15 @@ public class IsolatedInferenceService extends Service {
         @Override public void run() {
             if (!monitoring) return;
             try {
-                InferenceResourcePolicy.Decision decision = resourceDecision(true);
+                BloodResources.Sample sample=new BloodResources.Sample(IsolatedInferenceService.this);
+                InferenceResourcePolicy.Decision decision=InferenceResourcePolicy.evaluate(SystemClock.elapsedRealtime(),sample.time,
+                    sample.memory,sample.thermal,sample.battery,sample.plugged,sample.low,true);
                 if (decision != InferenceResourcePolicy.Decision.ALLOW) {
                     android.util.Log.w("TriadeH64", "resource_abort=" + decision);
                     retire.run();
                     return;
                 }
+                MotorTelemetryReader.observe(IsolatedInferenceService.this,telemetry,sample);
             } catch (RuntimeException failure) {
                 android.util.Log.w("TriadeH64", "resource_abort=telemetry_failure");
                 retire.run();
@@ -109,6 +113,13 @@ public class IsolatedInferenceService extends Service {
             }
             final Bundle data = result;
             main.post(() -> {
+                if(monitoring){
+                    try{
+                        MotorTelemetryReader.observe(IsolatedInferenceService.this,telemetry,new BloodResources.Sample(IsolatedInferenceService.this));
+                        long[] observed=telemetry.summary();
+                        if(observed!=null)data.putLongArray("device_telemetry_v1",observed);
+                    }catch(RuntimeException ignored){}
+                }
                 monitoring = false;
                 main.removeCallbacks(monitor);
                 data.putString("backend", backendName());

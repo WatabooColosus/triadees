@@ -61,6 +61,8 @@ final class DiagnosticReceiptClient {
                     long[] m=data.getLongArray("metrics");byte[] out=data.getByteArray("output");
                     if(m!=null)receipt.putLongArray("metrics",m.clone());
                     if(out!=null)receipt.putByteArray("output",out.clone());
+                    long[] telemetry=data.getLongArray("device_telemetry_v1");
+                    if(MotorTelemetry.valid(telemetry))receipt.putLongArray("device_telemetry_v1",telemetry.clone());
                     receipt.putBoolean("physical_attested",false);
                     receipt.putBoolean("route_approved",false);
                     finish("CORRELATED_LAB_RECEIPT",receipt);

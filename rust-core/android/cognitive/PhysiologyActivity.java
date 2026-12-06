@@ -267,12 +267,20 @@ public final class PhysiologyActivity extends Activity{
                     long[] metrics=receipt==null?null:receipt.getLongArray("metrics");
                     motorLabStatus.setText((batch.vulkan()?"Vulkan":"CPU")+" · "+batch.count()+"/12 · "+observed
                         +(metrics!=null&&"COMPLETED".equals(observed)?" · "+metrics[3]+" ms · RSS "+metrics[4]+" KiB":"")
-                        +" · observación no certificada");
+                        +" · observación no certificada"+describeMotorTelemetry(receipt));
                     render();
                 });
                 if(!started)motorLabStatus.setText("Ensayo no iniciado · recursos, motor o sesión insuficientes");
                 render();
             }).show();
+    }
+    private String describeMotorTelemetry(Bundle receipt){
+        long[] a=receipt==null?null:receipt.getLongArray("device_telemetry_v1");
+        if(!MotorTelemetry.valid(a))return "\nTelemetría del dispositivo: no disponible";
+        return "\nEstado térmico inicial/máx/final: "+a[4]+"/"+a[5]+"/"+a[6]+" · RAM libre mínima "+a[3]+" MiB"+
+            "\nTemperatura batería máx: "+(a[8]<0?"no disponible":(a[8]/10.0)+" °C")+
+            "\nEnergía restante consumida por dispositivo: "+(a[14]<0?"no disponible":a[14]+" nWh")+
+            " · no atribuible al motor";
     }
     private void reconcileMotorBatch(){
         if(!usable()||motorBatch==null||!motorBatch.canReconcile()||motorCommit)return;
