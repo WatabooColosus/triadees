@@ -1,0 +1,74 @@
+name: H13.1 existing runner ontology context convergence
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/h13-runner-ontology-context.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install existing runtime and build bounded ontology
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          python -m pip install -r requirements.txt
+          python -m pip check
+          rustc --edition=2021 -D warnings -C opt-level=2 labs/h7/ontology/ontology.rs -o /tmp/ontology
+      - name: Exercise actual TriadeRunner in isolated databases
+        run: |
+          set -euo pipefail
+          PYTHONPATH="$PWD:$PWD/labs/h7/ontology" python - <<'PY'
+          import json, sqlite3, tempfile
+          from pathlib import Path
+          from qualia_bridge import publish_fixture
+          from triade.core.runner import TriadeRunner
+
+          graph=b"IS_A VulkanWorker ComputeWorker e1\nIS_A ComputeWorker ResourceConsumer e2\nINSTANCE_OF worker7 VulkanWorker e3\nDISJOINT ComputeWorker StorageOnly e4\n"
+          packet={"schema":"TRIADE_ONTOLOGY_EVIDENCE_V1","query":{"individual":"worker7","class":"ResourceConsumer"},"status":"ENTAILED","proof":[{"id":"e3","relation":"INSTANCE_OF","subject":"worker7","object":"VulkanWorker"},{"id":"e1","relation":"IS_A","subject":"VulkanWorker","object":"ComputeWorker"},{"id":"e2","relation":"IS_A","subject":"ComputeWorker","object":"ResourceConsumer"}],"fixture_only":True,"external_truth_verified":False,"qualia_wired":False,"production":False}
+          expected="worker7 INSTANCE_OF ResourceConsumer"
+          with tempfile.TemporaryDirectory(prefix="h13-runner-") as d:
+              root=Path(d)
+              seeded=root/"seeded";seeded.mkdir()
+              initial=publish_fixture(packet,graph,"/tmp/ontology",seeded)
+              outputs={}
+              for label in ("control","seeded"):
+                  directory=root/label;directory.mkdir(exist_ok=True)
+                  db=directory/"qualia-ontology-lab.sqlite"
+                  runner=TriadeRunner(db_path=db,runs_dir=directory/"runs",use_ollama=False)
+                  result=runner.run("Verifica de forma prudente la continuidad del proyecto Atlas.",source="test",semantic_recall_enabled=False,propose_neurons=False)
+                  run=Path(result["run_path"])
+                  def artifact(name):
+                      return json.loads((run/name).read_text(encoding="utf-8"))
+                  plan=artifact("plan.json")
+                  integrity=artifact("integrity.json")
+                  assert integrity["closed"] is True
+                  assert integrity["central_model_provider"]=="template"
+                  assert integrity["central_model_ok"] is False
+                  assert (run/"CLOSED").exists()
+                  hypothesis=plan["qualia_hypothesis"]
+                  claims=[x["claim"] for x in hypothesis.get("top_hypotheses",[])]
+                  assert (expected in claims)==(label=="seeded"), (label,hypothesis)
+                  with sqlite3.connect(db) as conn:
+                      assert conn.execute("PRAGMA integrity_check").fetchone()==("ok",)
+                      if label=="seeded":
+                          assert conn.execute("SELECT status FROM qualia_central_packets WHERE experience_id=?",(initial["experience_id"],)).fetchall()==[("hypothesis",)]
+                          assert conn.execute("SELECT verification_status,promotion_status FROM qualia_storage_packets WHERE experience_id=?",(initial["experience_id"],)).fetchall()==[("unverified","candidate")]
+                  outputs[label]={"run_id":result["run_id"],"qualia_hypothesis":hypothesis,"model_provider":integrity["central_model_provider"],"model_ok":integrity["central_model_ok"],"closed":True}
+                  Path(f"evidence/{label}-plan-context.json").write_text(json.dumps(outputs[label],indent=2))
+              Path("evidence/result.json").write_text(json.dumps({"runner_context_convergence":"PASS","real_runner":True,"control_seeded_ablation":True,"ontology_claim_visible_in_plan":True,"stable_promotion":False,"native_model_connected_to_runner":False,"actual_neural_inference_in_runner":False,"android_runtime":False,"production":False},indent=2))
+          PY
+          (cd evidence && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-runner-ontology-context
+          path: evidence/
+          if-no-files-found: warn
