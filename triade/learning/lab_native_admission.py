@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -86,3 +87,31 @@ def run_serial_native_report(reporter: Any, value: int) -> tuple[bool, str]:
         return True, reporter(value)
     finally:
         _NATIVE_SLOT.release()
+
+
+def admit_from_canonical_probe(
+    *,
+    requested: bool,
+    working_set_mib: int,
+    effective_mode: str,
+    sample: dict[str, Any],
+) -> NativeAdmission:
+    """Respect the existing runtime ceiling and the actual cached sample age."""
+    if not requested:
+        return NativeAdmission(False, "symbolic_sufficient")
+    if effective_mode not in (
+        "light_background",
+        "balanced_background",
+        "full_local",
+        "full_local_guarded",
+    ):
+        return NativeAdmission(False, "runtime_mode_denied")
+    stamp = sample.get("sample_monotonic")
+    if not _finite_number(stamp):
+        return NativeAdmission(False, "stale_telemetry")
+    return admit_native_report(
+        sample=sample,
+        sample_age_seconds=time.monotonic() - stamp,
+        working_set_mib=working_set_mib,
+        requested=requested,
+    )
