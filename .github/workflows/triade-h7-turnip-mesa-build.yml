@@ -43,6 +43,7 @@ jobs:
           meson --version > "$E/meson-version.txt"
           python3 -m pip freeze > "$E/python-packages.txt"
       - name: Cross-build unmodified KGSL Vulkan driver
+        id: mesa-build
         run: |
           set -euo pipefail
           E="$PWD/target/mesa-evidence"
@@ -76,7 +77,38 @@ jobs:
           # Experimental compile-only compatibility: preserve narrowing warnings.
           # No binary admission until the two tu_cs.h conversions are reviewed.
           meson compile -C /tmp/triade-mesa-build -j 2 2>&1 | tee "$E/build.txt"
+      - name: Compare build and staged installation ELF (diagnostic only)
+        if: steps.mesa-build.outcome == 'success'
+        run: |
+          set -euo pipefail
+          E="$PWD/target/mesa-install-evidence"
+          mkdir -p "$E" /tmp/triade-mesa-install
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LIB=/tmp/triade-mesa-build/src/freedreno/vulkan/libvulkan_freedreno.so
+          "$NDK/llvm-readelf" -d "$LIB" > "$E/build-dynamic.txt"
+          meson install -C /tmp/triade-mesa-build --no-rebuild --destdir /tmp/triade-mesa-install 2>&1 | tee "$E/install.txt"
+          mapfile -t FOUND < <(find /tmp/triade-mesa-install -type f -name libvulkan_freedreno.so)
+          test "${#FOUND[@]}" -eq 1
+          INSTALLED="${FOUND[0]}"
+          "$NDK/llvm-readelf" -h -l -d -Ws "$INSTALLED" > "$E/installed-elf.txt"
+          "$NDK/llvm-readelf" -d "$INSTALLED" > "$E/installed-dynamic.txt"
+          sha256sum "$LIB" "$INSTALLED" > "$E/driver-hashes.txt"
+          python3 - "$E" <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          e=Path(sys.argv[1])
+          def parse(name):
+              text=(e/name).read_text()
+              return {'needed': sorted(re.findall(r'Shared library: \[([^\]]+)\]',text)),
+                      'search_path_tags': sorted(set(re.findall(r'\((RPATH|RUNPATH)\)',text)))}
+          before=parse('build-dynamic.txt')
+          after=parse('installed-dynamic.txt')
+          report={'build':before,'installed':after,'audit_only':True,'load_authorized':False,'physical':False}
+          (e/'comparison.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report))
+          PY
       - name: Inspect exact driver bytes without execution
+        if: always() && steps.mesa-build.outcome == 'success'
         run: |
           set -euo pipefail
           E="$PWD/target/mesa-evidence"
@@ -97,4 +129,10 @@ jobs:
         with:
           name: h7-mesa-build-audit-evidence
           path: target/mesa-evidence/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.mesa-build.outcome == 'success'
+        with:
+          name: h7-mesa-install-comparison-evidence
+          path: target/mesa-install-evidence/
           if-no-files-found: error
