@@ -110,12 +110,11 @@ def try_symbolic_response(
         if native_reporter is not None:
             from dataclasses import asdict
 
-            from triade.learning.lab_tool_output_gate import gate_tool_output
-
             from triade.learning.lab_native_admission import (
                 NativeAdmission,
                 run_serial_native_report,
             )
+            from triade.learning.lab_tool_output_gate import gate_tool_output
 
             raw = ""
             called = False
