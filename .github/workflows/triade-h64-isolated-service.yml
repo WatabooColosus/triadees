@@ -1,0 +1,89 @@
+name: H6.4 isolated CPU service Android fixture
+on:
+  push:
+    branches: [triade-h64-isolated-service-lab]
+    paths: ['rust-core/android/diagnostic/**','.github/workflows/triade-h64-isolated-service.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Build isolated JNI fixture APK
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358' 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          mkdir -p blood-lab/vendor/llama.cpp target/h64/{classes,dex,lib/x86_64}
+          git -C blood-lab/vendor/llama.cpp init -q
+          git -C blood-lab/vendor/llama.cpp fetch --depth=1 https://github.com/ggml-org/llama.cpp.git 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          git -C blood-lab/vendor/llama.cpp checkout --detach FETCH_HEAD
+          test "$(git -C blood-lab/vendor/llama.cpp rev-parse HEAD)" = 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          cmake -S blood-lab/native -B target/h64/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static
+          cmake --build target/h64/build --target triade_llama_bridge --parallel 2
+          cp target/h64/build/libtriade_llama_bridge.so target/h64/lib/x86_64/
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android29-clang++" -std=c++17 -O2 -shared -fPIC -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--no-undefined android/diagnostic/isolated_inference_receipt.cpp android/diagnostic/isolated_inference_jni.cpp -Ltarget/h64/lib/x86_64 -ltriade_llama_bridge -o target/h64/lib/x86_64/libtriade_isolated_inference.so
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          javac --release 8 -cp "$JAR" -d target/h64/classes android/diagnostic/{InferenceLease,IsolatedInferenceBridge,IsolatedInferenceService,IsolatedInferenceInstrumentation}.java android/cognitive/BloodResources.java
+          jar cf target/h64/classes.jar -C target/h64/classes .
+          "$BT/d8" --lib "$JAR" --min-api 29 --output target/h64/dex target/h64/classes.jar
+          "$BT/aapt2" link -I "$JAR" --manifest android/diagnostic/IsolatedInferenceManifest.xml -o target/h64/unsigned.apk
+          cd target/h64
+          zip -j unsigned.apk dex/classes.dex
+          zip -r unsigned.apk lib
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore lab.jks -storepass android -keypass android -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Ephemeral CI Fixture' -noprompt
+          "$BT/apksigner" sign --ks lab.jks --ks-pass pass:android --key-pass pass:android --out fixture.apk aligned.apk
+          "$BT/apksigner" verify fixture.apk
+      - name: Run isolated CPU service in Android emulator
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name h64 --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd h64 -memory 6144 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > target/h64/emulator.log 2>&1 &
+          trap 'adb logcat -d > target/h64/logcat.txt || true; adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb install target/h64/fixture.apk
+          P=co.wataboo.triade.h64fixture
+          for phase in busy missing; do
+            adb shell am force-stop "$P"
+            timeout 220 adb shell am instrument -w -r -e phase "$phase" "$P/co.wataboo.triade.cognitivelab.IsolatedInferenceInstrumentation" | tr -d '\r' | tee "target/h64/$phase.txt"
+            grep -Fx "H64_ISOLATED_SERVICE_PASS phase=$phase separate_process=true physical=false production=false" "target/h64/$phase.txt"
+            grep -Fx 'INSTRUMENTATION_CODE: -1' "target/h64/$phase.txt"
+          done
+          curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o target/h64/qwen.gguf
+          printf '%s  %s\n' 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db target/h64/qwen.gguf | sha256sum -c -
+          adb shell am force-stop "$P"
+          adb shell run-as "$P" mkdir -p files
+          adb shell -T "run-as $P sh -c 'cat > files/qwen.gguf'" < target/h64/qwen.gguf
+          adb shell svc wifi disable
+          adb shell svc data disable
+          timeout 220 adb shell am instrument -w -r -e phase cpu "$P/co.wataboo.triade.cognitivelab.IsolatedInferenceInstrumentation" | tr -d '\r' | tee target/h64/cpu.txt
+          grep -Fx 'H64_ISOLATED_SERVICE_PASS phase=cpu separate_process=true physical=false production=false' target/h64/cpu.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/h64/cpu.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h64-isolated-cpu-fixture-evidence
+          path: |
+            rust-core/target/h64/*.txt
+            rust-core/target/h64/emulator.log

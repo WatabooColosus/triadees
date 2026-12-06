@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="co.wataboo.triade.h64fixture">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+    <application android:label="Triade isolated inference fixture" android:debuggable="true" android:allowBackup="false" android:extractNativeLibs="true">
+        <service android:name="co.wataboo.triade.cognitivelab.IsolatedInferenceService" android:process=":isolated_cpu" android:exported="false"/>
+    </application>
+    <instrumentation android:name="co.wataboo.triade.cognitivelab.IsolatedInferenceInstrumentation" android:targetPackage="co.wataboo.triade.h64fixture" android:functionalTest="true"/>
+</manifest>
