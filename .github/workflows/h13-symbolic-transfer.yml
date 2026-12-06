@@ -1,0 +1,127 @@
+name: H13.15 verified symbolic transfer and native output comparison
+on:
+  push:
+    branches: [triade-h13-symbolic-transfer]
+    paths: ['.github/workflows/h13-symbolic-transfer.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify prior native measurements
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api "repos/$GH_REPO/actions/runs/47682366640" | jq -e '.conclusion=="success" and .head_sha=="1b0c77c7e2f94bcfe5887bf27c1e9df968c6476d"'
+          gh api "repos/$GH_REPO/actions/artifacts/16000734737/zip" > qwen.zip
+          echo '2937046afc6e292f9c7b2183ce41b98af15a44a60bb993ce98df589300e42c3f  qwen.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("qwen.zip") as z:
+              def get(name):
+                  files=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==name]
+                  assert len(files)==1 and files[0].file_size<2000000
+                  return z.read(files[0])
+              sums=dict((n.strip(),h) for h,n in (l.split(maxsplit=1) for l in get("SHA256SUMS").decode().splitlines()))
+              for name in ("result.json","measurements.json","curriculum.json"):
+                  data=get(name)
+                  assert hashlib.sha256(data).hexdigest()==sums[name]
+                  Path("evidence/qwen-"+name).write_bytes(data)
+              result=json.loads(get("result.json"))
+              assert result["schema_valid_count"]==17 and result["competence_gate_met"] is False
+          PY
+      - name: Evaluate governed retrieval and bounded rule application
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m pip check
+          PYTHONPATH="$PWD" python - <<'PY'
+          import ast,hashlib,json,re,sqlite3,tempfile
+          from pathlib import Path
+          from triade.core.bounded_arithmetic import evaluate_integer_expression
+          from triade.core.neuron_formation_pipeline import form_candidate
+          from triade.learning.knowledge_probe import build_transfer_probe
+          from triade.learning.retrieval import LearningRetriever
+          from triade.neurons.curriculum import admission_curriculum
+          records=[]
+          with tempfile.TemporaryDirectory(prefix="h13-symbolic-") as d:
+              root=Path(d)
+              source=root/"source.db"
+              with sqlite3.connect(source) as conn:
+                  conn.execute("CREATE TABLE records(units INTEGER,total INTEGER CHECK(total=(units*9+2)%41))")
+                  ddl=conn.execute("SELECT sql FROM sqlite_master WHERE name='records'").fetchone()[0]
+              observation=root/"observation.json"
+              observation.write_text(json.dumps({"database_ref":str(source),"table_name":"records","schema_observation":ddl}))
+              db=root/"fixture.db"
+              content="quantity: total=(units*9+2)%41. Observed constraint."
+              with sqlite3.connect(db) as conn:
+                  conn.execute("CREATE TABLE learning_queue(candidate_id TEXT,content TEXT,source_ref TEXT,verification_notes TEXT,domain TEXT,status TEXT,risk_level TEXT,confidence REAL,updated_at TEXT)")
+                  conn.execute("INSERT INTO learning_queue VALUES(?,?,?,?,?,?,?,?,?)",("fixture",content,str(observation),"{}","ledger_integrity","internally_checked","low",0.9,"2026-12-06"))
+              formed=form_candidate({"name":"Rule transfer fixture","mission":"Evaluar una regla aritmética verificable en casos independientes de entrenamiento y aplicación.","domain":"ledger_integrity"})
+              curriculum=admission_curriculum(db,"fixture",formed["creator_spec"])
+              original=json.loads(Path("evidence/qwen-curriculum.json").read_text())
+              assert curriculum["cases"]==original["cases"]
+              def execute(question, input_value, arm, run_id):
+                  retriever=LearningRetriever(db,allowed_states=frozenset() if arm!="treatment" else frozenset({"internally_checked"}))
+                  decision=retriever.retrieve_decision(question,run_id=run_id,only_candidate_ids={"fixture"})
+                  retriever.persist_decision(decision)
+                  result={"run_id":run_id,"arm":arm,"input_value":input_value,"injected_ids":decision.injected_ids,"passed":False,"status":"UNKNOWN"}
+                  if len(decision.matches)!=1:
+                      return result
+                  match=decision.matches[0]
+                  probe=build_transfer_probe(db,match.candidate_id,input_value)
+                  if probe is None or not probe.production_eligible:
+                      return {**result,"status":"SOURCE_UNVERIFIED"}
+                  assert hashlib.sha256(match.content.encode()).hexdigest()==match.content_hash
+                  # A narrow grammar extracts an expression from authorized data;
+                  # neither the expected value nor the test fixture's rule is passed in.
+                  expressions=re.findall(r"\\b[a-zA-Z_]\\w*\\s*=\\s*([a-zA-Z0-9_()+*%/\\s-]+)\\.",match.content)
+                  if len(expressions)!=1:
+                      return {**result,"status":"AMBIGUOUS"}
+                  expression=expressions[0].strip()
+                  names={n.id for n in ast.walk(ast.parse(expression,mode="eval")) if isinstance(n,ast.Name)}
+                  if len(names)!=1:
+                      return {**result,"status":"UNSUPPORTED"}
+                  value=evaluate_integer_expression(expression,{next(iter(names)):input_value})
+                  passed=str(value)==probe.expected and probe.evaluator(json.dumps({"expression":expression}))
+                  return {**result,"status":"VERIFIED" if passed else "MISMATCH","passed":passed,"value":value,"candidate_hash":match.content_hash,"causal_use":retriever.confirm_causal_use(decision,match.candidate_id,evaluator_confirmed=passed)}
+              for split,arms in (("training",("treatment",)),("held_out",("baseline","treatment","negative_control"))):
+                  for case in curriculum["cases"][split]:
+                      for arm in arms:
+                          result=execute(case["question"],case["input_value"],arm,f'{split}:{arm}:{case["input_value"]}')
+                          records.append({**result,"split":split,"case_id":case["case_id"]})
+              scores={arm:sum(x["passed"] for x in records if x["split"]=="held_out" and x["arm"]==arm)/5 for arm in ("baseline","treatment","negative_control")}
+              assert scores=={"baseline":0.0,"treatment":1.0,"negative_control":0.0},records
+              assert sum(x["passed"] for x in records if x["split"]=="training")==2
+              assert all(x["causal_use"] for x in records if x["arm"]=="treatment")
+              with sqlite3.connect(source) as conn:
+                  conn.execute("ALTER TABLE records ADD COLUMN extra INTEGER")
+              case=curriculum["cases"]["held_out"][0]
+              assert execute(case["question"],case["input_value"],"treatment","tampered-source")["status"]=="SOURCE_UNVERIFIED"
+              with sqlite3.connect(db) as conn:
+                  assert conn.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+                  assert conn.execute("SELECT COUNT(*) FROM learning_retrieval_decisions").fetchone()[0]==18
+              Path("evidence/symbolic-measurements.json").write_text(json.dumps(records,indent=2))
+              result={"symbolic_transfer":"PASS","native_held_out_scores":json.loads(Path("evidence/qwen-result.json").read_text())["held_out_scores"],"symbolic_held_out_scores":scores,"verified_source_required":True,"source_mutation_rejected":True,"native_inference_executed_here":False,"actual_admission_executed":False,"model_weights_changed":False,"activated":False,"production":False}
+              Path("evidence/result.json").write_text(json.dumps(result,indent=2))
+              print(json.dumps(result,indent=2))
+          PY
+          (cd evidence && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-symbolic-transfer
+          path: evidence/
+          if-no-files-found: warn
