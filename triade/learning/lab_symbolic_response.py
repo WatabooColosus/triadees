@@ -32,6 +32,7 @@ def try_symbolic_response(
     safety: Any,
     *,
     native_reporter: Any = None,
+    native_admission: Any = None,
 ) -> OutputPacket | None:
     """Abstain unless a live certified route and independently checked rule exist."""
     if (
@@ -111,13 +112,33 @@ def try_symbolic_response(
 
             from triade.learning.lab_tool_output_gate import gate_tool_output
 
+            from triade.learning.lab_native_admission import (
+                NativeAdmission,
+                run_serial_native_report,
+            )
+
             raw = ""
             called = False
-            try:
+            admission = NativeAdmission(False, "admission_unavailable")
+            execution = "not_admitted"
+
+            def report(value: int) -> str:
+                nonlocal called
                 called = True
-                raw = native_reporter(computed["value"])
-            except (OSError, ValueError, RuntimeError, TimeoutError):
-                pass
+                return native_reporter(value)
+
+            try:
+                if native_admission is not None:
+                    decision = native_admission()
+                    if isinstance(decision, NativeAdmission):
+                        admission = decision
+                if admission.allowed and route_is_current():
+                    admitted_slot, raw = run_serial_native_report(
+                        report, computed["value"]
+                    )
+                    execution = "completed" if admitted_slot else "slot_busy"
+            except (OSError, ValueError, RuntimeError, TimeoutError, TypeError):
+                execution = "report_failed"
             gated = gate_tool_output(raw, verified_value=computed["value"])
             # Do not publish a tool result if the route was revoked during inference.
             if not route_is_current():
@@ -125,6 +146,8 @@ def try_symbolic_response(
             native_trace = {
                 "symbolic_native_report": {
                     "reporter_called": called,
+                    "admission": asdict(admission),
+                    "execution": execution,
                     "decision": asdict(gated),
                     "authoritative_result_source": "independent_rule_oracle",
                 }
