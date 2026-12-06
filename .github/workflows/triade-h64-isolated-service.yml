@@ -38,7 +38,7 @@ jobs:
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android29-clang++" -std=c++17 -O2 -shared -fPIC -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--no-undefined android/diagnostic/isolated_inference_receipt.cpp android/diagnostic/isolated_inference_jni.cpp -Ltarget/h64/lib/x86_64 -ltriade_llama_bridge -o target/h64/lib/x86_64/libtriade_isolated_inference.so
           JAR="$ANDROID_HOME/platforms/android-35/android.jar"
           BT="$ANDROID_HOME/build-tools/35.0.0"
-          javac --release 8 -cp "$JAR" -d target/h64/classes android/diagnostic/{InferenceLease,IsolatedInferenceBridge,IsolatedInferenceService,IsolatedInferenceInstrumentation}.java android/cognitive/BloodResources.java
+          javac --release 8 -cp "$JAR" -d target/h64/classes android/diagnostic/{InferenceLease,InferenceResourcePolicy,IsolatedInferenceBridge,IsolatedInferenceService,IsolatedInferenceInstrumentation}.java android/cognitive/BloodResources.java
           jar cf target/h64/classes.jar -C target/h64/classes .
           "$BT/d8" --lib "$JAR" --min-api 29 --output target/h64/dex target/h64/classes.jar
           "$BT/aapt2" link -I "$JAR" --manifest android/diagnostic/IsolatedInferenceManifest.xml -o target/h64/unsigned.apk

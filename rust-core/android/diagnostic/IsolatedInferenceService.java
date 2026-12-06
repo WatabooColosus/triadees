@@ -11,13 +11,36 @@ public final class IsolatedInferenceService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable retire = () -> android.os.Process.killProcess(android.os.Process.myPid());
     private boolean started;
-    private boolean safe() {
+    private boolean monitoring;
+    private InferenceResourcePolicy.Decision resourceDecision(boolean active) {
         BloodResources.Sample s = new BloodResources.Sample(this);
-        long age = SystemClock.elapsedRealtime() - s.time;
-        return age >= 0 && age <= 5000 && !s.low && s.memory >= 2048
-            && s.thermal >= 0 && s.thermal <= 1 && s.battery >= 0 && s.battery <= 100
-            && (s.plugged == 1 || (s.plugged == 0 && s.battery >= 30));
+        return InferenceResourcePolicy.evaluate(SystemClock.elapsedRealtime(), s.time,
+            s.memory, s.thermal, s.battery, s.plugged, s.low, active);
     }
+    private boolean safe() {
+        return resourceDecision(false) == InferenceResourcePolicy.Decision.ALLOW;
+    }
+    // Main-loop watchdog is independent of the native generation thread.
+    // On a trip, kill this private process; never report completion or
+    // release the lease while the native model might still be resident.
+    private final Runnable monitor = new Runnable() {
+        @Override public void run() {
+            if (!monitoring) return;
+            try {
+                InferenceResourcePolicy.Decision decision = resourceDecision(true);
+                if (decision != InferenceResourcePolicy.Decision.ALLOW) {
+                    android.util.Log.w("TriadeH64", "resource_abort=" + decision);
+                    retire.run();
+                    return;
+                }
+            } catch (RuntimeException failure) {
+                android.util.Log.w("TriadeH64", "resource_abort=telemetry_failure");
+                retire.run();
+                return;
+            }
+            main.postDelayed(this, 1000);
+        }
+    };
     private Bundle runCase(int testCase) throws Exception {
         Bundle result = new Bundle();
         result.putString("status", "BLOCKED");
@@ -32,6 +55,7 @@ public final class IsolatedInferenceService extends Service {
                 result.putString("status", "MODEL_UNVERIFIED"); return result;
             }
             if (!safe()) { result.putString("status", "RESOURCE_GATE"); return result; }
+            main.post(() -> { monitoring = true; main.post(monitor); });
             System.loadLibrary("triade_isolated_inference");
             long[] metrics = new long[6];
             byte[] output = IsolatedInferenceBridge.runCpuCase(
@@ -62,6 +86,8 @@ public final class IsolatedInferenceService extends Service {
             }
             final Bundle data = result;
             main.post(() -> {
+                monitoring = false;
+                main.removeCallbacks(monitor);
                 data.putInt("pid", android.os.Process.myPid());
                 data.putBoolean("physical_attested", false);
                 data.putBoolean("route_approved", false);

@@ -1,0 +1,26 @@
+name: H6.4 resource watchdog policy
+on:
+  push:
+    branches: [triade-h64-resource-watchdog-lab]
+    paths: ['rust-core/android/diagnostic/**','.github/workflows/triade-h64-resource-watchdog.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Resource admission and runtime thresholds
+        working-directory: rust-core/android/diagnostic
+        run: |
+          set -euo pipefail
+          javac --release 8 -d /tmp/h64-resources InferenceResourcePolicy.java InferenceResourcePolicyTest.java
+          java -cp /tmp/h64-resources co.wataboo.triade.cognitivelab.InferenceResourcePolicyTest
