@@ -24,9 +24,7 @@ class NativeAdmission:
 
 def _finite_number(value: Any) -> bool:
     return (
-        type(value) in (int, float)
-        and -1e12 <= value <= 1e12
-        and math.isfinite(value)
+        type(value) in (int, float) and -1e12 <= value <= 1e12 and math.isfinite(value)
     )
 
 
