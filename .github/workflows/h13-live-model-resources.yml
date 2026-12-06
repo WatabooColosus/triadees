@@ -1,0 +1,91 @@
+name: H13.50 Android acquisition resource telemetry
+on:
+  push:
+    branches: [triade-h13-android-runtime-readiness]
+    paths: ['.github/workflows/h13-live-model-resources.yml','android-os-google-auth/NativeModelResources.java']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resource-monitor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v4
+      - name: Test resource changes during actual transfer
+        run: |
+          set -euo pipefail
+          mkdir classes evidence
+          cat > /tmp/MonitorTest.java <<'JAVA'
+          package co.wataboo.triade;
+          import java.io.*;
+          import java.nio.file.*;
+          import java.security.MessageDigest;
+          import java.util.concurrent.atomic.AtomicInteger;
+          public class MonitorTest {
+              static final byte[] GOOD={71,71,85,70,1,2,3,4};
+              static String hash()throws Exception{
+                  StringBuilder b=new StringBuilder();
+                  for(byte x:MessageDigest.getInstance("SHA-256").digest(GOOD))b.append(String.format("%02x",x&255));
+                  return b.toString();
+              }
+              static NativeModelLifecycle.Sample sample(int thermal,boolean valid){
+                  return new NativeModelLifecycle.Sample(0,1000000000,2048,80,thermal,false,false,valid);
+              }
+              static class SlowStream extends ByteArrayInputStream{
+                  boolean delayed;
+                  SlowStream(){super(GOOD);}
+                  @Override public synchronized int read(byte[] b,int off,int len){
+                      if(!delayed){
+                          delayed=true;
+                          try{Thread.sleep(1200);}catch(InterruptedException e){Thread.currentThread().interrupt();return -1;}
+                      }
+                      return super.read(b,off,Math.min(len,4));
+                  }
+              }
+              static void check(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
+              static void runCase(String expected,int mode)throws Exception{
+                  Path dir=Files.createTempDirectory("model-monitor");
+                  NativeModelStore store=new NativeModelStore(dir.toFile(),8,hash());
+                  NativeModelLifecycle life=new NativeModelLifecycle(store);
+                  AtomicInteger calls=new AtomicInteger();
+                  NativeModelLifecycle.Outcome o=life.request(NativeModelStore.MODEL_ID,true,false,()->{
+                      if(calls.incrementAndGet()<=2)return sample(0,true);
+                      if(mode==2)throw new IOException("sensor");
+                      return sample(mode==0?1:0,mode!=1);
+                  },offset->new NativeModelStore.DownloadResponse(200,8,null,"identity",new SlowStream(),null),()->false);
+                  check(o.state.equals("deferred")&&o.reason.equals(expected),"defer "+o.reason);
+                  check(!o.inferenceAuthorized&&!store.verified(),"unauthorized model");
+                  check(Files.size(dir.resolve("native-models/qwen.download"))==4,"preserve partial");
+                  NativeModelLifecycle.Outcome recovered=life.request(NativeModelStore.MODEL_ID,true,false,()->sample(0,true),offset->{
+                      check(offset==4,"resume offset");
+                      return new NativeModelStore.DownloadResponse(206,4,"bytes 4-7/8","identity",new ByteArrayInputStream(new byte[]{1,2,3,4}),null);
+                  },()->false);
+                  check(recovered.state.equals("stored_verified")&&store.verified()&&!recovered.inferenceAuthorized,"recovery");
+              }
+              public static void main(String[] args)throws Exception{
+                  runCase("thermal_denied",0);
+                  runCase("network_not_validated",1);
+                  runCase("telemetry_unavailable",2);
+                  System.out.println("PASS: thermal, network and missing telemetry stop active transfer; 3/3 verified resumptions");
+              }
+          }
+          JAVA
+          javac -d classes android-os-google-auth/NativeModelStore.java android-os-google-auth/NativeModelLifecycle.java /tmp/MonitorTest.java
+          java -cp classes co.wataboo.triade.MonitorTest | tee evidence/tests.txt
+      - name: Compile Android sensor adapter
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-34'
+          JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          javac -source 8 -target 8 -Xlint:-options -cp "$JAR" -d classes android-os-google-auth/NativeModelStore.java android-os-google-auth/NativeModelLifecycle.java android-os-google-auth/NativeModelResources.java android-os-google-auth/NativeModelHttps.java
+          cp android-os-google-auth/NativeModel{Store,Lifecycle,Resources,Https}.java evidence/
+          printf '%s\n' '{"active_transfer_fixture_tests":"PASS","android_sensor_adapter_compiled":true,"physical_sensors_tested":false,"permission_manifest_verified":false,"pulse_wired":false,"ui_wired":false,"live_network":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum *.java tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-live-model-resources
+          path: evidence/
+          if-no-files-found: warn
