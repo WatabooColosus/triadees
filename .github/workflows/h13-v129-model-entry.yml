@@ -1,0 +1,62 @@
+name: H13.66 V129 authenticated dual-model entrypoint
+on:
+  push:
+    branches: [triade-h13-v129-convergence]
+    paths: ['.github/workflows/h13-v129-model-entry.yml','android-os-google-auth/bootstrap.sh','android-os-profiles/profile-ui.jsx']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Validate actual decoded generator and preserved profile UI
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          bash -n android-os-google-auth/bootstrap.sh
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          s=Path("android-os-google-auth/bootstrap.sh").read_text()
+          blocks=[chunk.split("\nPY\n",1)[0] for chunk in s.split("<<'PY'\n")[1:]]
+          assert len(blocks)==3
+          trees=[ast.parse(x) for x in blocks]
+          decoded=[n.value for n in ast.walk(trees[-1]) if isinstance(n,ast.Constant) and isinstance(n.value,str)]
+          def unique(fragment):
+              a=[v for v in decoded if fragment in v]
+              assert len(a)==1,fragment
+              return a[0]
+          auth=unique('if("modelAcquire:qwen".equals(action))')
+          assert auth.index('if(localToken.isEmpty()')<auth.index('if("modelAcquire:qwen".equals(action))')
+          assert 'if("modelAcquire:nomic".equals(action))' in auth
+          assert 'if("modelAcquire:cancel".equals(action))' in auth
+          method=unique('private void requestModel(String id)')
+          assert 'setPositiveButton("Autorizar"' in method
+          assert 'session.equals(localToken)' in method and 'modelBusy.compareAndSet(false,true)' in method
+          assert 'ModelAcquisition.acquire(getApplicationContext(),id,true' in method
+          assert 'modelCancelled||closed||!ResidentOverlay.appVisible||!session.equals(localToken)' in method
+          assert 'onStop(){modelCancelled=true' in unique('onStop(){modelCancelled=true')
+          assert 'Monitor.revokeBodega()' in unique('if("localLogout".equals(op)){modelCancelled=true')
+          state=unique('j.put("modelAcquisitionBusy"')
+          assert '\\n' not in state
+          ui=Path("android-os-profiles/profile-ui.jsx").read_text()
+          for token in ("action('modelAcquire:qwen')","action('modelAcquire:nomic')","action('modelAcquire:cancel')","s.modelAcquisitionNotice","memory.auto","model.test","Ver prueba Nomic","localSend"):
+              assert token in ui,token
+          print("PASS: decoded Java entrypoint contracts, native consent, exact catalog, lifecycle cancellation, resident profile UI retained")
+          Path("evidence/result.json").write_text('{"decoded_contract":"PASS","authenticated_entrypoint_source":true,"dual_model_ui_source":true,"full_apk_build":false,"live_network":false,"physical_test":false,"production":false}\n')
+          PY
+          (cd evidence && sha256sum result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-v129-model-entry
+          path: evidence/
+          if-no-files-found: warn
