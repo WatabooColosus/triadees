@@ -1,0 +1,186 @@
+name: H13.13 Qwen 0.5B native structured transfer and resource measurement
+on:
+  push:
+    branches: [triade-h13-qwen-lab]
+    paths: ['.github/workflows/h13-qwen-learning.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  hybrid:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify certified generation artifact and build real worker
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api "repos/$GH_REPO/actions/runs/47677586830" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/runs/47678941767" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/artifacts/15998204964/zip" > generation.zip
+          echo '537633eeb3bbe8ae3a1d8cd96d6644080dc5c652dee6dcecbe2813900f83ebf7  generation.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("generation.zip") as z:
+              def get(n):
+                  files=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==n]
+                  assert len(files)==1 and files[0].file_size<2000000
+                  return z.read(files[0])
+              assert json.loads(get("result.json"))["real_text_generation"]=="PASS"
+              sums=dict((n.strip(),h) for h,n in (l.split(maxsplit=1) for l in get("SHA256SUMS").decode().splitlines()))
+              data=get("generate.cpp")
+              assert hashlib.sha256(data).hexdigest()==sums["generate.cpp"]
+              Path("evidence/generate.cpp").write_bytes(data)
+              Path("evidence/upstream-commit.txt").write_bytes(get("upstream-commit.txt"))
+          PY
+          git init llama
+          git -C llama remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C llama fetch --depth=1 origin refs/tags/b7944
+          git -C llama checkout --detach FETCH_HEAD
+          test "$(git -C llama rev-parse HEAD)" = "$(cat evidence/upstream-commit.txt)"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("evidence/generate.cpp")
+          s=p.read_text()
+          for old,new in [
+              ("std::strlen(argv[2])>512","std::strlen(argv[2])>8192"),
+              ("limit>32","limit>128"),
+              ("cp.n_ctx=256;cp.n_batch=128;","cp.n_ctx=2048;cp.n_batch=2048;"),
+              ("std::vector<llama_token> tokens(128);","std::vector<llama_token> tokens(1920);"),
+              ("n>128","n>1920"),
+          ]:
+              assert s.count(old)==1,old
+              s=s.replace(old,new)
+          # Fixed diagnostic schema: arbitrary bounded expression or null.
+          # The grammar does not contain the task's rule or expected answer.
+          old="auto *sampler=llama_sampler_init_greedy();"
+          new=r'''auto *sampler=llama_sampler_chain_init(llama_sampler_chain_default_params());
+              const char *grammar=R"GBNF(root ::= ws "{" ws "\"expression\"" ws ":" ws value ws "}" ws
+          value ::= "null" | "\"" [a-zA-Z0-9_()+*% /-]+ "\""
+          ws ::= [ \t\n\r]*
+          )GBNF";
+              auto *constraint=llama_sampler_init_grammar(vocab,grammar,"root");
+              if(!constraint)return 11;
+              llama_sampler_chain_add(sampler,constraint);
+              llama_sampler_chain_add(sampler,llama_sampler_init_greedy());'''
+          assert s.count(old)==1
+          s=s.replace(old,new)
+          # 256 output tokens with a 2048-token context; preserve input space.
+          s=s.replace("limit>128","limit>256").replace("tokens(1920)","tokens(1792)").replace("n>1920","n>1792")
+          # The official Qwen ChatML template uses recognized special tokens.
+          assert s.count("tokens.size(),true,false")==1
+          s=s.replace("tokens.size(),true,false","tokens.size(),false,true")
+          Path("evidence/generate-extended.cpp").write_text(s)
+          PY
+          cp evidence/generate-extended.cpp llama/triade-generate.cpp
+          printf '\nadd_executable(triade-generate triade-generate.cpp)\ntarget_link_libraries(triade-generate PRIVATE llama)\n' >> llama/CMakeLists.txt
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 300 --max-filesize 550000000 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf -o qwen.gguf
+          echo '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  qwen.gguf' | sha256sum -c
+          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=OFF
+          cmake --build build --target triade-generate -j 2
+          mapfile -t workers < <(find build -type f -name triade-generate -executable)
+          test "${#workers[@]}" -eq 1
+          cp "${workers[0]}" /tmp/triade-generate
+      - name: Evaluate grammar conformance separately from knowledge transfer
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m pip check
+          PYTHONPATH="$PWD" python - <<'PY'
+          import ast,hashlib,json,re,sqlite3,subprocess,tempfile,time
+          from pathlib import Path
+          from triade.neurons.curriculum import admission_curriculum
+          from triade.learning.knowledge_probe import build_transfer_probe
+          from triade.core.neuron_formation_pipeline import form_candidate
+          worker=Path("/tmp/triade-generate")
+          model=Path("qwen.gguf").resolve()
+          with model.open("rb") as handle:
+              model_hash=hashlib.file_digest(handle,"sha256").hexdigest()
+          assert model_hash=="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+          worker_hash=hashlib.sha256(worker.read_bytes()).hexdigest()
+          rule="(units*9+2)%41"
+          with tempfile.TemporaryDirectory(prefix="h13-transfer-") as d:
+              root=Path(d)
+              source=root/"source.db"
+              with sqlite3.connect(source) as conn:
+                  conn.execute("CREATE TABLE records(units INTEGER,total INTEGER CHECK(total=(units*9+2)%41))")
+                  ddl=conn.execute("SELECT sql FROM sqlite_master WHERE name='records'").fetchone()[0]
+              observation=root/"observation.json"
+              observation.write_text(json.dumps({"database_ref":str(source),"table_name":"records","schema_observation":ddl}))
+              db=root/"fixture.db"
+              with sqlite3.connect(db) as conn:
+                  conn.execute("CREATE TABLE learning_queue(candidate_id TEXT,content TEXT,source_ref TEXT,verification_notes TEXT)")
+                  conn.execute("INSERT INTO learning_queue VALUES(?,?,?,?)",("fixture","quantity: total="+rule+". Observed constraint.",str(observation),"{}"))
+              formed=form_candidate({"name":"Rule transfer fixture","mission":"Evaluar una regla aritmética verificable en casos independientes de entrenamiento y aplicación.","domain":"ledger_integrity"})
+              assert formed["competence_certified"] is False
+              curriculum=admission_curriculum(db,"fixture",formed["creator_spec"])
+              assert len(curriculum["cases"]["training"])==2 and len(curriculum["cases"]["held_out"])==5
+              assert not ({x["input_value"] for x in curriculum["cases"]["training"]}&{x["input_value"] for x in curriculum["cases"]["held_out"]})
+              # A strict structural guard prevents guessing a case-specific constant.
+              target=ast.dump(ast.parse(rule,mode="eval"),include_attributes=False)
+              records=[]
+              for split,arms in (("training",("treatment",)),("held_out",("baseline","treatment","negative_control"))):
+                  for case in curriculum["cases"][split]:
+                      probe=build_transfer_probe(db,"fixture",case["input_value"])
+                      assert probe is not None and probe.production_eligible
+                      assert rule not in probe.question
+                      for arm in arms:
+                          context={"baseline":"","treatment":"Observed rule: total="+rule+".","negative_control":"Unrelated fact: records have two columns."}[arm]
+                          prompt="<|im_start|>system\n"+(probe.system or "")+"<|im_end|>\n<|im_start|>user\n"+context+"\n"+probe.question+"<|im_end|>\n<|im_start|>assistant\n"
+                          assert 0<len(prompt.encode())<=8192
+                          tick=time.monotonic()
+                          rss_file=root/"rss.txt"
+                          out=subprocess.run(["/usr/bin/time","-f","%M","-o",str(rss_file),str(worker),str(model),prompt,"256"],capture_output=True,check=True,timeout=90)
+                          peak_rss_kib=int(rss_file.read_text().strip())
+                          assert peak_rss_kib>0
+                          assert len(out.stdout)<=540000
+                          lines=out.stdout.decode("ascii").splitlines()
+                          assert lines[0]=="TRIADE_GENERATION_V1" and 1<=len(lines)-2<=256
+                          assert lines[-1]==f"END {len(lines)-2}"
+                          pieces=[]
+                          for line in lines[1:-1]:
+                              m=re.fullmatch(r"TOKEN ([0-9]{1,10}) (-|[0-9a-f]{2,2048})",line)
+                              assert m and int(m[1])<=4294967295
+                              pieces.append(b"" if m[2]=="-" else bytes.fromhex(m[2]))
+                          raw=b"".join(pieces)
+                          text=raw.decode("utf-8",errors="replace")
+                          passed=False
+                          schema_valid=False
+                          try:
+                              obj=json.loads(raw.decode("utf-8"))
+                              schema_valid=isinstance(obj,dict) and set(obj)=={"expression"} and (obj["expression"] is None or isinstance(obj["expression"],str))
+                              if schema_valid and isinstance(obj["expression"],str):
+                                  expr=ast.dump(ast.parse(obj["expression"],mode="eval"),include_attributes=False)
+                                  passed=expr==target and probe.evaluator(text)
+                          except (ValueError,SyntaxError,TypeError,RecursionError):
+                              pass
+                          records.append({"split":split,"arm":arm,"case_id":case["case_id"],"input":case["input_value"],"passed":passed,"schema_valid":schema_valid,"output":text,"prompt_sha256":hashlib.sha256(prompt.encode()).hexdigest(),"seconds":time.monotonic()-tick,"worker_peak_rss_kib":peak_rss_kib,"generated_tokens":len(pieces)})
+              scores={arm:sum(x["passed"] for x in records if x["split"]=="held_out" and x["arm"]==arm)/5 for arm in ("baseline","treatment","negative_control")}
+              training=sum(x["passed"] for x in records if x["split"]=="training")
+              assert len(records)==17
+              schema_count=sum(x["schema_valid"] for x in records)
+              with model.open("rb") as handle:
+                  assert hashlib.file_digest(handle,"sha256").hexdigest()==model_hash
+              assert hashlib.sha256(worker.read_bytes()).hexdigest()==worker_hash
+              measured=training==2 and scores["treatment"]>=curriculum["success_rate_min"] and scores["treatment"]>max(scores["baseline"],scores["negative_control"]) and not any(b["passed"] and not next(t["passed"] for t in records if t["split"]=="held_out" and t["arm"]=="treatment" and t["case_id"]==b["case_id"]) for b in records if b["split"]=="held_out" and b["arm"]=="baseline")
+              Path("evidence/curriculum.json").write_text(json.dumps(curriculum,indent=2))
+              Path("evidence/measurements.json").write_text(json.dumps(records,indent=2))
+              Path("evidence/result.json").write_text(json.dumps({"benchmark_executed":True,"model":"Qwen2.5-0.5B-Instruct-Q4_K_M","model_revision":"9217f5db79a29953eb74d5343926648285ec7e67","model_file_bytes":model.stat().st_size,"worker_peak_rss_kib":max(x["worker_peak_rss_kib"] for x in records),"total_generation_seconds":sum(x["seconds"] for x in records),"physical_android_verified":False,"schema_valid_count":schema_count,"schema_total":17,"schema_gate_met":schema_count==17,"grammar_answer_embedded":False,"training_passed":training,"training_total":2,"held_out_scores":scores,"competence_gate_met":measured,"competence_certified":False,"activated":False,"model_weights_changed":False,"model_sha256":model_hash,"worker_sha256":worker_hash,"actual_gguf_calls":len(records),"scope":"isolated_diagnostic_context_transfer","domain_admission_executed":False,"production":False},indent=2))
+              print(Path("evidence/result.json").read_text())
+          PY
+          (cd evidence && sha256sum generate.cpp generate-extended.cpp curriculum.json measurements.json result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-qwen-learning-measurements
+          path: evidence/
+          if-no-files-found: warn
