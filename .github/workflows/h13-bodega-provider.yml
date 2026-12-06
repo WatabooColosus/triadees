@@ -1,0 +1,102 @@
+name: H13.54 Bodega-first existing JNI provider
+on:
+  push:
+    branches: [triade-h13-android-runtime-readiness]
+    paths: ['.github/workflows/h13-bodega-provider.yml','android-os-google-auth/NativeModelResolver.java']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v4
+      - name: Exercise resolver with real files
+        run: |
+          set -euo pipefail
+          mkdir classes evidence
+          cat > /tmp/ResolverTest.java <<'JAVA'
+          package co.wataboo.triade.standalone;
+          import java.io.*;
+          import java.nio.file.*;
+          import java.security.MessageDigest;
+          public class ResolverTest {
+              static int count=0;
+              static void check(boolean b){if(!b)throw new AssertionError("case "+count);count++;}
+              static String sha(byte[] b)throws Exception{
+                  StringBuilder s=new StringBuilder();
+                  for(byte v:MessageDigest.getInstance("SHA-256").digest(b))s.append(String.format("%02x",v&255));
+                  return s.toString();
+              }
+              public static void main(String[] args)throws Exception{
+                  byte[] good={71,71,85,70,1,2,3,4};String digest=sha(good);
+                  Path root=Files.createTempDirectory("resolver");
+                  Path dir=root.resolve("native-models"),file=dir.resolve("qwen.gguf");
+                  check(NativeModelResolver.verifiedBodega(root.toFile(),8,digest)==null);
+                  Files.createDirectory(dir);
+                  Files.write(dir.resolve("qwen.download"),good);
+                  check(NativeModelResolver.verifiedBodega(root.toFile(),8,digest)==null);
+                  Files.write(file,good);
+                  check(file.toFile().equals(NativeModelResolver.verifiedBodega(root.toFile(),8,digest)));
+                  check("bodega_verified".equals(NativeModelResolver.storageSource(root.toFile(),file.toFile())));
+                  check("legacy_private_cache".equals(NativeModelResolver.storageSource(root.toFile(),root.resolve("models/qwen.gguf").toFile())));
+                  Files.write(file,new byte[8]);
+                  check(NativeModelResolver.verifiedBodega(root.toFile(),8,digest)==null);
+                  check(NativeModelResolver.verifiedBodega(root.toFile(),8,sha(new byte[8]))==null);
+                  Files.write(file,new byte[9]);
+                  check(NativeModelResolver.verifiedBodega(root.toFile(),8,digest)==null);
+                  Files.delete(file);Path other=root.resolve("other.gguf");Files.write(other,good);
+                  Files.createSymbolicLink(file,other);
+                  check(NativeModelResolver.verifiedBodega(root.toFile(),8,digest)==null);
+                  check(java.util.Arrays.equals(Files.readAllBytes(other),good));
+                  Files.delete(file);Files.delete(dir.resolve("qwen.download"));Files.delete(dir);
+                  Path otherDir=Files.createDirectory(root.resolve("other"));
+                  Files.write(otherDir.resolve("qwen.gguf"),good);
+                  Files.createSymbolicLink(dir,otherDir);
+                  check(NativeModelResolver.verifiedBodega(root.toFile(),8,digest)==null);
+                  check(count==11);System.out.println("11/11 resolver assertions");
+              }
+          }
+          JAVA
+          javac -d classes android-os-google-auth/NativeModelResolver.java /tmp/ResolverTest.java
+          java -cp classes co.wataboo.triade.standalone.ResolverTest | tee evidence/tests.txt
+      - name: Apply actual provider patch and compile generated JNI bridge
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-34'
+          python - <<'PY'
+          import ast,re
+          from pathlib import Path
+          upstream=Path("android-standalone/inference-bootstrap.sh").read_text()
+          m=re.search(r"cat > app/src/main/java/co/wataboo/triade/standalone/NativeInference.java <<'EOF'\n(.*?)\nEOF",upstream,re.S)
+          assert m
+          path=Path("generated/NativeInference.java");path.parent.mkdir();s=m[1]
+          for script in ("android-os-bridge/bootstrap.sh","android-os-google-auth/bootstrap.sh"):
+              text=Path(script).read_text()
+              for block in text.split("<<'PY'\n")[1:]:
+                  tree=ast.parse(block.split("\nPY\n",1)[0])
+                  for node in tree.body:
+                      if not isinstance(node,ast.Expr) or not isinstance(node.value,ast.Call):continue
+                      call=node.value
+                      if not isinstance(call.func,ast.Name) or call.func.id!="edit" or len(call.args)!=2:continue
+                      if not isinstance(call.args[0],ast.Constant) or not str(call.args[0].value).endswith("/standalone/NativeInference.java"):continue
+                      for old,new in ast.literal_eval(call.args[1]):
+                          assert s.count(old)==1,old
+                          s=s.replace(old,new,1)
+          assert "NativeModelResolver.verifiedBodega" in s and "Resource governor blocked inference" in s
+          assert 'getAssets().open("qwen.gguf")' in s and 'model_storage' in s
+          path.write_text(s)
+          PY
+          JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          javac -source 8 -target 8 -Xlint:-options -cp "$JAR" -d classes generated/NativeInference.java android-os-google-auth/NativeModelResolver.java
+          cp generated/NativeInference.java android-os-google-auth/NativeModelResolver.java evidence/
+          printf '%s\n' '{"resolver_fixture_tests":"PASS","generated_actual_provider_sdk_compile":"PASS","legacy_fallback_retained":true,"bodega_preferred":true,"actual_model_inference_tested":false,"physical_test":false,"full_apk_build":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum *.java tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-bodega-provider
+          path: evidence/
+          if-no-files-found: warn

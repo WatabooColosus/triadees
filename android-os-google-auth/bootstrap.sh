@@ -37,6 +37,7 @@ for source in NativeModelStore NativeModelLifecycle NativeModelResources NativeM
  cp "../android-os-google-auth/$source.java" "app/src/main/java/co/wataboo/triade/$source.java"
 done
 cp ../android-os-google-auth/DocumentInbox.java app/src/main/java/co/wataboo/triade/DocumentInbox.java
+cp ../android-os-google-auth/NativeModelResolver.java app/src/main/java/co/wataboo/triade/standalone/NativeModelResolver.java
 python3 - <<'PY'
 from pathlib import Path
 def edit(p, replacements):
@@ -298,6 +299,12 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
       AdminSessionVault.clear(MainActivity.this);
      }
      result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();'''),
+])
+edit("app/src/main/java/co/wataboo/triade/standalone/NativeInference.java",[
+    (' private static File model(Context c)throws Exception{',''' private static File model(Context c)throws Exception{
+  File acquired=NativeModelResolver.verifiedBodega(c.getFilesDir());
+  if(acquired!=null)return acquired;'''),
+    ('.put("model_sha256",SHA).put("cpu_threads",2)', '.put("model_sha256",SHA).put("model_storage",NativeModelResolver.storageSource(c.getFilesDir(),file)).put("cpu_threads",2)'),
 ])
 p=Path("ui.jsx")
 s=p.read_text()
