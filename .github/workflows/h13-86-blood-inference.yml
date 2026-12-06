@@ -68,7 +68,8 @@ jobs:
           set -euo pipefail
           curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf -o qwen.gguf
           printf '%s  %s\n' 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db qwen.gguf | sha256sum -c -
-          if unzip -Z1 fixture.apk | grep -i '\.gguf
+          if unzip -Z1 fixture.apk | grep -i '\.gguf$'; then exit 1; fi
+      - name: Enable emulator acceleration
         run: |
           test -e /dev/kvm
           sudo chmod 666 /dev/kvm
@@ -87,26 +88,5 @@ jobs:
         if: always()
         with:
           name: h13-86-blood-inference-evidence
-          path: evidence/
-          if-no-files-found: warn
-; then exit 1; fi
-      - name: Enable emulator acceleration
-        run: |
-          test -e /dev/kvm
-          sudo chmod 666 /dev/kvm
-      - name: Execute resident service lifecycle and interruption recovery
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          profile: pixel_6
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          disable-animations: true
-          script: bash rust-core/android/h1386/check.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: h13-85-resident-service-evidence
           path: evidence/
           if-no-files-found: warn
