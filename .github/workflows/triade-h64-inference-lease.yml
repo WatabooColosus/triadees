@@ -1,0 +1,28 @@
+name: H6.4 cross process inference lease
+on:
+  push:
+    branches: [triade-rust-physical-evidence-h64]
+    paths:
+      - 'rust-core/android/diagnostic/InferenceLease*.java'
+      - '.github/workflows/triade-h64-inference-lease.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lease-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Kernel exclusion and owner death
+        working-directory: rust-core/android/diagnostic
+        run: |
+          set -euo pipefail
+          javac --release 8 -d /tmp/triade-lease InferenceLease.java InferenceLeaseTest.java
+          timeout 30 java -cp /tmp/triade-lease co.wataboo.triade.cognitivelab.InferenceLeaseTest
