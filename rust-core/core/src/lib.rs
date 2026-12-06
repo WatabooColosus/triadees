@@ -20,6 +20,7 @@ pub mod hypothalamus;
 pub mod hybrid;
 pub mod lease;
 pub mod model_router;
+pub mod npu_contract;
 pub mod ontology;
 pub mod ontology_qualia;
 pub mod packet;
