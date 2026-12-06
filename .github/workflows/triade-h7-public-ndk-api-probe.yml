@@ -1,0 +1,76 @@
+name: H7.3F.8 public NDK API compile-link probe
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['.github/workflows/triade-h7-public-ndk-api-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Compile candidate API references without driver or device access
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sdkmanager "ndk;28.2.13676358"
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64"
+          CC="$NDK/bin/aarch64-linux-android34-clang"
+          "$CC" --version > evidence/compiler.txt
+          cat > /tmp/probe.c <<'EOF'
+          #include <android/trace.h>
+          #include <android/hardware_buffer.h>
+          #include <sys/system_properties.h>
+          #include <poll.h>
+          #include <stdint.h>
+          /* Compile/link references only. Not replacement implementations. */
+          void probe_trace(const char *name) {
+              if (ATrace_isEnabled()) {
+                  ATrace_beginSection(name);
+                  ATrace_endSection();
+              }
+          }
+          int probe_property(const char *name, char *value) {
+              return __system_property_get(name, value);
+          }
+          int probe_poll(struct pollfd *fd, int timeout) {
+              return poll(fd, 1, timeout);
+          }
+          void probe_buffer(const AHardwareBuffer *buf, AHardwareBuffer_Desc *desc) {
+              AHardwareBuffer_describe(buf, desc);
+          }
+          EOF
+          "$CC" -std=c11 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,-z,max-page-size=16384 /tmp/probe.c -landroid -o /tmp/probe.so
+          "$NDK/bin/llvm-readelf" -h -d -Ws /tmp/probe.so > evidence/elf.txt
+          sha256sum /tmp/probe.so > evidence/probe-sha256.txt
+          python3 - <<'PY'
+          import json,re
+          from pathlib import Path
+          t=Path('evidence/elf.txt').read_text()
+          assert 'AArch64' in t
+          deps=sorted(set(re.findall(r'Shared library: \[([^\]]+)\]',t)))
+          assert 'libandroid.so' in deps and 'libc.so' in deps
+          assert set(deps)<= {'libandroid.so','libc.so','libdl.so','libm.so'}
+          symbols=['ATrace_isEnabled','ATrace_beginSection','ATrace_endSection','__system_property_get','poll','AHardwareBuffer_describe']
+          for symbol in symbols:
+              assert re.search(r'\bUND\s+'+re.escape(symbol)+r'(?:@|\s|$)',t),symbol
+          report={'ndk':'28.2.13676358','api':34,'abi':'arm64-v8a','dependencies':deps,'public_symbol_references':symbols,'classification':{
+              'atrace':'PUBLIC_CANDIDATE_NOT_SEMANTIC_EQUIVALENCE',
+              'property_get':'PUBLIC_PRIMITIVE_DEFAULT_AND_BUFFER_CONTRACT_PENDING',
+              'sync_wait':'POLL_PRIMITIVE_FENCE_ERROR_TIMEOUT_EINTR_CONTRACT_PENDING',
+              'AHardwareBuffer_getNativeHandle':'BLOCKED_DESCRIBE_NOT_NATIVE_HANDLE',
+              'hw_get_module':'BLOCKED_GRALLOC_PROFILE_REVIEW_REQUIRED'},
+              'scope':'compile_link_only_not_mesa_not_runtime','audit_only':True,'load_authorized':False,'physical':False,'production':False}
+          Path('evidence/public-api-probe.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report))
+          print('H7_PUBLIC_NDK_PROBE_ONLY load=false physical=false production=false')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-public-ndk-api-probe-evidence
+          path: evidence/
+          if-no-files-found: error
