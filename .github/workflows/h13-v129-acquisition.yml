@@ -1,0 +1,69 @@
+name: H13.64 shared model acquisition policy
+on:
+  push:
+    branches: [triade-h13-v129-convergence]
+    paths: ['.github/workflows/h13-v129-acquisition.yml','android-os-profiles/ModelAcquisition.java']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Compile actual Android acquisition and test pure policy
+        run: |
+          set -euo pipefail
+          mkdir classes evidence
+          sdkmanager 'platforms;android-35'
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          cat > /tmp/PolicyTest.java <<'JAVA'
+          package co.wataboo.triade.standalone;
+          import java.net.URL;
+          public class PolicyTest{
+              static int tests;
+              static void check(boolean v){if(!v)throw new AssertionError("case "+tests);tests++;}
+              static void p(long age,long ram,long disk,int t,int b,boolean low,boolean ch,boolean saver,boolean net,boolean metered,String expected){
+                  check(ModelAcquisition.policy(new ModelAcquisition.Reading(age,ram,disk,t,b,low,ch,saver,net,metered)).equals(expected));
+              }
+              public static void main(String[] args)throws Exception{
+                  long disk=3L*1073741824;
+                  p(0,2048,disk,0,80,false,false,false,true,false,"allowed");
+                  p(5001,2048,disk,0,80,false,false,false,true,false,"telemetry_unavailable");
+                  p(0,1024,disk,0,80,false,false,false,true,false,"memory");
+                  p(0,2048,disk,0,80,true,false,false,true,false,"memory");
+                  p(0,2048,0,0,80,false,false,false,true,false,"disk");
+                  p(0,2048,disk,1,80,false,false,false,true,false,"thermal");
+                  p(0,2048,disk,-1,80,false,false,false,true,false,"telemetry_unavailable");
+                  p(0,2048,disk,0,20,false,false,false,true,false,"energy");
+                  p(0,2048,disk,0,20,false,true,false,true,false,"allowed");
+                  p(0,2048,disk,0,80,false,false,true,true,false,"energy");
+                  p(0,2048,disk,0,80,false,false,false,false,false,"network");
+                  p(0,2048,disk,0,80,false,false,false,true,true,"network");
+                  check(ModelAcquisition.allowed(new URL(ModelAcquisition.modelUrl(VerifiedModelStore.Model.QWEN))));
+                  check(ModelAcquisition.allowed(new URL(ModelAcquisition.modelUrl(VerifiedModelStore.Model.NOMIC))));
+                  check(ModelAcquisition.allowed(new URL("https://cas-bridge.xethub.hf.co/asset")));
+                  check(!ModelAcquisition.allowed(new URL("http://huggingface.co/asset")));
+                  check(!ModelAcquisition.allowed(new URL("https://huggingface.co.evil.example/asset")));
+                  check(!ModelAcquisition.allowed(new URL("https://user@huggingface.co/asset")));
+                  check(!ModelAcquisition.allowed(new URL("https://huggingface.co:444/asset")));
+                  check(tests==19);
+                  System.out.println("19/19 policy and HTTPS destination cases");
+              }
+          }
+          JAVA
+          javac -source 8 -target 8 -Xlint:-options -cp "$JAR" -d classes android-os-profiles/{VerifiedModelStore,ModelAcquisition}.java /tmp/PolicyTest.java
+          java -cp "classes:$JAR" co.wataboo.triade.standalone.PolicyTest | tee evidence/tests.txt
+          bash -n android-os-profiles/bootstrap.sh
+          printf '%s\n' '{"policy_cases":19,"android_sdk_compile":true,"live_network_tested":false,"physical_sensors_tested":false,"canonical_python_governor_wired":false,"ui_wired":false,"inference_authorized":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-v129-acquisition
+          path: evidence/
+          if-no-files-found: warn
