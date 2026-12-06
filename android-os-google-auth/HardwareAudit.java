@@ -42,10 +42,31 @@ final class HardwareAudit {
    }
    if("android.hardware.vulkan.level".equals(f.name))j.put("vulkanLevel",f.version);
   }
+  j.put("nativeInferenceReadiness",nativeInferenceReadiness(Build.VERSION.SDK_INT,Build.SUPPORTED_ABIS));
   j.put("gpuInference","not_integrated");
   j.put("npuInference","not_integrated");
   j.put("hyperosPolicy","not_observable_by_standard_api");
   return j;
+ }
+
+ /**
+  * Build evidence only. No inference engine is packaged or started by this
+  * audit. Device capability advertisement cannot grant execution authority.
+  */
+ static JSONObject nativeInferenceReadiness(int api,String[] abis) throws Exception {
+  boolean arm64=false;
+  if(abis!=null)for(String abi:abis)if("arm64-v8a".equals(abi))arm64=true;
+  return new JSONObject()
+    .put("scope","laboratory_build_evidence")
+    .put("cpuBuild","PASS").put("vulkanBuild","PASS")
+    .put("rustSlotHostProof","PASS").put("androidSlotPhysicalProof",false)
+    .put("minimumLabApi",34).put("arm64Supported",arm64)
+    .put("labAbiApiCompatible",arm64&&api>=34)
+    .put("physicalCpuVerified",false).put("physicalGpuVerified",false)
+    .put("nativeRuntimeIntegrated",false).put("autoGpuEnabled",false)
+    .put("inferenceAuthorized",false).put("modelIncluded",false)
+    .put("labCertificationRun","47688521478")
+    .put("labArtifactId","16004276501");
  }
 
  /** Actual tiny offscreen GLES operation, no inference, no screen capture. */
