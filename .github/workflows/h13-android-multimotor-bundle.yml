@@ -1,0 +1,128 @@
+name: H13.41 consolidated Android CPU Vulkan lab bundle
+on:
+  push:
+    branches: [triade-h13-measured-backend-selection]
+    paths: ['.github/workflows/h13-android-multimotor-bundle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch pinned certified artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/cpu evidence/vulkan evidence/policy
+          gh api "repos/$GH_REPO/actions/runs/47687199129" | jq -e '.conclusion=="success" and .head_sha=="4fbdceb58defff306f3c18015bade3dfc62fc030"'
+          gh api "repos/$GH_REPO/actions/runs/47687355788" | jq -e '.conclusion=="success" and .head_sha=="322a45e4338f7b8ba6cea52e43684db62797045e"'
+          gh api "repos/$GH_REPO/actions/runs/47687562231" | jq -e '.conclusion=="success" and .head_sha=="ce7f95bc4d47c1d3c4f699901b1f63adbd01c37c"'
+          gh api "repos/$GH_REPO/actions/artifacts/16003775812/zip" > cpu.zip
+          gh api "repos/$GH_REPO/actions/artifacts/16004151015/zip" > vulkan.zip
+          gh api "repos/$GH_REPO/actions/artifacts/16003676418/zip" > policy.zip
+          echo 'd29923b75a0b267189f908b13a2c59e0f8f790ef6237bfd80d5e05c6ae7864f8  cpu.zip' | sha256sum -c
+          echo 'a0681b1d2ca54ca962721deeff3474bab18617647a68503f581a2478b8b1d0b0  vulkan.zip' | sha256sum -c
+          echo '85a374ffc555be96c76169a03687e8d034bcf89983746c452de1edf7a9be56be  policy.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,zipfile,subprocess
+          from pathlib import Path
+          for kind in ("cpu","vulkan","policy"):
+              with zipfile.ZipFile(kind+".zip") as z:
+                  def get(n):
+                      entries=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==n]
+                      assert len(entries)==1 and entries[0].file_size<150_000_000
+                      return z.read(entries[0])
+                  sums=dict((n.strip(),h) for h,n in (line.split(maxsplit=1) for line in get("SHA256SUMS").decode().splitlines()))
+                  for name,digest in sums.items():
+                      assert "/" not in name and name not in (".","..")
+                      data=get(name)
+                      assert hashlib.sha256(data).hexdigest()==digest
+                      Path("evidence",kind,name).write_bytes(data)
+                  result=json.loads(get("result.json"))
+                  if kind=="policy":
+                      assert result["measured_selection_tests"]=="PASS" and result["fixture_measurements"]
+                  else:
+                      assert result["android_arm64_cross_compile"]=="PASS" and result["api"]==34
+                      assert not result["android_runtime"] and not result["physical_gpu"]
+                      assert not result["model_included"]
+                      for name in ("triade-generate","triade-native-launcher"):
+                          elf=subprocess.check_output(["readelf","-W","-h","-l","-d",str(Path("evidence",kind,name))],text=True)
+                          assert "AArch64" in elf and "/system/bin/linker64" in elf and "TEXTREL" not in elf
+                          assert ("libvulkan.so" in elf)==(kind=="vulkan" and name=="triade-generate")
+                          segments=[l.split() for l in elf.splitlines() if l.strip().startswith("LOAD ")]
+                          assert segments and all(int(l[-1],16)>=16384 for l in segments)
+                          assert all(not ("W" in "".join(l[6:-1]) and "E" in "".join(l[6:-1])) for l in segments)
+          cpu=Path("evidence/cpu")
+          gpu=Path("evidence/vulkan")
+          assert (cpu/"android-launcher.rs").read_bytes()==(gpu/"android-launcher.rs").read_bytes()
+          assert (cpu/"generate-extended.cpp").read_bytes()==(gpu/"generate-extended.cpp").read_bytes()
+          assert (gpu/"generate-vulkan.cpp").read_text()==(cpu/"generate-extended.cpp").read_text().replace("mp.n_gpu_layers=0;","mp.n_gpu_layers=99;")
+          assert (cpu/"host-result.json").read_bytes()==(gpu/"host-result.json").read_bytes()
+          PY
+      - name: Package one private laboratory directory with shared model and lock
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/bundle/cpu evidence/bundle/vulkan
+          for mode in cpu vulkan; do
+            cp "evidence/$mode/triade-generate" "evidence/$mode/triade-native-launcher" "evidence/bundle/$mode/"
+            chmod 700 "evidence/bundle/$mode/"*
+            # Each existing launcher expects ./qwen.gguf from its working directory.
+            ln -s ../qwen.gguf "evidence/bundle/$mode/qwen.gguf"
+          done
+          cat > evidence/bundle/run-lab.sh <<'SH'
+          #!/system/bin/sh
+          set -eu
+          umask 077
+          cd "$(dirname "$0")"
+          [ "$(uname -m)" = aarch64 ] || exit 2
+          [ "$#" -eq 2 ] && [ "$1" = "--lab-confirm" ] || exit 2
+          case "$2" in cpu|vulkan) mode=$2;; *) exit 2;; esac
+          sha256sum -c SHA256SUMS
+          echo '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  qwen.gguf' | sha256sum -c
+          for backend in cpu vulkan; do
+            [ "$(readlink "$backend/qwen.gguf")" = ../qwen.gguf ] || exit 4
+          done
+          root="$PWD"
+          cd "$mode"
+          # Both modes acquire the exact same inode; never unlink native.slot.
+          printf G | timeout 90s ./triade-native-launcher "$root/native.slot"
+          SH
+          chmod 700 evidence/bundle/run-lab.sh
+          sh -n evidence/bundle/run-lab.sh
+          printf '%s\n' 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf' > evidence/bundle/MODEL_URL.txt
+          printf '%s\n' '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  qwen.gguf' > evidence/bundle/MODEL_SHA256.txt
+          printf '%s\n' 'Laboratory only. Extract into a private executable directory (not shared Android storage). Download the model separately and verify SHA256. Explicitly choose CPU or Vulkan. No physical certification; no automatic production routing. Keep native.slot intact.' > evidence/bundle/README.txt
+          (cd evidence/bundle && sha256sum cpu/triade-generate cpu/triade-native-launcher vulkan/triade-generate vulkan/triade-native-launcher run-lab.sh MODEL_URL.txt MODEL_SHA256.txt README.txt > SHA256SUMS)
+          tar -C evidence/bundle -czf evidence/triade-android-multimotor-lab.tar.gz .
+          python - <<'PY'
+          import tarfile,json,hashlib
+          from pathlib import Path
+          p=Path("evidence/triade-android-multimotor-lab.tar.gz")
+          with tarfile.open(p) as t:
+              members=t.getmembers()
+              links=[m for m in members if m.issym()]
+              assert {m.name for m in links}=={"./cpu/qwen.gguf","./vulkan/qwen.gguf"}
+              assert all(m.linkname=="../qwen.gguf" for m in links)
+              assert not any(m.isfile() and m.name.endswith(".gguf") for m in members)
+          with p.open("rb") as f:
+              digest=hashlib.file_digest(f,"sha256").hexdigest()
+          result={"cpu_cross_compile":"PASS","vulkan_cross_compile":"PASS","policy_fixture_tests":"PASS","source_and_payload_digests_verified":True,"shared_model_path":True,"shared_slot_path":True,"model_included":False,"bundle_sha256":digest,"bundle_bytes":p.stat().st_size,"physical_cpu":False,"physical_gpu":False,"auto_selection_wired":False,"production":False}
+          Path("evidence/result.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-android-multimotor-lab
+          path: |
+            evidence/triade-android-multimotor-lab.tar.gz
+            evidence/result.json
+          if-no-files-found: warn
