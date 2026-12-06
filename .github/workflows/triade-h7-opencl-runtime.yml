@@ -64,7 +64,9 @@ jobs:
           unzip -Z1 opencl-arm64-fixture.apk > arm64-entries.txt
           grep -Fx 'lib/arm64-v8a/libtriade_llama_opencl_bridge.so' arm64-entries.txt
           grep -Fx 'lib/arm64-v8a/libtriade_isolated_opencl.so' arm64-entries.txt
-          if grep -Ei 'libOpenCL\.so|\.gguf$|\.jks in actual Android
+          if grep -Ei 'libOpenCL\.so|\.gguf$|\.jks$' arm64-entries.txt; then exit 1; fi
+          sha256sum opencl-arm64-fixture.apk > arm64-SHA256SUMS.txt
+      - name: Execute monitored ABI denial in actual Android
         run: |
           set -euo pipefail
           test -e /dev/kvm
@@ -104,29 +106,3 @@ jobs:
             rust-core/target/h7-runtime/arm64-SHA256SUMS.txt
             rust-core/target/h7-runtime/arm64-signature.txt
           if-no-files-found: error
- arm64-entries.txt; then exit 1; fi
-          sha256sum opencl-arm64-fixture.apk > arm64-SHA256SUMS.txt
-      - name: Execute monitored ABI denial in actual Android
-        run: |
-          set -euo pipefail
-          test -e /dev/kvm
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
-          echo no | avdmanager create avd --force --name h64lease --package 'system-images;android-36;google_apis;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -avd h64lease -memory 6144 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > target/h7-runtime/emulator.log 2>&1 &
-          trap 'adb logcat -d > target/h7-runtime/logcat.txt || true; adb emu kill || true' EXIT
-          timeout 300 adb wait-for-device
-          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
-          adb install target/h7-runtime/fixture.apk
-          timeout 210 adb shell am instrument -w -r co.wataboo.triade.h7runtimefixture/co.wataboo.triade.cognitivelab.OpenClRuntimeInstrumentation | tr -d '\r' | tee target/h7-runtime/result.txt
-          grep -Fx 'H7_OPENCL_RUNTIME_NEGATIVE_PASS abi_denied=true monitored=true lease_recovered=true native_inference=false physical=false production=false' target/h7-runtime/result.txt
-          grep -Fx 'INSTRUMENTATION_CODE: -1' target/h7-runtime/result.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: h7-opencl-runtime-evidence
-          path: |
-            rust-core/target/h7-runtime/*.txt
-            rust-core/target/h7-runtime/emulator.log
