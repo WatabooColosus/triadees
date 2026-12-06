@@ -97,6 +97,10 @@ impl EvidenceRegistry{
            (sample.power==Power::Battery&&sample.battery_percent<30){return Err(Reject::Resources);}
         if context.environment!=Environment::PhysicalDevice||current.len()>MAX_PROFILES{return Err(Reject::NoBaseline);}
         let candidates:Vec<_>=self.latest.iter().filter(|b|&b.key.context==context&&current.contains(&b.key))
+            // Turnip is quarantined after the real H7.3F ELF rejection.
+            // NPU has no separate model/task admission contract yet.
+            // Keep historical observations, but never route to either engine.
+            .filter(|b|matches!(b.key.engine,Engine::Cpu|Engine::VulkanSystem|Engine::OpenCl))
             .filter_map(|b|summarize(b,now))
             .filter(|a|a.peak_rss_mib.checked_add(1536).is_some_and(|n|n<=sample.available_mib)).collect();
         let cpu=candidates.iter().filter(|a|a.key.engine==Engine::Cpu).min_by_key(|a|a.median_ms)
@@ -172,6 +176,21 @@ mod tests{
         assert_eq!(r.recommend(&cpu.context,&keys,100,sample(),true,false).unwrap().key.engine,Engine::VulkanSystem);
         r.record(batch(gpu.clone(),851,40)).unwrap();
         assert_eq!(r.recommend(&cpu.context,&keys,100,sample(),true,false).unwrap().key.engine,Engine::Cpu);
+    }
+    #[test]
+    fn quarantined_engines_cannot_win_even_with_fast_complete_evidence(){
+        let cpu=key(Engine::Cpu,Environment::PhysicalDevice);
+        let vulkan=key(Engine::VulkanSystem,Environment::PhysicalDevice);
+        let turnip=key(Engine::VulkanTurnip,Environment::PhysicalDevice);
+        let npu=key(Engine::Npu,Environment::PhysicalDevice);
+        let mut r=EvidenceRegistry::default();
+        r.record(batch(cpu.clone(),1000,10)).unwrap();
+        r.record(batch(turnip.clone(),100,10)).unwrap();
+        r.record(batch(npu.clone(),50,10)).unwrap();
+        let keys=[cpu.clone(),vulkan.clone(),turnip,npu];
+        assert_eq!(r.recommend(&cpu.context,&keys,100,sample(),true,false).unwrap().key.engine,Engine::Cpu);
+        r.record(batch(vulkan,700,20)).unwrap();
+        assert_eq!(r.recommend(&cpu.context,&keys,100,sample(),true,false).unwrap().key.engine,Engine::VulkanSystem);
     }
     #[test]
     fn mismatch_duplicates_and_resources(){
