@@ -319,25 +319,39 @@ public final class CognitiveInstrumentation extends Instrumentation {
         await(()->"stopped".equals(PhysiologyService.state()),"motor ingress stop");
         runOnMainSync(activity::finish);
     }
+    /** Assertion failures on the UI thread must reach instrumentation,
+     * rather than escaping the Looper and killing the test process. */
+    private void checkedMain(Runnable task){
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure=new java.util.concurrent.atomic.AtomicReference<>();
+        runOnMainSync(()->{try{task.run();}catch(Throwable e){failure.set(e);}});
+        if(failure.get()!=null)throw new IllegalStateException("main-thread check",failure.get());
+    }
+    private boolean enabled(PhysiologyActivity a,String tag){
+        final boolean[] value={false};
+        checkedMain(()->{
+            android.view.View v=a.findViewById(android.R.id.content).findViewWithTag(tag);
+            if(v==null)throw new IllegalStateException("missing control "+tag);
+            value[0]=v.isEnabled();
+        });
+        return value[0];
+    }
     private void motorUiPhase(Bundle result)throws Exception{
         PhysiologyActivity a=(PhysiologyActivity)startActivitySync(new android.content.Intent(getTargetContext(),PhysiologyActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
-        runOnMainSync(a::startPulse);
+        checkedMain(a::startPulse);
         await(()->PhysiologyService.snapshot()!=null,"motor UI pulse");
-        runOnMainSync(()->{
-            android.view.View root=a.findViewById(android.R.id.content);
-            root.findViewWithTag("nav:4").performClick();
-            android.widget.Button cpu=(android.widget.Button)root.findViewWithTag("motorCpu");
-            if(!cpu.isEnabled())throw new IllegalStateException("CPU batch not enabled");
-            cpu.performClick();
-            if(!((android.widget.Button)root.findViewWithTag("motorNext")).isEnabled())throw new IllegalStateException("next not enabled");
-            if(((android.widget.Button)root.findViewWithTag("motorSave")).isEnabled())throw new IllegalStateException("empty save");
-            root.findViewWithTag("motorCancel").performClick();
-            if(((android.widget.Button)root.findViewWithTag("motorNext")).isEnabled())throw new IllegalStateException("cancel not reflected");
-        });
+        checkedMain(()->a.findViewById(android.R.id.content).findViewWithTag("nav:4").performClick());
+        await(()->enabled(a,"motorCpu"),"CPU batch admission");
+        checkedMain(()->a.findViewById(android.R.id.content).findViewWithTag("motorCpu").performClick());
+        await(()->enabled(a,"motorNext"),"new batch admission");
+        if(enabled(a,"motorSave"))throw new IllegalStateException("empty save");
+        if(!enabled(a,"motorCancel"))throw new IllegalStateException("discard disabled");
+        checkedMain(()->a.findViewById(android.R.id.content).findViewWithTag("motorCancel").performClick());
+        await(()->!enabled(a,"motorNext")&&!enabled(a,"motorSave")&&enabled(a,"motorCpu"),"discard controls");
         if(!visible(a,"motorLabStatus").contains("Sin lote"))throw new IllegalStateException("cancel status");
+        if(DiagnosticDraft.exists(getTargetContext()))throw new IllegalStateException("discard left draft");
         getTargetContext().stopService(new android.content.Intent(getTargetContext(),PhysiologyService.class));
         await(()->"stopped".equals(PhysiologyService.state()),"motor UI stop");
-        runOnMainSync(a::finish);
+        checkedMain(a::finish);
         result.putString("central","H64_MOTOR_UI_PASS controls=true empty_save_denied=true cancel=true inference_run=false production=false");
     }
     private void motorDraftPhase(Bundle result)throws Exception{

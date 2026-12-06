@@ -183,7 +183,7 @@ public final class PhysiologyActivity extends Activity{
         motorReconcile=button("motorReconcile","Verificar registro incierto",v->reconcileMotorBatch());
         motorNext=button("motorNext","Autorizar siguiente ensayo",v->nextMotorTrial());
         motorSave=button("motorSave","Guardar observaciones en Cristal",v->saveMotorBatch());
-        motorCancel=button("motorCancel","Descartar lote no guardado",v->cancelMotorBatch());
+        motorCancel=button("motorCancel","Descartar lote no guardado",v->{cancelMotorBatch();render();});
         body.addView(text("12 ensayos por lote: 4 tareas × 3 repeticiones. Cada ensayo requiere autorización. Puedes guardar un lote parcial, que no certifica el motor. Los ensayos confirmados se conservan como borrador privado. Recupera el borrador tras autenticarte. Un ensayo interrumpido no se repite automáticamente. Vulkan solo en ARM64 compatible. No se activa GPU para conversar.",13,MUTED));
         hardwareAdvice=section("hardwareAdvice","QUALIA · REVISIÓN DE RECURSOS");
         reviewHardware=button("reviewHardware","Evaluar capacidades con Qualia",v->action(PhysiologyService.HARDWARE_REVIEW));
@@ -319,9 +319,9 @@ public final class PhysiologyActivity extends Activity{
         if(motorLabStatus!=null&&DiagnosticDraft.exists(this))motorLabStatus.setText("Borrador local · recupera tras autenticarte");
     }
     private void cancelMotorBatch(){
+        if(!LocalIdentity.unlocked(this)||motorCommit||DiagnosticBatchRecorder.journalBusy())return;
         motorGeneration++;
         DiagnosticBatchRecorder batch=motorBatch;motorBatch=null;
-        if(motorCommit||DiagnosticBatchRecorder.journalBusy())return;
         if(batch!=null)batch.discard();else DiagnosticDraft.delete(this);
         if(motorLabStatus!=null)motorLabStatus.setText(motorCommit?"Registro ya iniciado · resultado no confirmado en pantalla":"Sin lote · observaciones no guardadas descartadas");
     }
