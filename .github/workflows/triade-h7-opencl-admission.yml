@@ -1,0 +1,67 @@
+name: H7.2D shared CPU Vulkan OpenCL admission
+on:
+  push:
+    branches: [triade-h7-opencl-admission-lab]
+    paths: ['rust-core/android/diagnostic/**','.github/workflows/triade-h7-opencl-admission.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Build Java-only admission fixture
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          mkdir -p target/h7-admission/{classes,dex}
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          javac --release 8 -cp "$JAR" -d target/h7-admission/classes android/diagnostic/{InferenceLease,InferenceResourcePolicy,IsolatedInferenceBridge,IsolatedInferenceService,IsolatedVulkanBridge,IsolatedVulkanService,IsolatedOpenClService,MotorTelemetry,MotorTelemetryReader,LeaseOwnerFixture,OpenClAdmissionInstrumentation}.java android/cognitive/BloodResources.java
+          jar cf target/h7-admission/classes.jar -C target/h7-admission/classes .
+          "$BT/d8" --lib "$JAR" --min-api 29 --output target/h7-admission/dex target/h7-admission/classes.jar
+          "$BT/aapt2" link -I "$JAR" --manifest android/diagnostic/OpenClAdmissionManifest.xml -o target/h7-admission/unsigned.apk
+          cd target/h7-admission
+          zip -j unsigned.apk dex/classes.dex
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore lab.jks -storepass android -keypass android -alias lab -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=CI Shared Lease Fixture' -noprompt
+          "$BT/apksigner" sign --ks lab.jks --ks-pass pass:android --key-pass pass:android --out fixture.apk aligned.apk
+          "$BT/apksigner" verify fixture.apk
+          unzip -Z1 fixture.apk > entries.txt
+          if grep -Ei '\.so$|\.gguf$' entries.txt; then exit 1; fi
+      - name: Execute actual Android service admission and owner death
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'
+          echo no | avdmanager create avd --force --name h64lease --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd h64lease -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > target/h7-admission/emulator.log 2>&1 &
+          trap 'adb logcat -d > target/h7-admission/logcat.txt || true; adb emu kill || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb install target/h7-admission/fixture.apk
+          timeout 100 adb shell am instrument -w -r co.wataboo.triade.h7admissionfixture/co.wataboo.triade.cognitivelab.OpenClAdmissionInstrumentation | tr -d '\r' | tee target/h7-admission/result.txt
+          grep -Fx 'H7_OPENCL_ADMISSION_PASS cpu_busy=true vulkan_busy=true opencl_busy=true owner_death=true missing_denied=true native_inference=false physical=false production=false' target/h7-admission/result.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' target/h7-admission/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h7-opencl-admission-evidence
+          path: |
+            rust-core/target/h7-admission/*.txt
+            rust-core/target/h7-admission/emulator.log
