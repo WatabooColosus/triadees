@@ -5,7 +5,7 @@ adb install fixture.apk
 for phase in denied observe propose assess retain revoke review; do
   adb shell am force-stop "$pkg"
   timeout 90 adb shell am instrument -w -r -e phase "$phase" "$pkg/$pkg.Probe" | tr -d '\r' | tee "evidence/$phase.txt"
-  grep -E "^COGNITIVE_PRIVATE_PASS phase=$phase pid=[0-9]+ production=false$" "evidence/$phase.txt"
+  grep -E "^(INSTRUMENTATION_RESULT: stream=)?COGNITIVE_PRIVATE_PASS phase=$phase pid=[0-9]+ production=false$" "evidence/$phase.txt"
   grep -F 'INSTRUMENTATION_CODE: -1' "evidence/$phase.txt"
   if grep -F COGNITIVE_PRIVATE_FAIL "evidence/$phase.txt"; then exit 1; fi
 done
