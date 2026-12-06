@@ -27,7 +27,8 @@ fi
 
  ;;
  *) echo 'Invalid TRIADE_MODEL_BUNDLE (expected 0 or 1)' >&2; exit 1;;
-esaccp vendor/llama.cpp/LICENSE app/src/main/assets/LLAMA-LICENSE.txt
+esac
+cp vendor/llama.cpp/LICENSE app/src/main/assets/LLAMA-LICENSE.txt
 curl -fL --retry 3 https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/QWEN-LICENSE.txt
 printf '%s\n' "$PIN" > app/src/main/assets/llama-revision.txt
 printf '%s  %s\n' "$MODEL_SHA" qwen.gguf > app/src/main/assets/model.sha256

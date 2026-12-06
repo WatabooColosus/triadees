@@ -47,6 +47,33 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
+      - name: Preflight shell syntax and model-free branches
+        run: |
+          set -euo pipefail
+          for f in android-standalone/inference-bootstrap.sh android-os-profiles/bootstrap.sh android-os-sources/convergence-observatory.sh android-os-google-auth/bootstrap.sh android-os-cognition/bootstrap.sh; do
+            bash -n "$f"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import tempfile,subprocess,os
+          for model,filename in (("qwen","android-standalone/inference-bootstrap.sh"),("nomic","android-os-profiles/bootstrap.sh")):
+              s=Path(filename).read_text()
+              start=s.index("MODEL=app/src/main/assets/"+model+".gguf\n")
+              end=s.index("\nesac\n",start)+len("\nesac\n")
+              block=s[start:end]
+              with tempfile.TemporaryDirectory() as tmp:
+                  root=Path(tmp); assets=root/"app/src/main/assets";assets.mkdir(parents=True)
+                  for suffix in ("",".part"):
+                      (assets/(model+".gguf"+suffix)).write_bytes(b"stale")
+                  # Any attempt to use curl in model-free mode is fatal.
+                  env={**os.environ,"TRIADE_MODEL_BUNDLE":"0"}
+                  subprocess.run(["bash","-euc","curl(){ return 98; }; "+block],cwd=root,env=env,check=True)
+                  assert not (assets/(model+".gguf")).exists()
+                  assert not (assets/(model+".gguf.part")).exists()
+                  bad=subprocess.run(["bash","-euc",block],cwd=root,env={**env,"TRIADE_MODEL_BUNDLE":"invalid"})
+                  assert bad.returncode!=0
+          print("Both optional model branches executed; stale assets removed and invalid flags rejected.")
+          PY
       - name: Prepare SDK
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
       - name: Generate full Android OS with compile-only identity fixture

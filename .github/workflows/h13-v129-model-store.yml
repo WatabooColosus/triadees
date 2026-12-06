@@ -2,7 +2,7 @@ name: H13.63 V129 shared Qwen Nomic Bodega
 on:
   push:
     branches: [triade-h13-v129-convergence]
-    paths: ['.github/workflows/h13-v129-model-store.yml','android-os-profiles/VerifiedModelStore.java']
+    paths: ['.github/workflows/h13-v129-model-store.yml','android-os-profiles/VerifiedModelStore.java','android-os-cognition/**','android-os-google-auth/Monitor.java']
   workflow_dispatch:
 permissions:
   contents: read
@@ -64,8 +64,12 @@ jobs:
           JAVA
           javac -cp "$JAR" -d classes android-os-profiles/VerifiedModelStore.java /tmp/SharedStoreTest.java
           java -cp "classes:$JAR" co.wataboo.triade.standalone.SharedStoreTest | tee evidence/tests.txt
-          git diff --exit-code 660d6491e7b44a6b3998e2b9ca7107e665e0a37c -- android-os-cognition android-os-profiles/semantic_memory.py android-os-profiles/local_profiles.py android-os-profiles/NomicProbe.java android-os-google-auth/Monitor.java
-          printf '%s\n' '{"shared_store_host_fixtures":"PASS","canonical_v129_paths":true,"v129_resident_and_memory_sources_unchanged":true,"actual_network":false,"physical_test":false,"full_apk_build":false,"production":false}' > evidence/result.json
+          # Only explicitly reviewed additions to governor and Monitor are permitted.
+          # Compare them with the exact H13.65 reviewed blobs, and all other
+          # cognitive / semantic files with V129.
+          git diff --exit-code 660d6491e7b44a6b3998e2b9ca7107e665e0a37c -- android-os-cognition android-os-profiles/semantic_memory.py android-os-profiles/local_profiles.py android-os-profiles/NomicProbe.java ':(exclude)android-os-cognition/mobile_governor.py'
+          git diff --exit-code 82e04e67e76a08cee63fbe2de0b5b1092421a62c -- android-os-cognition/mobile_governor.py android-os-google-auth/Monitor.java
+          printf '%s\n' '{"shared_store_host_fixtures":"PASS","canonical_v129_paths":true,"v129_semantic_and_cognitive_sources_preserved_except_reviewed_governor_monitor":true,"actual_network":false,"physical_test":false,"full_apk_build":false,"production":false}' > evidence/result.json
           (cd evidence && sha256sum tests.txt result.json > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: always()
