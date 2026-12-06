@@ -1,0 +1,56 @@
+name: H13.53 authenticated Android model acquisition entrypoint
+on:
+  push:
+    branches: [triade-h13-android-runtime-readiness]
+    paths: ['.github/workflows/h13-authenticated-model-entry.yml','android-os-google-auth/bootstrap.sh','android-os-profiles/profile-ui.jsx']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  entry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate bootstrap patches and authenticated UI contract
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          bash -n android-os-google-auth/bootstrap.sh
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          p=Path("android-os-google-auth/bootstrap.sh")
+          s=p.read_text()
+          blocks=[]
+          for chunk in s.split("<<'PY'\n")[1:]:
+              block=chunk.split("\nPY\n",1)[0]
+              ast.parse(block);blocks.append(block)
+          assert len(blocks)==3
+          generated=blocks[-1]
+          assert "if(localToken.isEmpty()&&!java.util.Arrays.asList" in generated
+          assert generated.index("if(localToken.isEmpty()&&!java.util.Arrays.asList")<generated.index('if("nativeModelAcquire".equals(action))')
+          assert "setPositiveButton" in generated and '"Autorizar"' in generated
+          assert "life.request(NativeModelStore.MODEL_ID,true,false" in generated
+          assert "modelCancelled||closed||!session.equals(localToken)" in generated
+          assert "onStop(){modelCancelled=true" in generated
+          assert "modelBusy.compareAndSet(false,true)" in generated
+          assert "nativeModelNotice" in generated and "nativeModelBusy" in generated
+          ui=Path("android-os-profiles/profile-ui.jsx").read_text()
+          assert "action('nativeModelAcquire')" in ui and "action('nativeModelCancel')" in ui
+          assert "No activa inferencia GPU ni sustituye el modelo actual" in ui
+          assert "localSend" in ui and "model.test" in ui
+          manifest=Path("android-native/bootstrap.sh").read_text()
+          assert "android.permission.INTERNET" in manifest and "android.permission.ACCESS_NETWORK_STATE" in manifest
+          Path("evidence/result.json").write_text('{"bootstrap_syntax":true,"python_patch_syntax":true,"static_entrypoint_contract":true,"full_apk_build":false,"live_download":false,"central_provider_replaced":false,"physical_test":false,"production":false}\n')
+          print("PASS: authenticated entrypoint, consent, cancellation, permissions, existing chat retained (static contract only)")
+          PY
+          cp android-os-google-auth/bootstrap.sh evidence/
+          cp android-os-profiles/profile-ui.jsx evidence/
+          (cd evidence && sha256sum bootstrap.sh profile-ui.jsx result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-authenticated-model-entry
+          path: evidence/
+          if-no-files-found: warn

@@ -75,6 +75,31 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     (' private volatile boolean localBusy=false;', ''' private volatile boolean localBusy=false;
  private final co.wataboo.triade.auth.GoogleIdentity googleIdentity=new co.wataboo.triade.auth.GoogleIdentity();
 
+ private final java.util.concurrent.atomic.AtomicBoolean modelBusy=new java.util.concurrent.atomic.AtomicBoolean();
+ private volatile boolean modelCancelled;
+ private volatile String modelNotice="";
+ private void requestNativeModel(){
+  runOnUiThread(()->{
+   if(closed||isFinishing()||isDestroyed()||localToken.isEmpty()||modelBusy.get())return;
+   final String session=localToken;
+   new AlertDialog.Builder(MainActivity.this).setTitle("Adquirir modelo neuronal")
+    .setMessage("Qwen 2.5 0.5B Q4_K_M: hasta 491 MB. Solo red no medida y recursos suficientes. Se conserva una descarga parcial. No activa inferencia ni reemplaza el motor actual.")
+    .setNegativeButton("Cancelar",null).setPositiveButton("Autorizar",(dialog,which)->{
+     if(closed||!session.equals(localToken)||!modelBusy.compareAndSet(false,true))return;
+     modelCancelled=false;modelNotice="Comprobando Bodega neuronal";
+     new Thread(()->{
+      try{
+       NativeModelStore store=new NativeModelStore(getFilesDir());
+       NativeModelLifecycle life=new NativeModelLifecycle(store);
+       NativeModelLifecycle.Outcome result=life.request(NativeModelStore.MODEL_ID,true,false,new NativeModelResources(MainActivity.this),
+        new NativeModelHttps(),()->modelCancelled||closed||!session.equals(localToken));
+       modelNotice=result.state+" · "+result.reason;
+      }catch(Exception|LinkageError e){modelNotice="Adquisición interrumpida; puedes reanudarla cuando haya recursos.";}
+      finally{modelBusy.set(false);}
+     },"triade-model-acquisition").start();
+    }).show();
+  });
+ }
  private static final int DOCUMENT_PICK=4311;
  private String documentPickerToken="";
  private volatile String documentNotice="";
@@ -211,15 +236,17 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
  }'''),
     ('  stopService(new Intent(this,Monitor.class));\n  try { Updates.schedule', '  restoreAdmin();\n  try { Updates.schedule'),
     (' @Override protected void onResume(){super.onResume();if(device!=null)device.resume();}', ''' @Override protected void onResume(){super.onResume();ResidentOverlay.appVisible=true;if(device!=null)device.resume();}
- @Override protected void onStop(){ResidentOverlay.appVisible=false;super.onStop();}
+ @Override protected void onStop(){modelCancelled=true;ResidentOverlay.appVisible=false;super.onStop();}
  @Override public void onBackPressed(){
   if(ResidentOverlay.requested(this)&&Monitor.running&&Settings.canDrawOverlays(this)){moveTaskToBack(true);return;}
   super.onBackPressed();
  }'''),
     ('    j.put("localUser",localUser);','    android.content.pm.PackageManager inventoryPm=getPackageManager();JSONObject hardware=new JSONObject();hardware.put("vulkan",inventoryPm.hasSystemFeature("android.hardware.vulkan.version"));hardware.put("camera",inventoryPm.hasSystemFeature("android.hardware.camera.any"));hardware.put("microphone",inventoryPm.hasSystemFeature("android.hardware.microphone"));hardware.put("bluetooth",inventoryPm.hasSystemFeature("android.hardware.bluetooth"));hardware.put("usbHost",inventoryPm.hasSystemFeature("android.hardware.usb.host"));hardware.put("location",inventoryPm.hasSystemFeature("android.hardware.location"));hardware.put("soc",Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE);j.put("hardwareInventory",hardware);\n    j.put("localUser",localUser);'),
-    ('    j.put("localUser",localUser);','    j.put("residentRequested",ResidentOverlay.requested(MainActivity.this));j.put("overlayGranted",Settings.canDrawOverlays(MainActivity.this));j.put("overlayAttached",ResidentOverlay.attached);\n    j.put("localUser",localUser);'),
+    ('    j.put("localUser",localUser);','    j.put("nativeModelBusy",modelBusy.get());j.put("nativeModelNotice",modelNotice);\\n    j.put("residentRequested",ResidentOverlay.requested(MainActivity.this));j.put("overlayGranted",Settings.canDrawOverlays(MainActivity.this));j.put("overlayAttached",ResidentOverlay.attached);\n    j.put("localUser",localUser);'),
     ('   if(localToken.isEmpty())return;\n   if(!java.util.Arrays.asList', '''   if("googleSignIn".equals(action)){runOnUiThread(()->beginGoogleLogin());return;}
    if(localToken.isEmpty()&&!java.util.Arrays.asList("updateCheck","updateInstall","installer").contains(action))return;
+   if("nativeModelAcquire".equals(action)){requestNativeModel();return;}
+   if("nativeModelCancel".equals(action)){modelCancelled=true;return;}
    if("documentPick".equals(action)){selectDocument();return;}
    if(action.startsWith("documentRemove:")){String id=action.substring(15);if(id.matches("[a-f0-9-]{36}"))removeDocument(id);return;}
    if("androidSettings".equals(action)){
@@ -266,6 +293,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     if("localLogout".equals(op)&&output.optBoolean("ok")){AdminSessionVault.clear(MainActivity.this);ResidentOverlay.setRequested(MainActivity.this,false);Monitor.setRequested(MainActivity.this,false);stopService(new Intent(MainActivity.this,Monitor.class));localToken="";localUser="";}'''),
     ('    }else{\n     result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();', '''    }else{
      if("localLogout".equals(op)){
+      modelCancelled=true;
       com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("revoke_admin_json",root,localToken);
       AdminSessionVault.clear(MainActivity.this);
      }
