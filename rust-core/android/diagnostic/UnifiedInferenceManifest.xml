@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="co.wataboo.triade.h64unifiedfixture">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+    <application android:label="Triade unified ARM64 laboratory" android:debuggable="true" android:allowBackup="false" android:extractNativeLibs="true">
+        <service android:name="co.wataboo.triade.cognitivelab.IsolatedInferenceService" android:process=":isolated_cpu" android:exported="false"/>
+        <service android:name="co.wataboo.triade.cognitivelab.IsolatedVulkanService" android:process=":isolated_vulkan" android:exported="false"/>
+    </application>
+    <instrumentation android:name="co.wataboo.triade.cognitivelab.IsolatedInferenceInstrumentation" android:targetPackage="co.wataboo.triade.h64unifiedfixture" android:functionalTest="true"/>
+        <instrumentation android:name="co.wataboo.triade.cognitivelab.IsolatedVulkanInstrumentation" android:targetPackage="co.wataboo.triade.h64unifiedfixture" android:functionalTest="true"/>
+</manifest>

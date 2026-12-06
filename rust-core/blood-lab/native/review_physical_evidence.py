@@ -149,7 +149,9 @@ def review(root):
                 and all(0 < int(n) <= int(total) for n, total in layer_pairs)
                 and (mode != "safe-12" or int(layer_pairs[0][0]) <= 12)
                 and len(buffers) == 1
-                and all(math.isfinite(float(v)) and 0 < float(v) <= 65536 for v in buffers)
+                and all(
+                    math.isfinite(float(v)) and 0 < float(v) <= 65536 for v in buffers
+                )
             )
             cpu = not buffers and all(int(n) == 0 for n, _ in layer_pairs)
             row.update(

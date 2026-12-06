@@ -1,0 +1,89 @@
+name: H6.4 distinct Vulkan engine identity
+on:
+  push:
+    branches: [triade-h64-vulkan-service-lab]
+    paths: ['rust-core/blood-lab/native/CMakeLists.txt','.github/workflows/triade-h64-vulkan-distinct.yml','rust-core/android/diagnostic/*vulkan*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cross-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: rust-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Offload observation fixtures
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror android/diagnostic/vulkan_observation.cpp android/diagnostic/vulkan_observation_test.cpp -o /tmp/h64-vulkan-observation
+          /tmp/h64-vulkan-observation
+      - name: Build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y glslc spirv-headers libvulkan-dev ninja-build
+          sdkmanager 'ndk;28.2.13676358'
+          mkdir -p target/arm64-bench/{dist,headers}
+          dpkg-query -W glslc spirv-headers libvulkan-dev ninja-build > target/arm64-bench/dist/dependencies.txt
+          # Header-only copies, never link Linux host libraries into Android.
+          cp -a /usr/include/spirv target/arm64-bench/headers/
+          cp -a /usr/include/vulkan target/arm64-bench/headers/
+          if [ -d /usr/include/vk_video ]; then cp -a /usr/include/vk_video target/arm64-bench/headers/; fi
+      - name: Retrieve pinned engine
+        run: |
+          set -euo pipefail
+          mkdir -p blood-lab/vendor/llama.cpp
+          git -C blood-lab/vendor/llama.cpp init -q
+          git -C blood-lab/vendor/llama.cpp fetch --depth=1 https://github.com/ggml-org/llama.cpp.git 8b8de44c287ae2390adbb7a6d7e251f514602c43
+          git -C blood-lab/vendor/llama.cpp checkout --detach FETCH_HEAD
+          test "$(git -C blood-lab/vendor/llama.cpp rev-parse HEAD)" = 8b8de44c287ae2390adbb7a6d7e251f514602c43
+      - name: Compile Android ARM64 standalone Vulkan benchmark
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          PREFIX="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          SPIRV_CONFIG=$(dpkg -L spirv-headers | grep -E '/(SPIRV-HeadersConfig|spirv-headers-config)\.cmake$' | head -n 1)
+          test -n "$SPIRV_CONFIG"
+          test -f "$PREFIX/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so"
+          "$PREFIX/bin/llvm-readelf" -Ws "$PREFIX/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so" > target/arm64-bench/dist/vulkan-api28-symbols.txt
+          grep -E 'vkGetPhysicalDeviceFeatures2(@|$)' target/arm64-bench/dist/vulkan-api28-symbols.txt
+          cmake -G Ninja -S blood-lab/native -B target/arm64-bench/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static \
+            -DTRIADE_VULKAN_BENCH=ON -DTRIADE_ANDROID_BENCH_ONLY=ON -DTRIADE_VULKAN_DISTINCT_SONAME=ON \
+            -DVulkan_LIBRARY="$PREFIX/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so" \
+            -DVulkan_INCLUDE_DIR="$PWD/target/arm64-bench/headers" \
+            -DVulkan_GLSLC_EXECUTABLE="$(command -v glslc)" \
+            -DSPIRV-Headers_DIR="$(dirname "$SPIRV_CONFIG")" \
+            -DGGML_VULKAN_SPIRV_INCLUDE_DIR="$PWD/target/arm64-bench/headers"
+          cmake --build target/arm64-bench/build --target triade_llama_bridge --parallel 2
+          cp target/arm64-bench/build/libtriade_llama_vulkan_bridge.so target/arm64-bench/dist/
+          "$PREFIX/bin/aarch64-linux-android28-clang++" -std=c++17 -O2 -shared -fPIC -Wall -Wextra -Werror -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--no-undefined -I blood-lab/vendor/llama.cpp/include -I blood-lab/vendor/llama.cpp/ggml/include android/diagnostic/vulkan_observation.cpp android/diagnostic/isolated_vulkan_jni.cpp -Ltarget/arm64-bench/dist -ltriade_llama_vulkan_bridge -o target/arm64-bench/dist/libtriade_isolated_vulkan.so
+          "$PREFIX/bin/llvm-readelf" -h -l -d -Ws target/arm64-bench/dist/libtriade_isolated_vulkan.so > target/arm64-bench/dist/vulkan-jni-elf.txt
+          grep -F 'AArch64' target/arm64-bench/dist/vulkan-jni-elf.txt
+          grep -F 'Java_co_wataboo_triade_cognitivelab_IsolatedVulkanBridge_runCase' target/arm64-bench/dist/vulkan-jni-elf.txt
+          "$PREFIX/bin/llvm-readelf" -d target/arm64-bench/dist/libtriade_llama_vulkan_bridge.so > target/arm64-bench/dist/vulkan-engine-dynamic.txt
+          grep -E 'SONAME.*\[libtriade_llama_vulkan_bridge.so\]' target/arm64-bench/dist/vulkan-engine-dynamic.txt
+          grep -E 'NEEDED.*\[libtriade_llama_vulkan_bridge.so\]' target/arm64-bench/dist/vulkan-jni-elf.txt
+          if grep -E 'NEEDED.*\[libtriade_llama_bridge.so\]' target/arm64-bench/dist/vulkan-jni-elf.txt; then exit 1; fi
+          javac --release 8 -d /tmp/h64-vulkan-java android/diagnostic/IsolatedVulkanBridge.java
+          git rev-parse HEAD > target/arm64-bench/dist/source-revision.txt
+          (cd target/arm64-bench/dist && sha256sum libtriade_llama_vulkan_bridge.so libtriade_isolated_vulkan.so source-revision.txt > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          echo 'H64_VULKAN_DISTINCT_BUILD_PASS arm64=true android_runtime=false physical_gpu=false production=false' > target/arm64-bench/dist/build-result.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h64-vulkan-distinct-soname
+          path: rust-core/target/arm64-bench/dist/
+          if-no-files-found: error
