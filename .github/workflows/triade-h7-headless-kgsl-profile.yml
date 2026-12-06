@@ -1,4 +1,4 @@
-name: H7.3F.9.1h public NDK sync merge link audit
+name: H7.3F.9.1i structured NDK link arguments audit
 on:
   push:
     branches: [triade-h7-ndk-dependency-lab]
@@ -251,8 +251,26 @@ jobs:
           grep -E 'UND[[:space:]]+sync_merge(@|[[:space:]]|$)' evidence/sync-merge-ndk-probe.txt
           printf '%s\n' 'public NDK link PASS; real fence merge NOT_RUN' > evidence/sync-merge-contract.txt
           cp /tmp/android.cross /tmp/android-headless.cross
-          sed -i '/^c_link_args = /s/]$/, '"'"'-llog', '-lsync'"'"']/' /tmp/android-headless.cross
-          sed -i '/^cpp_link_args = /s/]$/, '"'"'-llog', '-lsync'"'"']/' /tmp/android-headless.cross
+          python3 - <<'PY'
+          import ast
+          from pathlib import Path
+          p = Path('/tmp/android-headless.cross')
+          lines = p.read_text().splitlines()
+          for key in ('c_link_args', 'cpp_link_args'):
+              matches = [i for i, line in enumerate(lines) if line.startswith(key + ' = ')]
+              assert len(matches) == 1, f'Unexpected cross-file key: {key}'
+              idx = matches[0]
+              args = ast.literal_eval(lines[idx].split('=', 1)[1].strip())
+              assert isinstance(args, list) and all(isinstance(x, str) for x in args)
+              for flag in ('-llog', '-lsync'):
+                  if flag not in args:
+                      args.append(flag)
+              assert '-Wl,-z,max-page-size=16384' in args
+              lines[idx] = key + ' = ' + repr(args)
+              assert ast.literal_eval(lines[idx].split('=', 1)[1].strip()) == args
+          p.write_text('\n'.join(lines) + '\n')
+          PY
+          grep -E '^(c|cpp)_link_args = ' /tmp/android-headless.cross | tee evidence/headless-link-args.txt
           printf '\nc_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27, \x27-I/tmp/triade-declarations\x27]\ncpp_args = [\x27-DTRIADE_NDK_TRACE_AUDIT_ONLY=1\x27, \x27-I/tmp/triade-declarations\x27]\n' >> /tmp/android-headless.cross
           cp /tmp/android-headless.cross evidence/headless-cross.txt
           COMMON=(--cross-file /tmp/android-headless.cross --wrap-mode=nodownload --buildtype=release -Dplatform-sdk-version=34 -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Degl=disabled -Dglx=disabled -Dllvm=disabled -Dbuild-tests=false -Dexpat=disabled)
