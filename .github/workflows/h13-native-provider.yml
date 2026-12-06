@@ -1,0 +1,109 @@
+name: H13.2 native lab provider contract and Central safe fallback
+on:
+  push:
+    branches: [triade-h7-ndk-dependency-lab]
+    paths: ['labs/h7/ontology/native_lab_provider.py','.github/workflows/h13-native-provider.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  hybrid:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify certified generation artifact and build real worker
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api "repos/$GH_REPO/actions/runs/47677586830" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/runs/47678941767" | jq -e '.conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/artifacts/15998204964/zip" > generation.zip
+          echo '537633eeb3bbe8ae3a1d8cd96d6644080dc5c652dee6dcecbe2813900f83ebf7  generation.zip' | sha256sum -c
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("generation.zip") as z:
+              def get(n):
+                  files=[i for i in z.infolist() if i.filename.rsplit("/",1)[-1]==n]
+                  assert len(files)==1 and files[0].file_size<2000000
+                  return z.read(files[0])
+              assert json.loads(get("result.json"))["real_text_generation"]=="PASS"
+              sums=dict((n.strip(),h) for h,n in (l.split(maxsplit=1) for l in get("SHA256SUMS").decode().splitlines()))
+              data=get("generate.cpp")
+              assert hashlib.sha256(data).hexdigest()==sums["generate.cpp"]
+              Path("evidence/generate.cpp").write_bytes(data)
+              Path("evidence/upstream-commit.txt").write_bytes(get("upstream-commit.txt"))
+          PY
+          git init llama
+          git -C llama remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C llama fetch --depth=1 origin refs/tags/b7944
+          git -C llama checkout --detach FETCH_HEAD
+          test "$(git -C llama rev-parse HEAD)" = "$(cat evidence/upstream-commit.txt)"
+          cp evidence/generate.cpp llama/triade-generate.cpp
+          printf '\nadd_executable(triade-generate triade-generate.cpp)\ntarget_link_libraries(triade-generate PRIVATE llama)\n' >> llama/CMakeLists.txt
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 4000000 https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf -o stories260K.gguf
+          echo '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b  stories260K.gguf' | sha256sum -c
+          cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=OFF
+          cmake --build build --target triade-generate -j 2
+          mapfile -t workers < <(find build -type f -name triade-generate -executable)
+          test "${#workers[@]}" -eq 1
+          cp "${workers[0]}" /tmp/triade-generate
+      - name: Exercise native provider and actual Central contract
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m pip check
+          PYTHONPATH="$PWD:$PWD/labs/h7/ontology" python - <<'PY'
+          import hashlib,json,tempfile
+          from pathlib import Path
+          from native_lab_provider import NativeLabProvider,MODEL_NAME
+          from triade.core.runner import TriadeRunner
+          worker=Path("/tmp/triade-generate")
+          digest=hashlib.sha256(worker.read_bytes()).hexdigest()
+          provider=NativeLabProvider(worker,Path("stories260K.gguf"),digest)
+          generated=provider.generate(MODEL_NAME,"Once upon a time")
+          assert generated.ok and generated.text and generated.eval_count
+          assert generated.provider=="native-gguf-lab"
+          assert provider.generate(MODEL_NAME,"x"*513).error=="prompt_bounds"
+          assert provider.generate(MODEL_NAME,"test",use_active_peft=True).error=="unsupported_contract"
+          assert provider.generate(MODEL_NAME,"test",response_format={"type":"object"}).error=="unsupported_contract"
+          assert provider.generate("wrong-model","test").error=="unknown_model"
+          assert not provider.embed(MODEL_NAME,"test").ok
+          bad=NativeLabProvider(worker,Path("stories260K.gguf"),"0"*64)
+          assert bad.generate(MODEL_NAME,"Once upon a time").error=="artifact_digest_mismatch"
+          assert not bad.attempts[0]["worker_called"]
+          start=len(provider.attempts)
+          with tempfile.TemporaryDirectory(prefix="h13-provider-") as d:
+              root=Path(d)
+              runner=TriadeRunner(db_path=root/"runtime.db",runs_dir=root/"runs",use_ollama=False)
+              # Explicit injection only inside this isolated test, no production registry change.
+              runner.central.model_client=provider
+              runner.central.central_model=MODEL_NAME
+              result=runner.run("Continúa una historia sobre un pequeño robot.",source="test",semantic_recall_enabled=False,propose_neurons=False)
+              path=Path(result["run_path"])
+              integrity=json.loads((path/"integrity.json").read_text())
+              attempts=provider.attempts[start:]
+              assert attempts, "Central never invoked provider"
+              assert all(not a["worker_called"] for a in attempts), attempts
+              assert all(a["status"]=="unsupported_contract" for a in attempts),attempts
+              assert integrity["central_model_ok"] is False and integrity["closed"] is True
+              assert (path/"CLOSED").exists()
+          Path("evidence/provider-result.json").write_text(json.dumps({"generation":generated.to_dict(),"attempts":provider.attempts,"central_attempts":attempts,"worker_sha256":digest},indent=2))
+          Path("evidence/result.json").write_text(json.dumps({"native_provider_generation":"PASS","actual_central_contract_invoked":True,"unsupported_contract_fallback":"PASS","native_inference_in_central":False,"production_factory_registered":False,"physical_gpu":False,"production":False},indent=2))
+          PY
+          cp labs/h7/ontology/native_lab_provider.py evidence/
+          (cd evidence && sha256sum native_lab_provider.py provider-result.json result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-native-provider
+          path: evidence/
+          if-no-files-found: warn
