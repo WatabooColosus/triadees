@@ -1,0 +1,110 @@
+name: H13.35 cross-process Rust Python inference slot
+on:
+  push:
+    branches: [triade-h13-cross-process-slot]
+    paths: ['.github/workflows/h13-cross-process-slot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  slot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build Rust host slot fixture
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          rustup toolchain install 1.90.0 --profile minimal
+          rustc +1.90.0 --version | tee evidence/rust-version.txt
+          cat > evidence/slot.rs <<'RS'
+          use std::env;
+          use std::fs::OpenOptions;
+          use std::io::{self, BufRead, Write};
+          use std::process::ExitCode;
+          fn main() -> ExitCode {
+              let mut args = env::args_os().skip(1);
+              let Some(path) = args.next() else { return ExitCode::from(2); };
+              if args.next().is_some() { return ExitCode::from(2); }
+              let file = match OpenOptions::new().read(true).write(true)
+                  .create(true).truncate(false).open(path) {
+                  Ok(file) => file,
+                  Err(_) => return ExitCode::from(4),
+              };
+              if file.try_lock().is_err() { return ExitCode::from(3); }
+              println!("ACQUIRED");
+              if io::stdout().flush().is_err() { return ExitCode::from(5); }
+              let mut line = String::new();
+              if io::stdin().lock().read_line(&mut line).is_err() {
+                  return ExitCode::from(5);
+              }
+              // Drop closes the only descriptor. Never unlink the shared inode.
+              drop(file);
+              ExitCode::SUCCESS
+          }
+          RS
+          rustc +1.90.0 --edition=2021 -O evidence/slot.rs -o /tmp/triade-rust-slot
+      - name: Exercise real OS lock contention and process death recovery
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import fcntl,json,os,select,subprocess,sys,tempfile
+          from pathlib import Path
+          binary="/tmp/triade-rust-slot"
+          with tempfile.TemporaryDirectory(prefix="triade-slot-") as directory:
+              path=Path(directory)/"native.slot"
+              assert os.stat(directory).st_mode & 0o077 == 0
+              def python_holder():
+                  return subprocess.Popen([sys.executable,"-c","import fcntl,sys; f=open(sys.argv[1],'a+b'); fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB); print('ACQUIRED',flush=True); sys.stdin.readline()",str(path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+              def rust_holder():
+                  return subprocess.Popen([binary,str(path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+              def ready(proc):
+                  assert select.select([proc.stdout],[],[],5)[0],"holder timeout"
+                  assert proc.stdout.readline().strip()=="ACQUIRED"
+              def try_python():
+                  with path.open("a+b") as f:
+                      try:
+                          fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                      except BlockingIOError:
+                          return False
+                      return True
+              def try_rust():
+                  return subprocess.run([binary,str(path)],input="\n",text=True,capture_output=True,timeout=5).returncode
+              rows=[]
+              for kind,start in (("python",python_holder),("rust",rust_holder)):
+                  for termination in ("normal","kill"):
+                      proc=start()
+                      try:
+                          ready(proc)
+                          inode=path.stat().st_ino
+                          assert not try_python()
+                          assert try_rust()==3
+                          if termination=="kill":
+                              proc.kill()
+                              assert proc.wait(timeout=5)<0
+                          else:
+                              proc.communicate("\n",timeout=5)
+                              assert proc.returncode==0
+                          assert try_python()
+                          assert try_rust()==0
+                          assert path.stat().st_ino==inode
+                          rows.append({"holder":kind,"termination":termination,"python_contender_denied":True,"rust_contender_denied":True,"both_reacquire":True,"inode_unchanged":True})
+                      finally:
+                          if proc.poll() is None:
+                              proc.kill()
+                              proc.wait(timeout=5)
+              result={"cases_passed":len(rows),"actual_os_processes":True,"python_rust_interoperability":True,"linux_host_only":True,"native_model_executed":False,"child_process_lifetime_tested":False,"android_physical_tested":False,"runtime_wired":False,"production":False}
+              Path("evidence/cases.json").write_text(json.dumps(rows,indent=2))
+              Path("evidence/result.json").write_text(json.dumps(result,indent=2))
+              print(json.dumps(result,indent=2))
+          PY
+          (cd evidence && sha256sum *.json slot.rs rust-version.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-cross-process-slot
+          path: evidence/
