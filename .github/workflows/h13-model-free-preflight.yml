@@ -1,0 +1,90 @@
+name: H13.55 legacy model reuse and optional model-free build
+on:
+  push:
+    branches: [triade-h13-android-runtime-readiness]
+    paths: ['.github/workflows/h13-model-free-preflight.yml','android-os-google-auth/NativeModelStore.java','android-standalone/inference-bootstrap.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reuse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify legacy reuse and inode identity
+        run: |
+          set -euo pipefail
+          mkdir classes evidence
+          cat > /tmp/ReuseTest.java <<'JAVA'
+          package co.wataboo.triade;
+          import java.io.*;
+          import java.nio.file.*;
+          import java.security.MessageDigest;
+          public class ReuseTest {
+              static final byte[] GOOD={71,71,85,70,1,2,3,4};
+              static String hash()throws Exception{
+                  StringBuilder s=new StringBuilder();
+                  for(byte b:MessageDigest.getInstance("SHA-256").digest(GOOD))s.append(String.format("%02x",b&255));
+                  return s.toString();
+              }
+              static void check(boolean b){if(!b)throw new AssertionError();}
+              public static void main(String[] args)throws Exception{
+                  Path root=Files.createTempDirectory("reuse");
+                  Path old=Files.createDirectory(root.resolve("models")).resolve("qwen.gguf");
+                  NativeModelStore store=new NativeModelStore(root.toFile(),8,hash());
+                  check(store.reuseLegacy().equals("not_available"));
+                  Files.write(old,new byte[8]);check(store.reuseLegacy().equals("not_available"));
+                  Files.write(old,GOOD);
+                  NativeModelLifecycle life=new NativeModelLifecycle(store);
+                  NativeModelLifecycle.Outcome result=life.request(NativeModelStore.MODEL_ID,true,false,
+                      ()->{throw new AssertionError("unexpected telemetry");},o->{throw new AssertionError("unexpected network");},()->false);
+                  check(result.reason.equals("legacy_linked_verified")&&!result.inferenceAuthorized);
+                  Path target=root.resolve("native-models/qwen.gguf");
+                  check(Files.isSameFile(old,target)&&store.verified());
+                  check(Files.readAttributes(target,"unix:nlink").get("nlink").equals(2));
+                  check(store.reuseLegacy().equals("already_verified"));
+                  Files.delete(target);
+                  Files.write(target,new byte[8]);
+                  check(store.reuseLegacy().equals("legacy_verified"));
+                  check(!store.verified()&&java.util.Arrays.equals(Files.readAllBytes(old),GOOD));
+                  Files.delete(target);Files.delete(old);
+                  Path external=root.resolve("external.gguf");Files.write(external,GOOD);
+                  Files.createSymbolicLink(old,external);
+                  check(store.reuseLegacy().equals("not_available"));
+                  check(!Files.exists(target)&&java.util.Arrays.equals(Files.readAllBytes(external),GOOD));
+                  System.out.println("PASS: offline legacy reuse, same inode, no duplicate data, old path retained, invalid and symlink rejected");
+              }
+          }
+          JAVA
+          javac -d classes android-os-google-auth/NativeModelStore.java android-os-google-auth/NativeModelLifecycle.java /tmp/ReuseTest.java
+          java -cp classes co.wataboo.triade.ReuseTest | tee evidence/tests.txt
+      - name: Execute actual model packaging branch with forbidden network fixture
+        run: |
+          set -euo pipefail
+          bash -n android-standalone/inference-bootstrap.sh
+          python - <<'PY'
+          from pathlib import Path
+          s=Path("android-standalone/inference-bootstrap.sh").read_text()
+          start=s.index("MODEL=app/src/main/assets/qwen.gguf\n")
+          end=s.index("cp vendor/llama.cpp/LICENSE",start)
+          Path("model-branch.sh").write_text("#!/bin/bash\nset -euo pipefail\n"+s[start:end])
+          PY
+          mkdir -p fixture/app/src/main/assets fixture/bin
+          printf '#!/bin/sh\nexit 99\n' > fixture/bin/curl
+          chmod +x fixture/bin/curl
+          cp model-branch.sh fixture/
+          printf 'old build fixture' > fixture/app/src/main/assets/qwen.gguf
+          printf 'partial build fixture' > fixture/app/src/main/assets/qwen.gguf.part
+          (cd fixture && PATH="$PWD/bin:$PATH" TRIADE_MODEL_BUNDLE=0 bash model-branch.sh)
+          test ! -e fixture/app/src/main/assets/qwen.gguf
+          test ! -e fixture/app/src/main/assets/qwen.gguf.part
+          if (cd fixture && TRIADE_MODEL_BUNDLE=invalid bash model-branch.sh); then exit 3; fi
+          printf '%s\n' '{"legacy_reuse_tests":"PASS","same_inode":true,"model_free_build_branch":"PASS","network_download_in_light_branch":false,"full_apk_build":false,"physical_test":false,"production":false}' > evidence/result.json
+          (cd evidence && sha256sum tests.txt result.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-model-free-preflight
+          path: evidence/
+          if-no-files-found: warn

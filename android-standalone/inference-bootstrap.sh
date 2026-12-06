@@ -14,13 +14,23 @@ git -C vendor/llama.cpp fetch --depth=1 origin "$PIN"
 git -C vendor/llama.cpp checkout --detach FETCH_HEAD
 test "$(git -C vendor/llama.cpp rev-parse HEAD)" = "$PIN"
 MODEL=app/src/main/assets/qwen.gguf
+case "${TRIADE_MODEL_BUNDLE:-1}" in
+  0)
+    # Generated build asset only; never touch installed app data.
+    rm -f "$MODEL" "$MODEL.part"
+    echo 'MODEL_BUNDLE: ON_DEMAND'
+    ;;
+  1)
 if [ ! -f "$MODEL" ] || ! printf '%s  %s\n' "$MODEL_SHA" "$MODEL" | sha256sum -c -; then
   curl --fail --location --retry 3 --max-time 600 \
-    https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf \
+    https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf \
     -o "$MODEL.part"
   printf '%s  %s\n' "$MODEL_SHA" "$MODEL.part" | sha256sum -c -
   mv "$MODEL.part" "$MODEL"
 fi
+    ;;
+  *) echo 'Invalid TRIADE_MODEL_BUNDLE' >&2; exit 2;;
+esac
 cp vendor/llama.cpp/LICENSE app/src/main/assets/LLAMA-LICENSE.txt
 curl -fL --retry 3 https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/QWEN-LICENSE.txt
 printf '%s\n' "$PIN" > app/src/main/assets/llama-revision.txt

@@ -64,6 +64,26 @@ final class NativeModelStore {
  }
  synchronized boolean verified()throws IOException{return verify(target());}
 
+ /** Reuse a verified old private cache without copying or deleting it.
+  * If hard links are unavailable, the old provider path remains usable.
+  * Never overwrite an existing Bodega file in this migration.
+  */
+ synchronized String reuseLegacy()throws IOException{
+  if(verified())return "already_verified";
+  File root=directory.getParentFile(),oldDir=new File(root,"models"),legacy=new File(oldDir,"qwen.gguf");
+  if(Files.isSymbolicLink(oldDir.toPath())||!oldDir.getCanonicalFile().equals(oldDir)
+      ||!legacy.getCanonicalFile().equals(legacy)||!verify(legacy))return "not_available";
+  if(Files.exists(target().toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS))return "legacy_verified";
+  try{
+   Files.createLink(target().toPath(),legacy.toPath());
+  }catch(java.nio.file.FileAlreadyExistsException e){
+   return verified()?"already_verified":"legacy_verified";
+  }catch(IOException|UnsupportedOperationException|SecurityException e){
+   return "legacy_verified";
+  }
+  return verified()?"legacy_linked_verified":"legacy_verified";
+ }
+
  /** Diagnostic snapshot only. Verification hashes the full stored file. */
  synchronized String storageState()throws IOException{
   if(verified())return "stored_verified";

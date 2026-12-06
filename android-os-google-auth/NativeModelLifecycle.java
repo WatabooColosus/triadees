@@ -60,7 +60,8 @@ final class NativeModelLifecycle {
   if(!busy.compareAndSet(false,true))return new Outcome("busy","acquisition_in_progress");
   try{
    publish("checking","verify_local_model");
-   if(store.verified())return finish("stored_verified","already_verified");
+   String local=store.reuseLegacy();
+   if(!local.equals("not_available"))return finish("stored_verified",local);
    if(resources==null||source==null)return finish("deferred","resource_or_transport_unavailable");
    String decision=policy(resources.current(),allowMetered);
    if(!decision.equals("allowed"))return finish("deferred",decision);
