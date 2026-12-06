@@ -1,0 +1,22 @@
+name: H6.4 package formatting diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [triade-h64-package-verification-lab]
+    paths: ['rust-core/tools/package-verifier/**']
+permissions:
+  contents: read
+jobs:
+  format-diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install ruff==0.17.6
+      - name: Show exact required formatting changes without changing source
+        run: ruff format --diff rust-core/tools/package-verifier

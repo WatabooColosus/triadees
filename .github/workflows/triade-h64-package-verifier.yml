@@ -17,4 +17,5 @@ jobs:
         run: |
           python3 -m pip install ruff==0.17.6
           ruff check rust-core/tools/package-verifier
+          ruff format --check rust-core/tools/package-verifier
           python3 -m unittest discover -s rust-core/tools/package-verifier -v
