@@ -9,6 +9,7 @@ incertidumbre, tensiones entre virtudes, y ViceVirtueState wrapper.
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC
 from typing import Any
 
@@ -236,15 +237,18 @@ class Hypothalamus:
             self.model_name, prompt=prompt, system=system
         )
 
+        provider = getattr(result, "provider", None)
+        if not isinstance(provider, str) or not provider:
+            provider = "unknown"
         if not result.ok or not result.text:
             self.last_model_result = {
-                "provider": "ollama",
+                "provider": provider,
                 "name": self.model_name,
                 "ok": False,
                 "error": result.error,
             }
             fallback.notes.append(
-                "Hipotálamo usó fallback por reglas porque Ollama no generó señales."
+                "Hipotálamo usó fallback por reglas porque el modelo no generó señales."
             )
             return self._save_and_return(
                 packet.run_id, fallback, current_mood, packet.user_input
@@ -253,7 +257,7 @@ class Hypothalamus:
         parsed = self._parse_model_json(result.text)
         if parsed is None:
             self.last_model_result = {
-                "provider": "ollama",
+                "provider": provider,
                 "name": self.model_name,
                 "ok": False,
                 "error": "Respuesta del modelo no fue JSON válido para señales.",
@@ -266,21 +270,27 @@ class Hypothalamus:
             )
 
         self.last_model_result = {
-            "provider": "ollama",
+            "provider": provider,
             "name": self.model_name,
             "ok": True,
             "error": None,
         }
 
+        proposed_risk = self._safe_risk(parsed.get("risk"), fallback.risk)
+        risk_order = ("low", "medium", "high", "critical")
+        guarded_risk = max((fallback.risk, proposed_risk), key=risk_order.index)
+        notes = self._safe_notes(parsed.get("notes"))
+        if guarded_risk != proposed_risk:
+            notes.append("Riesgo mínimo de reglas conservado ante propuesta neuronal.")
         signals = SignalPacket(
             run_id=packet.run_id,
             intent=self._safe_intent(parsed.get("intent"), fallback.intent),
             tone=str(parsed.get("tone") or fallback.tone),
             urgency=self._safe_urgency(parsed.get("urgency"), fallback.urgency),
-            risk=self._safe_risk(parsed.get("risk"), fallback.risk),
+            risk=guarded_risk,
             pv7=self._safe_pv7(parsed.get("pv7"), fallback.pv7),
-            notes=self._safe_notes(parsed.get("notes"))
-            + ["Señales generadas por Hipotálamo con modelo local Ollama."],
+            notes=notes
+            + [f"Señales generadas por Hipotálamo con proveedor {provider}."],
         )
         return self._save_and_return(
             packet.run_id, signals, current_mood, packet.user_input
@@ -549,7 +559,14 @@ class Hypothalamus:
         safe: dict[str, float] = {}
         for key in keys:
             try:
-                raw = float(value.get(key, fallback.get(key, 0.7)))
+                candidate = value.get(key, fallback.get(key, 0.7))
+                raw = (
+                    float(candidate)
+                    if not isinstance(candidate, bool)
+                    else fallback.get(key, 0.7)
+                )
+                if not math.isfinite(raw):
+                    raw = fallback.get(key, 0.7)
             except (TypeError, ValueError):
                 raw = fallback.get(key, 0.7)
             safe[key] = max(0.0, min(1.0, raw))
