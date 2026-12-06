@@ -782,6 +782,7 @@ class TriadeRunner:
                 knowledge_injection,
                 safety,
                 native_reporter=getattr(self, "_lab_native_reporter", None),
+                native_admission=getattr(self, "_lab_native_admission", None),
             )
             if output is None:
                 output = self.central.respond(
