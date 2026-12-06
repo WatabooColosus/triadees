@@ -143,7 +143,10 @@ class ProductionKnowledgeInjector:
             routed_only = (
                 neural_learning_routing_enabled() and router.has_learning_neurons()
             )
-            routed_candidates = set(candidate_ids or ())
+            requested_candidates = set(candidate_ids or ())
+            routed_candidates = requested_candidates.copy()
+            if routed_only:
+                routed_candidates.intersection_update(route_by_candidate)
             routing_query = str(user_input or "")
             # Una lección neuronal puede declarar explícitamente el saber que
             # debe probar. Añadir su contenido a la consulta mantiene la misma
@@ -164,7 +167,7 @@ class ProductionKnowledgeInjector:
                 limit=self.limit,
                 only_candidate_ids=(
                     routed_candidates
-                    if routed_candidates
+                    if requested_candidates
                     else set(route_by_candidate)
                     if routed_only
                     else None
