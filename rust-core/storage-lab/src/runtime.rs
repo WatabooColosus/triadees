@@ -572,6 +572,13 @@ impl Central{
         if !g.diagnostic||!g.learning{return Err(Error::NotOwner);}
         self.engine_evidence.persist_assessment(id,cpu,gpu)
     }
+    /// Explicit bounded Central tick for one pending motor hypothesis.
+    /// No execution, model load, or physical route permission.
+    pub fn motor_learning_step(&mut self,g:Grants<'_>)->Result<String>{
+        self.check(g,false)?;
+        if !g.diagnostic||!g.learning{return Err(Error::NotOwner);}
+        self.engine_evidence.motor_learning_step()
+    }
     pub fn motor_assessment(&self,g:Grants<'_>,id:&str)->Result<Option<triade_core::engine_learning::Assessment>>{
         self.check(g,false)?;
         if !g.diagnostic||!g.learning{return Err(Error::NotOwner);}
@@ -708,6 +715,51 @@ mod certification_tests{
         assert_eq!(central.engine_evidence_count(g()).unwrap(),4);
         assert!(central.integrity(g()).unwrap());
         println!("H64_MOTOR_MEMORY_PASS proposal=true assessment=true restart=true synthetic=true production=false");
+    }
+
+    #[test]
+    fn motor_learning_handoff_recovers_pending(){
+        use triade_core::diagnostic_receipt::{Backend,DiagnosticBatch};
+        use triade_core::engine_learning::Verdict;
+        let root=Temp::new();
+        let mut central=Central::open(&root.0,"lab",g()).unwrap();
+        let answers:[&[u8];4]=[b"blue",b"4",b"a","cálido".as_bytes()];
+        for (reference,backend,time,ms) in [
+            ("lab-observation:c1",Backend::Cpu,1,1000),
+            ("lab-observation:g1",Backend::VulkanSafe12,2,700)]{
+            let mut batch=DiagnosticBatch::new(backend,"fixture".into());
+            for case in 0..4{for rep in 0..3{
+                let mut metrics=vec![0,12,1,ms,512000,0];
+                if backend==Backend::VulkanSafe12{metrics[5]=12;metrics.extend([12,25,1048576]);}
+                batch.completed(case,rep,&metrics,answers[case as usize],1).unwrap();
+            }}
+            central.record_lab_observations(g(),reference,batch.into_collector(),time).unwrap();
+        }
+        central.persist_motor_hypothesis(g(),"h1","lab-observation:c1","lab-observation:g1").unwrap();
+        assert_eq!(central.motor_learning_step(g()).unwrap(),"waiting:h1");
+        drop(central);
+        let mut central=Central::open(&root.0,"lab",g()).unwrap();
+        assert!(central.motor_learning_step(Grants{diagnostic:false,..g()}).is_err());
+        for (reference,backend,time,ms) in [
+            ("lab-observation:c2",Backend::Cpu,3,1000),
+            ("lab-observation:g2",Backend::VulkanSafe12,4,800)]{
+            let mut batch=DiagnosticBatch::new(backend,"fixture".into());
+            for case in 0..4{for rep in 0..3{
+                let mut metrics=vec![0,12,1,ms,512000,0];
+                if backend==Backend::VulkanSafe12{metrics[5]=12;metrics.extend([12,25,1048576]);}
+                batch.completed(case,rep,&metrics,answers[case as usize],1).unwrap();
+            }}
+            central.record_lab_observations(g(),reference,batch.into_collector(),time).unwrap();
+        }
+        assert_eq!(central.motor_learning_step(g()).unwrap(),"evaluated:h1:supported-experimental");
+        assert_eq!(central.motor_learning_step(g()).unwrap(),"idle");
+        drop(central);
+        let mut central=Central::open(&root.0,"lab",g()).unwrap();
+        assert_eq!(central.motor_assessment(g(),"h1").unwrap().unwrap().verdict,Verdict::SupportedExperimental);
+        assert_eq!(central.motor_learning_step(g()).unwrap(),"idle");
+        assert_eq!(central.engine_evidence_count(g()).unwrap(),4);
+        assert!(central.integrity(g()).unwrap());
+        println!("H64_MOTOR_HANDOFF_PASS pending=true restart=true exactly_once_commit=true synthetic=true production=false");
     }
 
     #[test]

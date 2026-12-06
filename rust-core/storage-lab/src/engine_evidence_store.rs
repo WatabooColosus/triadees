@@ -214,6 +214,45 @@ impl EvidenceJournal{
         tx.execute("INSERT INTO motor_assessments VALUES(?1,?2,?3,?4)",params![id,cpu,gpu,verdict_name(a.verdict)])?;
         tx.commit()?;Ok(a)
     }
+    /// A bounded, recoverable handoff: outstanding hypotheses are the queue.
+    /// Earliest pending proposal and first later matching receipts only.
+    /// Incomplete evidence blocks rather than searching for a favorable batch.
+    pub(crate) fn motor_learning_step(&mut self)->Result<String>{
+        use rusqlite::OptionalExtension;
+        let tx=self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        replay(&tx)?;verify_learning(&tx)?;
+        let pending:Option<(String,String,String)>=tx.query_row(
+            "SELECT h.id,h.cpu,h.gpu FROM motor_hypotheses h LEFT JOIN motor_assessments a ON a.id=h.id WHERE a.id IS NULL ORDER BY h.rowid LIMIT 1",
+            [],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+        let Some((id,cpu_ref,gpu_ref))=pending else{return Ok("idle".into());};
+        let cpu=get_receipt(&tx,&cpu_ref)?;
+        let gpu=get_receipt(&tx,&gpu_ref)?;
+        let h=propose(&cpu_ref,&cpu,&gpu_ref,&gpu).map_err(|_|Error::Conflict)?.ok_or(Error::Conflict)?;
+        let end=cpu.observed_at_ms.max(gpu.observed_at_ms);
+        let mut c2=None;
+        let mut g2=None;
+        {
+            let mut stmt=tx.prepare("SELECT ref,payload FROM receipts ORDER BY seq LIMIT 128")?;
+            let mut rows=stmt.query([])?;
+            while let Some(row)=rows.next()?{
+                let reference:String=row.get(0)?;
+                let b=decode(&row.get::<_,String>(1)?)?;
+                if b.observed_at_ms<=end||b.stage!=Stage::Inference{continue;}
+                if c2.is_none()&&b.key==cpu.key{c2=Some((reference.clone(),b.clone()));}
+                if g2.is_none()&&b.key==gpu.key{g2=Some((reference,b));}
+                if c2.is_some()&&g2.is_some(){break;}
+            }
+        }
+        let (Some((cr,cb)),Some((gr,gb)))=(c2,g2) else{return Ok(format!("waiting:{id}"));};
+        let report=match assess(&h,&cr,&cb,&gr,&gb){
+            Ok(a)=>a,
+            Err(triade_core::engine_learning::Error::Incomplete)=>return Ok(format!("blocked-incomplete:{id}")),
+            Err(_)=>return Err(Error::Conflict),
+        };
+        tx.execute("INSERT INTO motor_assessments VALUES(?1,?2,?3,?4)",params![id,cr,gr,verdict_name(report.verdict)])?;
+        tx.commit()?;
+        Ok(format!("evaluated:{id}:{}",verdict_name(report.verdict)))
+    }
     pub(crate) fn learning_assessment(&self,id:&str)->Result<Option<Assessment>>{
         replay(&self.conn)?;verify_learning(&self.conn)?;get_assessment(&self.conn,id)
     }
@@ -228,5 +267,41 @@ impl EvidenceJournal{
     pub(crate) fn integrity(&self)->Result<bool>{
         let sqlite:String=self.conn.query_row("PRAGMA integrity_check",[],|r|r.get(0))?;
         Ok(sqlite=="ok"&&replay(&self.conn).is_ok()&&verify_learning(&self.conn).is_ok())
+    }
+}
+
+#[cfg(test)]
+mod migration_tests{
+    use super::*;
+    #[test]
+    fn motor_journal_v1_migration_preserves_receipts(){
+        use triade_core::diagnostic_receipt::{Backend,DiagnosticBatch};
+        let p=std::env::temp_dir().join(format!("triade-motor-migration-{}-{}.db",std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let mut batch=DiagnosticBatch::new(Backend::Cpu,"fixture".into());
+        batch.worker_lost(0,0,true).unwrap();
+        let payload=encode(&batch.into_collector().finish(1).unwrap());
+        {
+            let conn=Connection::open(&p).unwrap();
+            conn.execute_batch(SCHEMA).unwrap();
+            conn.pragma_update(None,"application_id",APP_ID).unwrap();
+            conn.pragma_update(None,"user_version",1).unwrap();
+            conn.execute("INSERT INTO identity VALUES(1,'lab')",[]).unwrap();
+            conn.execute("INSERT INTO receipts VALUES(1,'old-receipt',?1)",[&payload]).unwrap();
+        }
+        assert!(EvidenceJournal::open(&p,"wrong").is_err());
+        {
+            let conn=Connection::open(&p).unwrap();
+            assert_eq!(conn.query_row("PRAGMA user_version",[],|r|r.get::<_,i32>(0)).unwrap(),1);
+        }
+        {
+            let journal=EvidenceJournal::open(&p,"lab").unwrap();
+            assert_eq!(journal.conn.query_row("PRAGMA user_version",[],|r|r.get::<_,i32>(0)).unwrap(),2);
+            assert_eq!(journal.count().unwrap(),1);
+            assert_eq!(encode(&journal.receipt("old-receipt").unwrap()),payload);
+            assert!(journal.integrity().unwrap());
+        }
+        std::fs::remove_file(&p).unwrap();
+        println!("H64_MOTOR_MIGRATION_PASS v1_to_v2=true receipt_preserved=true wrong_scope_denied=true");
     }
 }
