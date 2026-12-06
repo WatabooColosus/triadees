@@ -43,6 +43,7 @@ final class HardwareAudit {
    if("android.hardware.vulkan.level".equals(f.name))j.put("vulkanLevel",f.version);
   }
   j.put("nativeInferenceReadiness",nativeInferenceReadiness(Build.VERSION.SDK_INT,Build.SUPPORTED_ABIS));
+  j.put("nativeModelMetabolism",nativeModelObservation());
   j.put("gpuInference","not_integrated");
   j.put("npuInference","not_integrated");
   j.put("hyperosPolicy","not_observable_by_standard_api");
@@ -67,6 +68,17 @@ final class HardwareAudit {
     .put("inferenceAuthorized",false).put("modelIncluded",false)
     .put("labCertificationRun","47688521478")
     .put("labArtifactId","16004276501");
+ }
+
+ /** Cached acquisition observation; no file hashing, sensors or networking. */
+ static JSONObject nativeModelObservation() throws Exception {
+  NativeModelLifecycle.Observation o=NativeModelLifecycle.observe();
+  long age=o.ageMillis();
+  return new JSONObject().put("scope","process_local_last_acquisition_observation")
+    .put("phase",o.phase).put("reason",o.reason).put("ageMillis",age)
+    .put("fresh",!o.phase.equals("unknown")&&age<=5000)
+    .put("currentFileVerified",false).put("inferenceAuthorized",false)
+    .put("authorizesDownload",false);
  }
 
  /** Actual tiny offscreen GLES operation, no inference, no screen capture. */
