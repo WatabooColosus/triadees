@@ -1,0 +1,29 @@
+name: H7.3G offline Mesa evidence regression
+on:
+  push:
+    branches: [triade-h7-turnip-evidence-lab]
+    paths: ['rust-core/tools/turnip-provenance/**','docs/TRIADE_H7_MESA_EVIDENCE.md','.github/workflows/triade-h7-turnip-evidence.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  review-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline audit regression
+        run: |
+          set -euo pipefail
+          mkdir -p target/mesa-review
+          cd rust-core/tools/turnip-provenance
+          python3 -m unittest -v test_audit_driver test_audit_dynamic test_review_build 2>&1 | tee ../../../target/mesa-review/tests.txt
+          echo 'H7_MESA_EVIDENCE_REGRESSION_PASS synthetic=true real_artifact_review=false load=false physical=false production=false' > ../../../target/mesa-review/result.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: h7-mesa-evidence-regression
+          path: target/mesa-review/
+          if-no-files-found: error
