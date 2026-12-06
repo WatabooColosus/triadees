@@ -1,0 +1,99 @@
+name: H13.31 optional native reporting admission and serial execution
+on:
+  push:
+    branches: [triade-h13-native-metabolism]
+    paths: ['.github/workflows/h13-native-metabolism.yml', 'triade/learning/lab_native_admission.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify bounded decisions and process-local serial slot
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          python - <<'PY'
+          import copy,importlib.util,json,sys,threading
+          from dataclasses import asdict
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location("lab_native_admission","triade/learning/lab_native_admission.py")
+          m=importlib.util.module_from_spec(spec)
+          sys.modules[spec.name]=m
+          spec.loader.exec_module(m)
+          healthy={"limits":{"ram_available_gb":3.0,"disk_free_gb":10.0,"cpu_count":8},"cpu":{"load_1min":2.0},"power":{"battery_percent":70,"ac_connected":False},"thermal":{"thermal_status":"ok"}}
+          cases=[]
+          def check(label,expected,reason,*,changes=None,age=1,budget=768,requested=True):
+              sample=copy.deepcopy(healthy)
+              for section,key,value in changes or []:
+                  sample[section][key]=value
+              d=m.admit_native_report(sample=sample,sample_age_seconds=age,working_set_mib=budget,requested=requested)
+              assert (d.allowed,d.reason)==(expected,reason),(label,d)
+              cases.append({"label":label,**asdict(d)})
+          check("healthy",True,"optional_native_allowed")
+          check("not_needed",False,"symbolic_sufficient",requested=False)
+          check("stale",False,"stale_telemetry",age=5.01)
+          check("future",False,"stale_telemetry",age=-1)
+          check("nan_age",False,"stale_telemetry",age=float("nan"))
+          check("unknown_working_set",False,"working_set_unknown",budget=0)
+          check("bool_working_set",False,"working_set_unknown",budget=True)
+          check("unknown_thermal",False,"thermal_not_verified_normal",changes=[("thermal","thermal_status",None)])
+          check("hot",False,"thermal_not_verified_normal",changes=[("thermal","thermal_status","high")])
+          check("critical",False,"thermal_not_verified_normal",changes=[("thermal","thermal_status","critical")])
+          check("low_battery",False,"battery_low",changes=[("power","battery_percent",24)])
+          check("charging",True,"optional_native_allowed",changes=[("power","battery_percent",10),("power","ac_connected",True)])
+          check("unknown_battery",False,"telemetry_incomplete",changes=[("power","battery_percent",None)])
+          check("unknown_ac",False,"telemetry_invalid",changes=[("power","ac_connected",None)])
+          check("bad_battery",False,"telemetry_invalid",changes=[("power","battery_percent",101)])
+          check("disk_low",False,"disk_low",changes=[("limits","disk_free_gb",1.99)])
+          check("ram_low",False,"ram_reserve",changes=[("limits","ram_available_gb",1.74)])
+          check("ram_boundary",True,"optional_native_allowed",changes=[("limits","ram_available_gb",1.75)])
+          check("cpu_saturated",False,"cpu_pressure",changes=[("cpu","load_1min",16.1)])
+          check("unknown_cpu_load",False,"telemetry_incomplete",changes=[("cpu","load_1min",None)])
+          check("bad_cpu_count",False,"telemetry_invalid",changes=[("limits","cpu_count",0)])
+          check("nan_ram",False,"telemetry_incomplete",changes=[("limits","ram_available_gb",float("nan"))])
+          check("negative_ram",False,"telemetry_invalid",changes=[("limits","ram_available_gb",-1)])
+          entered=threading.Event()
+          release=threading.Event()
+          results=[]
+          def slow(value):
+              entered.set()
+              assert release.wait(5)
+              return str(value)
+          thread=threading.Thread(target=lambda:results.append(m.run_serial_native_report(slow,42)))
+          thread.start()
+          assert entered.wait(5)
+          def forbidden(value):
+              raise AssertionError("second reporter must not run")
+          try:
+              assert m.run_serial_native_report(forbidden,43)==(False,"")
+          finally:
+              release.set()
+              thread.join(5)
+          assert results==[(True,"42")]
+          def broken(value):
+              raise RuntimeError("fixture failure")
+          try:
+              m.run_serial_native_report(broken,1)
+          except RuntimeError:
+              pass
+          else:
+              raise AssertionError("callback failure swallowed")
+          assert m.run_serial_native_report(str,44)==(True,"44")
+          result={"admission_cases":len(cases),"serial_contention_rejected":True,"slot_released_after_error":True,"fixture_only":True,"physical_device_tested":False,"actual_native_inference":False,"runtime_connected":False,"cross_process_lock":False,"production":False}
+          Path("evidence/admission.json").write_text(json.dumps(cases,indent=2))
+          Path("evidence/result.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+          (cd evidence && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-native-metabolism
+          path: evidence/
