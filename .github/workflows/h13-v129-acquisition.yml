@@ -1,8 +1,8 @@
-name: H13.64 shared model acquisition policy
+name: H13.65 canonical acquisition and supervisor observation
 on:
   push:
     branches: [triade-h13-v129-convergence]
-    paths: ['.github/workflows/h13-v129-acquisition.yml','android-os-profiles/ModelAcquisition.java']
+    paths: ['.github/workflows/h13-v129-acquisition.yml','android-os-profiles/ModelAcquisition.java','android-os-cognition/mobile_governor.py','android-os-google-auth/Monitor.java']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,10 +15,33 @@ jobs:
         with:
           persist-credentials: false
       - uses: android-actions/setup-android@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Exercise the original Python governor and separate download scope
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          PYTHONPATH="$PWD:$PWD/android-os-cognition" python - <<'PY'
+          import json
+          from mobile_governor import admission,acquisition_admission,acquisition_admission_json,certify
+          base=dict(ramMiB=3072,diskGiB=10,thermal=0,batteryPercent=80,charging=False,cpuCount=8,lowMemory=False,powerSave=False,ageMillis=0,networkValidated=True,metered=False)
+          assert json.loads(certify())["status"]=="PASS"
+          assert admission(base)["scope"]=="bounded_maintenance_only"
+          yes=json.loads(acquisition_admission_json(json.dumps(base)))
+          assert yes["scope"]=="explicit_model_acquisition_only" and yes["download_allowed"] is True
+          for patch in ({"ramMiB":1024},{"diskGiB":1},{"thermal":1},{"thermal":3},{"batteryPercent":20},{"powerSave":True},{"ageMillis":5001},{"ageMillis":True},{"networkValidated":False},{"metered":True},{"cpuCount":0},{"charging":None}):
+              result=acquisition_admission({**base,**patch})
+              assert result["download_allowed"] is False,patch
+              assert result["model_generation_allowed"] is False and result["full_worker_loop"] is False
+          assert yes["model_generation_allowed"] is False and yes["full_worker_loop"] is False
+          assert acquisition_admission(None)["download_allowed"] is False
+          print("PASS: original governor unchanged; separate download-only scope; 13 denied fixtures")
+          PY
       - name: Compile actual Android acquisition and test pure policy
         run: |
           set -euo pipefail
-          mkdir classes evidence
+          mkdir -p classes evidence
           sdkmanager 'platforms;android-35'
           JAR="$ANDROID_HOME/platforms/android-35/android.jar"
           cat > /tmp/PolicyTest.java <<'JAVA'
@@ -56,10 +79,31 @@ jobs:
               }
           }
           JAVA
-          javac -source 8 -target 8 -Xlint:-options -cp "$JAR" -d classes android-os-profiles/{VerifiedModelStore,ModelAcquisition}.java /tmp/PolicyTest.java
+          # Compile-only Chaquopy fixture, not a runtime bridge test.
+          mkdir -p stubs/com/chaquo/python
+          cat > stubs/com/chaquo/python/Python.java <<'JAVA'
+          package com.chaquo.python;
+          public final class Python{
+              public static boolean isStarted(){throw new AssertionError("stub");}
+              public static Python getInstance(){throw new AssertionError("stub");}
+              public Python getModule(String name){throw new AssertionError("stub");}
+              public Python callAttr(String name,Object... args){throw new AssertionError("stub");}
+          }
+          JAVA
+          javac -source 8 -target 8 -Xlint:-options -cp "$JAR" -d classes stubs/com/chaquo/python/Python.java android-os-profiles/{VerifiedModelStore,ModelAcquisition}.java /tmp/PolicyTest.java
           java -cp "classes:$JAR" co.wataboo.triade.standalone.PolicyTest | tee evidence/tests.txt
           bash -n android-os-profiles/bootstrap.sh
-          printf '%s\n' '{"policy_cases":19,"android_sdk_compile":true,"live_network_tested":false,"physical_sensors_tested":false,"canonical_python_governor_wired":false,"ui_wired":false,"inference_authorized":false,"production":false}' > evidence/result.json
+          python - <<'PY'
+          from pathlib import Path
+          j=Path("android-os-profiles/ModelAcquisition.java").read_text()
+          m=Path("android-os-google-auth/Monitor.java").read_text()
+          assert 'callAttr("acquisition_admission_json"' in j
+          assert j.count("canonicalPolicy(c)") == 2
+          assert 'ModelAcquisition.observation()' in m and 'authorizedInProcess' in m
+          for existing in ('j.put("bodega"','j.put("metabolic"','j.put("governor"','j.put("mission"','j.put("qualia"','j.put("life"'):
+              assert existing in m
+          PY
+          printf '%s\n' '{"policy_cases":19,"android_sdk_compile":true,"live_network_tested":false,"physical_sensors_tested":false,"canonical_python_governor_source_wired":true,"canonical_python_policy_host_tested":true,"chaquopy_runtime_tested":false,"supervisor_source_wired":true,"ui_wired":false,"inference_authorized":false,"production":false}' > evidence/result.json
           (cd evidence && sha256sum tests.txt result.json > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: always()

@@ -74,6 +74,36 @@ def admission_json(raw):
     return json.dumps(admission(json.loads(str(raw))))
 
 
+def acquisition_admission(reading):
+    """Separate download permission; never promote the maintenance scope."""
+    result = {
+        "scope": "explicit_model_acquisition_only",
+        "download_allowed": False,
+        "model_generation_allowed": False,
+        "full_worker_loop": False,
+    }
+    if not isinstance(reading, dict):
+        return {**result, "reason": "telemetry_unavailable"}
+    age = reading.get("ageMillis")
+    if type(age) is not int or not 0 <= age <= 5000:
+        return {**result, "reason": "telemetry_unavailable"}
+    if (
+        reading.get("networkValidated") is not True
+        or reading.get("metered") is not False
+    ):
+        return {**result, "reason": "network"}
+    decision = admission(reading)
+    if decision["status"] != "PASS":
+        return {**result, "reason": "canonical_governor"}
+    if reading.get("thermal") != 0:
+        return {**result, "reason": "thermal"}
+    return {**result, "download_allowed": True, "reason": "admitted"}
+
+
+def acquisition_admission_json(raw):
+    return json.dumps(acquisition_admission(json.loads(str(raw))))
+
+
 def certify():
     base = {
         "ramMiB": 3072,

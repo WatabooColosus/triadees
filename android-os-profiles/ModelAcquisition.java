@@ -17,6 +17,46 @@ import javax.net.ssl.HttpsURLConnection;
 /** Explicit acquisition only. Existing JNI providers never call this class. */
 public final class ModelAcquisition {
  private ModelAcquisition(){}
+ private static final java.util.concurrent.atomic.AtomicBoolean ACTIVE=new java.util.concurrent.atomic.AtomicBoolean();
+ private static final class Observation {
+  final String state,model,reason;final long stamp;
+  Observation(String s,String m,String r){state=s;model=m;reason=r;stamp=SystemClock.elapsedRealtime();}
+ }
+ private static volatile Observation last;
+ private static void publish(String state,String id,String reason){last=new Observation(state,id,reason);}
+ /** Cached diagnostic only; no file access, sensor query or execution authority. */
+ public static org.json.JSONObject observation()throws org.json.JSONException{
+  Observation o=last;
+  long age=o==null?-1:Math.max(0,SystemClock.elapsedRealtime()-o.stamp);
+  return new org.json.JSONObject().put("scope","process_local_last_observation")
+   .put("state",o==null?"unknown":o.state).put("model",o==null?"":o.model)
+   .put("reason",o==null?"not_observed":o.reason).put("ageMillis",age)
+   .put("fresh",age>=0&&age<=5000).put("currentFileVerified",false)
+   .put("authorizesDownload",false).put("authorizesInference",false);
+ }
+ static String canonicalPolicy(Context c)throws IOException{
+  long started=SystemClock.elapsedRealtime();
+  Reading r=read(c);
+  String local=policy(r);
+  if(!"allowed".equals(local))return local;
+  try{
+   if(!com.chaquo.python.Python.isStarted())return "canonical_unavailable";
+   org.json.JSONObject j=new org.json.JSONObject().put("ramMiB",r.ram)
+    .put("diskGiB",r.disk/1073741824.0).put("thermal",r.thermal)
+    .put("batteryPercent",r.battery).put("charging",r.charging)
+    .put("cpuCount",Runtime.getRuntime().availableProcessors()).put("lowMemory",r.low)
+    .put("powerSave",r.saver).put("networkValidated",r.validated)
+    .put("metered",r.metered).put("ageMillis",SystemClock.elapsedRealtime()-started);
+   String raw=com.chaquo.python.Python.getInstance().getModule("mobile_governor")
+    .callAttr("acquisition_admission_json",j.toString()).toString();
+   org.json.JSONObject decision=new org.json.JSONObject(raw);
+   if(SystemClock.elapsedRealtime()-started>5000)return "telemetry_unavailable";
+   return "explicit_model_acquisition_only".equals(decision.optString("scope"))
+    &&Boolean.TRUE.equals(decision.opt("download_allowed"))
+    &&Boolean.FALSE.equals(decision.opt("model_generation_allowed"))
+    &&Boolean.FALSE.equals(decision.opt("full_worker_loop"))?"allowed":"canonical_denied";
+  }catch(Exception|LinkageError e){return "canonical_unavailable";}
+ }
  public interface Cancellation { boolean cancelled(); }
  static final class Reading {
   final long age,ram,disk;
@@ -94,6 +134,9 @@ public final class ModelAcquisition {
   if("qwen".equals(id))model=VerifiedModelStore.Model.QWEN;
   else if("nomic".equals(id))model=VerifiedModelStore.Model.NOMIC;
   else throw new IOException("unknown model");
+  if(!ACTIVE.compareAndSet(false,true))throw new IOException("acquisition_busy");
+  try{
+  publish("checking",id,"verify_cache");
   Context c=context.getApplicationContext();
   final long[] checked={-1};
   final String[] denied={null};
@@ -104,18 +147,28 @@ public final class ModelAcquisition {
    long now=SystemClock.elapsedRealtime();
    if(now-checked[0]<1000)return false;
    checked[0]=now;
-   try{String decision=policy(read(c));if(!"allowed".equals(decision))denied[0]=decision;}
+   try{String decision=canonicalPolicy(c);if(!"allowed".equals(decision))denied[0]=decision;
+    else publish("acquiring",id,"resource_admitted");}
    catch(IOException|RuntimeException e){denied[0]="telemetry_unavailable";}
    return denied[0]!=null;
   };
   try{
-   return VerifiedModelStore.acquireExplicit(c,model,offset->{
-    String decision=policy(read(c));
-    if(!"allowed".equals(decision))throw new IOException("resource gate: "+decision);
+   String result=VerifiedModelStore.acquireExplicit(c,model,offset->{
+    String decision=canonicalPolicy(c);
+    if(!"allowed".equals(decision)){denied[0]=decision;throw new IOException("resource gate: "+decision);}
     if(cancel.cancelled())throw new IOException("cancelled");
     checked[0]=SystemClock.elapsedRealtime();
+    publish("acquiring",id,"resource_admitted");
     return open(model,offset);
    },gate);
-  }catch(IOException e){if(denied[0]!=null)throw new IOException("resource gate: "+denied[0],e);throw e;}
+   publish("stored_verified",id,result);return result;
+  }catch(IOException e){
+   if(denied[0]!=null){publish("deferred",id,denied[0]);throw new IOException("resource gate: "+denied[0],e);}
+   publish("interrupted",id,"transfer_interrupted");throw e;
+  }
+  }catch(Exception|LinkageError e){
+   if(last==null||"checking".equals(last.state)||"acquiring".equals(last.state))publish("interrupted",id,"acquisition_failed");
+   throw e;
+  }finally{ACTIVE.set(false);}
  }
 }
