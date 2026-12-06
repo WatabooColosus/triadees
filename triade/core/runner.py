@@ -774,7 +774,15 @@ class TriadeRunner:
             )
             output.status = "pending_approval"
         else:
-            output = self.central.respond(input_packet, signals, memory, crystal, plan)
+            from triade.learning.lab_symbolic_response import try_symbolic_response
+
+            output = try_symbolic_response(
+                self.db_path, input_packet, knowledge_injection, safety
+            )
+            if output is None:
+                output = self.central.respond(
+                    input_packet, signals, memory, crystal, plan
+                )
         if attention_state.get("status") == "active":
             output.actions_taken.append("attention_context_applied")
         output.actions_taken.append("constitution_enforced")
