@@ -59,7 +59,9 @@ def try_symbolic_response(
 
         if not route_is_current():
             return None
-        with sqlite3.connect(Path(db_path).absolute().as_uri() + "?mode=ro", uri=True) as conn:
+        with sqlite3.connect(
+            Path(db_path).absolute().as_uri() + "?mode=ro", uri=True
+        ) as conn:
             row = conn.execute(
                 """SELECT e.payload_json FROM neuron_education_events e
                 JOIN neurons n ON n.id=e.neuron_id
@@ -78,7 +80,9 @@ def try_symbolic_response(
             or cert.get("activated") is not True
         ):
             return None
-        evidence = LearningEvidenceBridge(db_path).require_improvement(cert["evidence_id"])
+        evidence = LearningEvidenceBridge(db_path).require_improvement(
+            cert["evidence_id"]
+        )
         if evidence.get("regression_report_id") != cert["regression_report_id"]:
             return None
         probe = build_application_probe(db_path, cid, packet.user_input)
