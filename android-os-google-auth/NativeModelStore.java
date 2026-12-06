@@ -85,4 +85,88 @@ final class NativeModelStore {
    Files.move(temporary.toPath(),target().toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
   }finally{Files.deleteIfExists(temporary.toPath());}
  }
+
+ /** Transport contract for the pinned model. No automatic retries. */
+ interface DownloadSource {
+  DownloadResponse open(long offset)throws IOException;
+ }
+ static final class DownloadResponse implements java.io.Closeable {
+  final int status;
+  final long length;
+  final String contentRange,encoding;
+  final InputStream body;
+  final java.io.Closeable connection;
+  DownloadResponse(int status,long length,String range,String encoding,InputStream body,java.io.Closeable connection){
+   this.status=status;this.length=length;this.contentRange=range;this.encoding=encoding;
+   this.body=body;this.connection=connection;
+  }
+  @Override public void close()throws IOException{
+   try{if(body!=null)body.close();}finally{if(connection!=null)connection.close();}
+  }
+ }
+
+ /** Explicit request only. A partial file is never a usable model. */
+ synchronized String acquire(DownloadSource source,Cancellation cancellation)throws IOException{
+  if(source==null||cancellation==null)throw new IOException("missing_download_contract");
+  if(cancellation.cancelled())throw new IOException("cancelled");
+  File lock=new File(directory,"download.lock");
+  if(Files.isSymbolicLink(lock.toPath()))throw new IOException("invalid_download_lock");
+  try(java.io.RandomAccessFile lf=new java.io.RandomAccessFile(lock,"rw")){
+   java.nio.channels.FileLock lease;
+   try{lease=lf.getChannel().tryLock();}
+   catch(java.nio.channels.OverlappingFileLockException e){throw new IOException("download_busy",e);}
+   if(lease==null)throw new IOException("download_busy");
+   try(java.nio.channels.FileLock held=lease){
+    if(verified())return "already_verified";
+    File partial=new File(directory,"qwen.download");
+    if(Files.isSymbolicLink(partial.toPath())||(partial.exists()&&!partial.isFile()))throw new IOException("invalid_partial");
+    long offset=partial.length();
+    if(offset>expectedSize){Files.deleteIfExists(partial.toPath());throw new IOException("partial_oversize");}
+    if(offset==expectedSize){
+     if(!verify(partial)){Files.deleteIfExists(partial.toPath());throw new IOException("download_integrity");}
+     if(cancellation.cancelled())throw new IOException("cancelled");
+     Files.move(partial.toPath(),target().toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+     return "recovered_verified";
+    }
+    // Reserve the entire remaining write plus headroom. A server that ignores
+    // Range will restart, so check its full size separately before truncation.
+    if(directory.getUsableSpace()<expectedSize-offset+RESERVE)throw new IOException("disk_reserve");
+    try(DownloadResponse response=source.open(offset)){
+     if(response==null||response.body==null)throw new IOException("missing_response");
+     if(response.encoding!=null&&!response.encoding.equalsIgnoreCase("identity"))throw new IOException("content_encoding");
+     if(response.status==206){
+      String expected="bytes "+offset+"-"+(expectedSize-1)+"/"+expectedSize;
+      if(!expected.equals(response.contentRange))throw new IOException("content_range");
+     }else if(response.status==200){
+      if(response.contentRange!=null&&!response.contentRange.isEmpty())throw new IOException("unexpected_range");
+      offset=0;
+     }else throw new IOException("download_status_"+response.status);
+     if(response.length!=-1&&response.length!=expectedSize-offset)throw new IOException("content_length");
+     if(directory.getUsableSpace()<expectedSize-offset+RESERVE)throw new IOException("disk_reserve");
+     if(cancellation.cancelled())throw new IOException("cancelled");
+     try(java.io.RandomAccessFile out=new java.io.RandomAccessFile(partial,"rw")){
+      out.setLength(offset);out.seek(offset);
+      byte[] buffer=new byte[65536];long count=offset;
+      try{
+       while(count<expectedSize){
+        if(cancellation.cancelled())throw new IOException("cancelled");
+        int n=response.body.read(buffer,0,(int)Math.min(buffer.length,expectedSize-count));
+        if(n<1)throw new IOException("download_interrupted");
+        out.write(buffer,0,n);count+=n;
+       }
+       if(cancellation.cancelled())throw new IOException("cancelled");
+       if(response.body.read()!=-1){
+        out.setLength(0);
+        throw new IOException("download_oversize");
+       }
+      }finally{out.getFD().sync();}
+     }
+    }
+    if(!verify(partial)){Files.deleteIfExists(partial.toPath());throw new IOException("download_integrity");}
+    if(cancellation.cancelled())throw new IOException("cancelled");
+    Files.move(partial.toPath(),target().toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+    return "download_verified";
+   }
+  }
+ }
 }
