@@ -52,9 +52,7 @@ def review_needs(
         edge.get("provenance") != "declared_not_verified" for edge in edges
     ):
         needs.append("investigate_missing_provenance")
-    if any(
-        row.get("comparison") == "changed_recorded_content" for row in comparisons
-    ):
+    if any(row.get("comparison") == "changed_recorded_content" for row in comparisons):
         needs.append("investigate_historical_change")
     if any(
         row.get("comparison") == "same_recorded_content"

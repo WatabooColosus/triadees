@@ -105,12 +105,18 @@ def test_restart_and_parent_validation(tmp_path: Path) -> None:
 
 def test_actual_process_restart(tmp_path: Path) -> None:
     db = tmp_path / "cross-process.db"
+    source_root = Path(__file__).resolve().parents[1]
     script = (
-        "import sys; from triade.qualia.continuity import ContinuityEngine; "
-        "ContinuityEngine(sys.argv[1]).anchor("
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "from triade.qualia.continuity import ContinuityEngine; "
+        "ContinuityEngine(sys.argv[2]).anchor("
         "packet_id='p', run_id='r1', chain_id='c')"
     )
-    subprocess.run([sys.executable, "-c", script, str(db)], check=True, timeout=30)
+    subprocess.run(
+        [sys.executable, "-c", script, str(source_root), str(db)],
+        check=True,
+        timeout=30,
+    )
     reopened = ContinuityEngine(db)
     assert reopened.get_history(packet_id="p")[0]["run_id"] == "r1"
     child = reopened.anchor(
