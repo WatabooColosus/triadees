@@ -35,6 +35,19 @@ public final class ResidentRustInstrumentation extends Instrumentation {
   }
   throw new AssertionError("Resident not observed: "+Monitor.snapshot);
  }
+ private void preview(String question,String expected)throws Exception{
+  if(!Monitor.requestPreview("synthetic-ci-permit",question,()->true))throw new AssertionError("Preview not admitted");
+  long end=SystemClock.elapsedRealtime()+30000;
+  while(SystemClock.elapsedRealtime()<end){
+   if(!Monitor.previewBusy("synthetic-ci-permit")){
+    String result=Monitor.previewState("synthetic-ci-permit");
+    if(!result.startsWith(expected))throw new AssertionError("Preview outcome: "+result);
+    return;
+   }
+   SystemClock.sleep(100);
+  }
+  throw new AssertionError("Preview deadline");
+ }
  private void awaitFormation(String prefix)throws Exception{
   long end=SystemClock.elapsedRealtime()+30000;
   while(SystemClock.elapsedRealtime()<end){
@@ -85,16 +98,25 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    JSONObject first=awaitObserved(0),second=awaitObserved(first.getLong("cycle"));
    if(!root.isDirectory())throw new AssertionError("No native ledger");
    if(!new File(root,"resident-life.sqlite3").isFile())throw new AssertionError("Ledger missing");
+   String transfer="¿cuadrado es un tipo de cuadrilatero?";
+   if(Monitor.requestPreview("",transfer,()->true)||Monitor.requestPreview("synthetic-ci-permit",transfer,()->false))throw new AssertionError("Preview authorization bypass");
+   preview(transfer,"No interpretable");
    if(Monitor.requestFormation("",1,()->true)||Monitor.requestFormation("synthetic-ci-permit",1,()->false))
     throw new AssertionError("Invalid formation consent accepted");
    if(!Monitor.requestFormation("synthetic-ci-permit",1,()->true))throw new AssertionError("Formation request rejected");
    awaitFormation("Lección evaluada");
    JSONObject trained=awaitObserved(second.getLong("cycle"));
    if(trained.getInt("reviewedLessons")!=1)throw new AssertionError("Native lesson count missing");
+   preview(transfer,"Respaldada · 2 pasos de prueba");
+   preview("¿triangulo es un tipo de cuadrado?","Desconocida");
+   preview("¿cuadrado es un cuadrilatero?","No interpretable");
+   JSONObject afterPreview=awaitObserved(trained.getLong("cycle"));
+   if(afterPreview.getLong("experiences")!=trained.getLong("experiences")||afterPreview.getLong("requests")!=trained.getLong("requests"))throw new AssertionError("Preview mutated cognitive evidence");
    if(trained.getJSONObject("formationBacklog").getLong("pendingAssessment")!=0)throw new AssertionError("Reviewed lesson counted as pending");
    if(!Monitor.requestFormation("synthetic-ci-permit",1,()->true))throw new AssertionError("Duplicate request rejected prematurely");
    awaitFormation("Lección ya evaluada");
    Monitor.revokeBodega();
+   if(!Monitor.previewState("synthetic-ci-permit").isEmpty()||Monitor.requestPreview("synthetic-ci-permit",transfer,()->true))throw new AssertionError("Revoked preview accepted");
    if(Monitor.requestFormation("synthetic-ci-permit",2,()->true))throw new AssertionError("Revoked lesson accepted");
    long closeEnd=SystemClock.elapsedRealtime()+15000;
    while(ResidentRust.isOpen()&&SystemClock.elapsedRealtime()<closeEnd)SystemClock.sleep(100);
@@ -113,12 +135,13 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    startMonitor(a,true);
    JSONObject recovered=awaitObserved(trained.getLong("cycle"));
    if(recovered.getInt("reviewedLessons")!=1)throw new AssertionError("Lesson lost on restart");
+   preview(transfer,"Respaldada · 2 pasos de prueba");
    stop(a);
    if(Monitor.requested(context))throw new AssertionError("Authorization retained");
    long stopEnd=SystemClock.elapsedRealtime()+15000;
    while(ResidentRust.isOpen()&&SystemClock.elapsedRealtime()<stopEnd)SystemClock.sleep(100);
    if(ResidentRust.isOpen())throw new AssertionError("Native writer retained after stop");
-   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true lesson_retained=1 duplicate_denied=true\n");
+   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true lesson_retained=1 duplicate_denied=true symbolic_preview=true\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable e){
    if(a!=null)try{stop(a);}catch(Exception ignored){}

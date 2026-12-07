@@ -1,7 +1,7 @@
 name: V132 integrated Android resident lifecycle
 on:
   push:
-    branches: [triade-v132-resident-convergence, triade-v132-neuron-formation, triade-v132-qualia-needs]
+    branches: [triade-v132-resident-convergence, triade-v132-neuron-formation, triade-v132-qualia-needs, triade-v133-central-symbolic]
   workflow_dispatch:
 permissions:
   contents: read
@@ -135,7 +135,7 @@ jobs:
           echo 'FIREBASE_CONFIG: COMPILE_FIXTURE_ONLY'
           export TRIADE_ADMIN_EMAIL
           cd android-native
-          export TRIADE_VERSION_CODE=32
+          export TRIADE_VERSION_CODE=33
           export TRIADE_MODEL_BUNDLE=0
           bash ../android-os-cognition/bootstrap.sh
           bash "$GITHUB_WORKSPACE/updater-source/android-os-updater/progress.sh"

@@ -29,6 +29,57 @@ public final class Monitor extends Service {
  private static volatile Monitor instance;
  private static String formation="Sin lección solicitada";
  private static boolean forming=false;
+ private static boolean previewing=false;
+ private static String previewResult="";
+ static boolean previewBusy(String token){
+  synchronized(SESSION_LOCK){return token!=null&&!token.isEmpty()&&token.equals(bodegaToken)&&previewing;}
+ }
+ static String previewState(String token){
+  synchronized(SESSION_LOCK){return token!=null&&!token.isEmpty()&&token.equals(bodegaToken)?previewResult:"";}
+ }
+ static boolean requestPreview(String token,String question,java.util.function.BooleanSupplier activityPermit){
+  synchronized(SESSION_LOCK){
+   Monitor service=instance;
+   if(service==null||!running||!authorizedInProcess||!requested(service)||token==null||token.isEmpty()||!token.equals(bodegaToken)||
+     !ResidentOverlay.appVisible||forming||previewing||question==null||question.trim().isEmpty()||
+     question.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>512||question.indexOf(0)>=0||!activityPermit.getAsBoolean())return false;
+   final long epoch=sessionEpoch,deadline=SystemClock.elapsedRealtime()+15000L;
+   previewing=true;previewResult="Consultando Central";
+   java.util.function.BooleanSupplier permit=()->instance==service&&running&&authorizedInProcess&&requested(service)&&
+    epoch==sessionEpoch&&token.equals(bodegaToken)&&ResidentOverlay.appVisible&&activityPermit.getAsBoolean()&&
+    SystemClock.elapsedRealtime()<=deadline;
+   try{
+    service.executor.execute(()->{
+     long[] result=null;
+     try{
+      if(permit.getAsBoolean()&&"PASS".equals(service.governor.optString("status"))&&!profileLock.hasQueuedThreads()&&profileLock.tryLock()){
+       try{if(permit.getAsBoolean())result=service.rustResident.preview(question,permit);}
+       finally{profileLock.unlock();}
+      }
+     }catch(RuntimeException|LinkageError ignored){}
+     finally{
+      synchronized(SESSION_LOCK){
+       if(epoch==sessionEpoch&&instance==service&&token.equals(bodegaToken)){
+        previewing=false;
+        if(!permit.getAsBoolean()||result==null)previewResult="Consulta no confirmada";
+        else{
+         switch((int)result[0]){
+          case 11:previewResult="Respaldada · "+result[1]+" pasos de prueba · 0 llamadas al modelo";break;
+          case 12:previewResult="Refutada · "+result[1]+" pasos de prueba · 0 llamadas al modelo";break;
+          case 10:previewResult="Desconocida · no equivale a falsa";break;
+          case 13:previewResult="Conflicto · requiere revisión";break;
+          case 14:previewResult="Presupuesto de razonamiento agotado";break;
+          default:previewResult="No interpretable por Central simbólica · sin respuesta generativa";
+         }
+        }
+       }
+      }
+     }
+    });
+    return true;
+   }catch(RejectedExecutionException e){previewing=false;previewResult="Supervisor no disponible";return false;}
+  }
+ }
  static String formationState(String token){
   synchronized(SESSION_LOCK){return token!=null&&!token.isEmpty()&&token.equals(bodegaToken)?formation:"";}
  }
@@ -39,7 +90,7 @@ public final class Monitor extends Service {
   synchronized(SESSION_LOCK){
    Monitor service=instance;
    if(service==null||!running||!authorizedInProcess||!requested(service)||token==null||token.isEmpty()||!token.equals(bodegaToken)||
-      !ResidentOverlay.appVisible||forming||id<1||id>2||!activityPermit.getAsBoolean())return false;
+      !ResidentOverlay.appVisible||forming||previewing||id<1||id>2||!activityPermit.getAsBoolean())return false;
    final long epoch=sessionEpoch;
    final long deadline=SystemClock.elapsedRealtime()+15000L;
    forming=true;formation="Formación solicitada";
@@ -75,14 +126,14 @@ public final class Monitor extends Service {
   String next=token==null?"":token;
   synchronized(SESSION_LOCK){
    if(next.equals(bodegaToken))return;
-   bodegaToken=next;sessionEpoch++;snapshot="{}";formation="Sin lección solicitada";forming=false;
+   bodegaToken=next;sessionEpoch++;snapshot="{}";formation="Sin lección solicitada";forming=false;previewing=false;previewResult="";
    Monitor current=instance;
    if(current!=null)current.enqueueRustClose();
   }
  }
  static void revokeBodega(){
   synchronized(SESSION_LOCK){
-   bodegaToken="";sessionEpoch++;snapshot="{}";formation="Sin lección solicitada";forming=false;
+   bodegaToken="";sessionEpoch++;snapshot="{}";formation="Sin lección solicitada";forming=false;previewing=false;previewResult="";
    Monitor current=instance;
    if(current!=null)current.enqueueRustClose();
   }

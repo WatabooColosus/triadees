@@ -1,7 +1,7 @@
 name: V132 resident Rust observer convergence
 on:
   push:
-    branches: [triade-v132-resident-convergence, triade-v132-neuron-formation, triade-v132-qualia-needs]
+    branches: [triade-v132-resident-convergence, triade-v132-neuron-formation, triade-v132-qualia-needs, triade-v133-central-symbolic]
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,6 +42,7 @@ jobs:
             "$NDK/llvm-nm" -D "/tmp/$target.so" | grep Java_co_wataboo_triade_ResidentRust_pulseNative
             "$NDK/llvm-nm" -D "/tmp/$target.so" | grep Java_co_wataboo_triade_ResidentRust_dashboardNative
             "$NDK/llvm-nm" -D "/tmp/$target.so" | grep Java_co_wataboo_triade_ResidentRust_needsNative
+            "$NDK/llvm-nm" -D "/tmp/$target.so" | grep Java_co_wataboo_triade_ResidentRust_previewNative
           done
           bash -n android-os-google-auth/bootstrap.sh
           printf 'HOST_LIFECYCLE: PASS\nANDROID_ABIS: PASS\nANDROID_RUNTIME: NOT_TESTED\nPRODUCTION_LEARNING: DISABLED\n' > STATUS.txt

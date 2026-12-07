@@ -71,3 +71,18 @@ JNIEXPORT jlongArray JNICALL Java_co_wataboo_triade_ResidentRust_needsNative(JNI
  if(a)(*env)->SetLongArrayRegion(env,a,0,8,(const jlong*)values);
  return a;
 }
+
+extern int32_t triade_resident_symbolic_preview_v133(const uint8_t*,size_t,const uint8_t*,size_t,int64_t*,size_t,int32_t);
+JNIEXPORT jlongArray JNICALL Java_co_wataboo_triade_ResidentRust_previewNative(JNIEnv* env,jclass cls,jbyteArray path,jbyteArray question,jboolean authorized){
+ (void)cls;if(authorized!=JNI_TRUE||!path||!question)return NULL;
+ jsize n=(*env)->GetArrayLength(env,path),q=(*env)->GetArrayLength(env,question);
+ if(n<1||n>1024||q<1||q>512)return NULL;
+ uint8_t bytes[1024],input[512];int64_t values[3];
+ (*env)->GetByteArrayRegion(env,path,0,n,(jbyte*)bytes);
+ if((*env)->ExceptionCheck(env))return NULL;
+ (*env)->GetByteArrayRegion(env,question,0,q,(jbyte*)input);
+ if((*env)->ExceptionCheck(env)||triade_resident_symbolic_preview_v133(bytes,n,input,q,values,3,1)!=0)return NULL;
+ jlongArray a=(*env)->NewLongArray(env,3);
+ if(a)(*env)->SetLongArrayRegion(env,a,0,3,(const jlong*)values);
+ return a;
+}

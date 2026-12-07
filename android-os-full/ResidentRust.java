@@ -23,6 +23,25 @@ final class ResidentRust {
  private native long pulseNative(byte[] path,int op,long now,long ram,int thermal,int battery,int plugged,boolean low);
  private static native long[] dashboardNative(byte[] path);
  private static native long[] needsNative(byte[] path,boolean authorized);
+ private static native long[] previewNative(byte[] path,byte[] question,boolean authorized);
+ long[] preview(String question,BooleanSupplier permit){
+  synchronized(LOCK){
+   if(owner!=this||root==null||!permit.getAsBoolean()||question==null)return null;
+   byte[] input=question.getBytes(StandardCharsets.UTF_8);
+   if(input.length==0||input.length>512||question.indexOf(0)>=0)return null;
+   try{
+    ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
+    context.getSystemService(ActivityManager.class).getMemoryInfo(m);
+    PowerManager power=context.getSystemService(PowerManager.class);
+    int thermal=Build.VERSION.SDK_INT>=29?power.getCurrentThermalStatus():-1;
+    if(m.lowMemory||m.availMem<1536L*1048576||thermal<0||thermal>=3||power.isPowerSaveMode()||!permit.getAsBoolean())return null;
+    long[] result=previewNative(root,input,true);
+    if(!permit.getAsBoolean()||result==null||result.length!=3||result[0]<10||result[0]>15||result[1]<0||result[2]!=0)return null;
+    if((result[0]==11||result[0]==12)!=(result[1]>0))return null;
+    return result;
+   }catch(RuntimeException|LinkageError e){return null;}
+  }
+ }
  private static native int curriculumNative(byte[] path,int id,boolean authorized,long now,long sampled,long ram,int thermal,int battery,int plugged,boolean low);
  int teach(int id,BooleanSupplier permit){
   synchronized(LOCK){

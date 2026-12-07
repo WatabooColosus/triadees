@@ -77,6 +77,24 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     (' private volatile boolean localBusy=false;', ''' private volatile boolean localBusy=false;
  private final co.wataboo.triade.auth.GoogleIdentity googleIdentity=new co.wataboo.triade.auth.GoogleIdentity();
 
+ private void residentPreview(){
+  runOnUiThread(()->{
+   if(closed||isFinishing()||isDestroyed()||!ResidentOverlay.appVisible||localToken.isEmpty()||localBusy||modelBusy.get()||ontologyBusy.get())return;
+   String session=localToken;
+   android.widget.EditText field=new android.widget.EditText(MainActivity.this);
+   field.setSingleLine(true);
+   field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(256)});
+   field.setHint("¿cuadrado es un tipo de cuadrilatero?");
+   new AlertDialog.Builder(MainActivity.this).setTitle("Central simbólica · consulta local")
+    .setMessage("Consulta de solo lectura del currículo residente. No se guarda en conversaciones ni se envía a modelos. Usa una pregunta explícita de tipo o instancia.")
+    .setView(field).setNegativeButton("Cancelar",null).setPositiveButton("Consultar",(dialog,which)->{
+     String question=field.getText().toString().trim();
+     field.setText("");
+     if(!Monitor.requestPreview(session,question,()->!closed&&ResidentOverlay.appVisible&&session.equals(localToken)&&!localBusy&&!modelBusy.get()&&!ontologyBusy.get()))
+      reply("notice",error("Consulta no admitida; revisa el supervisor, los recursos y la longitud."));
+    }).show();
+  });
+ }
  private void residentFormation(int id){
   runOnUiThread(()->{
    if(closed||isFinishing()||isDestroyed()||!ResidentOverlay.appVisible||localToken.isEmpty()||localBusy||modelBusy.get()||ontologyBusy.get())return;
@@ -286,9 +304,10 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
   super.onBackPressed();
  }'''),
     ('    j.put("localUser",localUser);','    android.content.pm.PackageManager inventoryPm=getPackageManager();JSONObject hardware=new JSONObject();hardware.put("vulkan",inventoryPm.hasSystemFeature("android.hardware.vulkan.version"));hardware.put("camera",inventoryPm.hasSystemFeature("android.hardware.camera.any"));hardware.put("microphone",inventoryPm.hasSystemFeature("android.hardware.microphone"));hardware.put("bluetooth",inventoryPm.hasSystemFeature("android.hardware.bluetooth"));hardware.put("usbHost",inventoryPm.hasSystemFeature("android.hardware.usb.host"));hardware.put("location",inventoryPm.hasSystemFeature("android.hardware.location"));hardware.put("soc",Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE);j.put("hardwareInventory",hardware);\n    j.put("localUser",localUser);'),
-    ('    j.put("localUser",localUser);','    j.put("formationBusy",Monitor.formationBusy(localToken));j.put("formationNotice",Monitor.formationState(localToken));j.put("ontologyBusy",ontologyBusy.get());j.put("ontologyNotice",localToken.isEmpty()?"":ontologyNotice);j.put("modelAcquisitionBusy",modelBusy.get());j.put("modelAcquisitionNotice",localToken.isEmpty()?"":modelNotice);j.put("residentRequested",ResidentOverlay.requested(MainActivity.this));j.put("overlayGranted",Settings.canDrawOverlays(MainActivity.this));j.put("overlayAttached",ResidentOverlay.attached);\n    j.put("localUser",localUser);'),
+    ('    j.put("localUser",localUser);','    j.put("previewBusy",Monitor.previewBusy(localToken));j.put("previewNotice",Monitor.previewState(localToken));j.put("formationBusy",Monitor.formationBusy(localToken));j.put("formationNotice",Monitor.formationState(localToken));j.put("ontologyBusy",ontologyBusy.get());j.put("ontologyNotice",localToken.isEmpty()?"":ontologyNotice);j.put("modelAcquisitionBusy",modelBusy.get());j.put("modelAcquisitionNotice",localToken.isEmpty()?"":modelNotice);j.put("residentRequested",ResidentOverlay.requested(MainActivity.this));j.put("overlayGranted",Settings.canDrawOverlays(MainActivity.this));j.put("overlayAttached",ResidentOverlay.attached);\n    j.put("localUser",localUser);'),
     ('   if(localToken.isEmpty())return;\n   if(!java.util.Arrays.asList', '''   if("googleSignIn".equals(action)){runOnUiThread(()->beginGoogleLogin());return;}
    if(localToken.isEmpty()&&!java.util.Arrays.asList("updateCheck","updateInstall","installer").contains(action))return;
+   if("residentPreview".equals(action)){residentPreview();return;}
    if("residentTeach:geometry".equals(action)){residentFormation(1);return;}
    if("residentTeach:numbers".equals(action)){residentFormation(2);return;}
    if("ontologyLab:verify".equals(action)){ontologyLab(0);return;}
