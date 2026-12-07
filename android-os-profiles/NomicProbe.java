@@ -29,15 +29,23 @@ final class NomicProbe {
   }
   return hex(d.digest());
  }
+ private static void requireResources(Context c){
+  ActivityManager manager=c.getSystemService(ActivityManager.class);
+  PowerManager p=c.getSystemService(PowerManager.class);
+  if(manager==null||p==null)throw new IllegalStateException("Nomic resource telemetry unavailable");
+  ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
+  manager.getMemoryInfo(m);
+  if(m.lowMemory||m.availMem<2048L*1048576||(Build.VERSION.SDK_INT>=29&&p.getCurrentThermalStatus()>=3))
+   throw new IllegalStateException("Resource governor blocked Nomic");
+ }
  private static File model(Context c)throws Exception{
+  // Deny before any hash, asset copy, fsync or replacement.
+  requireResources(c);
   return VerifiedModelStore.acquire(c,VerifiedModelStore.Model.NOMIC);
  }
  private static float[] embed(Context c,File model,String text)throws Exception{
-  ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
-  c.getSystemService(ActivityManager.class).getMemoryInfo(m);
-  PowerManager p=c.getSystemService(PowerManager.class);
-  if(m.lowMemory||m.availMem<2048L*1048576||(Build.VERSION.SDK_INT>=29&&p.getCurrentThermalStatus()>=3))
-   throw new IllegalStateException("Resource governor blocked Nomic");
+  // Recheck after preparation, before entering JNI. This is NOT yet under the kernel lease.
+  requireResources(c);
   float[] v=NativeInference.embedNomic(model.getAbsolutePath(),text.getBytes(StandardCharsets.UTF_8));
   if(v==null||v.length!=768)throw new IllegalStateException("Invalid vector dimension");
   double norm=0;for(float x:v){if(!Float.isFinite(x))throw new IllegalStateException("Nonfinite vector");norm+=(double)x*x;}
