@@ -2,7 +2,17 @@
 import json
 from pathlib import Path
 
-from teaching_receipt import CASES, LESSON, MODEL_SHA, build_receipt, canonical, persist, schedule, verify
+from teaching_receipt import (
+    CASES,
+    LESSON,
+    MODEL_SHA,
+    build_receipt,
+    canonical,
+    persist,
+    schedule,
+    verify,
+)
+
 from triade.core.neuron_creator import NeuronCreator
 from triade.core.neuron_registry import NeuronRegistry
 from triade.core.neuron_trainer import NeuronTrainer
