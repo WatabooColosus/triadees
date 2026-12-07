@@ -225,13 +225,19 @@ def _build_decision(
     blood: dict[str, Any],
 ) -> dict[str, Any]:
     requested = requested_mode or "observe_only"
-    if WORK_MODE_RANK.get(requested, 0) > WORK_MODE_RANK.get(allowed_mode, 0):
+    # Legacy mission execution requests need the same resource ceiling as
+    # balanced work. Unknown modes must not be treated as rank zero.
+    canonical = "balanced_background" if requested == "execute_missions" else requested
+    if canonical not in WORK_MODE_RANK:
+        effective_mode = "blocked"
+        reasons.append(f"Modo solicitado desconocido: {requested}.")
+    elif WORK_MODE_RANK[canonical] > WORK_MODE_RANK[allowed_mode]:
         effective_mode = allowed_mode
         reasons.append(
             f"Modo solicitado '{requested}' excede permitido '{allowed_mode}'. Degradado."
         )
     else:
-        effective_mode = requested
+        effective_mode = canonical
 
     can_embed = bool(blood.get("can_embed"))
     can_reason = bool(blood.get("can_reason"))
