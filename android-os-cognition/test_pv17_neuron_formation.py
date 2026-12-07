@@ -25,7 +25,12 @@ class NeuronFormationTests(unittest.TestCase):
             )
             self.assertFalse(item["behavior_certified"])
             self.assertFalse(item["central_authorized"])
-        for key in ("registered", "activated", "learning_admitted", "production_activated"):
+        for key in (
+            "registered",
+            "activated",
+            "learning_admitted",
+            "production_activated",
+        ):
             self.assertFalse(report[key])
 
     def test_no_candidate_when_compact_is_correct(self) -> None:
