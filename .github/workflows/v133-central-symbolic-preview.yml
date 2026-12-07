@@ -1,0 +1,30 @@
+name: V133 Central resident symbolic preview
+on:
+  push:
+    branches: [triade-v133-central-symbolic]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  central:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify resident knowledge before and after teaching
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml -p triade-cognitive-jni v132_curriculum_boundary_tests -- --nocapture | tee central.txt
+          grep -Fx 'V133_SYMBOLIC_PREVIEW_PASS proof_steps=2 unknown=preserved ambiguity=deferred persistence=unchanged retained=true' central.txt
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml --workspace
+          printf 'CENTRAL_PREVIEW_HOST: PASS\nANDROID_UI: NOT_CONNECTED\nNORMAL_CHAT: NOT_CONNECTED\nMODEL_FALLBACK: DISABLED\n' > STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v133-symbolic-preview-evidence
+          path: |
+            central.txt
+            STATUS.txt

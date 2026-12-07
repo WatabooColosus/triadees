@@ -457,7 +457,29 @@ mod v132_curriculum_boundary_tests{
         let dashboard=|counts:&mut[i64;18]|unsafe{triade_dashboard(raw.as_ptr(),raw.len(),counts.as_mut_ptr(),18)};
         assert_eq!(dashboard(&mut counts),0);
         assert_eq!(counts[10],0);assert_eq!(counts[16],0);
+        let preview=|p:&[u8],question:&str,auth,output:&mut[i64;3]|unsafe{
+            triade_resident_symbolic_preview_v133(p.as_ptr(),p.len(),question.as_ptr(),question.len(),output.as_mut_ptr(),3,auth)
+        };
+        let mut output=[-99;3];
+        let transfer="¿cuadrado es un tipo de cuadrilatero?";
+        assert_eq!(preview(raw,transfer,0,&mut output),-1);
+        assert_eq!(output,[-99;3]);
+        assert_eq!(preview(other_raw,transfer,1,&mut output),-3);
+        assert_eq!(preview(raw,transfer,1,&mut output),0);
+        assert_eq!(output,[15,0,0]);
         assert_eq!(good(raw,1,1),1);
+        assert_eq!(dashboard(&mut counts),0);
+        let before_preview=counts;
+        assert_eq!(preview(raw,transfer,1,&mut output),0);
+        assert_eq!(output,[11,2,0]);
+        assert_eq!(preview(raw,"¿triangulo es un tipo de cuadrado?",1,&mut output),0);
+        assert_eq!(output,[10,0,0]);
+        assert_eq!(preview(raw,"¿cuadrado es un cuadrilatero?",1,&mut output),0);
+        assert_eq!(output,[15,0,0]);
+        assert_eq!(preview(raw,"Resume mi historia personal",1,&mut output),0);
+        assert_eq!(output,[15,0,0]);
+        assert_eq!(dashboard(&mut counts),0);
+        assert_eq!(counts,before_preview);
         assert_eq!(good(raw,1,1),0);
         assert_eq!(dispatch(root.to_str().unwrap(),2,"v132:transfer","¿cuadrado es un tipo de cuadrilatero?").unwrap(),11);
         assert_eq!(dispatch(root.to_str().unwrap(),2,"v132:control","¿triangulo es un tipo de cuadrado?").unwrap(),10);
@@ -465,7 +487,10 @@ mod v132_curriculum_boundary_tests{
         assert_eq!(counts[10],1);assert_eq!(counts[13],0);assert_eq!(counts[17],0);
         assert_eq!(pulse(&root,2,0,0,0,0,0,0,0).unwrap(),0);
         assert_eq!(good(raw,2,1),-3);
+        assert_eq!(preview(raw,transfer,1,&mut output),-3);
         assert!(pulse(&root,0,0,0,0,0,0,0,0).unwrap()>0);
+        assert_eq!(preview(raw,transfer,1,&mut output),0);
+        assert_eq!(output,[11,2,0]);
         assert_eq!(good(raw,1,1),0);
         assert_eq!(good(raw,2,1),1);
         assert_eq!(dispatch(root.to_str().unwrap(),2,"v132:numbers","¿entero es un tipo de real?").unwrap(),11);
@@ -475,6 +500,7 @@ mod v132_curriculum_boundary_tests{
         assert_eq!(std::fs::read_dir(&other).unwrap().count(),0);
         std::fs::remove_dir_all(root).unwrap();
         println!("V132_RESIDENT_FORMATION_PASS reviewed=2 transfer=2 model_calls=0 replay=denied scope=isolated");
+        println!("V133_SYMBOLIC_PREVIEW_PASS proof_steps=2 unknown=preserved ambiguity=deferred persistence=unchanged retained=true");
     }
 }
 
@@ -493,6 +519,39 @@ pub unsafe extern "C" fn triade_resident_needs_v132(root:*const u8,len:usize,out
         let g=Grants{scope:"android-cognitive-lab",query:true,learning:false,diagnostic:false};
         let Ok(counts)=resident.central.formation_backlog(g) else{return -4;};
         unsafe{std::slice::from_raw_parts_mut(out,8)}.copy_from_slice(&counts);
+        0
+    })).unwrap_or(-4)
+}
+
+
+/// V133 candidate: scoped, read-only symbolic route. No input persistence,
+/// generation, learning, personal-memory lookup or fallback authorization.
+/// Output schema [route status, proof step count, model calls].
+#[no_mangle]
+pub unsafe extern "C" fn triade_resident_symbolic_preview_v133(
+    root:*const u8,len:usize,input:*const u8,input_len:usize,out:*mut i64,capacity:usize,authorized:i32
+)->i32{
+    if authorized!=1{return -1;}
+    if root.is_null()||input.is_null()||out.is_null()||len==0||len>1024||input_len==0||input_len>2048||capacity!=3{return -2;}
+    catch_unwind(AssertUnwindSafe(||{
+        let Ok(raw)=std::str::from_utf8(unsafe{std::slice::from_raw_parts(root,len)}) else{return -2;};
+        let Ok(question)=std::str::from_utf8(unsafe{std::slice::from_raw_parts(input,input_len)}) else{return -2;};
+        if raw.contains('\0')||question.contains('\0'){return -2;}
+        let Ok(slot)=CENTRAL.try_lock() else{return -7;};
+        let Some(resident)=slot.as_ref().filter(|s|s.root==Path::new(raw)) else{return -3;};
+        let g=Grants{scope:"android-cognitive-lab",query:true,learning:false,diagnostic:false};
+        let Ok(result)=resident.central.preview_symbolic(g,question) else{return -4;};
+        let (status,steps)=match result.kind{
+            ResultKind::Symbolic{answer:Answer::Supported(p),..} if !p.is_empty()=>(11,p.len()),
+            ResultKind::Symbolic{answer:Answer::Refuted(p),..} if !p.is_empty()=>(12,p.len()),
+            ResultKind::Symbolic{answer:Answer::Unknown,..}=>(10,0),
+            ResultKind::Symbolic{answer:Answer::Conflict,..}=>(13,0),
+            ResultKind::Symbolic{answer:Answer::BudgetExceeded,..}=>(14,0),
+            ResultKind::Deferred|ResultKind::ResourceBlocked(_)=>(15,0),
+            _=>return -4,
+        };
+        if result.model_calls!=0{return -4;}
+        unsafe{std::slice::from_raw_parts_mut(out,3)}.copy_from_slice(&[status,steps as i64,0]);
         0
     })).unwrap_or(-4)
 }

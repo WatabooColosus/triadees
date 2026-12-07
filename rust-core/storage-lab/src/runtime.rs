@@ -173,6 +173,16 @@ impl Central{
         }
         Ok(result)
     }
+    /// Read-only symbolic preview against reviewed knowledge in this scope.
+    /// Unlike query(), this does not persist the input or create an experience.
+    /// An unsupported interpretation is deferred, not answered by a model.
+    pub fn preview_symbolic(&self,g:Grants<'_>,input:&str)->Result<ResultRecord>{
+        self.check(g,false)?;
+        if input.is_empty()||input.len()>2048||input.contains('\0'){return Err(Error::InvalidInput);}
+        let result=self.hypothalamus.query(input)?;
+        if result.model_calls!=0{return Err(Error::Conflict);}
+        Ok(result)
+    }
     pub fn query(&mut self,g:Grants<'_>,reference:&str,input:&str)->Result<ResultRecord>{
         self.check(g,false)?;
         if !valid(reference){return Err(Error::InvalidInput);}
