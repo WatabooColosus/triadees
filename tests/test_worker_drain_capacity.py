@@ -15,9 +15,7 @@ def test_wait_for_capacity_after_empty_poll(once, expected):
     pool.pending_count.return_value = 1
     worker._reap_finished.side_effect = [0, 1]
     budget = QueueDrainBudget(max_tasks=4, max_seconds=2, per_type=2)
-    result = WorkerLoop._wait_for_drain_capacity(
-        worker, pool, {}, budget, once=once
-    )
+    result = WorkerLoop._wait_for_drain_capacity(worker, pool, {}, budget, once=once)
     assert result is expected
     assert pool.wait_for_slot.call_count == (2 if once else 1)
 
@@ -27,9 +25,7 @@ def test_wait_stops_when_budget_exhausted():
     pool = Mock()
     budget = QueueDrainBudget(max_tasks=1, max_seconds=2, per_type=1)
     budget.record("system_debt_scan")
-    assert not WorkerLoop._wait_for_drain_capacity(
-        worker, pool, {}, budget, once=True
-    )
+    assert not WorkerLoop._wait_for_drain_capacity(worker, pool, {}, budget, once=True)
     pool.wait_for_slot.assert_not_called()
 
 
@@ -39,7 +35,5 @@ def test_wait_stops_without_pending_work():
     pool.pending_count.return_value = 0
     worker._reap_finished.return_value = 0
     budget = QueueDrainBudget(max_tasks=4, max_seconds=2, per_type=2)
-    assert not WorkerLoop._wait_for_drain_capacity(
-        worker, pool, {}, budget, once=True
-    )
+    assert not WorkerLoop._wait_for_drain_capacity(worker, pool, {}, budget, once=True)
     pool.wait_for_slot.assert_called_once()
