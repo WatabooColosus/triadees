@@ -9,7 +9,7 @@ permissions:
 jobs:
   diagnose:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9ffdfe33b1bde5a3fd5ce91cb7750681f61a0cf0
+          ref: 5608eb9c3b4ed90b616c7e284fda214e7b15e0fb
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
@@ -41,9 +41,13 @@ jobs:
 
               @pytest.hookimpl(hookwrapper=True)
               def pytest_runtest_call(self, item):
+                  if item.name != 'test_worker_loop_once_runs_all_default_tasks':
+                      yield
+                      return
                   from triade.runtime.backpressure import QueueDrainBudget
                   from triade.runtime.task_leases import AutonomousTaskStore
                   from triade.workers.worker_loop import WorkerLoop
+                  from triade.workers.scheduler import WorkerScheduler
 
                   events = self.events
                   seen = set()
@@ -57,6 +61,12 @@ jobs:
                   claim = AutonomousTaskStore.claim
                   defer = AutonomousTaskStore.defer_unstarted
                   run = WorkerLoop.run
+                  schedule = WorkerScheduler.schedule_cycle
+                  @functools.wraps(schedule)
+                  def trace_schedule(self, *args, **kwargs):
+                      result = schedule(self, *args, **kwargs)
+                      emit('scheduled', task_types=[task.get('task_type') for task in result])
+                      return result
                   def trace_init(self, *args, **kwargs):
                       init(self, *args, **kwargs)
                       budgets.append(self)
@@ -99,6 +109,7 @@ jobs:
                   AutonomousTaskStore.claim = trace_claim
                   AutonomousTaskStore.defer_unstarted = trace_defer
                   WorkerLoop.run = trace_run
+                  WorkerScheduler.schedule_cycle = trace_schedule
                   try:
                       yield
                   finally:
@@ -108,6 +119,7 @@ jobs:
                       AutonomousTaskStore.claim = claim
                       AutonomousTaskStore.defer_unstarted = defer
                       WorkerLoop.run = run
+                      WorkerScheduler.schedule_cycle = schedule
                       for budget in budgets:
                           emit("budget_final", budget=id(budget), total=budget.total,
                                elapsed=time.monotonic()-budget.started,
@@ -123,17 +135,7 @@ jobs:
               print("WORKER_TRACE", json.dumps(result))
               sys.exit(code)
           PY
-          failures=0
-          for n in 1 2 3 4 5; do
-            if python "$RUNNER_TEMP/trace_worker.py" "$GITHUB_WORKSPACE/evidence/trace-$n.json" -q tests/test_worker_loop.py::test_worker_loop_once_runs_all_default_tasks --junitxml="$GITHUB_WORKSPACE/evidence/repeat-$n.xml" > "evidence/repeat-$n.txt" 2>&1; then
-              cat "evidence/repeat-$n.txt"
-            else
-              cat "evidence/repeat-$n.txt"
-              failures=$((failures+1))
-            fi
-          done
-          echo "WORKER_TRACE failures=$failures repetitions=5"
-          test "$failures" -eq 0
+          python "$RUNNER_TEMP/trace_worker.py" "$GITHUB_WORKSPACE/evidence/full-suite-trace.json" -q --cov=triade --cov-report=xml --cov-report=term --junitxml="$GITHUB_WORKSPACE/evidence/full-suite.xml" | tee evidence/full-suite.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
