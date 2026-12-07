@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {healthSummary} from './health-policy.mjs';
+import {healthSummary,residentView} from './health-policy.mjs';
 const now=1700000000000;
 const device={localAuthenticated:true,ram:2618,native:{thermal:0},running:true,checks:{timestamp:now-1000,scope:'resource_heartbeat_only'}};
 const ledger={checked_at_ms:now,sqlite:'ok',foreign_keys_ok:true,last:{status:'completed'},last_native:{status:'completed',evidence:JSON.stringify({trace_integrity:'verified',generated_tokens:32})},runner_connected:false,semantic_recall:false};
@@ -65,4 +65,15 @@ test('resident LifePulse requires a verified Qualia chain and protected observat
  }
  assert.notEqual(level({...d,checks:{...d.checks,qualia:{...qualia,status:'BLOCKED'}}}),'ok');
  assert.equal(item(healthSummary(d,ledger,now),'runner').level,'degraded');
+});
+
+test('V132 resident physical observation does not imply Full OS or general learning',()=>{
+ const r={scope:'resident_rust_observer_v132',scheduler:'existing_android_monitor',status:'OBSERVED',observed_at_ms:now-1000,cycle:6,interruptions:0,modelCalls:0,authorizesLearning:false,authorizesMissions:false,personalMemoryConnected:false,reviewedLessons:1,relations:7,experiences:3,activeNeurons:2,formationBacklog:{status:'OBSERVED',schema:1,authorizesLearning:false,research:0,vocabulary:0,conflicts:0,review:0,budget:0,staged:0,pendingAssessment:0,interrupted:0}};
+ const d={...device,checks:{...device.checks,rustCore:{resident:r}}};
+ const v=residentView(d,now);assert.equal(v.cycle,6);assert.equal(v.lessons,1);assert.equal(v.qualia.research,0);
+ assert.equal(item(healthSummary(d,ledger,now),'formation').level,'ok');assert.equal(item(healthSummary(d,ledger,now),'runner').level,'degraded');
+ for(const invalid of [{...d,localAuthenticated:false},{...d,running:false},{...d,checks:{...d.checks,timestamp:now-100000}},{...d,checks:{...d.checks,rustCore:{resident:{...r,observed_at_ms:now-100000}}}},{...d,checks:{...d.checks,rustCore:{resident:{...r,authorizesLearning:true}}}}]){
+  const v=residentView(invalid,now);assert.equal(v.observed,false);assert.equal(v.lessons,null);assert.equal(v.qualia,null);
+ }
+ const missing=residentView({...d,checks:{...d.checks,rustCore:{resident:{...r,formationBacklog:{...r.formationBacklog,research:null}}}}},now);assert.equal(missing.qualia,null);
 });

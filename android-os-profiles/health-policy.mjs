@@ -1,3 +1,15 @@
+// UI projection of the exact scoped resident heartbeat, never an execution permit.
+export function residentView(device,now=Date.now()){
+ const fresh=(stamp,age)=>Number.isFinite(stamp)&&now>=stamp&&now-stamp<=age;
+ const running=device.localAuthenticated===true&&device.running===true;
+ const heartbeat=running&&device.checks?.scope==='resource_heartbeat_only'&&fresh(device.checks.timestamp,90000);
+ const r=device.checks?.rustCore?.resident;
+ const observed=heartbeat&&r?.scope==='resident_rust_observer_v132'&&r.scheduler==='existing_android_monitor'&&r.status==='OBSERVED'&&fresh(r.observed_at_ms,90000)&&Number.isSafeInteger(r.cycle)&&r.cycle>0&&r.modelCalls===0&&r.authorizesLearning===false&&r.authorizesMissions===false&&r.personalMemoryConnected===false;
+ const counter=k=>observed&&Number.isSafeInteger(r[k])&&r[k]>=0?r[k]:null;
+ const q=r?.formationBacklog,keys=['research','vocabulary','conflicts','review','budget','staged','pendingAssessment','interrupted'];
+ const qualia=observed&&q?.status==='OBSERVED'&&q.schema===1&&q.authorizesLearning===false&&keys.every(k=>Number.isSafeInteger(q[k])&&q[k]>=0)?Object.fromEntries(keys.map(k=>[k,q[k]])):null;
+ return {running,heartbeat,observed,cycle:counter('cycle'),interruptions:counter('interruptions'),relations:counter('relations'),experiences:counter('experiences'),lessons:counter('reviewedLessons'),neurons:counter('activeNeurons'),qualia};
+}
 // Deterministic health policy. Never promotes an absent component to PASS.
 export function healthSummary(device, ledger, now=Date.now()) {
  const checks=[];
@@ -65,7 +77,10 @@ export function healthSummary(device, ledger, now=Date.now()) {
  if(residentLifeValid)add('life','Pulso Vital residente','ok','Tick original de observación vinculado a Qualia; sin Runner continuo ni análisis de conversaciones','Ver misiones','Misiones');
  else if(heartbeat&&residentLife?.status==='BLOCKED')add('life','Pulso Vital residente','degraded','Observación bloqueada: '+(residentLife.reason||'evidencia incompleta'),'Ver misiones','Misiones');
  else add('life','Pulso Vital','unknown',lifeValid?'Laboratorio aprobado; sin evidencia residente reciente':'Sin prueba local aprobada del Pulso Vital','Ver laboratorio','Laboratorio');
- add('formation','Creadora y Formadora','unknown',formationValid?'Candidata evaluada en laboratorio; sin activación productiva':'Sin formación local comprobada','Ver laboratorio','Laboratorio');
+ const view=residentView(device,now);
+ add('residentRust','Núcleo Rust residente',view.observed?'ok':'unknown',view.observed?'Ciclo nativo '+view.cycle+' observado; no equivale a Runner Full':'Sin observación nativa reciente','Ver organismo','Inicio');
+ add('residentQualia','Qualia · necesidades',view.qualia?'ok':'unknown',view.qualia?'Ocho contadores observados en el núcleo curricular; no representa todo el conocimiento':'Sin contadores nativos verificados','Ver Qualia','Qualia');
+ add('formation','Creadora y Formadora',view.lessons>0?'ok':'unknown',view.lessons>0?view.lessons+' lecciones revisadas en currículo residente; sin aprendizaje general autónomo':formationValid?'Candidata evaluada en laboratorio; sin lecciones residentes confirmadas':'Sin formación residente comprobada','Ver formación','Formación');
  if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner original no conectado en este perfil','Consultar misiones','Misiones');
  else add('runner','Runner Full','unknown','Conexión informada; falta certificación integral','Consultar misiones','Misiones');
  const nomic=ledger?.nomic_diagnostic;
