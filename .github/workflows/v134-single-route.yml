@@ -1,0 +1,27 @@
+name: V134 single symbolic and Blood demand contract
+on:
+  push:
+    branches: [triade-v134-central-blood-contract]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test exact single-preview contract and legacy compatibility
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml -p triade-cognitive-jni v132_curriculum_boundary_tests -- --nocapture | tee route.txt
+          grep -Fx 'V134_SINGLE_ROUTE_PASS proof=2 unknown_preserved=true ambiguity_candidate=true unsupported_denied=true model_calls=0 permit=0 retained=true' route.txt
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml --workspace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v134-route-contract-evidence
+          path: route.txt
