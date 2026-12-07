@@ -92,7 +92,8 @@ class ContinuityEngine:
                 predecessor is None
                 or predecessor.chain_id != current.chain_id
                 or predecessor.depth + 1 != current.depth
-                or predecessor.bridged_sessions + int(predecessor.run_id != current.run_id)
+                or predecessor.bridged_sessions
+                + int(predecessor.run_id != current.run_id)
                 != current.bridged_sessions
             ):
                 raise ValueError("invalid ancestry")

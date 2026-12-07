@@ -83,7 +83,10 @@ class Crystal:
         if hypothalamus_signal.urgency not in {"low", "medium", "high"}:
             raise ValueError("invalid urgency")
         result = self.regulate(
-            hypothalamus_signal, memory, history=history, comparison_basis=comparison_basis
+            hypothalamus_signal,
+            memory,
+            history=history,
+            comparison_basis=comparison_basis,
         )
         result.regulation_notes.append(
             "Qualia candidate only; evidence not independently verified."
