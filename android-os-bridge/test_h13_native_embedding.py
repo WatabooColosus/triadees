@@ -1,4 +1,5 @@
 """Host contract fixtures, not native inference evidence."""
+
 import importlib.util
 import json
 import sys
@@ -18,8 +19,11 @@ class NativeEmbeddingContract(unittest.TestCase):
     def setUp(self):
         self.calls = []
         self.vector = [1.0] + [0.0] * 767
-        self.result = {"status": "PASS", "model_sha256": provider.EMBEDDING_SHA,
-                       "vector": self.vector}
+        self.result = {
+            "status": "PASS",
+            "model_sha256": provider.EMBEDDING_SHA,
+            "vector": self.vector,
+        }
 
     def transport(self, role, text):
         self.calls.append((role, text))
@@ -49,9 +53,14 @@ class NativeEmbeddingContract(unittest.TestCase):
         self.assertFalse(p.embed(provider.EMBEDDING_MODEL, "hola", role="query").ok)
 
     def test_rejects_bad_identity_and_vectors(self):
-        for patch in ({"model_sha256": "wrong"}, {"vector": [0.0] * 768},
-                      {"vector": [True] + [0.0] * 767}, {"vector": [float("nan")] * 768},
-                      {"vector": [1.0]}, {"status": "BLOCKED"}):
+        for patch in (
+            {"model_sha256": "wrong"},
+            {"vector": [0.0] * 768},
+            {"vector": [True] + [0.0] * 767},
+            {"vector": [float("nan")] * 768},
+            {"vector": [1.0]},
+            {"status": "BLOCKED"},
+        ):
             with self.subTest(patch=list(patch)):
                 saved = self.result
                 self.result = {**saved, **patch}
@@ -72,7 +81,9 @@ class NativeEmbeddingContract(unittest.TestCase):
         p = self.create()
         for value in ("", "a" * 513, "a\\x00b", [], ["a"] * 9):
             self.assertFalse(p.embed(provider.EMBEDDING_MODEL, value, role="query").ok)
-        self.assertFalse(p.embed(provider.EMBEDDING_MODEL, "hola", role="query", dimensions=384).ok)
+        self.assertFalse(
+            p.embed(provider.EMBEDDING_MODEL, "hola", role="query", dimensions=384).ok
+        )
         self.assertEqual(self.calls, [])
 
 

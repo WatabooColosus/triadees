@@ -525,8 +525,9 @@ class WorkerLoop:
                         pool_wait = pool
                         if pool_wait is None:
                             break
-                        pool_wait.wait_for_slot(0.25)
-                        if self._reap_finished(pool_wait, summary) == 0:
+                        if not self._wait_for_drain_capacity(
+                            pool_wait, summary, budget, once=config.once
+                        ):
                             break
                         continue
                     drained += 1
@@ -932,6 +933,26 @@ class WorkerLoop:
             if policy_for(task_type).lane in full
             or (model_saturated and policy_for(task_type).resource_class == "model")
         }
+
+    def _wait_for_drain_capacity(
+        self,
+        pool: GovernedTaskPool,
+        summary: dict[str, Any],
+        budget: QueueDrainBudget,
+        *,
+        once: bool,
+    ) -> bool:
+        """Wait within the drain budget, not just one poll, in once mode."""
+        while not budget.exhausted:
+            remaining = budget.started + budget.max_seconds - time.monotonic()
+            if remaining <= 0:
+                return False
+            pool.wait_for_slot(min(0.25, remaining))
+            if self._reap_finished(pool, summary):
+                return True
+            if not once or pool.pending_count() == 0:
+                return False
+        return False
 
     def _reap_finished(
         self, pool: GovernedTaskPool | None, summary: dict[str, Any]

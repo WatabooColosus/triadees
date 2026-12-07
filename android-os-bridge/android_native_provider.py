@@ -193,6 +193,7 @@ class AndroidNativeProvider(ModelProvider):
 
     def embed(self, model, input_text, truncate=True, dimensions=None, *, role=None):
         """Opt-in semantic transport; never guess query vs document or truncate."""
+
         def fail(reason):
             return NativeEmbeddingResult(False, model, error=reason)
 
@@ -236,7 +237,10 @@ class AndroidNativeProvider(ModelProvider):
                 if (
                     not isinstance(vector, list)
                     or len(vector) != EMBEDDING_DIM
-                    or any(type(x) not in (int, float) or not math.isfinite(x) for x in vector)
+                    or any(
+                        type(x) not in (int, float) or not math.isfinite(x)
+                        for x in vector
+                    )
                     or abs(math.hypot(*vector) - 1.0) > 0.001
                 ):
                     return fail("invalid normalized embedding")
