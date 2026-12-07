@@ -105,7 +105,7 @@ def admit_from_canonical_probe(
     ):
         return NativeAdmission(False, "runtime_mode_denied")
     stamp = sample.get("sample_monotonic")
-    if not _finite_number(stamp):
+    if not isinstance(stamp, (int, float)) or not _finite_number(stamp):
         return NativeAdmission(False, "stale_telemetry")
     return admit_native_report(
         sample=sample,
