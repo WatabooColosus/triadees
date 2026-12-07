@@ -4,6 +4,7 @@ on:
     branches: [experiment/pv16-learning-continuity]
     paths:
       - 'android-os-cognition/*pv16*'
+      - 'android-os-cognition/*pv17*'
       - '.github/workflows/pv16-learning-continuity.yml'
   workflow_dispatch:
 permissions:
@@ -20,9 +21,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Install canonical Tríade contracts
+        run: python -m pip install -e .
       - name: Verify isolated storage and scoring
         working-directory: android-os-cognition
-        run: python -m unittest -v test_pv16_ontology_candidate test_pv16_language_candidate test_pv16_learning_ledger test_pv16_metabolic_benchmark
+        run: python -m unittest -v test_pv16_ontology_candidate test_pv16_language_candidate test_pv16_learning_ledger test_pv16_metabolic_benchmark test_pv17_hypothalamus_bridge
       - name: Measure bounded host operations
         working-directory: android-os-cognition
         run: python pv16_metabolic_benchmark.py | tee pv16-host-costs.json
