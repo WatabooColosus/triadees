@@ -12,6 +12,8 @@ FILES = (
     "triade/core/contracts.py",
     "triade/core/config.py",
     "triade/core/resource_governor.py",
+    "triade/core/resource_probe.py",
+    "triade/core/accelerator_probe.py",
     "triade/core/life_pulse.py",
     "triade/core/self_reflection.py",
     "triade/core/conversation_analyzer.py",
