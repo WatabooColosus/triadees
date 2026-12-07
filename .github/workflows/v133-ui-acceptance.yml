@@ -1,0 +1,45 @@
+name: V133 authenticated UI visual fixture
+on:
+  push:
+    branches: [triade-v133-ui-acceptance]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d518b08cee3730eea6d0db73f621ca9d8909b400
+          path: observatory-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build authenticated UI fixture from source
+        run: |
+          set -euo pipefail
+          node --test android-os-profiles/health-policy.test.mjs
+          python3 android-os-full/ci/v133_ui_fixture.py observatory-source/android-native/bootstrap.sh fixture
+          cp android-os-full/ci/v133_ui_fixture.mjs fixture/
+          cd fixture
+          npm init -y
+          npm install --save-exact --no-audit --no-fund react@18.3.1 react-dom@18.3.1 esbuild@0.25.0 playwright@1.51.1
+          npx esbuild ui.jsx --bundle --outfile=ui.js
+          npx playwright install --with-deps chromium
+          node v133_ui_fixture.mjs | tee visual.txt
+          test "$(grep -c V133_UI_FIXTURE_PASS visual.txt)" = 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v133-ui-synthetic-visual-evidence
+          path: |
+            fixture/screens/
+            fixture/visual.txt
