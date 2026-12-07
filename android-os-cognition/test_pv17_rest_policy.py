@@ -28,11 +28,11 @@ def sample(tick: int, **overrides) -> dict:
 
 
 class RestPolicyTests(unittest.TestCase):
-    def check(self, reading, tick, previous=RestState(), policy=None):
+    def check(self, reading, tick, previous=None, policy=None):
         return advise(
             reading,
             now_ns=tick * SECOND,
-            previous=previous,
+            previous=previous if previous is not None else RestState(),
             need=MetabolicNeed("lab", "learning_evaluation"),
             policy=policy
             or PolicyEngine(
