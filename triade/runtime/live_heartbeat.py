@@ -4,17 +4,25 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 from contextlib import closing
+from math import isfinite
 from pathlib import Path
 from typing import Any
-
-import psutil  # type: ignore[import-untyped]
 
 from triade.db import sqlite3
 
 
 class LiveHeartbeat:
-    def __init__(self, db_path: str | Path = "triade/memory/triade.db") -> None:
+    def __init__(
+        self,
+        db_path: str | Path = "triade/memory/triade.db",
+        *,
+        available_ram_mb: Callable[[], float] | None = None,
+    ) -> None:
+        if available_ram_mb is not None and not callable(available_ram_mb):
+            raise TypeError("RAM sensor must be callable")
+        self._available_ram_mb = available_ram_mb
         self.db_path = Path(db_path)
         self.started_monotonic = time.monotonic()
         self.cycle = 0
@@ -37,7 +45,14 @@ class LiveHeartbeat:
 
     def pulse(self) -> dict[str, Any]:
         started = time.monotonic()
-        memory = psutil.virtual_memory()
+        if self._available_ram_mb is None:
+            import psutil  # type: ignore[import-untyped]
+
+            ram_mb = psutil.virtual_memory().available / 1024 / 1024
+        else:
+            ram_mb = self._available_ram_mb()
+        if type(ram_mb) not in (float, int) or not isfinite(ram_mb) or ram_mb < 0:
+            raise ValueError("invalid available RAM observation")
         wall = time.time()
         with closing(self._connect()) as conn, conn:
             row = conn.execute(
@@ -54,7 +69,7 @@ class LiveHeartbeat:
                     started,
                     0.0,
                     os.getpid(),
-                    memory.available / 1024 / 1024,
+                    ram_mb,
                 ),
             ).fetchone()
             cycle = int(row[0])
@@ -70,7 +85,7 @@ class LiveHeartbeat:
             "cycle": cycle,
             "duration_ms": duration_ms,
             "uptime_seconds": time.monotonic() - self.started_monotonic,
-            "ram_available_mb": memory.available / 1024 / 1024,
+            "ram_available_mb": ram_mb,
             "llm_invocations": 0,
         }
 

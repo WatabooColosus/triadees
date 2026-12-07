@@ -59,6 +59,8 @@ H14_COGNITIVE_FILES = (
     "triade/qualia/store.py",
     "triade/memory/migrations/004_qualia_bus.sql",
     "triade/memory/migrations/005_triade_os.sql",
+    "triade/runtime/live_heartbeat.py",
+    "triade/runtime/event_scheduler.py",
 )
 
 
