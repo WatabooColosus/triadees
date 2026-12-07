@@ -23,9 +23,8 @@ def reading():
 
 
 def test_normal_sample_admitted():
-    assert admit_android_native(
-        reading(), requested=True, working_set_mib=1024
-    ).allowed
+    result = admit_android_native(reading(), requested=True, working_set_mib=1024)
+    assert result.allowed
 
 
 @pytest.mark.parametrize(
@@ -59,15 +58,12 @@ def test_unsafe_or_unobserved_sample_denied(patch):
 def test_stale_future_and_unrequested_samples_denied():
     for offset in (-6, 6):
         sample = {**reading(), "sampleMonotonic": time.monotonic() + offset}
-        assert not admit_android_native(
-            sample, requested=True, working_set_mib=1024
-        ).allowed
-    assert not admit_android_native(
-        reading(), requested=False, working_set_mib=1024
-    ).allowed
+        result = admit_android_native(sample, requested=True, working_set_mib=1024)
+        assert not result.allowed
+    result = admit_android_native(reading(), requested=False, working_set_mib=1024)
+    assert not result.allowed
 
 
 def test_unmeasured_working_set_denied():
-    assert not admit_android_native(
-        reading(), requested=True, working_set_mib=0
-    ).allowed
+    result = admit_android_native(reading(), requested=True, working_set_mib=0)
+    assert not result.allowed
