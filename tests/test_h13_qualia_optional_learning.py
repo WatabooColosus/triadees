@@ -8,7 +8,6 @@ import pytest
 
 from triade.qualia.bus import QualiaBus
 from triade.qualia.contracts import NeuronExperience
-from triade.qualia.publication_journal import recover_publications
 
 
 def test_no_desktop_learning_import_in_fresh_process(tmp_path: Path):
@@ -16,6 +15,7 @@ def test_no_desktop_learning_import_in_fresh_process(tmp_path: Path):
     script = """
 import importlib.abc
 import sys
+from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 
@@ -34,7 +34,7 @@ packet = bus.publish_qualia_packet(
     NeuronExperience(run_id='r1', proposed_learning='candidate lesson'),
     defer_learning=True,
 )
-assert recover_publications(sys.argv[2], run_id='r1')[0]['packet']['id'] == packet.id
+assert recover_publications(Path(sys.argv[2]), run_id='r1')[0]['packet']['id'] == packet.id
 assert not any(n.startswith('triade.learning') for n in sys.modules)
 """
     subprocess.run(

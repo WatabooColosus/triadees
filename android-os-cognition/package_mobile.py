@@ -34,6 +34,34 @@ FILES = (
 )
 
 
+H14_COGNITIVE_FILES = (
+    "triade/core/architecture_contract.py",
+    "triade/core/communication_shadow.py",
+    "triade/hypothalamus/prompt_profile.py",
+    "triade/hypothalamus/evidence_profile.py",
+    "triade/qualia/__init__.py",
+    "triade/qualia/adapters.py",
+    "triade/qualia/bus.py",
+    "triade/qualia/continuity.py",
+    "triade/qualia/contracts.py",
+    "triade/qualia/curiosity_review.py",
+    "triade/qualia/fragmentation.py",
+    "triade/qualia/historical_contrast.py",
+    "triade/qualia/introspection.py",
+    "triade/qualia/learning_mission.py",
+    "triade/qualia/meaning.py",
+    "triade/qualia/ontology_context.py",
+    "triade/qualia/publication_journal.py",
+    "triade/qualia/qualia_packet.py",
+    "triade/qualia/reports.py",
+    "triade/qualia/router.py",
+    "triade/qualia/state.py",
+    "triade/qualia/store.py",
+    "triade/memory/migrations/004_qualia_bus.sql",
+    "triade/memory/migrations/005_triade_os.sql",
+)
+
+
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -44,12 +72,15 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
-def package(source, target):
+def package(source, target, *, h14_cognitive=False):
     source, target = Path(source).resolve(), Path(target).resolve()
     if source == target or target in source.parents:
         raise ValueError("separate package destination required")
+    if h14_cognitive and target.exists() and any(target.iterdir()):
+        raise ValueError("fresh H14 package destination required")
     manifest = {}
-    for relative in FILES:
+    files = FILES + H14_COGNITIVE_FILES if h14_cognitive else FILES
+    for relative in files:
         src, dst = source / relative, target / relative
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
@@ -101,4 +132,8 @@ def package(source, target):
 
 
 if __name__ == "__main__":
-    package(sys.argv[1], sys.argv[2])
+    if len(sys.argv) not in (3, 4) or (
+        len(sys.argv) == 4 and sys.argv[3] != "--h14-cognitive"
+    ):
+        raise SystemExit("usage: package_mobile.py SOURCE TARGET [--h14-cognitive]")
+    package(sys.argv[1], sys.argv[2], h14_cognitive=len(sys.argv) == 4)
