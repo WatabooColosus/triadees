@@ -9,7 +9,11 @@ from typing import Any
 from teaching_lesson_candidate import recover_context, save_lesson
 from teaching_receipt_candidate import digest, protocol
 from teaching_receipt_store_candidate import reopen_receipt, save_receipt
-from triade.models.android_native_provider import MODEL, MODEL_SHA, AndroidNativeProvider
+from triade.models.android_native_provider import (
+    MODEL,
+    MODEL_SHA,
+    AndroidNativeProvider,
+)
 
 
 def measure(cache: str, transport: Any) -> str:
