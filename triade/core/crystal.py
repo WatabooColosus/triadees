@@ -23,6 +23,11 @@ class Crystal:
     ) -> CrystalPacket:
         """Regula directamente desde un QualiaPacket (T-002)."""
         signal = packet.signal
+        if signal is None:
+            raise ValueError("Qualia signal required for Crystal regulation")
+        confidence = float(signal.confidence) if signal.confidence is not None else 0.0
+        if not 0.0 <= confidence <= 1.0:
+            raise ValueError("Qualia confidence outside [0, 1]")
         state = packet.state
         meaning = packet.meaning
         continuity = packet.continuity
@@ -39,7 +44,7 @@ class Crystal:
                 "urgency": float(signal.urgency or 0),
                 "curiosity": float(signal.curiosity or 0),
                 "risk": float(signal.risk or 0),
-                "confidence": float(signal.confidence or 0),
+                "confidence": confidence,
             }
         if state:
             pv7_raw.setdefault("curiosity", float(getattr(state, "curiosity", 0) or 0))
@@ -64,7 +69,7 @@ class Crystal:
 
         mem = _MP(
             run_id=packet.run_id,
-            confidence=float(signal.confidence or 0.5) if signal else 0.5,
+            confidence=confidence,
         )
 
         result = self.regulate(
