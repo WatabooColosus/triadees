@@ -104,6 +104,16 @@ class MobileCentral(Central):
         )
 
 
+class CompactRetryCentral(MobileCentral):
+    """Use a genuinely different, context-free prompt on one guarded retry."""
+
+    @staticmethod
+    def _build_prompt(
+        identity, input_packet, signals, memory, crystal, plan, wants_audit
+    ):
+        return input_packet.user_input
+
+
 def run_slice(
     root,
     text,
@@ -115,11 +125,16 @@ def run_slice(
     model_hypothalamus=False,
     symbolic_route=None,
     symbolic_only=False,
+    compact_retry=False,
 ):
     if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 512:
         raise ValueError("mobile input byte budget")
     if "<|" in text or "\x00" in text:
         raise ValueError("control tokens rejected")
+    if compact_retry and (
+        history or recall or memory_reply is not None or model_hypothalamus
+    ):
+        raise ValueError("compact retry requires isolated current input")
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     safe_history = []
@@ -296,7 +311,8 @@ def run_slice(
             base["hypothalamus_mode"] = "model_and_rules" if valid else "rules_fallback"
             base["hypothalamus_model_result"] = hypo_evidence
             base["model_routes"] = routes
-        central = MobileCentral(model_client=provider, central_model=selected_model)
+        central_class = CompactRetryCentral if compact_retry else MobileCentral
+        central = central_class(model_client=provider, central_model=selected_model)
         output = central.respond(packet, signals, memory, crystal, plan)
         if output.model_provider == "policy":
             return dict(

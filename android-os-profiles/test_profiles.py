@@ -248,6 +248,51 @@ class ProfileTests(unittest.TestCase):
             self.assertIsNone(third["turns"][-1]["answer"])
             self.assertEqual(third["last"]["reason"], "stale_context_response")
 
+    def test_echo_retry_changes_prompt_and_does_not_bypass_verification(self):
+        class EchoTransport(Transport):
+            def __init__(self):
+                super().__init__()
+                self.persistent = False
+
+            def generate(self, system, prompt, limit):
+                raw = json.loads(super().generate(system, prompt, limit))
+                if system.startswith("Analiza el mensaje. Devuelve solo JSON:"):
+                    raw["response"] = '{"intent":"conversation","tone":"neutral"}'
+                elif self.persistent or "Contexto previo" in prompt:
+                    raw["response"] = "¿Qué es un satélite?"
+                else:
+                    raw["response"] = "Un cuerpo que orbita otro cuerpo."
+                return json.dumps(raw)
+
+        with tempfile.TemporaryDirectory() as root:
+            transport = EchoTransport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            token = op(
+                "", "localRegister", username="echo", password="test-only-pass"
+            )["token"]
+            cid = op(token, "localNew")["id"]
+            question = "Qué es un satélite?"
+            result = op(token, "localSend", id=cid, text=question)
+            self.assertEqual(result["status"], "completed", result)
+            self.assertEqual(len(transport.prompts), 3)
+            self.assertEqual(transport.prompts[-1], question)
+            self.assertTrue(result["last"]["context_retry"]["compact_prompt"])
+            self.assertEqual(result["last"]["hypothalamus"]["native_calls"], 0)
+            self.assertEqual(result["last"]["trace_integrity"], "verified")
+
+            transport.persistent = True
+            transport.prompts.clear()
+            result = op(token, "localSend", id=cid, text=question)
+            self.assertEqual(result["status"], "blocked")
+            self.assertIsNone(result["turns"][-1]["answer"])
+            self.assertEqual(result["last"]["reason"], "response_echo")
+            self.assertEqual(len(transport.prompts), 3)
+
     def test_failed_generation_is_not_template(self):
         with tempfile.TemporaryDirectory() as root:
 

@@ -556,9 +556,9 @@ def _send(
         elif result.get("reason") == "response_echo":
             retry_reason = "response_echo"
         if retry_reason:
-            # One fresh attempt, no stale assistant history or recalled text.
-            # Re-run Safety and verification; retain only the second attempt's
-            # native observations, and never present a repeated result as success.
+            # One fresh attempt with rules-only Hypothalamus and a bare
+            # current-message prompt. Re-run Safety and verification; never
+            # present a repeated result as success.
             observed.clear()
             hypo_observed.clear()
             recall_in_prompt = False
@@ -568,7 +568,8 @@ def _send(
                 AndroidNativeProvider(generate),
                 history=[],
                 recall=[],
-                model_hypothalamus=True,
+                model_hypothalamus=False,
+                compact_retry=True,
             )
             if result.get("status") == "ok" and _stale_response(
                 question, result.get("response"), history
@@ -604,6 +605,8 @@ def _send(
                 "reason": retry_reason,
                 "attempts": 2,
                 "history_removed": True,
+                "compact_prompt": True,
+                "hypothalamus_mode": "original_rules_only",
                 "accepted": status == "completed",
             }
         used = (
