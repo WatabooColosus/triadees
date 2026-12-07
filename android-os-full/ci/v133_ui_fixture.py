@@ -3,7 +3,6 @@ import shutil
 import sys
 from pathlib import Path
 
-
 # Extract exactly the UI heredocs used by the pinned Observatory bootstrap.
 # This is an authenticated frontend fixture, not a generated Android APK.
 base=Path(sys.argv[1]).read_text()

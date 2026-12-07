@@ -1,12 +1,12 @@
 name: V133 individual organism spaces Android
 on:
   push:
-    branches: [triade-v133-organ-spaces]
+    branches: [triade-v133-organ-spaces, triade-v133-ui-acceptance]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: v133-organ-spaces
+  group: v133-organ-spaces-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   compile:
