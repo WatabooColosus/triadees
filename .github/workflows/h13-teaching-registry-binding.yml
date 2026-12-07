@@ -1,0 +1,25 @@
+name: H13 Qualia registry evidence binding laboratory
+on:
+  push:
+    branches: [triade-h13-qualia-registry-binding-lab]
+    paths:
+      - 'android-os-cognition/teaching_registry_binding.py'
+      - 'tests/test_h13_teaching_registry_binding.py'
+      - '.github/workflows/h13-teaching-registry-binding.yml'
+permissions:
+  contents: read
+jobs:
+  binding:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[dev]' ruff
+      - run: |
+          ruff check android-os-cognition/teaching_registry_binding.py tests/test_h13_teaching_registry_binding.py
+          ruff format --check android-os-cognition/teaching_registry_binding.py tests/test_h13_teaching_registry_binding.py
+          python -m pytest tests/test_h13_teaching_registry_binding.py -v
+          echo 'QUALIA_REGISTRY_BINDING_PASS synthetic=true real_registry=true hypothesis_only=true native_attestation=false'
