@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from triade.core.architecture_contract import (
     architecture_snapshot,
     learning_route,
@@ -49,7 +51,7 @@ def test_evidence_does_not_promote_identity():
         ([" "], True, []),
         (["run:1"], False, []),
         (["run:1"], True, ["conflict"]),
-        (["run:1"], False, ["conflict"]),
+        (["run:1"], cast(Any, 1), []),
     ]:
         assert (
             review_experience(

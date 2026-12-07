@@ -50,9 +50,34 @@ def test_original_bus_packet_and_crystal(tmp_path: Path) -> None:
     result = crystal.regulate_from_packet(
         packet, hypothalamus_signal=signal, memory=memory
     )
-    assert result.q_crystal == crystal.regulate(signal, memory).q_crystal
+    baseline = crystal.regulate(signal, memory)
+    assert result.q_crystal == baseline.q_crystal
+    assert result.ethics_vector == baseline.ethics_vector
+    assert result.stability == baseline.stability
+    assert result.intensity == baseline.intensity
+    assert "Qualia candidate only; evidence not independently verified." in (
+        result.regulation_notes
+    )
     with pytest.raises(ValueError):
         crystal.regulate_from_packet(packet)
+    with pytest.raises(ValueError):
+        crystal.regulate_from_packet(
+            packet,
+            hypothalamus_signal=signal,
+            memory=MemoryPacket(run_id="foreign", confidence=0.6),
+        )
+    packet.evidence.contradictions_found.append("synthetic conflict")
+    with pytest.raises(ValueError):
+        crystal.regulate_from_packet(packet, hypothalamus_signal=signal, memory=memory)
+    packet.evidence.contradictions_found.clear()
+    packet.fragmentation.drift_detected = True
+    with pytest.raises(ValueError):
+        crystal.regulate_from_packet(packet, hypothalamus_signal=signal, memory=memory)
+    packet.fragmentation.drift_detected = False
+    packet.metadata["state"]["run_id"] = "foreign"
+    with pytest.raises(ValueError):
+        crystal.regulate_from_packet(packet, hypothalamus_signal=signal, memory=memory)
+    packet.metadata["state"]["run_id"] = packet.run_id
     packet.metadata["signal"]["confidence"] = float("nan")
     with pytest.raises(ValueError):
         crystal.regulate_from_packet(packet, hypothalamus_signal=signal, memory=memory)
