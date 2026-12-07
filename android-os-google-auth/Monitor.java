@@ -24,8 +24,29 @@ public final class Monitor extends Service {
  private JSONObject bodega=new JSONObject();
  private static volatile String bodegaToken="";
  static final java.util.concurrent.locks.ReentrantLock profileLock=new java.util.concurrent.locks.ReentrantLock(true);
- static void authorizeBodega(String token){bodegaToken=token==null?"":token;}
- static void revokeBodega(){bodegaToken="";snapshot="{}";}
+ private static final Object SESSION_LOCK=new Object();
+ private static volatile long sessionEpoch=0;
+ private static volatile Monitor instance;
+ static void authorizeBodega(String token){
+  String next=token==null?"":token;
+  synchronized(SESSION_LOCK){
+   if(next.equals(bodegaToken))return;
+   bodegaToken=next;sessionEpoch++;snapshot="{}";
+   Monitor current=instance;
+   if(current!=null)current.enqueueRustClose();
+  }
+ }
+ static void revokeBodega(){
+  synchronized(SESSION_LOCK){
+   bodegaToken="";sessionEpoch++;snapshot="{}";
+   Monitor current=instance;
+   if(current!=null)current.enqueueRustClose();
+  }
+ }
+ private void enqueueRustClose(){
+  ScheduledExecutorService e=executor;
+  if(e!=null)try{e.execute(()->rustResident.close());}catch(RejectedExecutionException ignored){}
+ }
  public static final class BodegaPermit {
   private final Monitor service;
   private final String token;
@@ -138,8 +159,10 @@ public final class Monitor extends Service {
   overlay=new ResidentOverlay(this);overlay.start();
   rustResident=ResidentRust.create(this);
   executor=Executors.newSingleThreadScheduledExecutor();
+  instance=this;
   heartbeatTask=executor.scheduleWithFixedDelay(()->{try{
    if(!requested(this)){stopSelf();return;}
+   final long sampleEpoch=sessionEpoch;
    JSONObject j=new JSONObject();
    j.put("timestamp",System.currentTimeMillis()).put("elapsed",SystemClock.elapsedRealtime());
    ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
@@ -190,7 +213,7 @@ public final class Monitor extends Service {
       .put("authorizesDownload",false).put("authorizesInference",false));
    JSONObject rust=co.wataboo.triade.rustcore.RustObservation.observe(m.availMem/1048576,t,authorizedInProcess&&!bodegaToken.isEmpty());
    String rustToken=bodegaToken;
-   rust.put("resident",rustResident.step(()->authorizedInProcess&&running&&requested(this)&&!rustToken.isEmpty()&&rustToken.equals(bodegaToken)&&!Thread.currentThread().isInterrupted(),governor));
+   rust.put("resident",rustResident.step(()->authorizedInProcess&&running&&requested(this)&&!rustToken.isEmpty()&&rustToken.equals(bodegaToken)&&sampleEpoch==sessionEpoch&&!Thread.currentThread().isInterrupted(),governor));
    if(!authorizedInProcess||rustToken.isEmpty()||!rustToken.equals(bodegaToken))rust.remove("resident");
    if(!running||!requested(this))return;
    j.put("rustCore",rust);
@@ -199,7 +222,11 @@ public final class Monitor extends Service {
    j.put("mission",authorizedInProcess?mission:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
    j.put("qualia",authorizedInProcess?qualia:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
    j.put("life",authorizedInProcess?life:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
-   snapshot=j.toString();JSONObject historyItem=new JSONObject(snapshot);historyItem.remove("bodega");record(this,historyItem);
+   synchronized(SESSION_LOCK){
+    if(instance!=this||!running||!requested(this)||sampleEpoch!=sessionEpoch)return;
+    snapshot=j.toString();
+   }
+   JSONObject historyItem=new JSONObject(j.toString());historyItem.remove("bodega");record(this,historyItem);
    n.notify(11,notification("RAM libre "+j.optLong("ramMiB")+" MiB · "+(j.optString("admission").equals("blocked")?"Límite preventivo":"Vigilancia activa")));
   }catch(Exception e){android.util.Log.w("TriadeSupervisor","Resource heartbeat failed");}},0,30,TimeUnit.SECONDS);
  }
@@ -207,6 +234,6 @@ public final class Monitor extends Service {
   if((intent!=null&&"STOP".equals(intent.getAction()))||!requested(this)){setRequested(this,false);ResidentOverlay.setRequested(this,false);stopSelf();return START_NOT_STICKY;}
   return START_STICKY;
  }
- @Override public void onDestroy(){running=false;authorizedInProcess=false;revokeBodega();awakeUntil=0;if(overlay!=null)overlay.close();if(heartbeatTask!=null)heartbeatTask.cancel(false);if(executor!=null){executor.execute(()->rustResident.close());executor.shutdown();}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){running=false;authorizedInProcess=false;if(instance==this)instance=null;revokeBodega();awakeUntil=0;if(overlay!=null)overlay.close();if(heartbeatTask!=null)heartbeatTask.cancel(false);if(executor!=null){executor.execute(()->rustResident.close());executor.shutdown();}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
  @Override public IBinder onBind(Intent intent){return null;}
 }

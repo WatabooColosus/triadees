@@ -102,5 +102,6 @@ final class ResidentRust {
   try{if(pulse(2)==0){owner=null;cycle=0;}}
   catch(RuntimeException|LinkageError ignored){/* keep ownership; fail closed */}
  }
+ static boolean isOpen(){synchronized(LOCK){return owner!=null;}}
  void close(){synchronized(LOCK){closeLocked();}}
 }

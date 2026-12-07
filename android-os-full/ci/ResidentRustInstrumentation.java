@@ -54,23 +54,28 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    Field busy=MainActivity.class.getDeclaredField("localBusy");busy.setAccessible(true);
    long settle=SystemClock.elapsedRealtime()+30000;
    while(busy.getBoolean(a)&&SystemClock.elapsedRealtime()<settle)SystemClock.sleep(100);
+   if(busy.getBoolean(a))throw new AssertionError("Identity restore did not settle");
    stop(a);
    File root=new File(context.getNoBackupFilesDir(),"rust-resident-v132");
    if(root.exists())throw new AssertionError("Unexpected old test data");
    startMonitor(a,false);
    long end=SystemClock.elapsedRealtime()+45000;
+   boolean deniedObserved=false;
    while(SystemClock.elapsedRealtime()<end){
     JSONObject s=new JSONObject(Monitor.snapshot);
-    if(Monitor.running&&s.optJSONObject("metabolic")!=null&&"PAUSED".equals(s.getJSONObject("metabolic").optString("status")))break;
+    if(Monitor.running&&s.optJSONObject("metabolic")!=null&&"PAUSED".equals(s.getJSONObject("metabolic").optString("status"))){deniedObserved=true;break;}
     SystemClock.sleep(250);
    }
-   if(!Monitor.running||root.exists()||rust()!=null)throw new AssertionError("Unauthorized start");
+   if(!deniedObserved||!Monitor.running||root.exists()||rust()!=null||ResidentRust.isOpen())throw new AssertionError("Unauthorized start");
    stop(a);
    startMonitor(a,true);
    JSONObject first=awaitObserved(0),second=awaitObserved(first.getLong("cycle"));
    if(!root.isDirectory())throw new AssertionError("No native ledger");
    if(!new File(root,"resident-life.sqlite3").isFile())throw new AssertionError("Ledger missing");
    Monitor.revokeBodega();
+   long closeEnd=SystemClock.elapsedRealtime()+15000;
+   while(ResidentRust.isOpen()&&SystemClock.elapsedRealtime()<closeEnd)SystemClock.sleep(100);
+   if(ResidentRust.isOpen())throw new AssertionError("Native writer retained after revocation");
    end=SystemClock.elapsedRealtime()+45000;
    // Wait for a new Monitor sample, not just the immediate cleared snapshot.
    long revokeAt=System.currentTimeMillis();
@@ -86,6 +91,9 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    JSONObject recovered=awaitObserved(second.getLong("cycle"));
    stop(a);
    if(Monitor.requested(context))throw new AssertionError("Authorization retained");
+   long stopEnd=SystemClock.elapsedRealtime()+15000;
+   while(ResidentRust.isOpen()&&SystemClock.elapsedRealtime()<stopEnd)SystemClock.sleep(100);
+   if(ResidentRust.isOpen())throw new AssertionError("Native writer retained after stop");
    out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable e){
