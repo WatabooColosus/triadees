@@ -39,7 +39,9 @@ def preview(
     if signals.to_dict() != original:
         raise RuntimeError("original signal mutated")
     status = result["ontology"]["status"]
-    proposed.notes.append(f"PV17 hipótesis ontológica: {status}; verificar procedencia.")
+    proposed.notes.append(
+        f"PV17 hipótesis ontológica: {status}; verificar procedencia."
+    )
     return {
         "original": original,
         "preview": proposed.to_dict(),
