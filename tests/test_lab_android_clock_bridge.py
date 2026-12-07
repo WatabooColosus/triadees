@@ -6,6 +6,7 @@ from triade.learning.lab_android_clock_bridge import (
     _bind_reading,
     admit_from_live_android_reading,
 )
+from triade.learning.lab_native_admission import NativeAdmission
 
 
 def reading():
@@ -75,3 +76,40 @@ def test_unavailable_boot_clock_does_not_collect():
         )
     assert result.reason == "android_boot_clock_unavailable"
     read.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("final_boot", "allowed"),
+    [
+        (4_500_000_000, True),
+        (6_000_000_001, False),
+        (3_999_999_999, False),
+    ],
+)
+def test_recheck_after_governor_decision(final_boot, allowed):
+    # A suspend can advance BOOTTIME while the Python monotonic clock stalls.
+    module = "triade.learning.lab_android_clock_bridge"
+    read = Mock(return_value=reading())
+    with (
+        patch(f"{module}.time.CLOCK_BOOTTIME", 7, create=True),
+        patch(
+            f"{module}.time.clock_gettime_ns",
+            side_effect=[1_000_000_000, 4_000_000_000, final_boot],
+            create=True,
+        ) as clock,
+        patch(f"{module}.time.monotonic", return_value=20.0),
+        patch(
+            f"{module}.admit_android_native",
+            return_value=NativeAdmission(True, "optional_native_allowed"),
+        ) as governor,
+    ):
+        result = admit_from_live_android_reading(
+            read, requested=True, working_set_mib=512
+        )
+    assert result.allowed is allowed
+    if not allowed:
+        assert result.reason == "android_reading_clock_unverified"
+    assert clock.call_count == 3
+    read.assert_called_once_with()
+    governor.assert_called_once()
+    assert governor.call_args.args[0]["sampleMonotonic"] == 17.0
