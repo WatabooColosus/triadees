@@ -1,4 +1,7 @@
 """Isolated #220 regression using the original QualiaBus and Crystal."""
+
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,16 +19,31 @@ def test_original_bus_packet_and_crystal(tmp_path: Path) -> None:
     bus = QualiaBus(db_path=db)
     packet = bus.publish_qualia_packet(
         NeuronExperience(
-            run_id="run-1", observation="synthetic observation",
-            confidence=0.7, evidence_refs=["synthetic:evidence"],
+            run_id="run-1",
+            observation="synthetic observation",
+            confidence=0.7,
+            evidence_refs=["synthetic:evidence"],
         ),
         ingest_learning=False,
     )
     signal = SignalPacket(
-        run_id="run-1", intent="observe", tone="constructive",
-        urgency="low", risk="low",
-        pv7={key: 0.7 for key in ("humildad", "generosidad", "respeto", "paciencia",
-                                 "templanza", "caridad", "diligencia")},
+        run_id="run-1",
+        intent="observe",
+        tone="constructive",
+        urgency="low",
+        risk="low",
+        pv7={
+            key: 0.7
+            for key in (
+                "humildad",
+                "generosidad",
+                "respeto",
+                "paciencia",
+                "templanza",
+                "caridad",
+                "diligencia",
+            )
+        },
     )
     memory = MemoryPacket(run_id="run-1", confidence=0.6)
     crystal = Crystal()
@@ -35,6 +53,10 @@ def test_original_bus_packet_and_crystal(tmp_path: Path) -> None:
     assert result.q_crystal == crystal.regulate(signal, memory).q_crystal
     with pytest.raises(ValueError):
         crystal.regulate_from_packet(packet)
+    packet.metadata["signal"]["confidence"] = float("nan")
+    with pytest.raises(ValueError):
+        crystal.regulate_from_packet(packet, hypothalamus_signal=signal, memory=memory)
+    packet.metadata["signal"]["confidence"] = 0.7
     packet.evidence.sources.clear()
     with pytest.raises(ValueError):
         crystal.regulate_from_packet(packet, hypothalamus_signal=signal, memory=memory)
@@ -46,20 +68,79 @@ def test_restart_and_parent_validation(tmp_path: Path) -> None:
     first.anchor(packet_id="a", run_id="r1", chain_id="c")
     reopened = ContinuityEngine(db)
     assert reopened.chain_length("c") == 1
-    for parent, run, chain in [("missing", "r1", "c"), ("a", "wrong", "c"), ("a", "r1", "foreign")]:
+    for parent, run, chain in [
+        ("missing", "r1", "c"),
+        ("a", "wrong", "c"),
+        ("a", "r1", "foreign"),
+    ]:
         with pytest.raises(ValueError):
-            reopened.anchor(packet_id="b", run_id="r2", chain_id=chain,
-                            parent_packet_id=parent, parent_run_id=run)
+            reopened.anchor(
+                packet_id="b",
+                run_id="r2",
+                chain_id=chain,
+                parent_packet_id=parent,
+                parent_run_id=run,
+            )
     with pytest.raises(ValueError):
-        reopened.anchor(packet_id="a", run_id="r1", chain_id="c",
-                        parent_packet_id="a", parent_run_id="r1")
-    second = reopened.anchor(packet_id="b", run_id="r2", chain_id="c",
-                             parent_packet_id="a", parent_run_id="r1")
+        reopened.anchor(
+            packet_id="a",
+            run_id="r1",
+            chain_id="c",
+            parent_packet_id="a",
+            parent_run_id="r1",
+        )
+    second = reopened.anchor(
+        packet_id="b",
+        run_id="r2",
+        chain_id="c",
+        parent_packet_id="a",
+        parent_run_id="r1",
+    )
     assert second.depth == 2 and second.bridged_sessions == 1
     again = ContinuityEngine(db)
     assert again.chain_length("c") == 2
     assert again.get_history(chain_id="c")[0]["packet_id"] == "b"
     assert again.detect_session_bridges("r1")[0]["child_packet"] == "b"
+
+
+def test_actual_process_restart(tmp_path: Path) -> None:
+    db = tmp_path / "cross-process.db"
+    script = (
+        "import sys; from triade.qualia.continuity import ContinuityEngine; "
+        "ContinuityEngine(sys.argv[1]).anchor("
+        "packet_id='p', run_id='r1', chain_id='c')"
+    )
+    subprocess.run([sys.executable, "-c", script, str(db)], check=True, timeout=30)
+    reopened = ContinuityEngine(db)
+    assert reopened.get_history(packet_id="p")[0]["run_id"] == "r1"
+    child = reopened.anchor(
+        packet_id="q",
+        run_id="r2",
+        chain_id="c",
+        parent_packet_id="p",
+        parent_run_id="r1",
+    )
+    assert child.depth == 2
+    assert child.bridged_sessions == 1
+
+
+def test_corrupted_ancestry_is_rejected(tmp_path: Path) -> None:
+    db = tmp_path / "corrupt.db"
+    engine = ContinuityEngine(db)
+    engine.anchor(packet_id="a", run_id="r1", chain_id="c")
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE experience_continuity SET parent_packet_id = 'a' "
+            "WHERE packet_id = 'a'"
+        )
+    with pytest.raises(ValueError):
+        engine.anchor(
+            packet_id="b",
+            run_id="r2",
+            chain_id="c",
+            parent_packet_id="a",
+            parent_run_id="r1",
+        )
 
 
 def test_write_failure_is_visible(tmp_path: Path) -> None:

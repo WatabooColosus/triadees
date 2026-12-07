@@ -29,18 +29,27 @@ class Crystal:
         from triade.qualia.qualia_packet import QualiaPacket
 
         if not isinstance(packet, QualiaPacket):
-            raise ValueError("original QualiaPacket required")
+            raise TypeError("original QualiaPacket required")
         if not packet.run_id or not packet.evidence.sources:
             raise ValueError("experience evidence required")
-        if any(not isinstance(ref, str) or not ref.strip() for ref in packet.evidence.sources):
+        if any(
+            not isinstance(ref, str) or not ref.strip()
+            for ref in packet.evidence.sources
+        ):
             raise ValueError("invalid evidence reference")
         if packet.fragmentation.drift_detected or packet.fragmentation.contradictions:
             raise ValueError("contradictory or fragmented experience")
         if packet.evidence.contradictions_found:
             raise ValueError("contradictory evidence")
         for key, fields in (
-            ("signal", ("intensity", "valence", "urgency", "curiosity", "risk", "confidence")),
-            ("state", ("curiosity", "confidence", "risk", "urgency", "coherence", "novelty")),
+            (
+                "signal",
+                ("intensity", "valence", "urgency", "curiosity", "risk", "confidence"),
+            ),
+            (
+                "state",
+                ("curiosity", "confidence", "risk", "urgency", "coherence", "novelty"),
+            ),
         ):
             data = packet.metadata.get(key)
             if not isinstance(data, dict) or data.get("run_id") != packet.run_id:
@@ -49,11 +58,19 @@ class Crystal:
                 raise ValueError("invalid Qualia metadata")
         if hypothalamus_signal is None or memory is None:
             raise ValueError("explicit Hypothalamus and Bodega packets required")
-        if hypothalamus_signal.run_id != packet.run_id or memory.run_id != packet.run_id:
+        if (
+            hypothalamus_signal.run_id != packet.run_id
+            or memory.run_id != packet.run_id
+        ):
             raise ValueError("foreign run")
         axes = {
-            "humildad", "generosidad", "respeto", "paciencia",
-            "templanza", "caridad", "diligencia",
+            "humildad",
+            "generosidad",
+            "respeto",
+            "paciencia",
+            "templanza",
+            "caridad",
+            "diligencia",
         }
         if set(hypothalamus_signal.pv7) != axes or any(
             not self._bounded_unit(value) for value in hypothalamus_signal.pv7.values()
@@ -68,7 +85,9 @@ class Crystal:
         result = self.regulate(
             hypothalamus_signal, memory, history=history, comparison_basis=comparison_basis
         )
-        result.regulation_notes.append("Qualia candidate only; evidence not independently verified.")
+        result.regulation_notes.append(
+            "Qualia candidate only; evidence not independently verified."
+        )
         return result
 
     @staticmethod
