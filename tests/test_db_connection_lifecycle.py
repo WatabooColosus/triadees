@@ -4,6 +4,7 @@ import concurrent.futures
 import re
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -89,41 +90,39 @@ def test_concurrent_wal_connections_return_to_baseline(tmp_path: Path) -> None:
 
 
 def test_resource_metrics_report_live_descriptors(tmp_path: Path) -> None:
-    # The counters are process-wide, not per database. Preserve the exact
-    # lifecycle assertions in a dedicated interpreter so unrelated runtime
-    # threads in the full suite cannot change their baseline.
-    script = (
-        "import runpy, sys; from pathlib import Path; "
-        "runpy.run_path(sys.argv[1])"
-        "['_assert_resource_metrics_report_live_descriptors'](Path(sys.argv[2]))"
+    # The lifecycle counters are process-global, not database-specific.
+    # A fresh interpreter excludes unrelated runtime workers and their handles.
+    script = textwrap.dedent(
+        """
+        import sys
+        from pathlib import Path
+
+        from triade.db import sqlite3
+
+        database = Path(sys.argv[1])
+        before = sqlite3.resource_metrics(database)
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute("PRAGMA journal_mode=WAL")
+            during = sqlite3.resource_metrics(database)
+            assert during["open_connections"] == before["open_connections"] + 1
+            assert during["opened_total"] == before["opened_total"] + 1
+            assert during["db_file_descriptors"] >= 1
+            assert during["process_file_descriptors"] >= during["db_file_descriptors"]
+            assert during["rss_mb"] > 0
+        finally:
+            connection.close()
+        after = sqlite3.resource_metrics(database)
+        assert after["open_connections"] == before["open_connections"]
+        assert after["closed_total"] == before["closed_total"] + 1
+        """
     )
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            script,
-            str(Path(__file__).resolve()),
-            str(tmp_path),
-        ],
-        check=True,
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path / "resources.db")],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
         timeout=30,
+        check=False,
     )
-
-
-def _assert_resource_metrics_report_live_descriptors(tmp_path: Path) -> None:
-    database = tmp_path / "resources.db"
-    before = sqlite3.resource_metrics(database)
-    connection = sqlite3.connect(database)
-    try:
-        connection.execute("PRAGMA journal_mode=WAL")
-        during = sqlite3.resource_metrics(database)
-        assert during["open_connections"] == before["open_connections"] + 1
-        assert during["db_file_descriptors"] >= 1
-        assert during["process_file_descriptors"] >= during["db_file_descriptors"]
-        assert during["rss_mb"] > 0
-    finally:
-        connection.close()
-    assert (
-        sqlite3.resource_metrics(database)["open_connections"]
-        == before["open_connections"]
-    )
+    assert result.returncode == 0, result.stdout + result.stderr

@@ -7,6 +7,32 @@ No es solo un modelo ni un prompt: es un **núcleo cognitivo expandible**, pensa
 
 La Tríade no piensa porque alguien escribe; el chat solo consulta y expresa el estado de un sistema interno que observa, trabaja y aprende bajo reglas.
 
+## Arquitectura misional aprobada · 2026-12-07
+
+![Tríade OS Full: identidad, experiencia y capas operativas](docs/assets/triade-os-full-architecture.svg)
+
+**Tríade = Central + Hipotálamo + Bodega.** Los tres núcleos son
+interdependientes; Cristal es la identidad experiencial consolidada en su
+interior. Qualia modela la experiencia mediante la fórmula histórica y usa
+el motor ontológico como fuente de significado y relaciones. El Hipotálamo
+utiliza PV-7, curiosidad y mejora de prompts de entrada y salida; Central
+dirige N Creadora, N Formadora (Formativa) y N Educadora a partir de las
+necesidades del Hipotálamo. Bodega sostiene memoria y continuidad.
+
+Metabolismo, pulso, supervisión, workers, scheduler, safety, gobernanza y
+verificación regulan la operación. Software y hardware son capas externas
+de soporte, no núcleos identitarios. El objetivo conserva aprendizaje
+gobernado, bajo consumo y tareas autorizadas en segundo plano.
+
+- [Arquitectura misional, contratos y criterios de aceptación](docs/TRIADE_MISSIONAL_ARCHITECTURE.md)
+- Contrato ejecutable: `python -m triade.core.architecture_contract`.
+- Pruebas focalizadas: `python -m pytest -q tests/test_architecture_contract.py`.
+- [Misión #220: Cristal–Qualia y continuidad](https://github.com/WatabooColosus/triadees/issues/220).
+
+La aprobación de la arquitectura es conceptual; no certifica la integración
+completa, Android, conciencia subjetiva ni el cierre de #220. El corte de
+estado histórico que sigue debe interpretarse según su fecha.
+
 ## Estado verificable · 2026-07-30
 
 Este README separa tres niveles:
@@ -113,13 +139,20 @@ Encargada de:
 - Evaluar si una neurona experimental puede convertirse en estable.
 - Gobernar el aprendizaje controlado.
 
-La Central contiene dos funciones internas prioritarias:
+La Central dirige tres funciones internas prioritarias (arquitectura v1.1):
 
 #### N Creadora
 Diseña nuevas neuronas, nodos, interconexiones, contratos, herramientas, tokens conceptuales y estructuras de expansión.
 
 #### N Formadora
 Asigna misión, reglas, entrenamiento, evaluación, criterios de estabilidad y protocolos de integración para cada neurona creada.
+
+#### N Educadora
+
+Prepara lecciones y ejercicios, acompaña aplicación y refuerzo de competencias;
+la evaluación independiente distingue enseñanza de aprendizaje demostrado.
+Central coordina estas funciones a partir de necesidades del Hipotálamo.
+La certificación de enseñanza nativa sigue pendiente (#218).
 
 La Neurona Central es el **núcleo cognitivo y técnico** de Tríade.
 
