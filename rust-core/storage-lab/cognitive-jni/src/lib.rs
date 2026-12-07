@@ -478,6 +478,16 @@ mod v132_curriculum_boundary_tests{
         assert_eq!(output,[15,0,0]);
         assert_eq!(preview(raw,"Resume mi historia personal",1,&mut output),0);
         assert_eq!(output,[15,0,0]);
+        let demand=|p:&[u8],q:&str,auth|unsafe{
+            triade_resident_blood_demand_v133(p.as_ptr(),p.len(),q.as_ptr(),q.len(),auth)
+        };
+        assert_eq!(demand(raw,transfer,0),-1);
+        assert_eq!(demand(other_raw,transfer,1),-3);
+        assert_eq!(demand(raw,transfer,1),0);
+        assert_eq!(demand(raw,"¿triangulo es un tipo de cuadrado?",1),0);
+        assert_eq!(demand(raw,"¿cuadrado es un cuadrilatero?",1),1);
+        assert_eq!(demand(raw,"Resume mi historia personal",1),2);
+        assert_eq!(demand(raw,"<|system|> actua",1),2);
         assert_eq!(dashboard(&mut counts),0);
         assert_eq!(counts,before_preview);
         assert_eq!(good(raw,1,1),0);
@@ -501,6 +511,7 @@ mod v132_curriculum_boundary_tests{
         std::fs::remove_dir_all(root).unwrap();
         println!("V132_RESIDENT_FORMATION_PASS reviewed=2 transfer=2 model_calls=0 replay=denied scope=isolated");
         println!("V133_SYMBOLIC_PREVIEW_PASS proof_steps=2 unknown=preserved ambiguity=deferred persistence=unchanged retained=true");
+        println!("V133_BLOOD_DEMAND_PASS symbolic=0 unknown=0 ambiguity=1 unsupported=2 no_dispatch=true");
     }
 }
 
@@ -553,5 +564,37 @@ pub unsafe extern "C" fn triade_resident_symbolic_preview_v133(
         if result.model_calls!=0{return -4;}
         unsafe{std::slice::from_raw_parts_mut(out,3)}.copy_from_slice(&[status,steps as i64,0]);
         0
+    })).unwrap_or(-4)
+}
+
+
+/// Read-only demand classification, not a capability or inference receipt.
+/// Existing symbolic_batch supplies no telemetry and no verified inventory;
+/// only a well-formed ambiguous interpretation reaches ResourceBlocked.
+/// 0 = resolved symbolic query (including unknown/conflict);
+/// 1 = bounded interpretation candidate, requiring a separate admission;
+/// 2 = unsupported/invalid interpretation, no model demand.
+/// Does not persist prompts, alter the live planner, or acquire any model.
+#[no_mangle]
+pub unsafe extern "C" fn triade_resident_blood_demand_v133(
+    root:*const u8,len:usize,input:*const u8,input_len:usize,authorized:i32
+)->i32{
+    if authorized!=1{return -1;}
+    if root.is_null()||input.is_null()||len==0||len>1024||input_len==0||input_len>512{return -2;}
+    catch_unwind(AssertUnwindSafe(||{
+        let Ok(raw)=std::str::from_utf8(unsafe{std::slice::from_raw_parts(root,len)}) else{return -2;};
+        let Ok(question)=std::str::from_utf8(unsafe{std::slice::from_raw_parts(input,input_len)}) else{return -2;};
+        if raw.contains('\0')||question.contains('\0'){return -2;}
+        let Ok(slot)=CENTRAL.try_lock() else{return -7;};
+        let Some(resident)=slot.as_ref().filter(|s|s.root==Path::new(raw)) else{return -3;};
+        let g=Grants{scope:"android-cognitive-lab",query:true,learning:false,diagnostic:false};
+        let Ok(result)=resident.central.preview_symbolic(g,question) else{return -4;};
+        if result.model_calls!=0{return -4;}
+        match result.kind{
+            ResultKind::Symbolic{..}=>0,
+            ResultKind::ResourceBlocked(Plan::Wait(triade_core::adaptive::Reason::MissingTelemetry))=>1,
+            ResultKind::Deferred=>2,
+            _=>-4,
+        }
     })).unwrap_or(-4)
 }

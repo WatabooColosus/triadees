@@ -1,0 +1,30 @@
+name: V133 Blood bounded demand classification
+on:
+  push:
+    branches: [triade-v133-blood-demand]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  demand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify bounded demand without dispatch
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml -p triade-cognitive-jni v132_curriculum_boundary_tests -- --nocapture | tee demand.txt
+          grep -Fx 'V133_BLOOD_DEMAND_PASS symbolic=0 unknown=0 ambiguity=1 unsupported=2 no_dispatch=true' demand.txt
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml --workspace
+          printf 'BLOOD_DEMAND_HOST: PASS\nMODEL_EXECUTION: NOT_CONNECTED\nGPU: NOT_TESTED\nANDROID_ADAPTER: NOT_CONNECTED\n' > STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v133-blood-demand-evidence
+          path: |
+            demand.txt
+            STATUS.txt
