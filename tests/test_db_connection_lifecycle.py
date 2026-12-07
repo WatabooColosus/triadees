@@ -92,13 +92,16 @@ def test_resource_metrics_report_live_descriptors(tmp_path: Path) -> None:
     # The counters are process-wide, not per database. Preserve the exact
     # lifecycle assertions in a dedicated interpreter so unrelated runtime
     # threads in the full suite cannot change their baseline.
+    script = (
+        "import runpy, sys; from pathlib import Path; "
+        "runpy.run_path(sys.argv[1])"
+        "['_assert_resource_metrics_report_live_descriptors'](Path(sys.argv[2]))"
+    )
     subprocess.run(
         [
             sys.executable,
             "-c",
-            "import runpy, sys; from pathlib import Path; "
-            "runpy.run_path(sys.argv[1])"
-            "['_assert_resource_metrics_report_live_descriptors'](Path(sys.argv[2]))",
+            script,
             str(Path(__file__).resolve()),
             str(tmp_path),
         ],
