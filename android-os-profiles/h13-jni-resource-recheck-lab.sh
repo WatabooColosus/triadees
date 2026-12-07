@@ -41,7 +41,10 @@ for method, flag in (("NativeInference_generate(", "JNI_FALSE"), ("NativeInferen
     if(!context)throw std::runtime_error("missing Android context");
     jmethodID admission=env->GetStaticMethodID(owner,"requireUnderLease","(Landroid/content/Context;Z)V");
     if(!admission||env->ExceptionCheck())return nullptr;
-    env->CallStaticVoidMethod(owner,admission,FLAG);
+    jvalue args[2]{};
+    args[0].l=context;
+    args[1].z=FLAG;
+    env->CallStaticVoidMethodA(owner,admission,args);
     if(env->ExceptionCheck())return nullptr;
 """.replace("FLAG", flag)
     s = s[:offset] + check + s[offset:]
