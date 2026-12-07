@@ -179,6 +179,14 @@ def package(source, target):
         ("android-os-cognition/teaching_receipt_store_candidate.py", "teaching_receipt_store_candidate.py"),
         ("android-os-cognition/teaching_lesson_candidate.py", "teaching_lesson_candidate.py"),
         ("android-os-cognition/native_teaching_receipt_probe.py", "native_teaching_receipt_probe.py"),
+        (
+            "android-os-cognition/teaching_uncertainty_candidate.py",
+            "teaching_uncertainty_candidate.py",
+        ),
+        (
+            "android-os-cognition/native_uncertainty_probe.py",
+            "native_uncertainty_probe.py",
+        ),
         ("android-os-cognition/cycle_probe.py", "cycle_probe.py"),
         ("android-os-cognition/mobile_router.py", "mobile_router.py"),
         ("android-os-cognition/metabolic_probe.py", "metabolic_probe.py"),

@@ -1,7 +1,7 @@
-name: H13 native teaching receipt laboratory
+name: H13 native uncertainty laboratory
 on:
   push:
-    branches: [experiment/h13-native-teaching-receipts]
+    branches: [experiment/h13-native-uncertainty]
     paths:
       - 'android-os-bridge/**'
       - 'android-os-profiles/**'
@@ -94,6 +94,7 @@ jobs:
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-google-auth" -p test_google_profiles.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_semantic_memory.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v)
+          (cd ../android-os-cognition && python3.13 -m unittest -v teaching_uncertainty_checks)
           # Host fixture only: native telemetry and execution are certified in android-cpu.
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S - <<'PY'
           import json, tempfile
@@ -158,7 +159,7 @@ jobs:
   android-cpu:
     needs: compile
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -185,7 +186,7 @@ jobs:
           echo no | avdmanager create avd --force --name nomic --package 'system-images;android-36;google_apis;x86_64'
           "$ANDROID_HOME/emulator/emulator" -avd nomic -memory 6144 -partition-size 8192 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           EMU_PID=$!
-          trap 'adb logcat -d -s TriadeNomicCI:I > nomic-log.txt || true; adb logcat -b crash -d > crash.txt || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          trap 'adb exec-out run-as co.wataboo.triade cat cache/h13-uncertainty-evidence/partial.json > uncertainty-partial.json || true; adb logcat -d -s TriadeNomicCI:I > nomic-log.txt || true; adb logcat -b crash -d > crash.txt || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
           timeout 300 adb wait-for-device
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
           adb shell svc wifi disable
@@ -194,19 +195,20 @@ jobs:
           adb install "$(find dist -name app-debug-androidTest.apk -print -quit)"
           adb shell pm list instrumentation | grep -F 'co.wataboo.triade.standalone.NomicInstrumentation'
           adb logcat -c
-          timeout 1200 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee instrumentation.txt
-          adb exec-out run-as co.wataboo.triade cat cache/h13-teaching-evidence/partial.json > teaching-partial.json || true
-          adb exec-out run-as co.wataboo.triade cat cache/h13-teaching-evidence/report.json > teaching-report.json
+          timeout 2100 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee instrumentation.txt
+          adb exec-out run-as co.wataboo.triade cat cache/h13-uncertainty-evidence/partial.json > uncertainty-partial.json || true
+          adb exec-out run-as co.wataboo.triade cat cache/h13-uncertainty-evidence/report.json > uncertainty-report.json
           python3 - <<'PY'
           import json
           from pathlib import Path
-          report = json.loads(Path("teaching-report.json").read_text())
-          assert report["native_calls"] == 48
-          assert len(report["receipt"]["rows"]) == 48
+          report = json.loads(Path("uncertainty-report.json").read_text())
+          assert report["native_calls"] == 96
+          assert len(report["receipt"]["rows"]) == 96
           assert report["production_activated"] is False
           assert report["evaluation"]["competence_certified"] is False
+          assert report["receipt"]["protocol_sha256"] == "c163a72bc7496c52b9b45545266fd782cdc02000093c59f140130ae3f32e60ff"
           PY
-          grep -E '^H13_TEACHING_RECEIPT_MEASURED calls=48 production=false decision=(context_transfer_candidate|inconclusive|regressed)$' <(tr -d '\r' < instrumentation.txt)
+          grep -E '^H13_UNCERTAINTY_MEASURED calls=96 production=false decision=(context_transfer_candidate|inconclusive|regressed)$' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'NOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'BODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified' <(tr -d '\r' < instrumentation.txt)
@@ -242,11 +244,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: h13-native-teaching-evidence
+          name: h13-native-uncertainty-evidence
           path: |
             instrumentation.txt
-            teaching-report.json
-            teaching-partial.json
+            uncertainty-report.json
+            uncertainty-partial.json
             nomic-log.txt
             crash.txt
             emulator.log
