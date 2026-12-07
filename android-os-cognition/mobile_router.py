@@ -99,14 +99,20 @@ def probe_unified_provider(transport):
     if provider.embed(EMBEDDING_MODEL, "agua").ok or calls:
         raise RuntimeError("implicit embedding role admitted")
     first = provider.generate(
-        MODEL, "Responde con una palabra: agua.", options={"num_predict": 16}
+        MODEL,
+        "Responde con una palabra: agua.",
+        system="Responde en español de forma breve.",
+        options={"num_predict": 16},
     )
     document = provider.embed(
         EMBEDDING_MODEL, "Las plantas necesitan agua.", role="document"
     )
     query = provider.embed(EMBEDDING_MODEL, "¿Qué necesitan las plantas?", role="query")
     last = provider.generate(
-        MODEL, "Responde con una palabra: luz.", options={"num_predict": 16}
+        MODEL,
+        "Responde con una palabra: luz.",
+        system="Responde en español de forma breve.",
+        options={"num_predict": 16},
     )
     health = provider.health()
     expected = ["qwen", "nomic:document", "nomic:query", "qwen"]
@@ -121,7 +127,8 @@ def probe_unified_provider(transport):
         or not health["native_generation_observed"]
         or not health["native_embedding_observed"]
     ):
-        raise RuntimeError("unified native sequence failed: " + str(calls))
+        errors = [first.error, document.error, query.error, last.error]
+        raise RuntimeError(f"unified native sequence failed: {calls}; errors={errors}")
     return json.dumps(
         {
             "status": "PASS",
