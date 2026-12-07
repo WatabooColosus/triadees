@@ -1,0 +1,98 @@
+name: H13 shared model slot Rust Python interoperation
+on:
+  push:
+    branches: [triade-h13-slot-interop-certification]
+    paths: ['.github/workflows/h13-shared-model-slot-interop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  interop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile Rust lock contender
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          rustup toolchain install 1.90.0 --profile minimal
+          rustc +1.90.0 --version > evidence/rust-version.txt
+          cat > evidence/contender.rs <<'RS'
+          use std::{env,fs::OpenOptions,io::{self,Write},process::ExitCode};
+          fn main()->ExitCode {
+              let Some(path)=env::args_os().nth(1) else {return ExitCode::from(2)};
+              let lease=match OpenOptions::new().read(true).write(true)
+                  .create(true).truncate(false).open(path) {
+                  Ok(f)=>f,Err(_)=>return ExitCode::from(4)
+              };
+              if lease.try_lock().is_err(){return ExitCode::from(3)}
+              println!("ACQUIRED");
+              if io::stdout().flush().is_err(){return ExitCode::from(5)}
+              let mut line=String::new();
+              if io::stdin().read_line(&mut line).is_err(){return ExitCode::from(5)}
+              drop(lease);
+              ExitCode::SUCCESS
+          }
+          RS
+          rustc +1.90.0 --edition=2021 -O evidence/contender.rs -o /tmp/triade-slot-contender
+      - name: Exercise repository lease against real Rust processes
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import importlib.util,json,os,select,subprocess,tempfile
+          from pathlib import Path
+          source=Path("triade/learning/lab_model_slot.py")
+          spec=importlib.util.spec_from_file_location("lab_model_slot",source)
+          module=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          acquire=module.acquire_model_slot
+          denied=module.ModelSlotDenied
+          binary="/tmp/triade-slot-contender"
+          rows=[]
+          with tempfile.TemporaryDirectory(prefix="triade-interop-") as root:
+              directory=Path(root)
+              path=directory/"native.slot"
+              with acquire(directory) as fd:
+                  inode=os.fstat(fd).st_ino
+                  assert subprocess.run([binary,str(path)],input="",text=True,capture_output=True,timeout=5).returncode==3
+              rows.append({"python_holder_rust_denied":True})
+              for termination in ("normal","kill"):
+                  proc=subprocess.Popen([binary,str(path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+                  try:
+                      assert select.select([proc.stdout],[],[],5)[0]
+                      assert proc.stdout.readline().strip()=="ACQUIRED"
+                      try:
+                          with acquire(directory):
+                              raise AssertionError("Python acquired occupied slot")
+                      except denied as exc:
+                          assert str(exc)=="model_slot_busy"
+                      if termination=="kill":
+                          proc.kill()
+                          assert proc.wait(timeout=5)<0
+                      else:
+                          proc.communicate("\n",timeout=5)
+                          assert proc.returncode==0
+                      with acquire(directory) as fd:
+                          assert os.fstat(fd).st_ino==inode
+                      rows.append({"rust_exit":termination,"python_denied_while_occupied":True,"python_reacquired_same_inode":True})
+                  finally:
+                      if proc.poll() is None:
+                          proc.kill()
+                          proc.wait(timeout=5)
+                      proc.stdin.close()
+                      proc.stdout.close()
+          result={"cases_passed":len(rows),"repository_python_lease_exercised":True,"rust_process_exercised":True,"linux_host_only":True,"real_model_inference":False,"physical_android":False,"production":False,"cases":rows}
+          Path("evidence/result.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+          cp triade/learning/lab_model_slot.py evidence/
+          (cd evidence && sha256sum *.rs *.py *.json *.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-shared-model-slot-interop
+          path: evidence/
