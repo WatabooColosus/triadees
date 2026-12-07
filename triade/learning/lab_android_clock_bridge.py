@@ -40,8 +40,7 @@ def _bind_reading(
     # any suspend time measured by CLOCK_BOOTTIME. Never equate clock epochs.
     return {
         **reading,
-        "sampleMonotonic": monotonic_after
-        - (boot_after - boot_before) / 1_000_000_000,
+        "sampleMonotonic": monotonic_after - (boot_after - boot_before) / 1_000_000_000,
     }
 
 
