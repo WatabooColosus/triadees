@@ -28,7 +28,7 @@ def _bind_reading(
     start = reading.get("sampleStartedElapsedNanos")
     end = reading.get("sampleFinishedElapsedNanos")
     duration = reading.get("collectionDurationNanos")
-    if any(type(value) is not int for value in (start, end, duration)):
+    if type(start) is not int or type(end) is not int or type(duration) is not int:
         return None
     if not (
         0 <= boot_before <= start <= end <= boot_after
