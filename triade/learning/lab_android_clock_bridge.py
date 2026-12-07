@@ -70,11 +70,21 @@ def admit_from_live_android_reading(
             boot_after=after,
             monotonic_after=monotonic,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - foreign Java/Python collector boundary
         # Foreign collector exceptions are denials, not invented telemetry.
         return NativeAdmission(False, "android_reading_unavailable")
     if bound is None:
         return NativeAdmission(False, "android_reading_clock_unverified")
-    return admit_android_native(
+    decision = admit_android_native(
         bound, requested=True, working_set_mib=working_set_mib
     )
+    if not decision.allowed:
+        return decision
+    # CLOCK_BOOTTIME includes suspend during the governor decision itself.
+    try:
+        final = time.clock_gettime_ns(clock)
+    except (OSError, ValueError, OverflowError):
+        return NativeAdmission(False, "android_boot_clock_unavailable")
+    if final < after or final - before > _MAX_AGE_NS:
+        return NativeAdmission(False, "android_reading_clock_unverified")
+    return decision
