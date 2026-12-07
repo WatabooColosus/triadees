@@ -140,7 +140,16 @@ public final class ResidentMetabolismInstrumentation {
    android.util.Log.i("TriadeNomicCI","RESIDENT_QUALIA_OBSERVATION "+qualia.toString());
    android.util.Log.i("TriadeNomicCI","GOVERNED_RESIDENT_MISSION "+mission.toString());
    int second=await("PASS",first,105000).getInt("cycle_id");
-   JSONObject nativeDecision=new JSONObject(Monitor.snapshot).getJSONObject("governor");
+   JSONObject snapshot=new JSONObject(Monitor.snapshot);
+   JSONObject adaptive=snapshot.getJSONObject("adaptive_rest");
+   if(!"foreground_supervisor".equals(adaptive.optString("source"))||
+      !"bounded_resident_maintenance_preview".equals(adaptive.optString("scope"))||
+      adaptive.getBoolean("execution_authorized")||adaptive.getBoolean("production_activated")||
+      adaptive.getBoolean("model_generation_allowed")||
+      !("DEFERRED".equals(adaptive.optString("status"))||"PREVIEW_ELIGIBLE".equals(adaptive.optString("status"))))
+    throw new IllegalStateException("PV18 resident adaptive advisory missing: "+adaptive);
+   android.util.Log.i("TriadeNomicCI","PV18_RESIDENT_REST_PASS "+adaptive.toString());
+   JSONObject nativeDecision=snapshot.getJSONObject("governor");
    if(!"android_native_sensors".equals(nativeDecision.optString("source"))||
       !"bounded_maintenance_only".equals(nativeDecision.optString("scope"))||
       !("PASS".equals(nativeDecision.optString("status"))||"BLOCKED".equals(nativeDecision.optString("status")))||

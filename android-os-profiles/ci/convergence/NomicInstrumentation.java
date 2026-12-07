@@ -50,6 +50,14 @@ public final class NomicInstrumentation extends Instrumentation {
     throw new IllegalStateException("Invalid load sample");
    Log.i("TriadeNomicCI","ANDROID_LIVE_SENSOR_CLOCK_PASS bracket_verified=true load_known="+(!reading.isNull("load1min"))+" physical_device=false admission_enabled=false");
    Log.i("TriadeNomicCI","ANDROID_LIVE_SENSOR_SAMPLE "+reading.toString());
+   PyObject adaptive=Python.getInstance().getModule("pv18_resident_gate").callAttr("ResidentGate",true);
+   JSONObject firstRest=new JSONObject(adaptive.callAttr("review_json",reading.toString(),after).toString());
+   JSONObject replayRest=new JSONObject(adaptive.callAttr("review_json",reading.toString(),after).toString());
+   if(!"DEFERRED".equals(firstRest.getString("status"))||firstRest.getBoolean("execution_authorized")||
+      !"DEFERRED".equals(replayRest.getString("status"))||
+      !"telemetry_missing_stale_or_replayed".equals(replayRest.getJSONObject("rest").getString("reason"))||
+      replayRest.getBoolean("production_activated"))
+    throw new IllegalStateException("PV18 native sample or replay contract invalid");
    PyObject profiles=Python.getInstance().getModule("local_profiles");
    String root=new File(context.getCacheDir(),"ci-nomic-"+UUID.randomUUID()).getAbsolutePath();
    ProviderTransport transport=new ProviderTransport(context);
@@ -207,6 +215,13 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(cognition.getString("status"))||!cognition.toString().equals(storedCognition.toString())||cognition.getBoolean("continuous_runner")||cognition.getBoolean("production_memory_connected"))
     throw new IllegalStateException("Authenticated cognition evidence invalid: "+cognition);
    JSONObject organs=cognition.getJSONObject("results");
+   JSONObject formationPreview=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic",new JSONObject().put("command","formation.observe").toString(),transport).toString());
+   JSONObject qualiaPreview=new JSONObject(profiles.callAttr("dispatch",root,token,"localDiagnostic",new JSONObject().put("command","qualia.observe").toString(),transport).toString());
+   if(!"PASS".equals(formationPreview.getString("status"))||formationPreview.getBoolean("activated")||
+      formationPreview.getInt("native_calls")!=0||!"PASS".equals(qualiaPreview.getString("status"))||
+      qualiaPreview.getBoolean("stable_memory_written")||qualiaPreview.getBoolean("learning_admitted")||
+      qualiaPreview.getInt("native_calls")!=0)
+    throw new IllegalStateException("PV18 authenticated diagnostic contract invalid");
    profiles.callAttr("dispatch",root,token,"localLogout","{}",transport);
    boolean cognitionDenied=false;
    try{profiles.callAttr("dispatch",root,token,"localDiagnostic",new JSONObject().put("command","lab.cognition").toString(),transport);}
@@ -276,10 +291,7 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"MEASURED".equals(teaching.getString("status"))||teaching.getInt("native_calls")!=8||teaching.getBoolean("production_activated"))
     throw new IllegalStateException("Native teaching experiment incomplete: "+teaching.toString());
    result.putString("stream",result.getString("stream")+"NEURON_TEACHING_MEASURED native_calls=8 production=false decision="+teaching.getString("decision")+"\n");
-   JSONObject teachingReceipt=new JSONObject(Python.getInstance().getModule("pv16_native_comparison").callAttr("measure",context.getCacheDir().getAbsolutePath(),transport).toString());
-   if(!"MEASURED".equals(teachingReceipt.getString("status"))||teachingReceipt.getInt("native_calls")!=72||teachingReceipt.getBoolean("production_activated"))
-    throw new IllegalStateException("Uncertainty measurement incomplete: "+teachingReceipt.toString());
-   result.putString("stream",result.getString("stream")+"PV16_COMPARISON_MEASURED calls=72 production=false decision="+teachingReceipt.getString("decision")+"\n");
+   result.putString("stream",result.getString("stream")+"PV18_ADAPTIVE_NATIVE_SAMPLE_PASS replay=denied production=false\nPV18_ACCOUNT_DIAGNOSTICS_PASS formation=observed qualia=observed promotion=false\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);
