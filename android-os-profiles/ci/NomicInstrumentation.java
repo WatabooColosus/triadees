@@ -27,6 +27,29 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"co.wataboo.triade".equals(context.getPackageName()))
     throw new IllegalStateException("Wrong target package");
    if(!Python.isStarted())Python.start(new AndroidPlatform(context));
+   // Same-process clocks: Python CLOCK_BOOTTIME brackets actual Java sensor reads.
+   PyObject time=Python.getInstance().getModule("time");
+   PyObject bootClock=time.get("CLOCK_BOOTTIME");
+   if(bootClock==null)throw new IllegalStateException("Python CLOCK_BOOTTIME unavailable");
+   long before=time.callAttr("clock_gettime_ns",bootClock).toLong();
+   JSONObject reading=NativeResourceReading.collect(context);
+   long after=time.callAttr("clock_gettime_ns",bootClock).toLong();
+   long start=reading.getLong("sampleStartedElapsedNanos"),end=reading.getLong("sampleFinishedElapsedNanos");
+   if(!"android_elapsed_realtime_nanos".equals(reading.getString("clock"))||
+      !"android_app_process".equals(reading.getString("scope"))||
+      !reading.isNull("sampleMonotonic")||before<0||before>start||start>end||end>after||
+      end-start!=reading.getLong("collectionDurationNanos")||after-before>5000000000L)
+    throw new IllegalStateException("Live sensor clock provenance invalid");
+   for(String key:new String[]{"ramMiB","lowMemory","thermal","powerSave","batteryPercent","charging","diskGiB","cpuCount","load1min"})
+    if(!reading.has(key))throw new IllegalStateException("Missing sensor field "+key);
+   if(reading.isNull("ramMiB")||reading.getDouble("ramMiB")<=0||
+      reading.isNull("diskGiB")||reading.getDouble("diskGiB")<0||
+      reading.getInt("cpuCount")<1)
+    throw new IllegalStateException("Invalid actual resource sample");
+   if(!reading.isNull("load1min")&&(!Double.isFinite(reading.getDouble("load1min"))||reading.getDouble("load1min")<0))
+    throw new IllegalStateException("Invalid load sample");
+   Log.i("TriadeNomicCI","ANDROID_LIVE_SENSOR_CLOCK_PASS bracket_verified=true load_known="+(!reading.isNull("load1min"))+" physical_device=false admission_enabled=false");
+   Log.i("TriadeNomicCI","ANDROID_LIVE_SENSOR_SAMPLE "+reading.toString());
    PyObject profiles=Python.getInstance().getModule("local_profiles");
    String root=new File(context.getCacheDir(),"ci-nomic-"+UUID.randomUUID()).getAbsolutePath();
    ProviderTransport transport=new ProviderTransport(context);
