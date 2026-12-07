@@ -1,4 +1,5 @@
 """Measure actual native context transfer and retain synthetic evidence."""
+
 import json
 from pathlib import Path
 
@@ -30,7 +31,12 @@ def measure(cache, transport):
         inputs_allowed=["lesson", "held_out_case"],
         outputs_allowed=["classification", "evaluation"],
         success_metrics=["held_out_accuracy", "no_regression"],
-        evidence_required=["native_generation", "baseline", "candidate", "receipt_sha256"],
+        evidence_required=[
+            "native_generation",
+            "baseline",
+            "candidate",
+            "receipt_sha256",
+        ],
     )
     assessment = NeuronTrainer().evaluate(spec)
     spec.status = "candidate"
@@ -54,7 +60,9 @@ def measure(cache, transport):
             or result["generated_tokens"] < 1
         ):
             raise RuntimeError("Native inference evidence unavailable")
-        observations.append({"case": case, "condition": condition, "actual": result["response"]})
+        observations.append(
+            {"case": case, "condition": condition, "actual": result["response"]}
+        )
     calls = int(transport.getCalls()) - before
     if calls != len(schedule()):
         raise RuntimeError("Unexpected native call count")
@@ -66,16 +74,18 @@ def measure(cache, transport):
     row = reopened.get_neuron(spec.name)
     if row["id"] != ident or row["status"] != "candidate":
         raise RuntimeError("Candidate identity/status changed")
-    return json.dumps({
-        "status": "MEASURED",
-        "candidate_id": ident,
-        "receipt_sha256": sha,
-        "native_calls": calls,
-        "baseline_correct": verified["baseline_correct"],
-        "candidate_correct": verified["candidate_correct"],
-        "controls_pass": verified["controls_pass"],
-        "decision": verified["decision"],
-        "production_activated": False,
-        "weights_changed": False,
-        "competence_certified": False,
-    })
+    return json.dumps(
+        {
+            "status": "MEASURED",
+            "candidate_id": ident,
+            "receipt_sha256": sha,
+            "native_calls": calls,
+            "baseline_correct": verified["baseline_correct"],
+            "candidate_correct": verified["candidate_correct"],
+            "controls_pass": verified["controls_pass"],
+            "decision": verified["decision"],
+            "production_activated": False,
+            "weights_changed": False,
+            "competence_certified": False,
+        }
+    )
