@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - experiment/h13-convergence-focused-certification
+      - experiment/h13-level8-spawn-recovery
   workflow_dispatch:
 
 permissions:
