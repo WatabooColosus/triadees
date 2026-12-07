@@ -72,12 +72,25 @@ def measure(cache, transport):
     verified = verify(path, expected_sha=sha, candidate_id=ident)
     reopened = NeuronRegistry(db_path=root / "formation.sqlite3")
     row = reopened.get_neuron(spec.name)
-    if row["id"] != ident or row["status"] != "candidate":
-        raise RuntimeError("Candidate identity/status changed")
+    # store_training persists the structural assessment status on the neuron.
+    # Only non-operational candidate states may survive this isolated lab.
+    training = reopened.list_training(ident)
+    if (
+        assessment.status not in {"candidate", "experimental_candidate"}
+        or row is None
+        or row["id"] != ident
+        or row["status"] != assessment.status
+        or len(training) != 1
+        or training[0]["neuron_id"] != ident
+        or training[0]["status"] != assessment.status
+        or training[0]["training_data"] != assessment.to_dict()
+    ):
+        raise RuntimeError("Candidate identity or assessment evidence changed")
     return json.dumps(
         {
             "status": "MEASURED",
             "candidate_id": ident,
+            "candidate_status": row["status"],
             "receipt_sha256": sha,
             "native_calls": calls,
             "baseline_correct": verified["baseline_correct"],
