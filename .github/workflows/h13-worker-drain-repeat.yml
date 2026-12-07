@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           for run in 1 2 3 4 5; do
-            python -m pytest -q tests/test_worker_loop.py::test_worker_loop_once_runs_all_default_tasks tests/test_worker_drain_capacity.py --junitxml="evidence/repetition-$run.xml" | tee "evidence/repetition-$run.txt"
+            python -m pytest -q tests/test_worker_loop.py::test_worker_loop_once_runs_all_default_tasks tests/test_worker_drain_capacity.py --junitxml="$GITHUB_WORKSPACE/evidence/repetition-$run.xml" | tee "evidence/repetition-$run.txt"
           done
           python - <<'PY'
           import json
@@ -43,7 +43,8 @@ jobs:
           assert len(reports)==5
           for report in reports:
               cases=ElementTree.parse(report).findall(".//testcase")
-              assert len(cases)==5 and all(len(c)==0 for c in cases)
+              assert len(cases)==5, (report, len(cases))
+              assert all(not any(c.find(tag) is not None for tag in ('failure','error','skipped')) for c in cases), report
           result={"source_sha":"7af73d5eac0d9b28887837073263102837a6ac43","repetitions":5,"cases_per_repetition":5,"passed":25,"original_test_unchanged":True,"physical_android":False}
           Path("evidence/result.json").write_text(json.dumps(result,indent=2))
           print(json.dumps(result,indent=2))
