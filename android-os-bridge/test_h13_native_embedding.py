@@ -79,7 +79,7 @@ class NativeEmbeddingContract(unittest.TestCase):
 
     def test_bad_input_never_calls_transport(self):
         p = self.create()
-        for value in ("", "a" * 513, "a\\x00b", [], ["a"] * 9):
+        for value in ("", "a" * 513, "a\x00b", [], ["a"] * 9):
             self.assertFalse(p.embed(provider.EMBEDDING_MODEL, value, role="query").ok)
         self.assertFalse(
             p.embed(provider.EMBEDDING_MODEL, "hola", role="query", dimensions=384).ok

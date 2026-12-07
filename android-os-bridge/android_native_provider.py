@@ -213,7 +213,7 @@ class AndroidNativeProvider(ModelProvider):
         if any(
             not isinstance(value, str)
             or not value.strip()
-            or "\\x00" in value
+            or "\x00" in value
             or len(value.encode("utf-8", errors="replace")) > 512
             for value in texts
         ):
