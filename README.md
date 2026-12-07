@@ -16,7 +16,8 @@ interdependientes; Cristal es la identidad experiencial consolidada en su
 interior. Qualia modela la experiencia mediante la fórmula histórica y usa
 el motor ontológico como fuente de significado y relaciones. El Hipotálamo
 utiliza PV-7, curiosidad y mejora de prompts de entrada y salida; Central
-contiene N Creadora y N Formativa. Bodega sostiene memoria y continuidad.
+dirige N Creadora, N Formadora (Formativa) y N Educadora a partir de las
+necesidades del Hipotálamo. Bodega sostiene memoria y continuidad.
 
 Metabolismo, pulso, supervisión, workers, scheduler, safety, gobernanza y
 verificación regulan la operación. Software y hardware son capas externas
@@ -138,13 +139,20 @@ Encargada de:
 - Evaluar si una neurona experimental puede convertirse en estable.
 - Gobernar el aprendizaje controlado.
 
-La Central contiene dos funciones internas prioritarias:
+La Central dirige tres funciones internas prioritarias (arquitectura v1.1):
 
 #### N Creadora
 Diseña nuevas neuronas, nodos, interconexiones, contratos, herramientas, tokens conceptuales y estructuras de expansión.
 
 #### N Formadora
 Asigna misión, reglas, entrenamiento, evaluación, criterios de estabilidad y protocolos de integración para cada neurona creada.
+
+#### N Educadora
+
+Prepara lecciones y ejercicios, acompaña aplicación y refuerzo de competencias;
+la evaluación independiente distingue enseñanza de aprendizaje demostrado.
+Central coordina estas funciones a partir de necesidades del Hipotálamo.
+La certificación de enseñanza nativa sigue pendiente (#218).
 
 La Neurona Central es el **núcleo cognitivo y técnico** de Tríade.
 
