@@ -1,0 +1,24 @@
+name: H13 uncertainty protocol host checks
+
+on:
+  push:
+    branches: [experiment/h13-uncertainty-protocol]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Verify frozen evaluation contract
+        working-directory: android-os-cognition
+        run: |
+          python -m unittest -v teaching_uncertainty_checks
+          python -c 'from teaching_uncertainty_candidate import protocol; from teaching_receipt_candidate import digest; print("PROTOCOL_SHA256", digest(protocol()))'
