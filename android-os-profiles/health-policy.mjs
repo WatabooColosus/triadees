@@ -13,10 +13,10 @@ export function residentView(device,now=Date.now()){
 // Deterministic health policy. Never promotes an absent component to PASS.
 export function healthSummary(device, ledger, now=Date.now()) {
  const checks=[];
- const add=(id,name,level,reason,action,page)=>checks.push({id,name,level,reason,action,page});
+ const add=(id,name,level,reason,action,page,scope='system')=>checks.push({id,name,level,reason,action,page,scope});
  const fresh=(stamp,age)=>Number.isFinite(stamp)&&now>=stamp&&now-stamp<=age;
  const current=ledger&&fresh(ledger.checked_at_ms,120000);
- const heartbeat=device.running===true&&device.checks?.scope==='resource_heartbeat_only'&&fresh(device.checks.timestamp,90000);
+ const heartbeat=device.localAuthenticated===true&&device.running===true&&device.checks?.scope==='resource_heartbeat_only'&&fresh(device.checks.timestamp,90000);
  if(!device.localAuthenticated)add('identity','Identidad','blocked','Sesión local no validada','Iniciar sesión','Inicio');
  else add('identity','Identidad','ok','Sesión local validada; no es revalidación Google en vivo','Consultar acceso','Inicio');
  if(ledger?.query_error)add('sqlite','Bodega local','blocked','No fue posible consultar el registro: '+ledger.query_error,'Revisar diagnóstico','Terminal');
@@ -30,12 +30,20 @@ export function healthSummary(device, ledger, now=Date.now()) {
  else add('resources','Recursos','ok','RAM y estado térmico dentro del límite preventivo','Ver mediciones','Recursos');
  let ev={};try{ev=JSON.parse(ledger?.last?.evidence||'{}')}catch{}
  let native={};try{native=JSON.parse(ledger?.last_native?.evidence||'{}')}catch{}
- if(ledger?.query_error||!current)add('central','Central / Qwen','unknown','Sin consulta reciente del registro de inferencia','Consultar evidencia','Supervisor');
- else if(ledger.last?.status==='blocked')add('central','Central / Qwen','blocked','Último turno bloqueado: '+(ev.reason||'causa no informada'),'Probar modelo y revisar traza','Laboratorio');
- else if(ledger.last?.status==='completed'&&ledger.last?.provenance==='rust-resident-symbolic'&&ev.safety==='approved'&&ev.symbolic_receipt?.scope==='resident_symbolic_chat_v134'&&ev.symbolic_receipt.model_calls===0&&ev.symbolic_receipt.inference_permit===0)add('central','Central / Qwen','ok','Último turno por currículo Rust; Qwen no fue ejecutado ni recertificado','Ver Central','Central');
- else if(ledger.last?.status==='interrupted')add('central','Central / Qwen','degraded','Último turno interrumpido; no reejecutado','Abrir conversación','Conversar');
- else if(ledger.last_native?.status==='completed'&&native.trace_integrity==='verified'&&native.generated_tokens>0)add('central','Central / Qwen','ok','Generación previa verificada; no demuestra exactitud factual','Ver modelo','Modelos');
- else add('central','Central / Qwen','unknown','Aún no hay evidencia nativa verificada','Probar modelo','Laboratorio');
+ const receipt=ev.symbolic_receipt;
+ const symbolicValid=device.localAuthenticated===true&&current&&ledger.last?.status==='completed'&&ledger.last?.provenance==='rust-resident-symbolic'&&ev.safety==='approved'&&receipt?.scope==='resident_symbolic_chat_v134'&&receipt.model_calls===0&&receipt.inference_permit===0&&receipt.demand===0&&Number.isSafeInteger(receipt.proof_steps)&&([11,12].includes(receipt.status)?receipt.proof_steps>0&&receipt.proof_steps<=4096:[10,13,14].includes(receipt.status)&&receipt.proof_steps===0);
+ const nativeValid=device.localAuthenticated===true&&current&&ledger.last_native?.status==='completed'&&native.trace_integrity==='verified'&&Number.isSafeInteger(native.generated_tokens)&&native.generated_tokens>0;
+ if(!device.localAuthenticated||ledger?.query_error||!current)add('central','Central / conversación','unknown','Sin consulta autorizada y reciente del registro','Consultar evidencia','Supervisor','turn');
+ else if(ledger.last?.status==='blocked')add('central','Central / conversación','blocked','Último turno rechazado: '+(ev.reason||'causa no informada')+'; no prueba una caída del organismo','Abrir conversación','Conversar','turn');
+ else if(ledger.last?.status==='interrupted')add('central','Central / conversación','degraded','Último turno interrumpido; no reejecutado','Abrir conversación','Conversar','turn');
+ else if(symbolicValid)add('central','Central / conversación','ok','Último turno por currículo Rust; cero llamadas al modelo. No recertifica Qwen','Ver Central','Central','turn');
+ else if(ledger.last?.provenance==='rust-resident-symbolic')add('central','Central / conversación','unknown','Recibo simbólico incompleto o inválido','Revisar evidencia','Supervisor','turn');
+ else if(nativeValid)add('central','Central / conversación','ok','Generación previa verificada; no demuestra exactitud factual','Ver modelo','Modelos','turn');
+ else add('central','Central / conversación','unknown','Sin evidencia reciente de respuesta verificada','Probar conversación','Conversar','turn');
+ if(!device.localAuthenticated||!current)add('qwen','Qwen / generación','unknown','Sin evidencia autorizada reciente','Ver modelos','Modelos','model');
+ else if(ledger.last?.status==='blocked')add('qwen','Qwen / generación','degraded','Último turno rechazado; no se confirma una avería del motor ni una generación nueva aprobada','Probar modelo y revisar traza','Laboratorio','model');
+ else if(nativeValid)add('qwen','Qwen / generación','ok','Evidencia histórica de generación nativa; no mide disponibilidad instantánea ni conocimiento general','Ver modelo','Modelos','model');
+ else add('qwen','Qwen / generación','unknown','Sin generación nativa verificada en el registro; una respuesta simbólica no es prueba de Qwen','Probar modelo','Laboratorio','model');
  if(!current||!native.hypothalamus)add('hypothalamus','Hipotálamo / Qwen','unknown','Sin evidencia de inferencia compartida','Probar conversación','Conversar');
  else if(native.hypothalamus.ok===true&&native.hypothalamus.native_calls===1&&native.model_sha256&&native.model_sha256===native.hypothalamus.model_sha256)add('hypothalamus','Hipotálamo / Qwen','ok','Señales del mismo modelo verificadas; no demuestra exactitud afectiva','Ver neuronas','Neuronas');
  else add('hypothalamus','Hipotálamo / Qwen','degraded','Reglas de respaldo; señales del modelo no verificadas','Probar conversación','Conversar');
@@ -102,8 +110,10 @@ export function healthSummary(device, ledger, now=Date.now()) {
  if(current&&ledger.last?.status==='completed'&&ledger.last?.provenance==='policy'&&ev.safety==='approved'&&ev.recall?.state==='source_answered'&&ev.recall.sources?.length===1)add('recall','Central / memoria recuperada','ok','Respuesta por regla con declaración indexada; sin inferencia ni validación de identidad','Ver conversación','Conversar');
  else if(current&&ledger.last_native?.status==='completed'&&native.trace_integrity==='verified'&&recall?.state==='included'&&recall.sources?.length===1)add('recall','Central / memoria recuperada','ok','Última generación nativa incluyó una fuente; no implica exactitud factual','Ver conversación','Conversar');
  else add('recall','Central / memoria recuperada','unknown','Recuperación activa por defecto · sin evidencia en la última generación nativa','Probar conversación','Conversar');
- const level=checks.some(c=>c.level==='blocked')?'blocked':checks.some(c=>c.level==='degraded')?'degraded':checks.some(c=>c.level==='unknown')?'unknown':'ok';
- return {level,checks,issues:checks.filter(c=>c.level!=='ok'),heartbeat,label:{blocked:'Bloqueo',degraded:'Degradado',unknown:'Sin verificar',ok:'Operativo'}[level]};
+ const systemBlocks=checks.filter(c=>c.level==='blocked'&&c.scope==='system');
+ const turnBlocks=checks.filter(c=>c.level==='blocked'&&c.scope==='turn');
+ const level=systemBlocks.length?'blocked':checks.some(c=>c.level==='degraded'||c.level==='blocked')?'degraded':checks.some(c=>c.level==='unknown')?'unknown':'ok';
+ return {level,checks,issues:checks.filter(c=>c.level!=='ok'),heartbeat,systemBlocks:systemBlocks.length,turnBlocks:turnBlocks.length,label:level==='blocked'?'Bloqueo del sistema':turnBlocks.length?'Limitado · turno rechazado':{degraded:'Degradado',unknown:'Sin verificar',ok:'Operativo'}[level]};
 }
 
 // Only explicitly denied, implemented permissions are actionable; unknown is not denied.

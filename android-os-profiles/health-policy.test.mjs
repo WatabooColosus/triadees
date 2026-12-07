@@ -8,7 +8,15 @@ const item=(r,id)=>r.checks.find(c=>c.id===id);
 test('healthy mobile slice is not Full',()=>{const r=healthSummary(device,ledger,now);assert.equal(r.level,'degraded');assert.equal(item(r,'central').level,'ok');assert.equal(item(r,'runner').level,'degraded');assert.equal(item(r,'nomic').level,'degraded')});
 test('SQLite error outranks incomplete modules',()=>{const r=healthSummary(device,{...ledger,sqlite:'malformed'},now);assert.equal(r.level,'blocked');assert.equal(item(r,'sqlite').level,'blocked')});
 test('resource limit reports actual cause',()=>{const r=healthSummary({...device,ram:1200,native:{thermal:3}},ledger,now);assert.equal(r.level,'blocked');assert.match(item(r,'resources').reason,/1536/);assert.match(item(r,'resources').reason,/térmico/)});
-test('latest blocked turn not masked by earlier success',()=>{const r=healthSummary(device,{...ledger,last:{status:'blocked',evidence:'{"reason":"verification_failed"}'}},now);assert.equal(r.level,'blocked');assert.match(item(r,'central').reason,/verification_failed/)});
+test('latest blocked turn remains red locally without claiming global outage',()=>{
+ const r=healthSummary(device,{...ledger,last:{status:'blocked',evidence:'{"reason":"response_echo"}'}},now);
+ assert.equal(r.level,'degraded');assert.equal(r.turnBlocks,1);assert.equal(r.systemBlocks,0);
+ assert.equal(r.label,'Limitado · turno rechazado');assert.equal(item(r,'central').level,'blocked');
+ assert.match(item(r,'central').reason,/response_echo/);assert.equal(item(r,'qwen').level,'degraded');
+ assert.equal(item(r,'supervisor').level,'ok');
+ const failed=healthSummary({...device,ram:1200},{...ledger,last:{status:'blocked',evidence:'{"reason":"response_echo"}'}},now);
+ assert.equal(failed.level,'blocked');assert.equal(failed.systemBlocks,1);assert.equal(failed.turnBlocks,1);
+});
 test('missing and stale evidence not green',()=>{const r=healthSummary({...device,checks:{...device.checks,timestamp:now-100000}},{...ledger,checked_at_ms:now-121000},now);assert.equal(item(r,'sqlite').level,'unknown');assert.equal(item(r,'central').level,'unknown');assert.equal(item(r,'supervisor').level,'degraded')});
 test('unauthenticated and missing resource readings',()=>{const r=healthSummary({},null,now);assert.equal(r.level,'blocked');assert.equal(item(r,'identity').level,'blocked');assert.equal(item(r,'resources').level,'unknown')});
 
@@ -98,4 +106,16 @@ test('organism map separates current samples from historical evidence and does n
 test('each organ has an explicit reachable space without duplicating the shared formation engine',()=>{
  const nodes=organismNodes(device,ledger,now);
  assert.deepEqual(Object.fromEntries(nodes.map(n=>[n.id,n.page])),{central:'Central',creator:'Creadora',trainer:'Formadora',hypothalamus:'Hipotálamo',bodega:'Bodega',crystal:'Cristal',qualia:'Qualia',blood:'Blood',pulse:'Supervisor'});
+});
+
+test('symbolic chat success is scoped, never fabricates a Qwen inference',()=>{
+ const receipt={scope:'resident_symbolic_chat_v134',status:11,proof_steps:2,demand:0,model_calls:0,inference_permit:0};
+ const make=r=>({...ledger,last_native:null,last:{status:'completed',provenance:'rust-resident-symbolic',evidence:JSON.stringify({safety:'approved',symbolic_receipt:r})}});
+ const valid=healthSummary(device,make(receipt),now);
+ assert.equal(item(valid,'central').level,'ok');assert.equal(item(valid,'qwen').level,'unknown');
+ for(const patch of [{proof_steps:0},{demand:1},{inference_permit:1},{model_calls:1},{status:15},{scope:'wrong'}]){
+  assert.equal(item(healthSummary(device,make({...receipt,...patch}),now),'central').level,'unknown');
+ }
+ assert.equal(item(healthSummary({...device,localAuthenticated:false},make(receipt),now),'central').level,'unknown');
+ assert.equal(item(healthSummary(device,make({...receipt,status:10,proof_steps:0}),now),'central').level,'ok');
 });
