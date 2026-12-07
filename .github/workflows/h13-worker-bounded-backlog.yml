@@ -1,0 +1,77 @@
+name: H13 Worker bounded backlog contract laboratory
+on:
+  push:
+    branches: [triade-h13-cpp-lease-interop-lab]
+    paths: ['.github/workflows/h13-worker-bounded-backlog.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backlog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9ffdfe33b1bde5a3fd5ce91cb7750681f61a0cf0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e '.[dev]'
+      - name: Reproduce bounded cycle with a deterministic two-task queue
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          cat > tests/test_h13_bounded_backlog_fixture.py <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from triade.workers.worker_loop import WorkerLoop
+          from triade.workers.contracts import WorkerRunConfig
+
+          def test_bounded_backlog(tmp_path, monkeypatch, permitted_runtime_ram):
+              loop = WorkerLoop(db_path=tmp_path / "triade.db",
+                                runs_dir=tmp_path / "runs",
+                                lock_file=tmp_path / "lock",
+                                stop_file=tmp_path / "stop")
+              def plan(run_ref, config):
+                  return [
+                      loop.queue.enqueue("pulse_check", {"fixture": True}, priority=1, run_ref=run_ref).to_dict(),
+                      loop.queue.enqueue("system_debt_scan", {"fixture": True}, priority=2, run_ref=run_ref).to_dict(),
+                  ]
+              monkeypatch.setattr(loop.scheduler, "schedule_cycle", plan)
+              config = WorkerRunConfig(max_iterations=1, sleep_seconds=0, once=True,
+                                       max_tasks_per_drain=1,
+                                       runs_dir=str(tmp_path / "runs"),
+                                       lock_file=str(tmp_path / "lock"),
+                                       stop_file=str(tmp_path / "stop"))
+              result = loop.run(config)
+              rows = loop.queue.list(limit=100)
+              pulse = [x for x in rows if x["task_type"] == "pulse_check" and x["payload"].get("fixture")]
+              debt = [x for x in rows if x["task_type"] == "system_debt_scan" and x["payload"].get("fixture")]
+              evidence = {"scope":"controlled one-task cap; not original incident causality",
+                          "status":result.get("status"), "errors":result.get("errors"),
+                          "tasks_completed":result.get("tasks_completed"),
+                          "pulse":[x["status"] for x in pulse],
+                          "debt":[x["status"] for x in debt],
+                          "configured_max_tasks":config.max_tasks_per_drain,
+                          "configured_max_seconds":config.max_seconds_per_drain}
+              Path(os.environ["GITHUB_WORKSPACE"],"evidence","result.json").write_text(json.dumps(evidence, indent=2))
+              print("BOUNDED_BACKLOG_EVIDENCE",json.dumps(evidence))
+              assert len(pulse) == len(debt) == 1
+              assert result["status"] == "completed"
+              assert pulse[0]["status"] == "completed"
+              assert debt[0]["status"] in ("pending","queued","recovered")
+              assert debt[0]["attempt"] == 0
+          PY
+          python -m pytest -q -s tests/test_h13_bounded_backlog_fixture.py --junitxml="$GITHUB_WORKSPACE/evidence/result.xml" | tee evidence/test.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-worker-bounded-backlog-${{ matrix.python }}
+          path: evidence/
