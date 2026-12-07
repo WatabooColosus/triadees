@@ -10,3 +10,6 @@ boundary without a trusted adapter. Reviewed state is historical, not a claim
 of current support after evidence withdrawal. Actual queries test transfer
 and unknown controls; no new source references invented. This candidate must
 pass host gates, then existing Android lifecycle and explicit consent tests.
+
+## Android integration candidate
+One explicit confirmation per fixed curriculum in Misiones. The existing Monitor executor checks session epoch, foreground, expiry, governor and shared profile lock, then calls the resident native writer. No separate worker or model download. A synchronous lesson already admitted cannot be cancelled mid-transaction; its UI result is discarded on revocation. The lesson is device-local curriculum data, never personal Bodega. Test synthetic authorization, rejected invalid consent, reviewed count, duplicate denial and retained count after supervisor restart. Android UI dialog is implemented but human tap flow remains untested.

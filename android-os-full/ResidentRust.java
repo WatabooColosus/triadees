@@ -22,6 +22,28 @@ final class ResidentRust {
  static ResidentRust create(Context c){return new ResidentRust(c);}
  private native long pulseNative(byte[] path,int op,long now,long ram,int thermal,int battery,int plugged,boolean low);
  private static native long[] dashboardNative(byte[] path);
+ private static native int curriculumNative(byte[] path,int id,boolean authorized,long now,long sampled,long ram,int thermal,int battery,int plugged,boolean low);
+ int teach(int id,BooleanSupplier permit){
+  synchronized(LOCK){
+   if(owner!=this||root==null||!permit.getAsBoolean())return -1;
+   if(id!=1&&id!=2)return -2;
+   try{
+    long sampled=SystemClock.elapsedRealtime();
+    ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
+    context.getSystemService(ActivityManager.class).getMemoryInfo(m);
+    PowerManager power=context.getSystemService(PowerManager.class);
+    Intent battery=context.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+    int level=battery==null?-1:battery.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);
+    int scale=battery==null?-1:battery.getIntExtra(BatteryManager.EXTRA_SCALE,-1);
+    int plug=battery==null?-1:battery.getIntExtra(BatteryManager.EXTRA_PLUGGED,-1);
+    int percent=level>=0&&scale>0?(int)(100L*level/scale):-1;
+    int thermal=Build.VERSION.SDK_INT>=29?power.getCurrentThermalStatus():-1;
+    if(power.isPowerSaveMode()||context.getFilesDir().getUsableSpace()<2L*1073741824||plug<=0)return -5;
+    if(!permit.getAsBoolean())return -1;
+    return curriculumNative(root,id,true,SystemClock.elapsedRealtime(),sampled,m.availMem/1048576,thermal,percent,1,m.lowMemory);
+   }catch(Exception|LinkageError e){return -3;}
+  }
+ }
  private long[] platformReading(){
   ActivityManager manager=context.getSystemService(ActivityManager.class);
   if(manager==null)return null;

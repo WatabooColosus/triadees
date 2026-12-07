@@ -77,6 +77,18 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     (' private volatile boolean localBusy=false;', ''' private volatile boolean localBusy=false;
  private final co.wataboo.triade.auth.GoogleIdentity googleIdentity=new co.wataboo.triade.auth.GoogleIdentity();
 
+ private void residentFormation(int id){
+  runOnUiThread(()->{
+   if(closed||isFinishing()||isDestroyed()||!ResidentOverlay.appVisible||localToken.isEmpty()||localBusy||modelBusy.get()||ontologyBusy.get())return;
+   String session=localToken;
+   new AlertDialog.Builder(MainActivity.this).setTitle("Formación residente")
+    .setMessage((id==1?"Geometría":"Números")+". Una lección revisada en el núcleo Rust. No utiliza conversaciones ni modelos. Requiere alimentación externa y recursos suficientes.")
+    .setNegativeButton("Cancelar",null).setPositiveButton("Autorizar una lección",(dialog,which)->{
+     if(!Monitor.requestFormation(session,id,()->!closed&&ResidentOverlay.appVisible&&session.equals(localToken)&&!localBusy&&!modelBusy.get()&&!ontologyBusy.get()))
+      reply("notice",error("Supervisor no disponible o formación ocupada."));
+    }).show();
+  });
+ }
  private volatile String ontologyNotice="";
  private final java.util.concurrent.atomic.AtomicBoolean ontologyBusy=new java.util.concurrent.atomic.AtomicBoolean();
  private void ontologyLab(int op){
@@ -274,9 +286,11 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
   super.onBackPressed();
  }'''),
     ('    j.put("localUser",localUser);','    android.content.pm.PackageManager inventoryPm=getPackageManager();JSONObject hardware=new JSONObject();hardware.put("vulkan",inventoryPm.hasSystemFeature("android.hardware.vulkan.version"));hardware.put("camera",inventoryPm.hasSystemFeature("android.hardware.camera.any"));hardware.put("microphone",inventoryPm.hasSystemFeature("android.hardware.microphone"));hardware.put("bluetooth",inventoryPm.hasSystemFeature("android.hardware.bluetooth"));hardware.put("usbHost",inventoryPm.hasSystemFeature("android.hardware.usb.host"));hardware.put("location",inventoryPm.hasSystemFeature("android.hardware.location"));hardware.put("soc",Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE);j.put("hardwareInventory",hardware);\n    j.put("localUser",localUser);'),
-    ('    j.put("localUser",localUser);','    j.put("ontologyBusy",ontologyBusy.get());j.put("ontologyNotice",localToken.isEmpty()?"":ontologyNotice);j.put("modelAcquisitionBusy",modelBusy.get());j.put("modelAcquisitionNotice",localToken.isEmpty()?"":modelNotice);j.put("residentRequested",ResidentOverlay.requested(MainActivity.this));j.put("overlayGranted",Settings.canDrawOverlays(MainActivity.this));j.put("overlayAttached",ResidentOverlay.attached);\n    j.put("localUser",localUser);'),
+    ('    j.put("localUser",localUser);','    j.put("formationBusy",Monitor.formationBusy(localToken));j.put("formationNotice",Monitor.formationState(localToken));j.put("ontologyBusy",ontologyBusy.get());j.put("ontologyNotice",localToken.isEmpty()?"":ontologyNotice);j.put("modelAcquisitionBusy",modelBusy.get());j.put("modelAcquisitionNotice",localToken.isEmpty()?"":modelNotice);j.put("residentRequested",ResidentOverlay.requested(MainActivity.this));j.put("overlayGranted",Settings.canDrawOverlays(MainActivity.this));j.put("overlayAttached",ResidentOverlay.attached);\n    j.put("localUser",localUser);'),
     ('   if(localToken.isEmpty())return;\n   if(!java.util.Arrays.asList', '''   if("googleSignIn".equals(action)){runOnUiThread(()->beginGoogleLogin());return;}
    if(localToken.isEmpty()&&!java.util.Arrays.asList("updateCheck","updateInstall","installer").contains(action))return;
+   if("residentTeach:geometry".equals(action)){residentFormation(1);return;}
+   if("residentTeach:numbers".equals(action)){residentFormation(2);return;}
    if("ontologyLab:verify".equals(action)){ontologyLab(0);return;}
    if("ontologyLab:advance".equals(action)){ontologyLab(1);return;}
    if("ontologyLab:revoke".equals(action)){ontologyLab(2);return;}

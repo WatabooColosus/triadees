@@ -1,7 +1,7 @@
 name: V132 resident Rust observer convergence
 on:
   push:
-    branches: [triade-v132-resident-convergence]
+    branches: [triade-v132-resident-convergence, triade-v132-neuron-formation]
   workflow_dispatch:
 permissions:
   contents: read

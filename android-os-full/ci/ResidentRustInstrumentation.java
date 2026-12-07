@@ -32,6 +32,16 @@ public final class ResidentRustInstrumentation extends Instrumentation {
   }
   throw new AssertionError("Resident not observed: "+Monitor.snapshot);
  }
+ private void awaitFormation(String prefix)throws Exception{
+  long end=SystemClock.elapsedRealtime()+30000;
+  while(SystemClock.elapsedRealtime()<end){
+   String state=Monitor.formationState("synthetic-ci-permit");
+   if(!Monitor.formationBusy("synthetic-ci-permit")&&state.startsWith(prefix))return;
+   if(!Monitor.formationBusy("synthetic-ci-permit"))throw new AssertionError("Formation outcome: "+state);
+   SystemClock.sleep(100);
+  }
+  throw new AssertionError("Formation deadline");
+ }
  private void stop(Activity a) throws Exception{
   runOnMainSync(()->{Monitor.setRequested(a,false);a.stopService(new Intent(a,Monitor.class));});
   long end=SystemClock.elapsedRealtime()+15000;
@@ -72,7 +82,16 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    JSONObject first=awaitObserved(0),second=awaitObserved(first.getLong("cycle"));
    if(!root.isDirectory())throw new AssertionError("No native ledger");
    if(!new File(root,"resident-life.sqlite3").isFile())throw new AssertionError("Ledger missing");
+   if(Monitor.requestFormation("",1,()->true)||Monitor.requestFormation("synthetic-ci-permit",1,()->false))
+    throw new AssertionError("Invalid formation consent accepted");
+   if(!Monitor.requestFormation("synthetic-ci-permit",1,()->true))throw new AssertionError("Formation request rejected");
+   awaitFormation("Lección evaluada");
+   JSONObject trained=awaitObserved(second.getLong("cycle"));
+   if(trained.getInt("reviewedLessons")!=1)throw new AssertionError("Native lesson count missing");
+   if(!Monitor.requestFormation("synthetic-ci-permit",1,()->true))throw new AssertionError("Duplicate request rejected prematurely");
+   awaitFormation("Lección ya evaluada");
    Monitor.revokeBodega();
+   if(Monitor.requestFormation("synthetic-ci-permit",2,()->true))throw new AssertionError("Revoked lesson accepted");
    long closeEnd=SystemClock.elapsedRealtime()+15000;
    while(ResidentRust.isOpen()&&SystemClock.elapsedRealtime()<closeEnd)SystemClock.sleep(100);
    if(ResidentRust.isOpen())throw new AssertionError("Native writer retained after revocation");
@@ -88,13 +107,14 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    if(!cleared)throw new AssertionError("Revocation not reflected");
    stop(a);
    startMonitor(a,true);
-   JSONObject recovered=awaitObserved(second.getLong("cycle"));
+   JSONObject recovered=awaitObserved(trained.getLong("cycle"));
+   if(recovered.getInt("reviewedLessons")!=1)throw new AssertionError("Lesson lost on restart");
    stop(a);
    if(Monitor.requested(context))throw new AssertionError("Authorization retained");
    long stopEnd=SystemClock.elapsedRealtime()+15000;
    while(ResidentRust.isOpen()&&SystemClock.elapsedRealtime()<stopEnd)SystemClock.sleep(100);
    if(ResidentRust.isOpen())throw new AssertionError("Native writer retained after stop");
-   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true\n");
+   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true lesson_retained=1 duplicate_denied=true\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable e){
    if(a!=null)try{stop(a);}catch(Exception ignored){}

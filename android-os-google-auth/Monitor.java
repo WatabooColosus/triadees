@@ -27,18 +27,62 @@ public final class Monitor extends Service {
  private static final Object SESSION_LOCK=new Object();
  private static volatile long sessionEpoch=0;
  private static volatile Monitor instance;
+ private static String formation="Sin lección solicitada";
+ private static boolean forming=false;
+ static String formationState(String token){
+  synchronized(SESSION_LOCK){return token!=null&&!token.isEmpty()&&token.equals(bodegaToken)?formation:"";}
+ }
+ static boolean formationBusy(String token){
+  synchronized(SESSION_LOCK){return token!=null&&!token.isEmpty()&&token.equals(bodegaToken)&&forming;}
+ }
+ static boolean requestFormation(String token,int id,java.util.function.BooleanSupplier activityPermit){
+  synchronized(SESSION_LOCK){
+   Monitor service=instance;
+   if(service==null||!running||!authorizedInProcess||!requested(service)||token==null||token.isEmpty()||!token.equals(bodegaToken)||
+      !ResidentOverlay.appVisible||forming||id<1||id>2||!activityPermit.getAsBoolean())return false;
+   final long epoch=sessionEpoch;
+   final long deadline=SystemClock.elapsedRealtime()+15000L;
+   forming=true;formation="Formación solicitada";
+   java.util.function.BooleanSupplier permit=()->instance==service&&running&&authorizedInProcess&&requested(service)&&
+     epoch==sessionEpoch&&token.equals(bodegaToken)&&ResidentOverlay.appVisible&&activityPermit.getAsBoolean()&&
+     SystemClock.elapsedRealtime()<=deadline;
+   try{
+    service.executor.execute(()->{
+     int code=-1;
+     try{
+      if(permit.getAsBoolean()&&"PASS".equals(service.governor.optString("status"))&&
+        !profileLock.hasQueuedThreads()&&profileLock.tryLock()){
+       try{if(permit.getAsBoolean())code=service.rustResident.teach(id,permit);}
+       finally{profileLock.unlock();}
+      }
+     }catch(RuntimeException|LinkageError e){code=-3;}
+     finally{
+      synchronized(SESSION_LOCK){
+       if(epoch==sessionEpoch&&instance==service&&token.equals(bodegaToken)){
+        forming=false;
+        formation=code==1?"Lección evaluada: 1/4 a 4/4, transferencia 1, dos relaciones revisadas, 0 llamadas al modelo":
+         code==0?"Lección ya evaluada; no se repite":code==-5?"Recursos insuficientes: alimentación externa, 2048 MiB y temperatura segura":
+         "Formación no confirmada ("+code+"). Revisa el supervisor y los recursos.";
+       }
+      }
+     }
+    });
+    return true;
+   }catch(RejectedExecutionException e){forming=false;formation="Supervisor no disponible";return false;}
+  }
+ }
  static void authorizeBodega(String token){
   String next=token==null?"":token;
   synchronized(SESSION_LOCK){
    if(next.equals(bodegaToken))return;
-   bodegaToken=next;sessionEpoch++;snapshot="{}";
+   bodegaToken=next;sessionEpoch++;snapshot="{}";formation="Sin lección solicitada";forming=false;
    Monitor current=instance;
    if(current!=null)current.enqueueRustClose();
   }
  }
  static void revokeBodega(){
   synchronized(SESSION_LOCK){
-   bodegaToken="";sessionEpoch++;snapshot="{}";
+   bodegaToken="";sessionEpoch++;snapshot="{}";formation="Sin lección solicitada";forming=false;
    Monitor current=instance;
    if(current!=null)current.enqueueRustClose();
   }
