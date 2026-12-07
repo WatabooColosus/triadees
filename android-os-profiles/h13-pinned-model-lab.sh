@@ -41,8 +41,14 @@ s = s.replace(anchor, ''' private static void verifyPinnedModel(String descripto
   if(descriptor==null||!descriptor.matches("/proc/self/fd/[0-9]+"))
    throw new SecurityException("Invalid pinned descriptor");
   String expected=(embedding?VerifiedModelStore.Model.NOMIC:VerifiedModelStore.Model.QWEN).sha;
-  if(!expected.equals(VerifiedModelStore.digest(new java.io.File(descriptor))))
+  java.io.File pinnedFile=new java.io.File(descriptor);
+  long started=android.os.SystemClock.elapsedRealtimeNanos();
+  long bytes=pinnedFile.length();
+  if(!expected.equals(VerifiedModelStore.digest(pinnedFile)))
    throw new SecurityException("Pinned model SHA-256 mismatch");
+  long elapsed=android.os.SystemClock.elapsedRealtimeNanos()-started;
+  if(bytes<=0||elapsed<0)throw new IllegalStateException("Invalid pinned measurement");
+  android.util.Log.i("TriadePinnedCost","PINNED_SHA_COST model="+(embedding?"nomic":"qwen")+" bytes="+bytes+" elapsed_ns="+elapsed);
  }
 ''' + anchor)
 java.write_text(s)

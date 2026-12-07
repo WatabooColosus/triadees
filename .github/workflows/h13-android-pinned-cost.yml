@@ -1,0 +1,256 @@
+name: H13 Android pinned model cost laboratory
+on:
+  push:
+    branches: [triade-h13-android-pinned-cost-lab]
+    paths:
+      - 'android-os-bridge/**'
+      - 'android-os-profiles/**'
+      - 'android-os-cognition/**'
+      - 'android-os-google-auth/**'
+      - 'triade/metabolism/**'
+      - 'triade/runtime/task_leases.py'
+      - '.github/workflows/h13-android-pinned-cost.yml'
+      - 'android-os-profiles/h13-pinned-model-lab.sh'
+      - 'android-os-profiles/h13_pinned_model_file.hpp'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: d518b08cee3730eea6d0db73f621ca9d8909b400
+          path: observatory-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0e7fc85ea1a189ee8f02e33af2156c81f2605089
+          path: updater-source
+          sparse-checkout: android-os-updater/progress.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Compile integrated app with non-production identity fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          CFG="$(mktemp)"
+          trap 'rm -f "$CFG" "$GITHUB_WORKSPACE/android-native/app/google-services.json"' EXIT
+          python3 - "$CFG" <<'PY'
+          import json, sys
+          data = {
+              "project_info": {"project_number": "123456789000", "project_id": "triadeos-b1df1", "storage_bucket": "compile-fixture.invalid"},
+              "client": [{
+                  "client_info": {"mobilesdk_app_id": "1:123456789000:android:0000000000000000000000", "android_client_info": {"package_name": "co.wataboo.triade"}},
+                  "oauth_client": [
+                      {"client_type": 1, "client_id": "123456789000-compilefixtureandroid.apps.googleusercontent.com", "android_info": {"package_name": "co.wataboo.triade", "certificate_hash": "44570885d15915cdfb5e0ab3202c4b43b76281e9"}},
+                      {"client_type": 3, "client_id": "123456789000-compilefixtureweb.apps.googleusercontent.com"}
+                  ],
+                  "api_key": [{"current_key": "COMPILE_ONLY_NOT_A_REAL_API_KEY"}],
+                  "services": {"appinvite_service": {"other_platform_oauth_client": []}}
+              }],
+              "configuration_version": "1"
+          }
+          with open(sys.argv[1], "w") as out:
+              json.dump(data, out)
+          PY
+          export TRIADE_ADMIN_EMAIL=compile-admin@example.test
+          export TRIADE_VERSION_CODE=20
+          cd android-native
+          bash ../android-os-cognition/bootstrap.sh
+          bash "$GITHUB_WORKSPACE/updater-source/android-os-updater/progress.sh"
+          bash ../android-os-profiles/bootstrap.sh
+          bash ../android-os-profiles/h13-model-lease-lab.sh
+          bash ../android-os-profiles/h13-jni-resource-recheck-lab.sh
+          bash ../android-os-profiles/h13-pinned-model-lab.sh
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
+          TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
+          unset TRIADE_ADMIN_EMAIL
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_profiles.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-google-auth" -p test_google_profiles.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_semantic_memory.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v)
+          # Host fixture only: native telemetry and execution are certified in android-cpu.
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S - <<'PY'
+          import json, tempfile
+          from metabolic_continuity import certify
+          from metabolic_queue_probe import run
+          from resident_mission import certify as certify_mission
+          from mobile_governor import certify as certify_governor
+          from qualia_probe import run as certify_qualia
+          from resident_qualia import certify as certify_resident_qualia
+          from resident_life import certify as certify_resident_life
+          from life_observation_probe import certify as certify_life
+          from neuron_formation_probe import certify as certify_formation
+          class Fixture:
+              def metabolicSensors(self):
+                  return json.dumps({"ram_available_mb": 4096, "thermal": 0})
+          with tempfile.TemporaryDirectory() as root:
+              continuity = json.loads(certify(root, Fixture()))
+              mission = json.loads(run(root, Fixture()))
+              assert continuity["status"] == mission["status"] == "PASS"
+              assert json.loads(certify_mission(root, Fixture()))["status"] == "PASS"
+              assert json.loads(certify_governor())["blocked_cases"] == 9
+              assert json.loads(certify_qualia(root, Fixture()))["persisted_components"] == 5
+              assert json.loads(certify_resident_qualia(root, Fixture()))["status"] == "PASS"
+              assert json.loads(certify_resident_life(root, Fixture()))["source_unchanged"]
+              assert json.loads(certify_life(root))["protected_tables_unchanged"]
+              assert json.loads(certify_formation(root))["status"] == "PASS"
+              assert continuity["continuous_service"] is False
+              assert mission["full_worker_loop"] is False
+              print("METABOLIC_HOST_CONTRACT_PASS fixture_telemetry=true native_certification=false")
+          PY
+          )
+          node --test ../android-os-profiles/health-policy.test.mjs
+          npm install --no-audit --no-fund
+          npm run build
+          mkdir -p app/src/androidTest/java/co/wataboo/triade/standalone
+          cp ../android-os-profiles/ci/NomicInstrumentation.java ../android-os-profiles/ci/SafeViewportInstrumentation.java app/src/androidTest/java/co/wataboo/triade/standalone/
+          mkdir -p app/src/androidTest/java/co/wataboo/triade
+          cp ../android-os-profiles/ci/ResidentMetabolismInstrumentation.java app/src/androidTest/java/co/wataboo/triade/
+          printf '\nandroid { defaultConfig { testInstrumentationRunner "co.wataboo.triade.standalone.NomicInstrumentation" } }\n' >> app/build.gradle
+          gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest
+          python3 - <<'PY'
+          import hashlib, zipfile
+          from pathlib import Path
+          apks = list(Path("app/build/outputs/apk/debug").glob("*.apk"))
+          assert len(apks) == 1
+          with zipfile.ZipFile(apks[0]) as apk:
+              with apk.open("assets/nomic.gguf") as stream:
+                  sha = hashlib.file_digest(stream, "sha256").hexdigest()
+              assert sha == "b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22"
+              assert any(n.startswith("lib/arm64-v8a/") and n.endswith("libtriade_inference.so") for n in apk.namelist())
+          print("INTEGRATED_NOMIC_PACKAGING: PASS")
+          print("DEVICE_INFERENCE: NOT_TESTED")
+          print("PRODUCTION_PUBLICATION: NOT_ATTEMPTED")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: h13-android-pinned-cost-ci-only
+          path: |
+            android-native/app/build/outputs/apk/debug/*.apk
+            android-native/app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+  android-cpu:
+    needs: compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: h13-android-pinned-cost-ci-only
+          path: dist
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Enable emulator acceleration
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run authenticated synthetic Android CPU benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 10
+          done
+          echo no | avdmanager create avd --force --name nomic --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd nomic -memory 6144 -partition-size 8192 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'adb logcat -d -s TriadeNomicCI:I > nomic-log.txt || true; adb logcat -b crash -d > crash.txt || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb install "$(find dist -name app-debug.apk -print -quit)"
+          adb install "$(find dist -name app-debug-androidTest.apk -print -quit)"
+          adb shell pm list instrumentation | grep -F 'co.wataboo.triade.standalone.NomicInstrumentation'
+          adb logcat -c
+          timeout 1200 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee instrumentation.txt
+          grep -Fx 'NOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'BODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'CENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ANDROID_SAFE_VIEWPORT_PASS' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'RESIDENT_METABOLISM_PASS paused_without_session=verified scheduled_cycles=2 restart=verified stop=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'BODEGA_RESIDENT_SERVICE_PASS minimized=verified persisted=verified revoked=verified' <(tr -d '\r' < instrumentation.txt)
+          adb logcat -d -s TriadeNomicCI:I | grep -F 'NATIVE_GOVERNOR_DECISION '
+          adb logcat -d -s TriadePinnedCost:I | grep -F 'PINNED_SHA_COST model=' > pinned-cost.txt
+          python3 - <<'PY'
+          import json, re, statistics
+          from pathlib import Path
+          data = {"qwen": [], "nomic": []}
+          for line in Path("pinned-cost.txt").read_text().splitlines():
+              match = re.search(r"PINNED_SHA_COST model=(qwen|nomic) bytes=(\d+) elapsed_ns=(\d+)", line)
+              if match:
+                  model, size, ns = match.groups()
+                  assert int(size) > 0 and int(ns) > 0
+                  data[model].append((int(size), int(ns)))
+          result = {"scope": "android_emulator_cpu", "physical_device": False}
+          for model, rows in data.items():
+              assert rows, model
+              assert len({size for size, _ in rows}) == 1
+              result[model] = {
+                  "samples": len(rows),
+                  "bytes": rows[0][0],
+                  "median_ms": statistics.median(ns for _, ns in rows) / 1e6,
+                  "max_ms": max(ns for _, ns in rows) / 1e6,
+              }
+          Path("pinned-cost.json").write_text(json.dumps(result, indent=2))
+          print(json.dumps(result))
+          PY
+          adb logcat -d -s TriadeNomicCI:I | grep -F 'GOVERNED_RESIDENT_MISSION '
+          adb logcat -d -s TriadeNomicCI:I | grep -F 'RESIDENT_QUALIA_OBSERVATION '
+          adb logcat -d -s TriadeNomicCI:I | grep -F 'RESIDENT_LIFE_OBSERVATION '
+          grep -Fx 'DECLARED_NAME_RECALL_PASS source=verified unindexed=denied' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'BODEGA_AUTO_NATIVE_PASS backlog=verified excluded=denied duplicate=denied logout=denied' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'SHARED_MODEL_ROUTER_PASS sequential_calls=2' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'UNIFIED_NATIVE_PROVIDER_PASS sequence=qwen,nomic_document,nomic_query,qwen dimensions=768' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'AUTHENTICATED_SHARED_CHAT_PASS' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved' <(tr -d '\r' < instrumentation.txt)
+          grep -E '^NEURON_TEACHING_MEASURED native_calls=8 production=false decision=(improved|neutral|regressed)$' <(tr -d '\r' < instrumentation.txt)
+          grep -F 'ORIGINAL_METABOLISM_PASS ' instrumentation.txt
+          grep -Fx 'METABOLIC_CONTINUITY_PASS cycles=2 recovery=verified exclusivity=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'METABOLIC_QUEUE_PASS receipt=verified task=completed artifact=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'PERSISTENT_MAINTENANCE_MISSION_PASS idempotency=verified receipt=required artifact=required' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ANDROID_GOVERNOR_POLICY_PASS blocked=9 allowed=1 native_sensor_binding=false' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ORIGINAL_QUALIA_OBSERVATION_PASS persisted=5 introspection=verified promotion=false' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'RESIDENT_QUALIA_RECOVERY_PASS duplicate=denied tamper=denied missing=denied promotion=denied' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'RESIDENT_LIFE_RECOVERY_PASS duplicate=denied source=unchanged invalid=denied missing=denied' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ORIGINAL_LIFE_OBSERVATION_PASS cycles=2 reflection=2 identity=unchanged runner=false' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ORIGINAL_NEURON_FORMATION_PASS candidate=registered assessment=verified activation=false' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'AUTHENTICATED_COGNITION_LAB_PASS persisted=verified revoked=denied' <(tr -d '\r' < instrumentation.txt)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-android-pinned-cost-evidence
+          path: |
+            pinned-cost.txt
+            pinned-cost.json
+            instrumentation.txt
+            nomic-log.txt
+            crash.txt
+            emulator.log
