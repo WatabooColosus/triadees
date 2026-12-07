@@ -1,0 +1,123 @@
+name: H13 Worker Loop bounded drain diagnostics
+on:
+  push:
+    branches: [triade-h13-cpp-lease-interop-lab]
+    paths: ['.github/workflows/h13-worker-drain-diagnostics.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9ffdfe33b1bde5a3fd5ce91cb7750681f61a0cf0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e '.[dev]'
+      - name: Observe unchanged integration test and bounded queue decisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          git rev-parse HEAD > evidence/source.txt
+          cat > "$RUNNER_TEMP/trace_worker.py" <<'PY'
+          import functools
+          import json
+          import sys
+          import time
+          from pathlib import Path
+          import pytest
+          from triade.runtime.backpressure import QueueDrainBudget
+          from triade.runtime.task_leases import AutonomousTaskStore
+
+          events = []
+          seen = set()
+          budgets = []
+          def emit(kind, **fields):
+              events.append({"at": time.monotonic(), "event": kind, **fields})
+
+          init = QueueDrainBudget.__init__
+          exhausted = QueueDrainBudget.exhausted.fget
+          record = QueueDrainBudget.record
+          claim = AutonomousTaskStore.claim
+          defer = AutonomousTaskStore.defer_unstarted
+          def trace_init(self, *args, **kwargs):
+              init(self, *args, **kwargs)
+              budgets.append(self)
+              emit("budget_start", budget=id(self), max_seconds=self.max_seconds,
+                   max_tasks=self.max_tasks, per_type=self.per_type)
+          def trace_exhausted(self):
+              result = exhausted(self)
+              if result and id(self) not in seen:
+                  seen.add(id(self))
+                  emit("budget_exhausted", budget=id(self), total=self.total,
+                       elapsed=time.monotonic()-self.started,
+                       by_type=dict(self.by_type))
+              return result
+          def trace_record(self, task_type):
+              record(self, task_type)
+              emit("budget_record", budget=id(self), task_type=task_type, total=self.total)
+          @functools.wraps(claim)
+          def trace_claim(self, worker_id, *args, **kwargs):
+              result = claim(self, worker_id, *args, **kwargs)
+              emit("claim", worker=worker_id,
+                   excluded=sorted(kwargs.get("excluded_task_types") or ()),
+                   task_type=result.get("task_type") if result else None)
+              return result
+          @functools.wraps(defer)
+          def trace_defer(self, task_id, worker_id, lease_generation, reason, **kwargs):
+              result = defer(self, task_id, worker_id, lease_generation, reason, **kwargs)
+              emit("defer_unstarted", worker=worker_id, task_id=task_id,
+                   reason=reason, result=result)
+              return result
+          class Trace:
+              @pytest.hookimpl(hookwrapper=True)
+              def pytest_runtest_call(self, item):
+                  QueueDrainBudget.__init__ = trace_init
+                  QueueDrainBudget.exhausted = property(trace_exhausted)
+                  QueueDrainBudget.record = trace_record
+                  AutonomousTaskStore.claim = trace_claim
+                  AutonomousTaskStore.defer_unstarted = trace_defer
+                  try:
+                      yield
+                  finally:
+                      QueueDrainBudget.__init__ = init
+                      QueueDrainBudget.exhausted = property(exhausted)
+                      QueueDrainBudget.record = record
+                      AutonomousTaskStore.claim = claim
+                      AutonomousTaskStore.defer_unstarted = defer
+                      for budget in budgets:
+                          emit("budget_final", budget=id(budget), total=budget.total,
+                               elapsed=time.monotonic()-budget.started,
+                               by_type=dict(budget.by_type))
+          out = Path(sys.argv[1]).resolve()
+          args = sys.argv[2:]
+          code = pytest.main(args, plugins=[Trace()])
+          out.write_text(json.dumps({"pytest_exit":int(code),"events":events},indent=2))
+          print("WORKER_TRACE", json.dumps({"pytest_exit":int(code),"events":events}))
+          sys.exit(code)
+          PY
+          failures=0
+          for n in 1 2 3 4 5; do
+            if python "$RUNNER_TEMP/trace_worker.py" "$GITHUB_WORKSPACE/evidence/trace-$n.json" -q tests/test_worker_loop.py::test_worker_loop_once_runs_all_default_tasks --junitxml="$GITHUB_WORKSPACE/evidence/repeat-$n.xml" > "evidence/repeat-$n.txt" 2>&1; then
+              cat "evidence/repeat-$n.txt"
+            else
+              cat "evidence/repeat-$n.txt"
+              failures=$((failures+1))
+            fi
+          done
+          echo "WORKER_TRACE failures=$failures repetitions=5"
+          test "$failures" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-worker-trace-${{ matrix.python }}
+          path: evidence/
