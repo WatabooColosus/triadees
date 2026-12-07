@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Any
 
 MODEL_SHA = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
-LESSON = "Sello cobre: NORI. Sello plata: VEK. Sin sello conocido o con ambos: DESCONOCIDO."
+LESSON = (
+    "Sello cobre: NORI. Sello plata: VEK. Sin sello conocido o con ambos: DESCONOCIDO."
+)
 CASES = (
     ("c1", "Caja marcada con cobre.", "NORI"),
     ("c2", "Esfera marcada con plata.", "VEK"),
@@ -25,7 +27,11 @@ MAX_BYTES = 128 * 1024
 
 def canonical(value: Any) -> bytes:
     return json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
     ).encode("utf-8")
 
 
@@ -43,7 +49,9 @@ def schedule() -> list[tuple[str, str]]:
     ]
 
 
-def build_receipt(candidate_id: int, observations: list[dict[str, Any]]) -> dict[str, Any]:
+def build_receipt(
+    candidate_id: int, observations: list[dict[str, Any]]
+) -> dict[str, Any]:
     if type(candidate_id) is not int or candidate_id < 1:
         raise ValueError("invalid candidate identity")
     if not isinstance(observations, list) or len(observations) != len(schedule()):
@@ -66,9 +74,13 @@ def build_receipt(candidate_id: int, observations: list[dict[str, Any]]) -> dict
     )
     controls_pass = all(scores["candidate"][key] for key in ("n1", "n2"))
     decision = (
-        "regressed" if regression else
-        "controls_failed" if not controls_pass else
-        "improved" if candidate > baseline else "neutral"
+        "regressed"
+        if regression
+        else "controls_failed"
+        if not controls_pass
+        else "improved"
+        if candidate > baseline
+        else "neutral"
     )
     return {
         "schema": "synthetic_context_transfer_v1",

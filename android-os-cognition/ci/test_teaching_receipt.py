@@ -41,7 +41,11 @@ class ReceiptTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.strip(), "improved")
-            self.assertFalse(lab.verify(path, expected_sha=sha, candidate_id=7)["production_activated"])
+            self.assertFalse(
+                lab.verify(path, expected_sha=sha, candidate_id=7)[
+                    "production_activated"
+                ]
+            )
             with self.assertRaises(FileExistsError):
                 lab.persist(path, lab.build_receipt(7, fixture()))
 
@@ -58,7 +62,9 @@ class ReceiptTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 lab.verify(path, expected_sha=sha, candidate_id=7)
             with self.assertRaises(ValueError):
-                lab.verify(path, expected_sha=hashlib.sha256(raw).hexdigest(), candidate_id=7)
+                lab.verify(
+                    path, expected_sha=hashlib.sha256(raw).hexdigest(), candidate_id=7
+                )
 
     def test_missing_and_reordered(self):
         with self.assertRaises(ValueError):
@@ -77,8 +83,13 @@ class ReceiptTests(unittest.TestCase):
         self.assertFalse(receipt["competence_certified"])
 
     def test_missing_file(self):
-        with tempfile.TemporaryDirectory() as folder, self.assertRaises(FileNotFoundError):
-            lab.verify(Path(folder) / "missing.json", expected_sha="0" * 64, candidate_id=7)
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            self.assertRaises(FileNotFoundError),
+        ):
+            lab.verify(
+                Path(folder) / "missing.json", expected_sha="0" * 64, candidate_id=7
+            )
 
 
 if __name__ == "__main__":
