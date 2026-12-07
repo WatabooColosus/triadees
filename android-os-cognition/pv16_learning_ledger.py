@@ -30,7 +30,7 @@ def _assessment(receipt: dict, anchor: str) -> dict:
         raise ValueError("comparison identity mismatch")
     rows = receipt.get("rows")
     if not isinstance(rows, list):
-        raise ValueError("missing receipt rows")
+        raise TypeError("missing receipt rows")
     report = evaluate(rows)
     return {
         "assessment": report,
