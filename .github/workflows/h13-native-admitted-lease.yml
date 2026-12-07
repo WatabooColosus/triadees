@@ -1,0 +1,28 @@
+name: H13 native admitted lease contract
+on:
+  push:
+    branches: [triade-h13-native-admitted-lease-lab]
+    paths:
+      - 'android-os-profiles/h13_admitted_model_lease.hpp'
+      - 'android-os-profiles/ci/h13_admitted_lease_probe.cpp'
+      - '.github/workflows/h13-native-admitted-lease.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Certify exact C++ lease with synthetic admission callbacks
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror -O2 android-os-profiles/ci/h13_admitted_lease_probe.cpp -o "$RUNNER_TEMP/lease-probe"
+          "$RUNNER_TEMP/lease-probe" | tee evidence.txt
+          grep -Fx 'ADMITTED_LEASE_HOST_PASS preflight_denied=1 under_lease_denied=1 busy_denied=1 failure_recovered=1 healthy=1 same_inode=true real_sensors=false real_inference=false' evidence.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: h13-native-admitted-lease-host
+          path: evidence.txt
