@@ -30,3 +30,14 @@ tests. Separate current service state from last rejected turn in presentation.
 Preserve fail-closed behavior, do not invent unsupported facts or bypass the
 existing guard. Keep V133 release immutable; work in V134. Before claiming
 physical symbolic success, obtain explicit Central preview result.
+
+## Subsequent physical symbolic proof — 21:39 Colombia
+Two additional user photographs show the explicit Central symbolic dialog and
+its result: «Respaldada · 2 pasos de prueba · 0 llamadas al modelo».
+The resident dashboard shows cycle 151, 14 relations, 2 reviewed lessons,
+1 interruption, 2 registered/active neurons and 6 experiences. All 8 scoped
+Qualia counters remain zero. This supersedes the earlier pending U07 status:
+U07 OBSERVED_PASS. The separate normal-chat response_echo defect remains OPEN;
+red global label still visible. No independent reboot retention, negative
+control, all-device acceptance or general intelligence claim. No personal
+identifiers or photos stored in this repository.
