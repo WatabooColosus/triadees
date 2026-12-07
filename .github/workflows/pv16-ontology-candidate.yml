@@ -1,0 +1,25 @@
+name: PV16 ontology candidate
+on:
+  push:
+    branches: [experiment/pv16-uncertainty-evidence-audit]
+    paths:
+      - 'android-os-cognition/*pv16*'
+      - '.github/workflows/pv16-ontology-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  structured-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        python: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify candidate without model or production activation
+        working-directory: android-os-cognition
+        run: python -m unittest -v test_pv16_ontology_candidate
