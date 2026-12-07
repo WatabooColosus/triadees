@@ -8,7 +8,9 @@ import pytest
 
 from triade.learning.lab_model_slot import ModelSlotDenied, acquire_model_slot
 
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux host slot protocol")
+pytestmark = pytest.mark.skipif(
+    sys.platform != "linux", reason="Linux host slot protocol"
+)
 
 
 def contender(path):
