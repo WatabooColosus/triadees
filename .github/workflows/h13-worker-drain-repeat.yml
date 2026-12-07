@@ -1,0 +1,56 @@
+name: H13 bounded worker drain repeated regression
+on:
+  push:
+    branches: [triade-h13-cpp-lease-interop-lab]
+    paths: ['.github/workflows/h13-worker-drain-repeat.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7af73d5eac0d9b28887837073263102837a6ac43
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install and verify exact worker candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "7af73d5eac0d9b28887837073263102837a6ac43"
+          python -m pip install -e '.[dev]'
+          mkdir evidence
+          git rev-parse HEAD > evidence/source.txt
+          python --version > evidence/python.txt
+      - name: Repeat original integration and four focused cases
+        run: |
+          set -euo pipefail
+          for run in 1 2 3 4 5; do
+            python -m pytest -q tests/test_worker_loop.py::test_worker_loop_once_runs_all_default_tasks tests/test_worker_drain_capacity.py --junitxml="evidence/repetition-$run.xml" | tee "evidence/repetition-$run.txt"
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from xml.etree import ElementTree
+          reports=sorted(Path("evidence").glob("repetition-*.xml"))
+          assert len(reports)==5
+          for report in reports:
+              cases=ElementTree.parse(report).findall(".//testcase")
+              assert len(cases)==5 and all(len(c)==0 for c in cases)
+          result={"source_sha":"7af73d5eac0d9b28887837073263102837a6ac43","repetitions":5,"cases_per_repetition":5,"passed":25,"original_test_unchanged":True,"physical_android":False}
+          Path("evidence/result.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-worker-repeat-${{ matrix.python }}
+          path: evidence/
+          if-no-files-found: warn
