@@ -22,6 +22,7 @@ from .qualia_packet import (
     QualiaPacket,
     build_qualia_packet,
 )
+from .publication_journal import record_publication
 from .reports import build_qualia_report
 from .router import QualiaBundle, QualiaRouter
 from .state import compute_qualia_state
@@ -88,6 +89,7 @@ class QualiaBus:
         parent_run_id: str = "",
         mission_context: str = "",
         ingest_learning: bool = True,
+        defer_learning: bool = False,
     ) -> QualiaPacket:
         """Publica una experiencia completa como QualiaPacket unificado.
 
@@ -99,6 +101,8 @@ class QualiaBus:
         5. Anchor continuity with QualiaPacket's own ID
         6. Return
         """
+        if defer_learning and not ingest_learning:
+            raise ValueError("deferred learning requires ingestion intent")
         if not self.continuity.shares_database(self.store.db_path):
             raise ValueError("Qualia and continuity must share a persistent database")
         if self.store.db_path.resolve() != self.db_path.resolve():
@@ -152,11 +156,13 @@ class QualiaBus:
                 summary_hash=hashlib.sha256(experience.observation.encode()).hexdigest(),
                 _conn=conn,
             )
+            if defer_learning:
+                record_publication(conn, packet, bundle.learning_candidate)
 
         # LearningPipeline has independent transactions. Never ingest before
         # the complete experience commits. A later ingestion failure does not
         # undo a committed packet; recovery/outbox is a separate concern.
-        if ingest_learning:
+        if ingest_learning and not defer_learning:
             self.route_to_learning(experience)
 
         return packet
