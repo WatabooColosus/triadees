@@ -1,13 +1,21 @@
 """Cross-process writer/reader lease test, not the production model installer."""
+
 import hashlib
 import os
+import runpy
 import select
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from triade.learning.lab_model_slot import ModelSlotDenied, acquire_model_slot
+# Execute the exact standalone lease module without importing unrelated
+# package-level learning, database or psutil dependencies.
+_lease = runpy.run_path(
+    str(Path(__file__).resolve().parents[2] / "triade/learning/lab_model_slot.py")
+)
+ModelSlotDenied = _lease["ModelSlotDenied"]
+acquire_model_slot = _lease["acquire_model_slot"]
 
 
 def write_fixture(directory: Path, payload: bytes, expected: str) -> None:
