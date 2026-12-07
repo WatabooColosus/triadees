@@ -22,4 +22,4 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Verify candidate without model or production activation
         working-directory: android-os-cognition
-        run: python -m unittest -v test_pv16_ontology_candidate
+        run: python -m unittest -v test_pv16_ontology_candidate test_pv16_language_candidate
