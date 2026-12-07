@@ -272,9 +272,9 @@ class ProfileTests(unittest.TestCase):
                     dispatch(root, token, name, json.dumps(values), transport)
                 )
 
-            token = op(
-                "", "localRegister", username="echo", password="test-only-pass"
-            )["token"]
+            token = op("", "localRegister", username="echo", password="test-only-pass")[
+                "token"
+            ]
             cid = op(token, "localNew")["id"]
             question = "Qué es un satélite?"
             result = op(token, "localSend", id=cid, text=question)

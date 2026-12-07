@@ -101,7 +101,12 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    // Test APK only: create an isolated real Python profile, not a production
    // account. The Monitor permit and Python session share the same token.
    fixtureRoot=new File(context.getCacheDir(),"symbolic-chat-ci").getAbsolutePath();
-   if(!com.chaquo.python.Python.isStarted())throw new AssertionError("Python unavailable");
+   // An unauthenticated activity intentionally does not initialize Python.
+   // Start the actual embedded runtime in this isolated test process only.
+   synchronized(com.chaquo.python.Python.class){
+    if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(context.getApplicationContext()));
+   }
+   if(!com.chaquo.python.Python.isStarted())throw new AssertionError("Python fixture startup failed");
    com.chaquo.python.PyObject profiles=com.chaquo.python.Python.getInstance().getModule("local_profiles");
    JSONObject registered=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,"","localRegister",new JSONObject().put("username","fixture-chat").put("password","fixture-only-passphrase").toString()).toString());
    session=registered.getString("token");
