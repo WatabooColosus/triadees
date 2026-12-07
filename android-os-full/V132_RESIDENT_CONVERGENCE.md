@@ -11,3 +11,6 @@ empty. Learning, mission execution and model dispatch remain disabled.
 The extra Rust ledger is transitional, not a migration of historical data.
 Host and cross-ABI checks are not physical proof. Do not publish V132 until
 full APK, authenticated lifecycle and upgrade evidence pass.
+
+## Android acceptance gate
+Full debug build with the compile-only Firebase fixture and a separate test APK. The instrumentation supplies a synthetic in-process permit, never a real Google session. Validate denied startup, advancing native cycles, revocation, stop and durable restart. No model downloads or personal data. Debug artifacts must never be promoted to the official channel.
