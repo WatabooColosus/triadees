@@ -594,6 +594,7 @@ class WorkerLoop:
                         leased, run_ref, artifact_dir, config, summary, pool, deadline
                     )
                 self._reap_finished(pool, summary)
+                summary["last_drain"] = self._drain_observation(budget)
                 return drained
 
             def dispatch_cycle() -> dict[str, Any]:
@@ -704,6 +705,15 @@ class WorkerLoop:
             summary["live_scheduler"] = live_scheduler.snapshot()
             summary["heartbeat"] = self.live_heartbeat.snapshot()
             summary["autonomous_tasks_governed"] = True
+            try:
+                summary["backlog_at_exit"] = (
+                    self.autonomous_tasks.active_backlog_snapshot()
+                )
+            except sqlite3.Error:
+                summary["backlog_at_exit"] = {
+                    "scope": "database_active_queue",
+                    "available": False,
+                }
             orphaned = int(
                 (summary.get("concurrency_shutdown") or {}).get("still_running") or 0
             )
@@ -932,6 +942,21 @@ class WorkerLoop:
             for task_type in WORKER_TASK_TYPES
             if policy_for(task_type).lane in full
             or (model_saturated and policy_for(task_type).resource_class == "model")
+        }
+
+    @staticmethod
+    def _drain_observation(budget: QueueDrainBudget) -> dict[str, Any]:
+        """Report budget use without equating a bounded cycle with an empty queue."""
+        elapsed = time.monotonic() - budget.started
+        return {
+            "claimed": budget.total,
+            "claimed_by_type": dict(budget.by_type),
+            "max_tasks": budget.max_tasks,
+            "max_seconds": budget.max_seconds,
+            "elapsed_seconds": round(elapsed, 6),
+            "task_limit_reached": budget.total >= budget.max_tasks,
+            "time_limit_reached": elapsed >= budget.max_seconds,
+            "type_limits_reached": sorted(budget.excluded_types),
         }
 
     def _wait_for_drain_capacity(
