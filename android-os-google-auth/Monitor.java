@@ -37,6 +37,30 @@ public final class Monitor extends Service {
  static String previewState(String token){
   synchronized(SESSION_LOCK){return token!=null&&!token.isEmpty()&&token.equals(bodegaToken)?previewResult:"";}
  }
+ // Only called synchronously by the authenticated profile executor, which
+ // already owns profileLock. No WebView action, additional worker or model call.
+ static long[] routeForChat(String token,String question,java.util.function.BooleanSupplier activityPermit){
+  if(!profileLock.isHeldByCurrentThread())return null;
+  final Monitor service; final long epoch;
+  synchronized(SESSION_LOCK){
+   service=instance;epoch=sessionEpoch;
+   if(service==null||!running||!authorizedInProcess||!requested(service)||token==null||token.isEmpty()||!token.equals(bodegaToken)||
+     !ResidentOverlay.appVisible||forming||previewing||!activityPermit.getAsBoolean())return null;
+   try{
+    JSONObject reading=new JSONObject(snapshot);
+    long sampled=reading.optLong("timestamp",-1),now=System.currentTimeMillis();
+    if(sampled<0||now<sampled||now-sampled>90000||!"PASS".equals(reading.getJSONObject("governor").optString("status")))return null;
+   }catch(Exception e){return null;}
+  }
+  final long deadline=SystemClock.elapsedRealtime()+5000L;
+  java.util.function.BooleanSupplier permit=()->instance==service&&running&&authorizedInProcess&&requested(service)&&
+    epoch==sessionEpoch&&token.equals(bodegaToken)&&ResidentOverlay.appVisible&&activityPermit.getAsBoolean()&&
+    SystemClock.elapsedRealtime()<=deadline&&!Thread.currentThread().isInterrupted();
+  try{
+   long[] result=service.rustResident.preview(question,permit);
+   return permit.getAsBoolean()?result:null;
+  }catch(RuntimeException|LinkageError e){return null;}
+ }
  static boolean requestPreview(String token,String question,java.util.function.BooleanSupplier activityPermit){
   synchronized(SESSION_LOCK){
    Monitor service=instance;

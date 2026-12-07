@@ -32,6 +32,7 @@ export function healthSummary(device, ledger, now=Date.now()) {
  let native={};try{native=JSON.parse(ledger?.last_native?.evidence||'{}')}catch{}
  if(ledger?.query_error||!current)add('central','Central / Qwen','unknown','Sin consulta reciente del registro de inferencia','Consultar evidencia','Supervisor');
  else if(ledger.last?.status==='blocked')add('central','Central / Qwen','blocked','Último turno bloqueado: '+(ev.reason||'causa no informada'),'Probar modelo y revisar traza','Laboratorio');
+ else if(ledger.last?.status==='completed'&&ledger.last?.provenance==='rust-resident-symbolic'&&ev.safety==='approved'&&ev.symbolic_receipt?.scope==='resident_symbolic_chat_v134'&&ev.symbolic_receipt.model_calls===0&&ev.symbolic_receipt.inference_permit===0)add('central','Central / Qwen','ok','Último turno por currículo Rust; Qwen no fue ejecutado ni recertificado','Ver Central','Central');
  else if(ledger.last?.status==='interrupted')add('central','Central / Qwen','degraded','Último turno interrumpido; no reejecutado','Abrir conversación','Conversar');
  else if(ledger.last_native?.status==='completed'&&native.trace_integrity==='verified'&&native.generated_tokens>0)add('central','Central / Qwen','ok','Generación previa verificada; no demuestra exactitud factual','Ver modelo','Modelos');
  else add('central','Central / Qwen','unknown','Aún no hay evidencia nativa verificada','Probar modelo','Laboratorio');

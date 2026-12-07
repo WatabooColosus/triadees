@@ -67,6 +67,49 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(len(op(a2, "localHistory", id=cid)["turns"]), 2)
             self.assertEqual(op(a2, "localStatus")["sqlite"], "ok")
 
+    def test_symbolic_chat_receipt_skips_model_and_preserves_provenance(self):
+        class Route:
+            def query(self, text):
+                return json.dumps(
+                    {
+                        "scope": "resident_symbolic_chat_v134",
+                        "status": 11,
+                        "proof_steps": 2,
+                        "demand": 0,
+                        "model_calls": 0,
+                        "inference_permit": 0,
+                    }
+                )
+
+        with tempfile.TemporaryDirectory() as root:
+            transport = Transport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport, Route())
+                )
+
+            token = op("", "localRegister", username="symbolic", password="test-only-pass")[
+                "token"
+            ]
+            cid = op(token, "localNew")["id"]
+            result = op(
+                token,
+                "localSend",
+                id=cid,
+                text="¿cuadrado es un tipo de cuadrilatero?",
+            )
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["turns"][-1]["provenance"], "rust-resident-symbolic")
+            self.assertIn("2 pasos de prueba", result["turns"][-1]["answer"])
+            self.assertEqual(result["last"]["symbolic_receipt"]["model_calls"], 0)
+            self.assertEqual(result["last"]["safety"], "approved")
+            self.assertEqual(transport.prompts, [])
+            self.assertEqual(
+                op(token, "localHistory", id=cid)["turns"][-1]["provenance"],
+                "rust-resident-symbolic",
+            )
+
     def test_visible_history_excludes_empty_conversations(self):
         with tempfile.TemporaryDirectory() as root:
 

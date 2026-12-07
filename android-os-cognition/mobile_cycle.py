@@ -113,6 +113,8 @@ def run_slice(
     memory_reply=None,
     *,
     model_hypothalamus=False,
+    symbolic_route=None,
+    symbolic_only=False,
 ):
     if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 512:
         raise ValueError("mobile input byte budget")
@@ -184,6 +186,48 @@ def run_slice(
                 response=memory_reply,
                 native_generation=False,
                 memory_lookup_response=True,
+            )
+        if symbolic_only:
+            # A trusted native callback, never a client-supplied receipt. Rules,
+            # Crystal and Safety have already approved this exact input.
+            if symbolic_route is None:
+                return dict(base, status="deferred")
+            try:
+                receipt = json.loads(str(symbolic_route.query(text)))
+            except Exception:  # noqa: BLE001 - legacy path remains guarded
+                return dict(base, status="deferred")
+            if (
+                not isinstance(receipt, dict)
+                or receipt.get("scope") != "resident_symbolic_chat_v134"
+                or receipt.get("model_calls") != 0
+                or receipt.get("inference_permit") != 0
+                or receipt.get("demand") != 0
+                or type(receipt.get("status")) is not int
+                or type(receipt.get("proof_steps")) is not int
+            ):
+                return dict(base, status="deferred")
+            code, steps = receipt["status"], receipt["proof_steps"]
+            if code in (11, 12) and 0 < steps <= 4096:
+                response = (
+                    ("Sí." if code == 11 else "No.")
+                    + f" La relación está {'respaldada' if code == 11 else 'refutada'} "
+                    + f"por el currículo residente ({steps} pasos de prueba)."
+                )
+            elif code == 10 and steps == 0:
+                response = "No encuentro una relación comprobada en el currículo residente."
+            elif code == 13 and steps == 0:
+                response = "El currículo contiene evidencias en conflicto. Requiere revisión."
+            elif code == 14 and steps == 0:
+                response = "Se agotó el presupuesto de razonamiento del currículo residente."
+            else:
+                return dict(base, status="deferred")
+            return dict(
+                base,
+                status="symbolic",
+                provider="rust-resident-symbolic",
+                response=response,
+                native_generation=False,
+                symbolic_receipt=receipt,
             )
         hypo_evidence = {"ok": False, "provider": "rules"}
         selected_model = "qwen2.5:0.5b"

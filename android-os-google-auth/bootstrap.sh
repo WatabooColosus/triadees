@@ -31,6 +31,7 @@ mkdir -p app/src/main/java/co/wataboo/triade/auth
 cp ../android-os-google-auth/GoogleIdentity.java app/src/main/java/co/wataboo/triade/auth/
 cp ../android-os-google-auth/google_profiles.py app/src/main/python/
 cp ../android-os-google-auth/Monitor.java app/src/main/java/co/wataboo/triade/Monitor.java
+cp ../android-os-google-auth/ResidentChatRoute.java app/src/main/java/co/wataboo/triade/ResidentChatRoute.java
 cp ../android-os-full/ResidentRust.java app/src/main/java/co/wataboo/triade/ResidentRust.java
 cp ../android-os-google-auth/ResidentOverlay.java app/src/main/java/co/wataboo/triade/ResidentOverlay.java
 cp ../android-os-google-auth/HardwareAudit.java app/src/main/java/co/wataboo/triade/HardwareAudit.java
@@ -374,6 +375,11 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     ('   io.execute(()->{localBusy=true;try{', '''   if("localLogout".equals(op)){modelCancelled=true;modelNotice="";ontologyNotice="";Monitor.revokeBodega();}
    io.execute(()->{localBusy=true;Monitor.profileLock.lock();try{'''),
     ('   finally{localBusy=false;}});\n  }\n  private void legacyCall', '   finally{Monitor.profileLock.unlock();localBusy=false;}});\n  }\n  private void legacyCall'),
+])
+edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
+    ('     result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();', '''     final String routeSession=localToken;
+     ResidentChatRoute route="localSend".equals(op)&&!routeSession.isEmpty()?new ResidentChatRoute(routeSession,()->!closed&&ResidentOverlay.appVisible&&routeSession.equals(localToken)&&!modelBusy.get()&&!ontologyBusy.get()):null;
+     result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport,route).toString();'''),
 ])
 p=Path("ui.jsx")
 s=p.read_text()

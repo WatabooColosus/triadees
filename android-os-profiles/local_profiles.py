@@ -388,7 +388,7 @@ def _stale_response(question, answer, history):
     return False
 
 
-def _send(root, token, ident, question, transport, use_memory=True):
+def _send(root, token, ident, question, transport, use_memory=True, symbolic_route=None):
     owner = _owner(root, token)
     if (
         not isinstance(question, str)
@@ -427,6 +427,7 @@ def _send(root, token, ident, question, transport, use_memory=True):
     recall = []
     recall_state = "not_requested"
     memory_reply = None
+    symbolic_result = None
     name_query = semantic_memory.is_name_query(question)
     overview_query = " ".join(semantic_memory._tokens(question)) in {
         "dame un resumen completo de todo lo que hemos hablado",
@@ -472,7 +473,24 @@ def _send(root, token, ident, question, transport, use_memory=True):
                     )
             except Exception:  # noqa: BLE001 - do not infer an identity
                 recall_state = "unavailable"
-    elif use_memory is True:
+    elif symbolic_route is not None:
+        candidate = run_slice(
+            Path(root) / "scratch",
+            question,
+            None,
+            symbolic_route=symbolic_route,
+            symbolic_only=True,
+        )
+        if candidate.get("status") in {"symbolic", "blocked"}:
+            symbolic_result = candidate
+            recall_state = "symbolic_not_requested"
+    if (
+        device_reply is None
+        and not overview_query
+        and not name_query
+        and symbolic_result is None
+        and use_memory is True
+    ):
         try:
             with closing(_connect(root)) as con:
                 if semantic_memory.count(con, owner) == 0:
@@ -516,7 +534,7 @@ def _send(root, token, ident, question, transport, use_memory=True):
         return raw
 
     try:
-        result = run_slice(
+        result = symbolic_result or run_slice(
             Path(root) / "scratch",
             question,
             AndroidNativeProvider(generate),
@@ -557,6 +575,8 @@ def _send(root, token, ident, question, transport, use_memory=True):
             if len(observed) != 1 or result.get("trace_integrity") != "verified":
                 raise RuntimeError("native response not verified")
             status = "completed"
+        elif result.get("status") == "symbolic" and not observed and not hypo_observed:
+            provenance, status = "rust-resident-symbolic", "completed"
         elif result.get("status") == "policy" and not observed:
             provenance, status = "policy", "completed"
         else:
@@ -572,6 +592,8 @@ def _send(root, token, ident, question, transport, use_memory=True):
                 "reason",
             )
         }
+        if result.get("status") == "symbolic":
+            evidence["symbolic_receipt"] = result["symbolic_receipt"]
         if retry_reason:
             evidence["context_retry"] = {
                 "reason": retry_reason,
@@ -793,7 +815,7 @@ def _diagnostic(root, command, transport):
     return {"error": "Comando no permitido. Escribe help."}
 
 
-def dispatch(root, token, op, raw, transport=None):
+def dispatch(root, token, op, raw, transport=None, symbolic_route=None):
     args = json.loads(raw)
     if op in {"localLogin", "localRegister"}:
         result = authenticate(
@@ -816,6 +838,7 @@ def dispatch(root, token, op, raw, transport=None):
                 args.get("text"),
                 transport,
                 use_memory=args.get("use_memory", True) is True,
+                symbolic_route=symbolic_route,
             )
         elif op == "localDiagnostic":
             command = args.get("command")
