@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pv16_language_candidate import Evidence, interpret
 from pv16_ontology_candidate import Rule
+
 from triade.qualia.contracts import NeuronExperience
 from triade.qualia.router import QualiaRouter
 
