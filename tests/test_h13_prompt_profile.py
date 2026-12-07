@@ -4,15 +4,15 @@ from triade.hypothalamus.prompt_profile import propose_prompt_profile
 
 
 def profile(**overrides):
-    values = dict(
-        humility=0.8,
-        patience=0.8,
-        diligence=0.8,
-        curiosity=0.8,
-        uncertainty=0.7,
-        load=0.2,
-        risk="low",
-    )
+    values = {
+        "humility": 0.8,
+        "patience": 0.8,
+        "diligence": 0.8,
+        "curiosity": 0.8,
+        "uncertainty": 0.7,
+        "load": 0.2,
+        "risk": "low",
+    }
     return propose_prompt_profile(**(values | overrides))
 
 
