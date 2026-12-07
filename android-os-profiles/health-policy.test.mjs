@@ -94,3 +94,8 @@ test('organism map separates current samples from historical evidence and does n
  const blocked=organismNodes({...d,checks:{...d.checks,bloodEngine:{...engine,authorizesInference:true}}},ledger,now);
  assert.equal(blocked.find(x=>x.id==='blood').kind,'unknown');
 });
+
+test('each organ has an explicit reachable space without duplicating the shared formation engine',()=>{
+ const nodes=organismNodes(device,ledger,now);
+ assert.deepEqual(Object.fromEntries(nodes.map(n=>[n.id,n.page])),{central:'Central',creator:'Creadora',trainer:'Formadora',hypothalamus:'Hipotálamo',bodega:'Bodega',crystal:'Cristal',qualia:'Qualia',blood:'Blood',pulse:'Supervisor'});
+});

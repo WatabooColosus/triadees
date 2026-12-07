@@ -16,3 +16,6 @@ and emulator regression pending; actual usability on tablet pending.
 
 ## Evidence map
 Nine nodes, responsive 3x3 or 2-column layout, direct access to real modules. Fresh observed samples are distinct from historical evidence, unknown and blocked states. Creadora/Formadora show the same joint curriculum count, not two independent workers. Blood requires the scoped mutex snapshot; Cristal remains unknown without independent observation. Edges represent architecture only. Added deterministic projection tests. No new execution permission or data changes. Preserve earlier CI run; subsequent workflow queues behind it.
+
+## Individual spaces
+Central now owns the resident preview; Misiones owns bounded mission evidence. Creadora and Formadora have individual informational pages pointing to the same existing authorized formation center. Hipotálamo and Cristal show scoped evidence, never fictional autonomous activity. Blood leads to the existing model and resource controls. Synthetic ontology diagnostics move from Misiones to Laboratorio without changing their actions. All prior controls are retained. No backend changes, model cache, permissions or personal-memory migration. Map navigation tested by deterministic routes; Android visual/device checks pending.

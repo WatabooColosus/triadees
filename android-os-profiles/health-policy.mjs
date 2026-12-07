@@ -134,14 +134,14 @@ export function organismNodes(device,ledger,now=Date.now()){
  const blood=engine&&['empty_at_sample','busy_unknown_model'].includes(e.state);
  const formation=v.lessons>0;
  return [
-  node('central','Central',v.observed?'observed':'unknown',v.observed?'Núcleo Rust · ciclo '+v.cycle:'Sin muestra nativa reciente','Misiones'),
-  node('creator','Creadora',formation?'historical':'unknown',formation?v.lessons+' lecciones conjuntas revisadas':'Sin formación residente confirmada','Formación'),
-  node('trainer','Formadora',formation?'historical':'unknown',formation?v.lessons+' lecciones conjuntas revisadas':'Sin formación residente confirmada','Formación'),
-  historical('hypothalamus','Hipotálamo','hypothalamus','Neuronas'),
+  node('central','Central',v.observed?'observed':'unknown',v.observed?'Núcleo Rust · ciclo '+v.cycle:'Sin muestra nativa reciente','Central'),
+  node('creator','Creadora',formation?'historical':'unknown',formation?v.lessons+' lecciones conjuntas revisadas':'Sin formación residente confirmada','Creadora'),
+  node('trainer','Formadora',formation?'historical':'unknown',formation?v.lessons+' lecciones conjuntas revisadas':'Sin formación residente confirmada','Formadora'),
+  historical('hypothalamus','Hipotálamo','hypothalamus','Hipotálamo'),
   historical('bodega','Bodega','semantic','Bodega'),
-  node('crystal','Cristal','unknown','Regulación integrada; sin observación independiente reciente','Neuronas'),
+  node('crystal','Cristal','unknown','Regulación integrada; sin observación independiente reciente','Cristal'),
   node('qualia','Qualia',v.qualia?'observed':'unknown',v.qualia?'8 indicadores del currículo observados':'Sin muestra verificada','Qualia'),
-  node('blood','Blood',blood?'observed':'unknown',blood?e.state==='empty_at_sample'?'Sin modelo cargado en la muestra':'Motor ocupado; modelo no identificado':'Sin muestra verificada','Modelos'),
+  node('blood','Blood',blood?'observed':'unknown',blood?e.state==='empty_at_sample'?'Sin modelo cargado en la muestra':'Motor ocupado; modelo no identificado':'Sin muestra verificada','Blood'),
   node('pulse','Ω Pulso',v.heartbeat?'observed':v.running?'limited':'unknown',v.heartbeat?'Latido reciente del supervisor':v.running?'Sin latido reciente':'Supervisor detenido o sin sesión','Supervisor')
  ];
 }
