@@ -174,6 +174,15 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"PASS".equals(routing.getString("status"))||routing.getInt("calls")!=2)
     throw new IllegalStateException("Shared model roles not certified");
    result.putString("stream",result.getString("stream")+"SHARED_MODEL_ROUTER_PASS sequential_calls=2\n");
+   JSONObject unified=new JSONObject(Python.getInstance().getModule("mobile_router").callAttr("probe_unified_provider",transport).toString());
+   JSONArray nativeSequence=unified.getJSONArray("calls");
+   if(!"PASS".equals(unified.getString("status"))||unified.getInt("dimensions")!=768||nativeSequence.length()!=4||
+      !"qwen".equals(nativeSequence.getString(0))||!"nomic:document".equals(nativeSequence.getString(1))||
+      !"nomic:query".equals(nativeSequence.getString(2))||!"qwen".equals(nativeSequence.getString(3))||
+      !unified.getBoolean("implicit_role_denied")||unified.getBoolean("production_activated")||unified.getBoolean("cross_process_contention_tested"))
+    throw new IllegalStateException("Unified native provider sequence failed");
+   Log.i("TriadeNomicCI","UNIFIED_PROVIDER_EVIDENCE "+unified.toString());
+   result.putString("stream",result.getString("stream")+"UNIFIED_NATIVE_PROVIDER_PASS sequence=qwen,nomic_document,nomic_query,qwen dimensions=768\n");
    result.putString("stream",result.getString("stream")+"ORIGINAL_METABOLISM_PASS "+metabolism.toString()+"\n");
    JSONObject continuity=new JSONObject(Python.getInstance().getModule("metabolic_continuity").callAttr("certify",context.getCacheDir().getAbsolutePath(),transport).toString());
    if(!"PASS".equals(continuity.getString("status"))||continuity.getInt("cycles")!=2||!continuity.getBoolean("exclusive_lock")||!continuity.getBoolean("interrupted_recovered")||!continuity.getBoolean("heartbeat_persisted")||continuity.getBoolean("continuous_service"))

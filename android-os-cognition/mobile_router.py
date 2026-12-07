@@ -74,3 +74,63 @@ def probe(cache, transport):
         },
         ensure_ascii=False,
     )
+
+
+def probe_unified_provider(transport):
+    """CI-only synthetic native sequence; no history or production activation."""
+    from triade.models.android_native_provider import EMBEDDING_MODEL
+
+    calls = []
+
+    def generate(system, prompt, limit):
+        raw = str(transport.generate(system, prompt, limit))
+        calls.append("qwen")
+        return raw
+
+    def embed(role, text):
+        raw = str(transport.nomicVector(role, text))
+        calls.append("nomic:" + role)
+        return raw
+
+    provider = AndroidNativeProvider(generate, embedding_transport=embed)
+    initial = provider.health()
+    if initial["native_generation_observed"] or initial["native_embedding_observed"]:
+        raise RuntimeError("unexpected initial observation")
+    if provider.embed(EMBEDDING_MODEL, "agua").ok or calls:
+        raise RuntimeError("implicit embedding role admitted")
+    first = provider.generate(
+        MODEL, "Responde con una palabra: agua.", options={"num_predict": 16}
+    )
+    document = provider.embed(
+        EMBEDDING_MODEL, "Las plantas necesitan agua.", role="document"
+    )
+    query = provider.embed(
+        EMBEDDING_MODEL, "¿Qué necesitan las plantas?", role="query"
+    )
+    last = provider.generate(
+        MODEL, "Responde con una palabra: luz.", options={"num_predict": 16}
+    )
+    health = provider.health()
+    expected = ["qwen", "nomic:document", "nomic:query", "qwen"]
+    if (
+        not first.ok
+        or not document.ok
+        or not query.ok
+        or not last.ok
+        or document.dimensions != 768
+        or query.dimensions != 768
+        or calls != expected
+        or not health["native_generation_observed"]
+        or not health["native_embedding_observed"]
+    ):
+        raise RuntimeError("unified native sequence failed: " + str(calls))
+    return json.dumps(
+        {
+            "status": "PASS",
+            "calls": calls,
+            "dimensions": 768,
+            "implicit_role_denied": True,
+            "production_activated": False,
+            "cross_process_contention_tested": False,
+        }
+    )
