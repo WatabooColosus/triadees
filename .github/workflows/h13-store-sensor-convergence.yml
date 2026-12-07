@@ -1,7 +1,7 @@
-name: H13 Android store and sensor convergence laboratory
+name: H13 native teaching receipt laboratory
 on:
   push:
-    branches: [triade-h13-store-sensor-convergence]
+    branches: [experiment/h13-native-teaching-receipts]
     paths:
       - 'android-os-bridge/**'
       - 'android-os-profiles/**'
@@ -195,6 +195,62 @@ jobs:
           adb shell pm list instrumentation | grep -F 'co.wataboo.triade.standalone.NomicInstrumentation'
           adb logcat -c
           timeout 1200 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee instrumentation.txt
+          adb exec-out run-as co.wataboo.triade cat cache/h13-teaching-evidence/partial.json > teaching-partial.json || true
+          adb exec-out run-as co.wataboo.triade cat cache/h13-teaching-evidence/report.json > teaching-report.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("teaching-report.json").read_text())
+          assert report["native_calls"] == 48
+          assert len(report["receipt"]["rows"]) == 48
+          assert report["production_activated"] is False
+          assert report["evaluation"]["competence_certified"] is False
+          PY
+          grep -E '^H13_TEACHING_RECEIPT_MEASURED calls=48 production=false decision=(context_transfer_candidate|inconclusive|regressed)
+          grep -Fx 'NOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'BODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'CENTRAL_NATIVE_RECALL_PASS source=verified prompt=verified generation=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ANDROID_SAFE_VIEWPORT_PASS' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'RESIDENT_METABOLISM_PASS paused_without_session=verified scheduled_cycles=2 restart=verified stop=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'BODEGA_RESIDENT_SERVICE_PASS minimized=verified persisted=verified revoked=verified' <(tr -d '\r' < instrumentation.txt)
+          adb logcat -d -s TriadeNomicCI:I | grep -F 'NATIVE_GOVERNOR_DECISION '
+          adb logcat -d -s TriadeNomicCI:I | grep -F 'ANDROID_MODEL_STORE_LEASE_PASS both_writers_denied=true reader_denied=true callback_failure_recovered=true real_embedding=768'
+          adb logcat -d -s TriadeNomicCI:I | grep -E 'ANDROID_LIVE_SENSOR_CLOCK_PASS bracket_verified=true load_known=(true|false) physical_device=false admission_enabled=false'
+          adb logcat -d -s TriadeNomicCI:I | grep -F 'ANDROID_LIVE_SENSOR_SAMPLE '
+          adb logcat -d -s TriadeNomicCI:I | grep -F 'GOVERNED_RESIDENT_MISSION '
+          adb logcat -d -s TriadeNomicCI:I | grep -F 'RESIDENT_QUALIA_OBSERVATION '
+          adb logcat -d -s TriadeNomicCI:I | grep -F 'RESIDENT_LIFE_OBSERVATION '
+          grep -Fx 'DECLARED_NAME_RECALL_PASS source=verified unindexed=denied' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'BODEGA_AUTO_NATIVE_PASS backlog=verified excluded=denied duplicate=denied logout=denied' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'SHARED_MODEL_ROUTER_PASS sequential_calls=2' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'UNIFIED_NATIVE_PROVIDER_PASS sequence=qwen,nomic_document,nomic_query,qwen dimensions=768' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'AUTHENTICATED_SHARED_CHAT_PASS' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved' <(tr -d '\r' < instrumentation.txt)
+          grep -E '^NEURON_TEACHING_MEASURED native_calls=8 production=false decision=(improved|neutral|regressed)$' <(tr -d '\r' < instrumentation.txt)
+          grep -F 'ORIGINAL_METABOLISM_PASS ' instrumentation.txt
+          grep -Fx 'METABOLIC_CONTINUITY_PASS cycles=2 recovery=verified exclusivity=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'METABOLIC_QUEUE_PASS receipt=verified task=completed artifact=verified' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'PERSISTENT_MAINTENANCE_MISSION_PASS idempotency=verified receipt=required artifact=required' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ANDROID_GOVERNOR_POLICY_PASS blocked=9 allowed=1 native_sensor_binding=false' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ORIGINAL_QUALIA_OBSERVATION_PASS persisted=5 introspection=verified promotion=false' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'RESIDENT_QUALIA_RECOVERY_PASS duplicate=denied tamper=denied missing=denied promotion=denied' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'RESIDENT_LIFE_RECOVERY_PASS duplicate=denied source=unchanged invalid=denied missing=denied' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ORIGINAL_LIFE_OBSERVATION_PASS cycles=2 reflection=2 identity=unchanged runner=false' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'ORIGINAL_NEURON_FORMATION_PASS candidate=registered assessment=verified activation=false' <(tr -d '\r' < instrumentation.txt)
+          grep -Fx 'AUTHENTICATED_COGNITION_LAB_PASS persisted=verified revoked=denied' <(tr -d '\r' < instrumentation.txt)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-native-teaching-evidence
+          path: |
+            instrumentation.txt
+            teaching-report.json
+            teaching-partial.json
+            nomic-log.txt
+            crash.txt
+            emulator.log
+ <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'NOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'BODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified' <(tr -d '\r' < instrumentation.txt)

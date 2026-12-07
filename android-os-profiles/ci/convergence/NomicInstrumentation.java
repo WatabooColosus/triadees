@@ -276,6 +276,10 @@ public final class NomicInstrumentation extends Instrumentation {
    if(!"MEASURED".equals(teaching.getString("status"))||teaching.getInt("native_calls")!=8||teaching.getBoolean("production_activated"))
     throw new IllegalStateException("Native teaching experiment incomplete: "+teaching.toString());
    result.putString("stream",result.getString("stream")+"NEURON_TEACHING_MEASURED native_calls=8 production=false decision="+teaching.getString("decision")+"\n");
+   JSONObject teachingReceipt=new JSONObject(Python.getInstance().getModule("native_teaching_receipt_probe").callAttr("measure",context.getCacheDir().getAbsolutePath(),transport).toString());
+   if(!"MEASURED".equals(teachingReceipt.getString("status"))||teachingReceipt.getInt("native_calls")!=48||teachingReceipt.getBoolean("production_activated"))
+    throw new IllegalStateException("Teaching receipt measurement incomplete: "+teachingReceipt.toString());
+   result.putString("stream",result.getString("stream")+"H13_TEACHING_RECEIPT_MEASURED calls=48 production=false decision="+teachingReceipt.getString("decision")+"\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);
