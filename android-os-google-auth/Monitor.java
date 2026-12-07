@@ -13,6 +13,8 @@ public final class Monitor extends Service {
  static volatile long awakeUntil=0;
  private ScheduledExecutorService executor;
  private ResidentOverlay overlay;
+ private ResidentRust rustResident;
+ private ScheduledFuture<?> heartbeatTask;
  private static volatile boolean authorizedInProcess=false;
  private JSONObject metabolic=new JSONObject();
  private JSONObject governor=new JSONObject();
@@ -134,8 +136,9 @@ public final class Monitor extends Service {
   running=true;
   snapshot="{}";
   overlay=new ResidentOverlay(this);overlay.start();
+  rustResident=ResidentRust.create(this);
   executor=Executors.newSingleThreadScheduledExecutor();
-  executor.scheduleWithFixedDelay(()->{try{
+  heartbeatTask=executor.scheduleWithFixedDelay(()->{try{
    if(!requested(this)){stopSelf();return;}
    JSONObject j=new JSONObject();
    j.put("timestamp",System.currentTimeMillis()).put("elapsed",SystemClock.elapsedRealtime());
@@ -185,7 +188,12 @@ public final class Monitor extends Service {
     ?co.wataboo.triade.standalone.ModelAcquisition.observation()
     :new JSONObject().put("state","unknown").put("reason","session_not_restored")
       .put("authorizesDownload",false).put("authorizesInference",false));
-   j.put("rustCore",co.wataboo.triade.rustcore.RustObservation.observe(m.availMem/1048576,t,authorizedInProcess&&!bodegaToken.isEmpty()));
+   JSONObject rust=co.wataboo.triade.rustcore.RustObservation.observe(m.availMem/1048576,t,authorizedInProcess&&!bodegaToken.isEmpty());
+   String rustToken=bodegaToken;
+   rust.put("resident",rustResident.step(()->authorizedInProcess&&running&&requested(this)&&!rustToken.isEmpty()&&rustToken.equals(bodegaToken)&&!Thread.currentThread().isInterrupted(),governor));
+   if(!authorizedInProcess||rustToken.isEmpty()||!rustToken.equals(bodegaToken))rust.remove("resident");
+   if(!running||!requested(this))return;
+   j.put("rustCore",rust);
    j.put("metabolic",metabolic);
    j.put("governor",governor);
    j.put("mission",authorizedInProcess?mission:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
@@ -199,6 +207,6 @@ public final class Monitor extends Service {
   if((intent!=null&&"STOP".equals(intent.getAction()))||!requested(this)){setRequested(this,false);ResidentOverlay.setRequested(this,false);stopSelf();return START_NOT_STICKY;}
   return START_STICKY;
  }
- @Override public void onDestroy(){running=false;authorizedInProcess=false;revokeBodega();awakeUntil=0;if(overlay!=null)overlay.close();if(executor!=null)executor.shutdownNow();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){running=false;authorizedInProcess=false;revokeBodega();awakeUntil=0;if(overlay!=null)overlay.close();if(heartbeatTask!=null)heartbeatTask.cancel(false);if(executor!=null){executor.execute(()->rustResident.close());executor.shutdown();}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
  @Override public IBinder onBind(Intent intent){return null;}
 }

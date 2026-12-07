@@ -1,0 +1,106 @@
+package co.wataboo.triade;
+
+import android.app.ActivityManager;
+import android.content.*;
+import android.os.*;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.function.BooleanSupplier;
+import org.json.JSONObject;
+import org.json.JSONException;
+
+/** Subordinate Rust runtime of the existing Monitor. No service, timer,
+ * profile store, model access or learning authorization of its own. */
+final class ResidentRust {
+ private static final Object LOCK=new Object();
+ private static ResidentRust owner;
+ private final Context context;
+ private byte[] root;
+ private long cycle;
+ private ResidentRust(Context c){context=c.getApplicationContext();}
+ static ResidentRust create(Context c){return new ResidentRust(c);}
+ private native long pulseNative(byte[] path,int op,long now,long ram,int thermal,int battery,int plugged,boolean low);
+ private static native long[] dashboardNative(byte[] path);
+ private long[] platformReading(){
+  ActivityManager manager=context.getSystemService(ActivityManager.class);
+  if(manager==null)return null;
+  ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
+  manager.getMemoryInfo(m);
+  return new long[]{SystemClock.elapsedRealtime(),m.availMem/1024L};
+ }
+ private void prepare() throws Exception{
+  System.loadLibrary("triade_private_ontology");
+  File parent=context.getNoBackupFilesDir().getCanonicalFile();
+  File dir=new File(parent,"rust-resident-v132");
+  if(!dir.isDirectory()&&!dir.mkdir())throw new java.io.IOException("private root");
+  if(Files.isSymbolicLink(dir.toPath())||!dir.getCanonicalFile().equals(dir))throw new java.io.IOException("invalid root");
+  File[] entries=dir.listFiles();
+  if(entries==null)throw new java.io.IOException("root unavailable");
+  for(File entry:entries)if(Files.isSymbolicLink(entry.toPath())||!entry.isFile())throw new java.io.IOException("invalid entry");
+  root=dir.getAbsolutePath().getBytes(StandardCharsets.UTF_8);
+ }
+ private long pulse(int op){return pulseNative(root,op,0,0,0,0,0,false);}
+ private JSONObject base() throws JSONException{
+  return new JSONObject().put("scope","resident_rust_observer_v132")
+   .put("scheduler","existing_android_monitor").put("modelCalls",0)
+   .put("authorizesLearning",false).put("authorizesMissions",false)
+   .put("personalMemoryConnected",false);
+ }
+ JSONObject step(BooleanSupplier permitted,JSONObject governor) throws JSONException{
+  synchronized(LOCK){
+   JSONObject out=base();
+   if(!permitted.getAsBoolean()||!"PASS".equals(governor.optString("status"))){
+    closeLocked();return out.put("status","PAUSED").put("reason","session_or_governor");
+   }
+   if(owner!=null&&owner!=this)return out.put("status","PAUSED").put("reason","previous_owner_closing");
+   try{
+    ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
+    context.getSystemService(ActivityManager.class).getMemoryInfo(m);
+    PowerManager power=context.getSystemService(PowerManager.class);
+    Intent b=context.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+    int level=b==null?-1:b.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);
+    int scale=b==null?-1:b.getIntExtra(BatteryManager.EXTRA_SCALE,-1);
+    int plug=b==null?-1:b.getIntExtra(BatteryManager.EXTRA_PLUGGED,-1);
+    int battery=level>=0&&scale>0?(int)(100L*level/scale):-1;
+    int thermal=Build.VERSION.SDK_INT>=29?power.getCurrentThermalStatus():-1;
+    long now=SystemClock.elapsedRealtime();
+    if(m.lowMemory||m.availMem<1536L*1048576||thermal<0||thermal>=3||
+       battery<0||battery>100||plug<0||(battery<25&&plug==0)||power.isPowerSaveMode()||
+       context.getFilesDir().getUsableSpace()<2L*1073741824||!permitted.getAsBoolean()){
+     closeLocked();return out.put("status","PAUSED").put("reason","fresh_resource_gate");
+    }
+    if(owner==null){
+     prepare();
+     if(!permitted.getAsBoolean())return out.put("status","PAUSED").put("reason","authorization_changed");
+     long opened=pulse(0);
+     if(opened<=0)return out.put("status","BLOCKED").put("reason","native_open:"+opened);
+     owner=this;cycle=opened;
+    }
+    if(!permitted.getAsBoolean()){closeLocked();return out.put("status","PAUSED").put("reason","authorization_changed");}
+    // Never claim the existing Python/llama model residency is known.
+    long policy=pulseNative(root,1,now,m.availMem/1048576,thermal,battery,plug>0?1:0,m.lowMemory);
+    long next=pulse(3), interruptions=pulse(4);
+    long[] counts=dashboardNative(root);
+    if(!permitted.getAsBoolean()){closeLocked();return out.put("status","PAUSED").put("reason","authorization_changed");}
+    if(policy<0||next<=cycle||interruptions<0||counts==null||counts.length!=18||counts[0]!=1){
+     closeLocked();return out.put("status","BLOCKED").put("reason","native_evidence_invalid");
+    }
+    cycle=next;
+    return out.put("status","OBSERVED").put("cycle",cycle).put("interruptions",interruptions)
+      .put("policyCode",policy).put("observed_at_ms",System.currentTimeMillis())
+      .put("registered",counts[1]).put("activeNeurons",counts[2]).put("experiences",counts[3])
+      .put("relations",counts[5]).put("needs",counts[6]).put("proposals",counts[9])
+      .put("reviewedLessons",counts[10]).put("requests",counts[16]);
+   }catch(Exception|LinkageError e){
+    closeLocked();return out.put("status","BLOCKED").put("reason",e.getClass().getSimpleName());
+   }
+  }
+ }
+ private void closeLocked(){
+  if(owner!=this)return;
+  try{if(pulse(2)==0){owner=null;cycle=0;}}
+  catch(RuntimeException|LinkageError ignored){/* keep ownership; fail closed */}
+ }
+ void close(){synchronized(LOCK){closeLocked();}}
+}

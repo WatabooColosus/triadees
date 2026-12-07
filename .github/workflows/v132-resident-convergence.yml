@@ -1,0 +1,53 @@
+name: V132 resident Rust observer convergence
+on:
+  push:
+    branches: [triade-v132-resident-convergence]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Native lifecycle and ABI build
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml --workspace
+          cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml -p triade-cognitive-jni
+          gcc -shared -fPIC -Wl,--no-undefined -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" android-os-full/private_ontology_bridge.c rust-core/storage-lab/target/release/libtriade_cognitive_jni.a -ldl -lpthread -lm -o /tmp/libtriade_v132.so
+          python3 android-os-full/v132_resident_probe.py /tmp/libtriade_v132.so | tee native-evidence.txt
+          sdkmanager 'platforms;android-35' 'ndk;28.2.13676358'
+          javac -source 8 -target 8 -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/classes android-os-full/ResidentRust.java
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android28-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android28-clang"
+          for item in 'aarch64-linux-android:aarch64-linux-android28-clang' 'x86_64-linux-android:x86_64-linux-android28-clang'; do
+            IFS=: read -r target compiler <<< "$item"
+            export CC="$NDK/$compiler" AR="$NDK/llvm-ar"
+            cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml -p triade-cognitive-jni --target "$target"
+            "$NDK/$compiler" -shared -fPIC -Wl,--no-undefined -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL android-os-full/private_ontology_bridge.c "rust-core/storage-lab/target/$target/release/libtriade_cognitive_jni.a" -ldl -llog -lm -o "/tmp/$target.so"
+            "$NDK/llvm-nm" -D "/tmp/$target.so" | grep Java_co_wataboo_triade_ResidentRust_pulseNative
+            "$NDK/llvm-nm" -D "/tmp/$target.so" | grep Java_co_wataboo_triade_ResidentRust_dashboardNative
+          done
+          bash -n android-os-google-auth/bootstrap.sh
+          printf 'HOST_LIFECYCLE: PASS\nANDROID_ABIS: PASS\nANDROID_RUNTIME: NOT_TESTED\nPRODUCTION_LEARNING: DISABLED\n' > STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v132-resident-bridge-evidence
+          path: |
+            native-evidence.txt
+            STATUS.txt

@@ -31,6 +31,7 @@ mkdir -p app/src/main/java/co/wataboo/triade/auth
 cp ../android-os-google-auth/GoogleIdentity.java app/src/main/java/co/wataboo/triade/auth/
 cp ../android-os-google-auth/google_profiles.py app/src/main/python/
 cp ../android-os-google-auth/Monitor.java app/src/main/java/co/wataboo/triade/Monitor.java
+cp ../android-os-full/ResidentRust.java app/src/main/java/co/wataboo/triade/ResidentRust.java
 cp ../android-os-google-auth/ResidentOverlay.java app/src/main/java/co/wataboo/triade/ResidentOverlay.java
 cp ../android-os-google-auth/HardwareAudit.java app/src/main/java/co/wataboo/triade/HardwareAudit.java
 cp ../android-os-google-auth/DocumentInbox.java app/src/main/java/co/wataboo/triade/DocumentInbox.java
