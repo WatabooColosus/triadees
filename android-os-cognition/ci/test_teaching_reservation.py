@@ -32,12 +32,8 @@ class ReservationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             command = [sys.executable, "-c", WRITER, folder]
             with (
-                subprocess.Popen(
-                    command, stdout=subprocess.PIPE, text=True
-                ) as first,
-                subprocess.Popen(
-                    command, stdout=subprocess.PIPE, text=True
-                ) as second,
+                subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as first,
+                subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as second,
             ):
                 outputs = []
                 for process in (first, second):
