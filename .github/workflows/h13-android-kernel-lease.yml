@@ -1,0 +1,50 @@
+name: H13 Android kernel native lease laboratory
+on:
+  push:
+    branches: [triade-h13-cpp-lease-interop-lab]
+    paths: ['android-os-profiles/ci/h13_android_lease_probe.cpp', '.github/workflows/h13-android-kernel-lease.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-kernel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'ndk;28.2.13676358' 'emulator' 'platform-tools' 'system-images;android-36;google_apis;x86_64'
+      - name: Compile exact JNI lease for Android
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android28-clang++" -std=c++17 -Wall -Wextra -Werror -O2 -static-libstdc++ -I android-os-profiles android-os-profiles/ci/h13_android_lease_probe.cpp -o evidence/lease-probe
+          file evidence/lease-probe | tee evidence/elf.txt
+          sha256sum evidence/lease-probe android-os-profiles/h13_model_lease.hpp android-os-profiles/ci/h13_android_lease_probe.cpp > evidence/SHA256SUMS
+      - name: Android emulator kernel contention
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          echo no | avdmanager create avd --force --name lease --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd lease -memory 3072 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > evidence/emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell 'umask 077; mkdir -m 700 /data/local/tmp/triade-lease-ci'
+          adb push evidence/lease-probe /data/local/tmp/triade-lease-ci/lease-probe
+          adb shell chmod 700 /data/local/tmp/triade-lease-ci/lease-probe
+          adb shell 'id; getprop ro.product.cpu.abi; getprop ro.build.version.sdk' | tee evidence/device.txt
+          timeout 45 adb shell /data/local/tmp/triade-lease-ci/lease-probe /data/local/tmp/triade-lease-ci | tee evidence/result.txt
+          grep -Fx 'ANDROID_KERNEL_LEASE_PASS qwen_blocks_nomic=true nomic_blocks_qwen=true normal_release=true sigkill_recovery=true same_inode=true invalid_identity_denied=true public_directory_denied=true' <(tr -d '\r' < evidence/result.txt)
+          printf '%s\n' 'scope=emulator_shell_uid' 'models_loaded=false' 'jni_entrypoints_tested=false' 'physical_android=false' > evidence/scope.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-android-kernel-lease-evidence
+          path: evidence/
