@@ -1,0 +1,21 @@
+name: H13 unified provider host contract laboratory
+on:
+  push:
+    branches: [triade-h13-unified-provider-lab]
+    paths: ['android-os-bridge/**', '.github/workflows/h13-unified-provider.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e '.[dev]'
+      - run: python -m unittest discover -s android-os-bridge -p test_h13_native_embedding.py -v
