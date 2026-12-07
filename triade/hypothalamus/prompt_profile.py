@@ -17,9 +17,7 @@ def propose_prompt_profile(
 ) -> dict[str, object]:
     """Use bounded functional signals; never rewrite the user request."""
     values = (humility, patience, diligence, curiosity, uncertainty, load)
-    if any(
-        isinstance(v, bool) or not isfinite(v) or not 0 <= v <= 1 for v in values
-    ):
+    if any(isinstance(v, bool) or not isfinite(v) or not 0 <= v <= 1 for v in values):
         raise ValueError("invalid functional signal")
     if risk not in {"low", "medium", "high", "critical"}:
         raise ValueError("invalid risk")
