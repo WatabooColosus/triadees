@@ -69,7 +69,7 @@ public final class Monitor extends Service {
           case 10:previewResult="Desconocida · no equivale a falsa";break;
           case 13:previewResult="Conflicto · requiere revisión";break;
           case 14:previewResult="Presupuesto de razonamiento agotado";break;
-          default:previewResult="No interpretable por Central simbólica · sin respuesta generativa";
+          default:previewResult=result[2]==1?"No interpretable por Central simbólica · ambigüedad candidata a Blood; inferencia no autorizada":"No interpretable por Central simbólica · fuera del alcance; sin respuesta generativa";
          }
         }
        }

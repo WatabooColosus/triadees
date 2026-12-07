@@ -111,7 +111,8 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    if(trained.getInt("reviewedLessons")!=1)throw new AssertionError("Native lesson count missing");
    preview(transfer,"Respaldada · 2 pasos de prueba");
    preview("¿triangulo es un tipo de cuadrado?","Desconocida");
-   preview("¿cuadrado es un cuadrilatero?","No interpretable");
+   preview("¿cuadrado es un cuadrilatero?","No interpretable por Central simbólica · ambigüedad candidata a Blood; inferencia no autorizada");
+   preview("Resume mi historia personal","No interpretable por Central simbólica · fuera del alcance");
    JSONObject afterPreview=awaitObserved(trained.getLong("cycle"));
    if(afterPreview.getLong("experiences")!=trained.getLong("experiences")||afterPreview.getLong("requests")!=trained.getLong("requests"))throw new AssertionError("Preview mutated cognitive evidence");
    if(trained.getJSONObject("formationBacklog").getLong("pendingAssessment")!=0)throw new AssertionError("Reviewed lesson counted as pending");
@@ -143,7 +144,7 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    long stopEnd=SystemClock.elapsedRealtime()+15000;
    while(ResidentRust.isOpen()&&SystemClock.elapsedRealtime()<stopEnd)SystemClock.sleep(100);
    if(ResidentRust.isOpen())throw new AssertionError("Native writer retained after stop");
-   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true lesson_retained=1 duplicate_denied=true symbolic_preview=true\n");
+   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true lesson_retained=1 duplicate_denied=true symbolic_preview=true route_contract=true inference_permit=0\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable e){
    if(a!=null)try{stop(a);}catch(Exception ignored){}

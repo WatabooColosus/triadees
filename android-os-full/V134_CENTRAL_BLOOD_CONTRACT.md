@@ -19,3 +19,6 @@ lesson. No Android adapter, no actual Qwen execution, no GPU, no chat routing,
 no general learning or personal data. Host certification pending. Future model
 admission must sample resources and obtain a real engine lease separately;
 a prior route decision is not an authorization and can become stale.
+
+## Android adapter
+ResidentRust uses the same authenticated foreground request, resource checks, lock and deadline, now with a five-slot validated result. The previous three-slot JNI symbol remains available for compatibility; the new route requires both execution counters and permission to be zero. Monitor distinguishes a bounded ambiguity candidate from unsupported input without issuing inference or storing prompts. The existing Android test checks both notices and repeats the persistence and revoke checks. Integrated Android workflow pending. V133 remains immutable.
