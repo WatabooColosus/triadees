@@ -294,6 +294,36 @@ impl Central{
         }
         Ok(filtered)
     }
+    /// Read-only dashboard projection; needs are not permissions, and
+    /// proposals are not knowledge. No raw questions or evidence leave scope.
+    /// Schema v1: eligible research, vocabulary, conflict, review,
+    /// budget, staged need, pending assessment, interrupted effect.
+    pub fn formation_backlog(&self,g:Grants<'_>)->Result<[i64;8]>{
+        self.check(g,false)?;
+        let mut counts=[0i64;8];
+        for m in self.missions(g)?{
+            let index=match m.action{
+                Action::Research=>0,
+                Action::ExpandVocabulary=>1,
+                Action::ResolveConflict=>2,
+                Action::ReviewRegression|Action::ReviewEvidence=>3,
+                Action::ReviewBudget=>4,
+            };
+            // A staged or attempted target must not be advertised as new.
+            if index==0{
+                let Target::Query(t)=m.target else{continue;};
+                let attempted:i64=self.conn.query_row(
+                    "SELECT (SELECT count(*) FROM lessons WHERE subject=?1 AND relation=?2 AND object=?3)+(SELECT count(*) FROM neural_messages WHERE subject=?1 AND relation=?2 AND object=?3)",
+                    params![t.subject,rel(t.relation),t.object],|r|r.get(0))?;
+                if attempted!=0{continue;}
+            }
+            counts[index]+=1;
+        }
+        counts[5]=self.conn.query_row("SELECT count(*) FROM neural_messages WHERE kind='learning_need' AND state='pending'",[],|r|r.get(0))?;
+        counts[6]=self.conn.query_row("SELECT count(*) FROM lessons WHERE state='proposed'",[],|r|r.get(0))?;
+        counts[7]=self.conn.query_row("SELECT count(*) FROM lessons WHERE state IN ('uncertain','intent','assessment_intent')",[],|r|r.get(0))?;
+        Ok(counts)
+    }
     /// Internal Qualia -> Creator mailbox. Stage only an actual current gap.
     /// No packet or caller text can grant learning permission.
     pub fn stage_need(&mut self,g:Grants<'_>,run:&str,t:&Triple)->Result<()>{
@@ -828,17 +858,23 @@ mod educational_dispatch_tests{
         }
         for id in ["q1","q2"]{c.query(g,id,"¿Luna es un tipo de perro?").unwrap();}
         let sample=Sample{sampled_at_ms:10,available_mib:4096,thermal:0,battery_percent:90,power:Power::External,low_memory:false};
+        assert_eq!(c.formation_backlog(g).unwrap(),[1,0,0,0,0,0,0,0]);
+        assert!(c.formation_backlog(Grants{scope:"other",..g}).is_err());
+        assert_eq!(c.formation_backlog(Grants{learning:false,..g}).unwrap(),[1,0,0,0,0,0,0,0]);
+        assert_eq!(c.formation_backlog(g).unwrap(),[1,0,0,0,0,0,0,0]);
         assert!(c.educational_step(Grants{learning:false,..g},10,Some(sample)).is_err());
         assert_eq!(c.educational_step(g,10,None).unwrap(),0);
         assert_eq!(c.educational_step(g,10,Some(Sample{power:Power::Battery,..sample})).unwrap(),0);
         assert_eq!(c.educational_step(g,6011,Some(sample)).unwrap(),0);
         assert_eq!(c.educational_step(g,10,Some(sample)).unwrap(),1);
         assert_eq!(c.educational_counts(g).unwrap(),(1,0));
+        assert_eq!(c.formation_backlog(g).unwrap(),[0,0,0,0,0,1,0,0]);
         drop(c);
         let mut c=Central::open(&root,"lab",g).unwrap();
         assert_eq!(c.educational_counts(g).unwrap(),(1,0));
         assert_eq!(c.educational_step(g,10,Some(sample)).unwrap(),2);
         assert_eq!(c.educational_counts(g).unwrap(),(0,1));
+        assert_eq!(c.formation_backlog(g).unwrap(),[0,0,0,0,0,0,1,0]);
         assert_eq!(c.educational_step(g,10,Some(sample)).unwrap(),0);
         assert!(matches!(c.query(g,"pre","¿Luna es un tipo de animal?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Unknown,..}));
         let evidence=[IndependentEvidence{claim_id:"auto:1:hyp:0".into(),triple:t("luna","perro"),polarity:Polarity::Supports,reference:"independent".into()}];
@@ -846,7 +882,10 @@ mod educational_dispatch_tests{
         assert!(c.assess_from_trusted_adapter(g,"auto:1",11,&evidence,&cases).unwrap().starts_with("ImprovedExperimental:"));
         assert!(matches!(c.query(g,"post","¿Luna es un tipo de animal?").unwrap().kind,ResultKind::Symbolic{answer:Answer::Supported(_),..}));
         assert_eq!(c.educational_step(g,12,Some(sample)).unwrap(),0);
+        let backlog=c.formation_backlog(g).unwrap();
+        assert_eq!(backlog[0],0);assert_eq!(backlog[5],0);assert_eq!(backlog[6],0);assert_eq!(backlog[7],0);
         assert!(c.integrity(g).unwrap());drop(c);
+        println!("V132_QUALIA_BACKLOG_PASS research=1 staged=1 proposal=1 assessment=independent transfer=verified");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

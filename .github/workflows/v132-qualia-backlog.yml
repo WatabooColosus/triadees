@@ -1,0 +1,30 @@
+name: V132 Qualia learning backlog
+on:
+  push:
+    branches: [triade-v132-qualia-needs]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check evidence-driven needs, staging, proposal and independent assessment
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml -p triade-storage-lab educational_dispatch_tests -- --nocapture | tee qualia.txt
+          grep -Fx 'V132_QUALIA_BACKLOG_PASS research=1 staged=1 proposal=1 assessment=independent transfer=verified' qualia.txt
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml --workspace
+          printf 'QUALIA_HOST: PASS\nANDROID_ADAPTER: NOT_CONNECTED\nAUTONOMOUS_DISPATCH: DISABLED\n' > STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v132-qualia-backlog-evidence
+          path: |
+            qualia.txt
+            STATUS.txt
