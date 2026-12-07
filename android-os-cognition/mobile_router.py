@@ -104,9 +104,7 @@ def probe_unified_provider(transport):
     document = provider.embed(
         EMBEDDING_MODEL, "Las plantas necesitan agua.", role="document"
     )
-    query = provider.embed(
-        EMBEDDING_MODEL, "¿Qué necesitan las plantas?", role="query"
-    )
+    query = provider.embed(EMBEDDING_MODEL, "¿Qué necesitan las plantas?", role="query")
     last = provider.generate(
         MODEL, "Responde con una palabra: luz.", options={"num_predict": 16}
     )
