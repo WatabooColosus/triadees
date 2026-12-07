@@ -100,24 +100,17 @@ class QualiaRouter:
             or experience.extracted_pattern
             or "Revisar experiencia neuronal antes de usarla como contexto."
         )
-        validation = (
-            "verified_context_allowed"
-            if experience.confidence >= 0.85 and str(experience.risk) == "low"
-            else "verify_before_use"
-        )
         return CentralKnowledgePacket(
             run_id=experience.run_id,
             experience_id=experience.id,
             claim=claim[:1000],
             hypothesis=hypothesis[:1000],
             decision_hint="usar como hipótesis contextual, no como verdad estable",
-            validation_need=validation,
+            validation_need="verify_before_use",
             related_goals=[experience.mission] if experience.mission else [],
             confidence=_clamp(experience.confidence),
             evidence_refs=list(experience.evidence_refs),
-            status="verified_context"
-            if validation == "verified_context_allowed"
-            else "hypothesis",
+            status="hypothesis",
         )
 
     def to_storage_packet(self, experience: NeuronExperience) -> StorageMemoryPacket:
