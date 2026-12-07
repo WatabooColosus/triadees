@@ -296,7 +296,11 @@ def cached_resource_observation() -> dict[str, Any]:
             if _PROBE_CACHE is not None
             else None
         )
-    if type(stamp) not in (int, float) or not math.isfinite(stamp):
+    if (
+        not isinstance(stamp, (int, float))
+        or type(stamp) not in (int, float)
+        or not math.isfinite(stamp)
+    ):
         return {"status": "unknown", "source": "process_local_resource_cache"}
     age = time.monotonic() - stamp
     if not math.isfinite(age) or age < 0:
