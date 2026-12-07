@@ -1,0 +1,12 @@
+# V133 paired Blood model reuse candidate
+A bounded diagnostic reuses weights for exactly two fixed synthetic queries
+under the same shared Qwen/Nomic native mutex. Each query creates a fresh
+context, sampler, batch, deadline and prompt. RAII and explicit reset release
+the model before returning. No idle cache, timer, production caller, second
+engine, GPU offload or conversation memory. The Java diagnostic rejects
+non-debuggable APKs. Refactored ordinary generation shares the same decoder.
+Full app debug CI installs the exact SHA-verified Qwen into the existing
+private canonical cache after APK installation; APK assets remain model-free.
+The test runs normal generation and the pair, checks actual token counts
+and empty engine before/after. Timings are evidence, not a promised speedup.
+Emulator test pending; physical ARM64 performance not certified.

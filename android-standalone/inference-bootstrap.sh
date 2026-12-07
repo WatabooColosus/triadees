@@ -84,31 +84,12 @@ static void fill(llama_batch_ext * b,const llama_token * tokens,int count,llama_
     }
     llama_batch_ext_set_output_logits(b,count-1,true);
 }
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_co_wataboo_triade_standalone_NativeInference_generate(
- JNIEnv * env,jclass,jstring jpath,jbyteArray jprompt,jint max_tokens,jintArray stats) {
- try {
-    std::lock_guard<std::mutex> lock(gate);
-    if(!jpath||!jprompt||!stats||env->GetArrayLength(stats)<6||max_tokens<1||max_tokens>96)
-        throw std::runtime_error("invalid inference arguments");
-    const auto size=env->GetArrayLength(jprompt);
-    if(size<1||size>4096)throw std::runtime_error("prompt length limit");
-    const char * raw=env->GetStringUTFChars(jpath,nullptr);
-    if(!raw)return nullptr;
-    std::string path(raw);env->ReleaseStringUTFChars(jpath,raw);
-    std::string prompt(size,'\0');
-    env->GetByteArrayRegion(jprompt,0,size,reinterpret_cast<jbyte*>(&prompt[0]));
-    if(env->ExceptionCheck())return nullptr;
-    if(prompt.find('\0')!=std::string::npos||prompt.find("<|")!=std::string::npos)throw std::runtime_error("invalid prompt control characters");
-    std::call_once(backend,[]{llama_backend_init();});
-    auto load_start=Clock::now();
-    auto mp=llama_model_default_params();mp.n_gpu_layers=0;
-    std::unique_ptr<llama_model,decltype(&llama_model_free)> model(llama_model_load_from_file(path.c_str(),mp),llama_model_free);
-    if(!model||llama_model_has_encoder(model.get()))throw std::runtime_error("model load failed");
-    const jint load_ms=ms(load_start);
+// Each call creates its own context, sampler and batch. No conversation
+// state is carried across queries even when weights are reused.
+static std::string decode_with_model(llama_model* model,const std::string& prompt,int max_tokens,jint load_ms,jint* values){
     auto setup_start=Clock::now();
-    auto vocab=llama_model_get_vocab(model.get());
-    const char * tmpl=llama_model_chat_template(model.get(),nullptr);
+    auto vocab=llama_model_get_vocab(model);
+    const char * tmpl=llama_model_chat_template(model,nullptr);
     if(!tmpl)throw std::runtime_error("chat template unavailable");
     const llama_chat_message messages[]={{"system","You are a helpful assistant. Answer in the user's language."},{"user",prompt.c_str()}};
     int n=llama_chat_apply_template(tmpl,messages,2,true,nullptr,0);
@@ -124,7 +105,7 @@ Java_co_wataboo_triade_standalone_NativeInference_generate(
     cp.n_ctx=1024;cp.n_batch=512;cp.n_ubatch=128;cp.n_threads=2;cp.n_threads_batch=2;
     auto deadline=Clock::now()+std::chrono::seconds(120);
     cp.abort_callback=expired;cp.abort_callback_data=&deadline;
-    std::unique_ptr<llama_context,decltype(&llama_free)> ctx(llama_init_from_model(model.get(),cp),llama_free);
+    std::unique_ptr<llama_context,decltype(&llama_free)> ctx(llama_init_from_model(model,cp),llama_free);
     if(!ctx)throw std::runtime_error("context creation failed");
     std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)> sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()),llama_sampler_free);
     if(!sampler)throw std::runtime_error("sampler creation failed");
@@ -149,7 +130,35 @@ Java_co_wataboo_triade_standalone_NativeInference_generate(
         fill(batch.get(),&token,1,pos++);
     }
     if(generated<1||answer.empty())throw std::runtime_error("no output tokens");
-    jint values[]={n,generated,load_ms,setup_ms,first_token_ms,ms(generation_start)};env->SetIntArrayRegion(stats,0,6,values);
+    const jint measured[]={n,generated,load_ms,setup_ms,first_token_ms,ms(generation_start)};
+    std::copy(measured,measured+6,values);
+    return answer;
+}
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_co_wataboo_triade_standalone_NativeInference_generate(
+ JNIEnv * env,jclass,jstring jpath,jbyteArray jprompt,jint max_tokens,jintArray stats) {
+ try {
+    std::lock_guard<std::mutex> lock(gate);
+    if(!jpath||!jprompt||!stats||env->GetArrayLength(stats)<6||max_tokens<1||max_tokens>96)
+        throw std::runtime_error("invalid inference arguments");
+    const auto size=env->GetArrayLength(jprompt);
+    if(size<1||size>4096)throw std::runtime_error("prompt length limit");
+    const char * raw=env->GetStringUTFChars(jpath,nullptr);
+    if(!raw)return nullptr;
+    std::string path(raw);env->ReleaseStringUTFChars(jpath,raw);
+    std::string prompt(size,'\0');
+    env->GetByteArrayRegion(jprompt,0,size,reinterpret_cast<jbyte*>(&prompt[0]));
+    if(env->ExceptionCheck())return nullptr;
+    if(prompt.find('\0')!=std::string::npos||prompt.find("<|")!=std::string::npos)throw std::runtime_error("invalid prompt control characters");
+    std::call_once(backend,[]{llama_backend_init();});
+    auto load_start=Clock::now();
+    auto mp=llama_model_default_params();mp.n_gpu_layers=0;
+    std::unique_ptr<llama_model,decltype(&llama_model_free)> model(llama_model_load_from_file(path.c_str(),mp),llama_model_free);
+    if(!model||llama_model_has_encoder(model.get()))throw std::runtime_error("model load failed");
+    const jint load_ms=ms(load_start);
+    jint values[6]={};
+    std::string answer=decode_with_model(model.get(),prompt,max_tokens,load_ms,values);
+    env->SetIntArrayRegion(stats,0,6,values);
     jbyteArray out=env->NewByteArray(answer.size());
     if(out)env->SetByteArrayRegion(out,0,answer.size(),reinterpret_cast<const jbyte*>(answer.data()));
     return out;
@@ -163,6 +172,39 @@ Java_co_wataboo_triade_standalone_NativeInference_generate(
     return nullptr;
  }
 }
+
+ // Experimental, fixed two-query diagnostic. One lease of the existing
+ // shared gate. No model survives the call, including error paths.
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_co_wataboo_triade_standalone_NativeInference_pairProbeNative(JNIEnv* env,jclass,jstring jpath){
+ try{
+    std::unique_lock<std::mutex> lock(gate,std::try_to_lock);
+    if(!lock.owns_lock()||!jpath)throw std::runtime_error("engine busy or path missing");
+    const char* raw=env->GetStringUTFChars(jpath,nullptr);
+    if(!raw)return nullptr;
+    std::string path(raw);env->ReleaseStringUTFChars(jpath,raw);
+    std::call_once(backend,[]{llama_backend_init();});
+    auto start=Clock::now();
+    auto mp=llama_model_default_params();mp.n_gpu_layers=0;
+    std::unique_ptr<llama_model,decltype(&llama_model_free)> model(llama_model_load_from_file(path.c_str(),mp),llama_model_free);
+    if(!model||llama_model_has_encoder(model.get()))throw std::runtime_error("model load failed");
+    jint load=ms(start),a[6]={},b[6]={};
+    auto first=decode_with_model(model.get(),"Responde solo con el numero: 7 + 5",8,load,a);
+    auto second=decode_with_model(model.get(),"Responde solo con el numero: 8 + 6",8,0,b);
+    if(first.empty()||second.empty()||a[1]<1||b[1]<1)throw std::runtime_error("missing pair output");
+    // Destruction precedes publication, while gate is still owned.
+    model.reset();
+    jlong values[]={1,1,a[1],b[1],load,a[5],b[5]};
+    jlongArray out=env->NewLongArray(7);
+    if(out)env->SetLongArrayRegion(out,0,7,values);
+    return out;
+ }catch(const std::exception& e){
+    jclass cls=env->FindClass("java/lang/IllegalStateException");if(cls)env->ThrowNew(cls,e.what());return nullptr;
+ }catch(...){
+    jclass cls=env->FindClass("java/lang/IllegalStateException");if(cls)env->ThrowNew(cls,"pair probe failure");return nullptr;
+ }
+}
+
 EOF
 cat > app/src/main/java/co/wataboo/triade/standalone/NativeInference.java <<'EOF'
 package co.wataboo.triade.standalone;
@@ -178,6 +220,7 @@ final class NativeInference {
  private static final String SHA="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db";
  static {System.loadLibrary("triade_inference");}
  private static native byte[] generate(String path,byte[] prompt,int tokens,int[] stats);
+ private static native long[] pairProbeNative(String path);
  private static String hex(byte[] bytes){StringBuilder b=new StringBuilder();for(byte v:bytes)b.append(String.format(Locale.ROOT,"%02x",v&255));return b.toString();}
  private static String digest(File f)throws Exception{
   MessageDigest d=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(f)){byte[] b=new byte[131072];int n;while((n=in.read(b))!=-1)d.update(b,0,n);}return hex(d.digest());
@@ -197,6 +240,23 @@ final class NativeInference {
    Files.move(tmp.toPath(),target.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
    return target;
   }finally{tmp.delete();}
+ }
+ static long[] pairProbe(Context c)throws Exception{
+  // This method has no bridge action or production caller. A separate
+  // instrumentation APK supplies a verified, app-private fixture.
+  if((c.getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0)
+   throw new SecurityException("CI diagnostic only");
+  File f=model(c);
+  android.app.ActivityManager.MemoryInfo m=new android.app.ActivityManager.MemoryInfo();
+  c.getSystemService(android.app.ActivityManager.class).getMemoryInfo(m);
+  android.os.PowerManager p=c.getSystemService(android.os.PowerManager.class);
+  if(m.lowMemory||m.availMem<2560L*1048576||android.os.Build.VERSION.SDK_INT<29||
+     p.getCurrentThermalStatus()>1||p.isPowerSaveMode())
+   throw new IllegalStateException("pair resource limit");
+  long[] result=pairProbeNative(f.getAbsolutePath());
+  if(result==null||result.length!=7||result[0]!=1||result[1]!=1||result[2]<1||result[3]<1)
+   throw new IOException("pair evidence invalid");
+  return result;
  }
  static JSONObject run(Context c,String prompt,int max)throws Exception{
   long preparationStart=android.os.SystemClock.elapsedRealtime();
