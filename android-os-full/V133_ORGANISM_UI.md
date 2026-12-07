@@ -13,3 +13,6 @@ unchanged. No new permission, model cache or autonomous behavior.
 This branch derives from the Android-certified Blood observation baseline,
 not the currently failing paired-reuse experiment. Full UI Android compile
 and emulator regression pending; actual usability on tablet pending.
+
+## Evidence map
+Nine nodes, responsive 3x3 or 2-column layout, direct access to real modules. Fresh observed samples are distinct from historical evidence, unknown and blocked states. Creadora/Formadora show the same joint curriculum count, not two independent workers. Blood requires the scoped mutex snapshot; Cristal remains unknown without independent observation. Edges represent architecture only. Added deterministic projection tests. No new execution permission or data changes. Preserve earlier CI run; subsequent workflow queues behind it.

@@ -118,3 +118,30 @@ export function pendingAndroidPermissions(device, ledger) {
  if(ledger?.hardware?.backgroundRestricted===true)pending.push({id:'background',label:'Actividad en segundo plano',reason:'Android informa una restricción adicional. Revisa los ajustes de Tríade.',action:'appSettings'});
  return {pending,unknown};
 }
+
+
+// A node is an evidence summary, not a claim of concurrent neuron execution.
+export function organismNodes(device,ledger,now=Date.now()){
+ const v=residentView(device,now),health=healthSummary(device,ledger,now);
+ const node=(id,label,kind,description,page)=>({id,label,kind,description,page});
+ const visible=device.localAuthenticated===true;
+ const historical=(id,label,check,page)=>{
+  const c=health.checks.find(x=>x.id===check);
+  return node(id,label,!visible?'unknown':c?.level==='ok'?'historical':c?.level==='blocked'?'blocked':c?.level==='degraded'?'limited':'unknown',visible?c?.reason||'Sin evidencia':'Sesión no validada',page);
+ };
+ const e=device.checks?.bloodEngine;
+ const engine=v.heartbeat&&e?.scope==='shared_native_engine_instantaneous'&&e.reservation===false&&e.authorizesInference===false&&e.authorizesDownload===false&&e.retainsModelBetweenCalls===false&&Number.isFinite(e.sampleDurationMs)&&e.sampleDurationMs>=0&&e.sampleDurationMs<=5000&&Number.isFinite(e.sampleElapsedMs)&&e.sampleElapsedMs>=0;
+ const blood=engine&&['empty_at_sample','busy_unknown_model'].includes(e.state);
+ const formation=v.lessons>0;
+ return [
+  node('central','Central',v.observed?'observed':'unknown',v.observed?'Núcleo Rust · ciclo '+v.cycle:'Sin muestra nativa reciente','Misiones'),
+  node('creator','Creadora',formation?'historical':'unknown',formation?v.lessons+' lecciones conjuntas revisadas':'Sin formación residente confirmada','Formación'),
+  node('trainer','Formadora',formation?'historical':'unknown',formation?v.lessons+' lecciones conjuntas revisadas':'Sin formación residente confirmada','Formación'),
+  historical('hypothalamus','Hipotálamo','hypothalamus','Neuronas'),
+  historical('bodega','Bodega','semantic','Bodega'),
+  node('crystal','Cristal','unknown','Regulación integrada; sin observación independiente reciente','Neuronas'),
+  node('qualia','Qualia',v.qualia?'observed':'unknown',v.qualia?'8 indicadores del currículo observados':'Sin muestra verificada','Qualia'),
+  node('blood','Blood',blood?'observed':'unknown',blood?e.state==='empty_at_sample'?'Sin modelo cargado en la muestra':'Motor ocupado; modelo no identificado':'Sin muestra verificada','Modelos'),
+  node('pulse','Ω Pulso',v.heartbeat?'observed':v.running?'limited':'unknown',v.heartbeat?'Latido reciente del supervisor':v.running?'Sin latido reciente':'Supervisor detenido o sin sesión','Supervisor')
+ ];
+}

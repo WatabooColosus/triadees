@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {healthSummary,residentView} from './health-policy.mjs';
+import {healthSummary,residentView,organismNodes} from './health-policy.mjs';
 const now=1700000000000;
 const device={localAuthenticated:true,ram:2618,native:{thermal:0},running:true,checks:{timestamp:now-1000,scope:'resource_heartbeat_only'}};
 const ledger={checked_at_ms:now,sqlite:'ok',foreign_keys_ok:true,last:{status:'completed'},last_native:{status:'completed',evidence:JSON.stringify({trace_integrity:'verified',generated_tokens:32})},runner_connected:false,semantic_recall:false};
@@ -76,4 +76,21 @@ test('V132 resident physical observation does not imply Full OS or general learn
   const v=residentView(invalid,now);assert.equal(v.observed,false);assert.equal(v.lessons,null);assert.equal(v.qualia,null);
  }
  const missing=residentView({...d,checks:{...d.checks,rustCore:{resident:{...r,formationBacklog:{...r.formationBacklog,research:null}}}}},now);assert.equal(missing.qualia,null);
+});
+
+test('organism map separates current samples from historical evidence and does not simulate neural activity',()=>{
+ const r={scope:'resident_rust_observer_v132',scheduler:'existing_android_monitor',status:'OBSERVED',observed_at_ms:now-1000,cycle:6,interruptions:0,modelCalls:0,authorizesLearning:false,authorizesMissions:false,personalMemoryConnected:false,reviewedLessons:1,formationBacklog:{status:'OBSERVED',schema:1,authorizesLearning:false,research:0,vocabulary:0,conflicts:0,review:0,budget:0,staged:0,pendingAssessment:0,interrupted:0}};
+ const engine={scope:'shared_native_engine_instantaneous',state:'empty_at_sample',sampleElapsedMs:100,sampleDurationMs:1,retainsModelBetweenCalls:false,authorizesInference:false,authorizesDownload:false,reservation:false};
+ const d={...device,checks:{...device.checks,rustCore:{resident:r},bloodEngine:engine}};
+ const map=organismNodes(d,ledger,now),n=id=>map.find(x=>x.id===id);
+ assert.equal(map.length,9);assert.equal(new Set(map.map(x=>x.id)).size,9);
+ assert.equal(n('central').kind,'observed');assert.equal(n('pulse').kind,'observed');
+ assert.equal(n('creator').kind,'historical');assert.equal(n('trainer').kind,'historical');
+ assert.equal(n('qualia').kind,'observed');assert.equal(n('blood').kind,'observed');
+ assert.match(n('blood').description,/en la muestra/);assert.equal(n('crystal').kind,'unknown');
+ for(const invalid of [{...d,localAuthenticated:false},{...d,running:false},{...d,checks:{...d.checks,timestamp:now-100000}}]){
+  assert.ok(organismNodes(invalid,ledger,now).every(x=>x.kind!=='observed'));
+ }
+ const blocked=organismNodes({...d,checks:{...d.checks,bloodEngine:{...engine,authorizesInference:true}}},ledger,now);
+ assert.equal(blocked.find(x=>x.id==='blood').kind,'unknown');
 });
