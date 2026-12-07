@@ -233,6 +233,8 @@ class LearningPipeline:
         title: str | None = None,
         domain: str = "general",
         risk_level: str = "low",
+        *,
+        exact_qualia_source: bool = False,
     ) -> dict[str, Any]:
         normalized = " ".join(str(content).strip().split())
         if not normalized:
@@ -246,30 +248,61 @@ class LearningPipeline:
         if clean_risk not in RISK_RANK:
             raise ValueError(f"risk_level inválido: {clean_risk}")
 
-        # Evita que workers/Qualia creen el mismo aprendizaje en cada pulso.
-        with self._connect() as conn:
-            recent = conn.execute(
-                "SELECT * FROM learning_queue WHERE domain=? AND status NOT IN ('rejected','archived') ORDER BY id DESC LIMIT 200",
-                (domain.strip() or "general",),
-            ).fetchall()
-        normalized_words = set(normalized.lower().split())
-        for existing in recent:
-            other = " ".join(str(existing["content"] or "").strip().split())
-            other_words = set(other.lower().split())
-            union = normalized_words | other_words
-            similarity = (
-                len(normalized_words & other_words) / len(union) if union else 1.0
-            )
-            if normalized.lower() == other.lower() or similarity >= 0.92:
-                payload = self._decode(dict(existing))
-                payload["deduplicated"] = True
-                payload["novelty_score"] = round(1.0 - similarity, 4)
-                return payload
+        if exact_qualia_source:
+            if (
+                clean_source != "qualia_bus"
+                or not isinstance(source_ref, str)
+                or not source_ref.startswith("qualia:")
+                or not source_ref[7:].strip()
+                or len(source_ref) > 512
+            ):
+                raise ValueError("exact Qualia source reference required")
+        else:
+            # Evita que workers/Qualia creen el mismo aprendizaje en cada pulso.
+            with self._connect() as conn:
+                recent = conn.execute(
+                    "SELECT * FROM learning_queue WHERE domain=? AND status NOT IN ('rejected','archived') ORDER BY id DESC LIMIT 200",
+                    (domain.strip() or "general",),
+                ).fetchall()
+            normalized_words = set(normalized.lower().split())
+            for existing in recent:
+                other = " ".join(str(existing["content"] or "").strip().split())
+                other_words = set(other.lower().split())
+                union = normalized_words | other_words
+                similarity = (
+                    len(normalized_words & other_words) / len(union) if union else 1.0
+                )
+                if normalized.lower() == other.lower() or similarity >= 0.92:
+                    payload = self._decode(dict(existing))
+                    payload["deduplicated"] = True
+                    payload["novelty_score"] = round(1.0 - similarity, 4)
+                    return payload
 
         candidate_id = f"learn-{uuid4().hex[:16]}"
         clean_title = (title or normalized[:80]).strip()
         summary = normalized[:280]
         with self._connect() as conn:
+            if exact_qualia_source:
+                # Serialize exact reference lookup and insertion across writers.
+                conn.execute("BEGIN IMMEDIATE")
+                matches = conn.execute(
+                    """SELECT * FROM learning_queue
+                    WHERE source_type = ? AND source_ref = ? LIMIT 2""",
+                    (clean_source, source_ref),
+                ).fetchall()
+                if len(matches) > 1:
+                    raise ValueError("ambiguous historical Qualia source")
+                if matches:
+                    previous = matches[0]
+                    if (
+                        previous["content"] != content
+                        or previous["domain"] != (domain.strip() or "general")
+                        or previous["risk_level"] != clean_risk
+                    ):
+                        raise ValueError("conflicting Qualia source reuse")
+                    result = self._decode(dict(previous))
+                    result["deduplicated"] = True
+                    return result
             conn.execute(
                 """INSERT INTO learning_queue
                 (candidate_id, source_type, source_ref, title, content, normalized_summary,

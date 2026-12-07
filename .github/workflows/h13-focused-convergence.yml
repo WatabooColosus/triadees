@@ -1,0 +1,54 @@
+name: H13 focused convergence certification
+
+on:
+  push:
+    branches:
+      - experiment/h13-convergence-focused-certification
+      - experiment/h13-level8-spawn-recovery
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cognitive-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install repository test dependencies
+        run: python -m pip install -e '.[dev]'
+      - name: Run actual H13 and neighboring regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pytest -q -ra --junitxml="$RUNNER_TEMP/h13-regression.xml" -o addopts="" \
+            tests/test_h13_*.py \
+            tests/test_architecture_contract.py \
+            tests/test_qualia_bus.py \
+            tests/test_qualia_store.py \
+            tests/test_learning_pipeline.py \
+            tests/test_level8_closure_protocols.py
+      - name: Preserve test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h13-focused-regression
+          path: ${{ runner.temp }}/h13-regression.xml
+          if-no-files-found: error
+  style:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install ruff
+      - name: Check repository style without rewriting source
+        run: |
+          python -m ruff check .
+          python -m ruff format --check --diff .

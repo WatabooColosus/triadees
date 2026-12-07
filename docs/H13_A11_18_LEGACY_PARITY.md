@@ -1,0 +1,1 @@
+H13/A11.18: full suite 47928330497 failed the legacy mirror parity test for triade/learning/pipeline.py. Synchronize the exact source bytes only; no Colab service, deployment or external dependency enabled. Pending full verification. This legacy mirror is retained only until a separately reviewed removal eliminates its contract safely.

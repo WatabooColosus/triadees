@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
+from triade.db import sqlite3
 from triade.learning.pipeline import LearningPipeline
 
 from .continuity import ContinuityEngine
@@ -12,8 +14,10 @@ from .contracts import NeuronExperience, QualiaState
 from .fragmentation import FragmentationDetector
 from .introspection import IntrospectionReport, QualiaIntrospector
 from .meaning import MeaningEngine
+from .publication_journal import record_publication
 from .qualia_packet import (
     ContinuityChain,
+    EvidenceVector,
     FragmentationReport,
     MeaningScore,
     QualiaPacket,
@@ -85,6 +89,7 @@ class QualiaBus:
         parent_run_id: str = "",
         mission_context: str = "",
         ingest_learning: bool = True,
+        defer_learning: bool = False,
     ) -> QualiaPacket:
         """Publica una experiencia completa como QualiaPacket unificado.
 
@@ -96,53 +101,73 @@ class QualiaBus:
         5. Anchor continuity with QualiaPacket's own ID
         6. Return
         """
-        bundle = self.router.route(experience)
-        self.persist_bundle(bundle)
+        if defer_learning and not ingest_learning:
+            raise ValueError("deferred learning requires ingestion intent")
+        if not self.continuity.shares_database(self.store.db_path):
+            raise ValueError("Qualia and continuity must share a persistent database")
+        if self.store.db_path.resolve() != self.db_path.resolve():
+            raise ValueError("foreign Qualia store")
+        with self.store._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            chain = self.continuity.build_chain(
+                packet_id="",
+                run_id=experience.run_id,
+                parent_packet_id=parent_packet_id,
+                parent_run_id=parent_run_id,
+                _conn=conn,
+            )
+            bundle = self.router.route(experience)
+            self.store.persist_bundle(bundle, _conn=conn)
+            state = self.compute_state(experience.run_id, _conn=conn)
 
-        if ingest_learning:
+            meaning_score = self.meaning.score(
+                experience=experience,
+                state=state,
+                mission_context=mission_context,
+            )
+
+            recent: list[NeuronExperience | dict[str, Any]] = list(
+                self.store.list_experiences(
+                    run_id=experience.run_id, limit=50, _conn=conn
+                )
+            )
+            frag = self.fragmentation.detect(experiences=recent, state=state)
+
+            packet = build_qualia_packet(
+                run_id=experience.run_id,
+                experience=bundle.experience.to_dict(),
+                continuity=ContinuityChain(**chain),
+                meaning=MeaningScore(**meaning_score),
+                fragmentation=FragmentationReport(**frag),
+                confidence=experience.confidence,
+                evidence=EvidenceVector(sources=list(experience.evidence_refs)),
+                metadata={
+                    "signal": bundle.signal.to_dict(),
+                    "state": state.to_dict(),
+                    "central_packet": bundle.central_packet.to_dict(),
+                    "storage_packet": bundle.storage_packet.to_dict(),
+                },
+            )
+
+            self.continuity.anchor(
+                packet_id=packet.id,
+                run_id=experience.run_id,
+                chain_id=chain["chain_id"],
+                parent_packet_id=parent_packet_id,
+                parent_run_id=parent_run_id,
+                summary_hash=hashlib.sha256(
+                    experience.observation.encode()
+                ).hexdigest(),
+                _conn=conn,
+            )
+            if defer_learning:
+                record_publication(conn, packet, bundle.learning_candidate)
+
+        # LearningPipeline has independent transactions. Never ingest before
+        # the complete experience commits. A later ingestion failure does not
+        # undo a committed packet; recovery/outbox is a separate concern.
+        if ingest_learning and not defer_learning:
             self.route_to_learning(experience)
-
-        state = self.compute_state(experience.run_id)
-
-        chain = self.continuity.build_chain(
-            packet_id="",  # placeholder, real ID set after packet creation
-            parent_packet_id=parent_packet_id,
-            parent_run_id=parent_run_id,
-        )
-
-        meaning_score = self.meaning.score(
-            experience=experience,
-            state=state,
-            mission_context=mission_context,
-        )
-
-        recent: list[NeuronExperience | dict[str, Any]] = list(
-            self.store.list_experiences(run_id=experience.run_id, limit=50)
-        )
-        frag = self.fragmentation.detect(experiences=recent, state=state)
-
-        packet = build_qualia_packet(
-            run_id=experience.run_id,
-            experience=bundle.experience.to_dict(),
-            continuity=ContinuityChain(**chain),
-            meaning=MeaningScore(**meaning_score),
-            fragmentation=FragmentationReport(**frag),
-            confidence=experience.confidence,
-            metadata={
-                "signal": bundle.signal.to_dict(),
-                "state": state.to_dict(),
-                "central_packet": bundle.central_packet.to_dict(),
-                "storage_packet": bundle.storage_packet.to_dict(),
-            },
-        )
-
-        self.continuity.anchor(
-            packet_id=packet.id,
-            run_id=experience.run_id,
-            chain_id=chain["chain_id"],
-            parent_packet_id=parent_packet_id,
-            summary_hash=experience.observation[:60] if experience.observation else "",
-        )
 
         return packet
 
@@ -186,11 +211,13 @@ class QualiaBus:
         result.setdefault("qualia_evidence_refs", candidate.get("evidence_refs", []))
         return result
 
-    def compute_state(self, run_id: str) -> QualiaState:
-        signals = self.store.list_signals(run_id=run_id, limit=200)
-        experiences = self.store.list_experiences(run_id=run_id, limit=200)
+    def compute_state(
+        self, run_id: str, *, _conn: sqlite3.Connection | None = None
+    ) -> QualiaState:
+        signals = self.store.list_signals(run_id=run_id, limit=200, _conn=_conn)
+        experiences = self.store.list_experiences(run_id=run_id, limit=200, _conn=_conn)
         state = compute_qualia_state(run_id, signals=signals, experiences=experiences)
-        self.store.store_state(state)
+        self.store.store_state(state, _conn=_conn)
         return state
 
     def introspect(

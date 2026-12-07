@@ -41,13 +41,19 @@ def test_router_high_risk_sets_cautious_tone() -> None:
     assert signal.tone_hint == "cautious"
 
 
-def test_router_central_verified_when_high_confidence_low_risk() -> None:
-    exp = NeuronExperience(
-        run_id="run-vc", confidence=0.9, risk="low", extracted_pattern="patrón claro"
-    )
-    central = QualiaRouter().to_central_packet(exp)
-    assert central.status == "verified_context"
-    assert central.validation_need == "verified_context_allowed"
+def test_router_high_confidence_is_not_verification() -> None:
+    for refs in ([], ["unverified:reference"]):
+        exp = NeuronExperience(
+            run_id="run-vc",
+            confidence=0.9,
+            risk="low",
+            extracted_pattern="patrón claro",
+            evidence_refs=refs,
+        )
+        central = QualiaRouter().to_central_packet(exp)
+        assert central.status == "hypothesis"
+        assert central.validation_need == "verify_before_use"
+        assert central.evidence_refs == refs
 
 
 def test_router_central_hypothesis_when_medium_confidence() -> None:

@@ -21,11 +21,15 @@ from triade.runtime.task_artifacts import AtomicArtifactWriter
 from triade.runtime.task_leases import AutonomousTaskStore
 
 ROOT = Path(__file__).resolve().parents[1]
+# Avoid inheriting locks and threads from the long-running pytest/runtime parent.
+# Each supervisor and worker must import its own runtime state.
+PROCESS_CONTEXT = mp.get_context("spawn")
 
 
 def worker(root, supervisor_pid):
     root = Path(root)
     db = root / "recovery.db"
+    print(f"recovery worker {os.getpid()}: opening isolated queue", flush=True)
     store = AutonomousTaskStore(db)
     deadline = time.monotonic() + 25
     task = None
@@ -36,6 +40,10 @@ def worker(root, supervisor_pid):
             time.sleep(0.2)
     if task is None:
         raise RuntimeError("task not recovered")
+    print(
+        f"recovery worker {os.getpid()}: claimed attempt {task['attempt']}",
+        flush=True,
+    )
     owner = task["worker_id"]
     generation = task["lease_generation"]
     tid = task["task_id"]
@@ -46,6 +54,7 @@ def worker(root, supervisor_pid):
             "INSERT OR IGNORE INTO effects(effect_id, task_id, value) VALUES(?,?,?)",
             (task["idempotency_key"], tid, sum(task["payload"]["values"])),
         )
+    print(f"recovery worker {os.getpid()}: effect committed", flush=True)
     AtomicArtifactWriter.write_json(
         root / f"checkpoint-{task['attempt']}.json",
         {
@@ -57,6 +66,7 @@ def worker(root, supervisor_pid):
             "effect_id": task["idempotency_key"],
         },
     )
+    print(f"recovery worker {os.getpid()}: checkpoint published", flush=True)
     if task["attempt"] == 1:
         time.sleep(300)  # deliberate crash window, effect already persisted
     ref = root / "receipt.json"
@@ -77,9 +87,14 @@ def worker(root, supervisor_pid):
 
 def supervise(root):
     for attempt in range(2):
-        child = mp.Process(target=worker, args=(root, os.getpid()))
+        child = PROCESS_CONTEXT.Process(target=worker, args=(root, os.getpid()))
         child.start()
         child.join(45)
+        print(
+            f"recovery supervisor {os.getpid()}: child={child.pid} "
+            f"exitcode={child.exitcode}",
+            flush=True,
+        )
         if child.is_alive():
             child.terminate()
             child.join()
@@ -105,7 +120,7 @@ def run(root):
         idempotency_key="sum-recovery-47",
         max_attempts=3,
     )
-    supervisor = mp.Process(target=supervise, args=(str(root),))
+    supervisor = PROCESS_CONTEXT.Process(target=supervise, args=(str(root),))
     supervisor.start()
     deadline = time.monotonic() + 30
     marker = root / "checkpoint-1.json"
@@ -113,7 +128,11 @@ def run(root):
         while not marker.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
         if not marker.exists():
-            raise RuntimeError("worker never reached persisted checkpoint")
+            raise RuntimeError(
+                "worker never reached persisted checkpoint; "
+                f"supervisor_alive={supervisor.is_alive()}, "
+                f"exitcode={supervisor.exitcode}"
+            )
         first = json.loads(marker.read_text())
         before = store.get(task["task_id"])
         if first.get("supervisor_pid") != supervisor.pid:

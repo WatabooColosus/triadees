@@ -48,6 +48,7 @@ class MeaningScore:
     novelty: float = 0.0
     composite: float = 0.0
     rationale: str = ""
+    identity_alignment: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -56,6 +57,7 @@ class MeaningScore:
             "novelty": round(self.novelty, 4),
             "composite": round(self.composite, 4),
             "rationale": self.rationale,
+            "identity_alignment": round(self.identity_alignment, 4),
         }
 
 

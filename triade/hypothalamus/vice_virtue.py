@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from math import isfinite
 from typing import Any
 
 from triade.core.contracts import utc_now
@@ -267,40 +268,39 @@ class ViceVirtueState:
     # --- Temporal decay (configurable per dimension) ---
 
     def decay(self, seconds: float = 60.0, rate: float | None = None) -> None:
+        """Relax each independent dimension toward 0.5 without overshoot."""
+        if not isfinite(seconds) or seconds < 0:
+            raise ValueError("elapsed seconds must be finite and nonnegative")
         minutes = seconds / 60.0
-        if rate is not None:
-            for name in ALL_DIMENSIONS:
-                amount = rate * minutes
-                current = self._virtues.get(name, self._sins.get(name, 0.5))
-                if current > 0.5:
-                    new_val = _clamp(current - amount)
-                elif current < 0.5:
-                    new_val = _clamp(current + amount)
-                else:
-                    new_val = current
-                if name in self._virtues:
-                    self._virtues[name] = new_val
-                elif name in self._sins:
-                    self._sins[name] = new_val
-            return
+        updates: dict[str, float] = {}
         for name in ALL_DIMENSIONS:
-            rate = self._decay_rates.get(name, 0.01)
-            amount = rate * minutes
+            selected_rate = (
+                rate if rate is not None else self._decay_rates.get(name, 0.01)
+            )
+            if not isfinite(selected_rate) or selected_rate < 0:
+                raise ValueError("decay rate must be finite and nonnegative")
             current = self._virtues.get(name, self._sins.get(name, 0.5))
+            if not isfinite(current) or not 0.0 <= current <= 1.0:
+                raise ValueError("invalid vector dimension")
+            amount = min(abs(current - 0.5), selected_rate * minutes)
             if current > 0.5:
-                new_val = _clamp(current - amount)
+                updates[name] = max(0.5, current - amount)
             elif current < 0.5:
-                new_val = _clamp(current + amount)
+                updates[name] = min(0.5, current + amount)
             else:
-                new_val = current
+                updates[name] = current
+        # Validate every dimension before applying any change.
+        for name, value in updates.items():
             if name in self._virtues:
-                self._virtues[name] = new_val
+                self._virtues[name] = value
             elif name in self._sins:
-                self._sins[name] = new_val
+                self._sins[name] = value
 
     def set_decay_rate(self, dimension: str, rate: float) -> None:
         if dimension in ALL_DIMENSIONS:
-            self._decay_rates[dimension] = max(0.0, rate)
+            if not isfinite(rate) or rate < 0:
+                raise ValueError("decay rate must be finite and nonnegative")
+            self._decay_rates[dimension] = rate
 
     # --- Serialization (sins with sin names) ---
 
