@@ -1,0 +1,28 @@
+name: H13 pinned model identity host laboratory
+on:
+  push:
+    branches: [triade-h13-pinned-model-identity-lab]
+    paths:
+      - 'android-os-profiles/h13_pinned_model_file.hpp'
+      - 'android-os-profiles/ci/h13_pinned_model_probe.cpp'
+      - '.github/workflows/h13-pinned-model-identity.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify pinned descriptor and kernel exclusivity
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror -O2 android-os-profiles/ci/h13_pinned_model_probe.cpp -o "$RUNNER_TEMP/pinned-model"
+          "$RUNNER_TEMP/pinned-model" | tee evidence.txt
+          grep -Fx 'PINNED_MODEL_HOST_PASS rename_pinned=true busy_denied=true symlink_denied=true hardlink_denied=true empty_denied=true oversized_denied=true public_denied=true recovered=true sha_verified=false real_inference=false' evidence.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: h13-pinned-model-host-evidence
+          path: evidence.txt
