@@ -207,6 +207,17 @@ def qualia_context_for_memory(
         packets = store.list_central_packets(
             run_id=run_id, limit=limit, statuses={"hypothesis", "verified_context"}
         )
+        # Legacy confidence-only labels are not proof. Preserve the stored
+        # records for audit, but never expose them as verified to Central.
+        packets = [
+            {
+                **packet,
+                "original_status": packet.get("status"),
+                "status": "hypothesis",
+                "validation_need": "verify_before_use",
+            }
+            for packet in packets
+        ]
         signals = store.list_signals(run_id=run_id, limit=limit)
         return {
             "status": "ok" if latest_state or packets or signals else "empty",
