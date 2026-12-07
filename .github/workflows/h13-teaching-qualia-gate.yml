@@ -1,0 +1,27 @@
+name: H13 Qualia teaching hypothesis gate
+on:
+  push:
+    branches: [triade-h13-qualia-teaching-gate-lab]
+    paths:
+      - 'android-os-cognition/teaching_qualia_gate.py'
+      - 'android-os-cognition/teaching_receipt.py'
+      - 'tests/test_h13_teaching_qualia_gate.py'
+      - 'triade/qualia/**'
+      - '.github/workflows/h13-teaching-qualia-gate.yml'
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[dev]' ruff
+      - run: |
+          ruff check android-os-cognition/teaching_qualia_gate.py tests/test_h13_teaching_qualia_gate.py
+          ruff format --check android-os-cognition/teaching_qualia_gate.py tests/test_h13_teaching_qualia_gate.py
+          python -m pytest tests/test_h13_teaching_qualia_gate.py -v
+          echo 'QUALIA_TEACHING_GATE_PASS synthetic=true hypothesis_only=true persisted=false production=false'
