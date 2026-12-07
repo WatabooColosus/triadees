@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from statistics import mean
 from typing import Any
 
@@ -20,78 +21,64 @@ class Crystal:
         packet: Any,
         history: list[dict[str, Any]] | None = None,
         comparison_basis: dict[str, Any] | None = None,
+        *,
+        hypothalamus_signal: SignalPacket | None = None,
+        memory: MemoryPacket | None = None,
     ) -> CrystalPacket:
-        """Regula directamente desde un QualiaPacket (T-002)."""
-        signal = packet.signal
-        state = packet.state
-        meaning = packet.meaning
-        continuity = packet.continuity
-        fragmentation = packet.fragmentation
+        """Evaluate a candidate without treating Qualia features as PV-7."""
+        from triade.qualia.qualia_packet import QualiaPacket
 
-        from .contracts import MemoryPacket as _MP
-        from .contracts import SignalPacket as _SP
-
-        pv7_raw: dict[str, float] = {}
-        if signal:
-            pv7_raw = {
-                "intensity": float(signal.intensity or 0),
-                "valence": float(signal.valence or 0),
-                "urgency": float(signal.urgency or 0),
-                "curiosity": float(signal.curiosity or 0),
-                "risk": float(signal.risk or 0),
-                "confidence": float(signal.confidence or 0),
-            }
-        if state:
-            pv7_raw.setdefault("curiosity", float(getattr(state, "curiosity", 0) or 0))
-            pv7_raw.setdefault("novelty", float(getattr(state, "novelty", 0) or 0))
-
-        sig = _SP(
-            run_id=packet.run_id,
-            pv7=pv7_raw,
-            urgency="high"
-            if float(signal.urgency or 0) > 0.7
-            else "medium"
-            if float(signal.urgency or 0) > 0.4
-            else "low",
-            risk="high"
-            if float(signal.risk or 0) > 0.7
-            else "medium"
-            if float(signal.risk or 0) > 0.4
-            else "low",
-            intent=signal.signal_type if signal else "observe",
-            tone=signal.tone_hint if signal and hasattr(signal, "tone_hint") else "",
-        )
-
-        mem = _MP(
-            run_id=packet.run_id,
-            confidence=float(signal.confidence or 0.5) if signal else 0.5,
-        )
-
-        result = self.regulate(
-            sig, mem, history=history, comparison_basis=comparison_basis
-        )
-
-        if meaning and hasattr(meaning, "composite"):
-            result.ethics_vector["meaning_composite"] = float(meaning.composite)
-            if float(meaning.composite or 0) > 0.75:
-                result.regulation_notes.append(
-                    "Experiencia de alto significado detectada."
-                )
-        if continuity and hasattr(continuity, "depth") and continuity.depth > 0:
-            result.ethics_vector["chain_depth"] = continuity.depth
-            result.regulation_notes.append(
-                f"Cadena de continuidad profundidad={continuity.depth}."
-            )
-        if (
-            fragmentation
-            and hasattr(fragmentation, "drift_detected")
-            and fragmentation.drift_detected
+        if not isinstance(packet, QualiaPacket):
+            raise ValueError("original QualiaPacket required")
+        if not packet.run_id or not packet.evidence.sources:
+            raise ValueError("experience evidence required")
+        if any(not isinstance(ref, str) or not ref.strip() for ref in packet.evidence.sources):
+            raise ValueError("invalid evidence reference")
+        if packet.fragmentation.drift_detected or packet.fragmentation.contradictions:
+            raise ValueError("contradictory or fragmented experience")
+        if packet.evidence.contradictions_found:
+            raise ValueError("contradictory evidence")
+        for key, fields in (
+            ("signal", ("intensity", "valence", "urgency", "curiosity", "risk", "confidence")),
+            ("state", ("curiosity", "confidence", "risk", "urgency", "coherence", "novelty")),
         ):
-            result.regulation_notes.append(
-                "Fragmentación detectada: coherencia reducida."
-            )
-
+            data = packet.metadata.get(key)
+            if not isinstance(data, dict) or data.get("run_id") != packet.run_id:
+                raise ValueError("missing or foreign Qualia metadata")
+            if any(not self._bounded_unit(data.get(field)) for field in fields):
+                raise ValueError("invalid Qualia metadata")
+        if hypothalamus_signal is None or memory is None:
+            raise ValueError("explicit Hypothalamus and Bodega packets required")
+        if hypothalamus_signal.run_id != packet.run_id or memory.run_id != packet.run_id:
+            raise ValueError("foreign run")
+        axes = {
+            "humildad", "generosidad", "respeto", "paciencia",
+            "templanza", "caridad", "diligencia",
+        }
+        if set(hypothalamus_signal.pv7) != axes or any(
+            not self._bounded_unit(value) for value in hypothalamus_signal.pv7.values()
+        ):
+            raise ValueError("invalid PV-7")
+        if not self._bounded_unit(memory.confidence):
+            raise ValueError("invalid memory confidence")
+        if hypothalamus_signal.risk not in {"low", "medium", "high", "critical"}:
+            raise ValueError("invalid risk")
+        if hypothalamus_signal.urgency not in {"low", "medium", "high"}:
+            raise ValueError("invalid urgency")
+        result = self.regulate(
+            hypothalamus_signal, memory, history=history, comparison_basis=comparison_basis
+        )
+        result.regulation_notes.append("Qualia candidate only; evidence not independently verified.")
         return result
+
+    @staticmethod
+    def _bounded_unit(value: Any) -> bool:
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and isfinite(value)
+            and 0.0 <= value <= 1.0
+        )
 
     def regulate(
         self,

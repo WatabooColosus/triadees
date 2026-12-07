@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from .introspection import IntrospectionReport, QualiaIntrospector
 from .meaning import MeaningEngine
 from .qualia_packet import (
     ContinuityChain,
+    EvidenceVector,
     FragmentationReport,
     MeaningScore,
     QualiaPacket,
@@ -96,6 +98,12 @@ class QualiaBus:
         5. Anchor continuity with QualiaPacket's own ID
         6. Return
         """
+        chain = self.continuity.build_chain(
+            packet_id="",
+            run_id=experience.run_id,
+            parent_packet_id=parent_packet_id,
+            parent_run_id=parent_run_id,
+        )
         bundle = self.router.route(experience)
         self.persist_bundle(bundle)
 
@@ -103,12 +111,6 @@ class QualiaBus:
             self.route_to_learning(experience)
 
         state = self.compute_state(experience.run_id)
-
-        chain = self.continuity.build_chain(
-            packet_id="",  # placeholder, real ID set after packet creation
-            parent_packet_id=parent_packet_id,
-            parent_run_id=parent_run_id,
-        )
 
         meaning_score = self.meaning.score(
             experience=experience,
@@ -128,6 +130,7 @@ class QualiaBus:
             meaning=MeaningScore(**meaning_score),
             fragmentation=FragmentationReport(**frag),
             confidence=experience.confidence,
+            evidence=EvidenceVector(sources=list(experience.evidence_refs)),
             metadata={
                 "signal": bundle.signal.to_dict(),
                 "state": state.to_dict(),
@@ -141,7 +144,8 @@ class QualiaBus:
             run_id=experience.run_id,
             chain_id=chain["chain_id"],
             parent_packet_id=parent_packet_id,
-            summary_hash=experience.observation[:60] if experience.observation else "",
+            parent_run_id=parent_run_id,
+            summary_hash=hashlib.sha256(experience.observation.encode()).hexdigest(),
         )
 
         return packet
