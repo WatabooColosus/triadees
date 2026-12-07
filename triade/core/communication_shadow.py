@@ -100,10 +100,10 @@ def build_shadow(
     ):
         status = "safety_review"
         suffix = ""
+    elif status != "candidate_profile":
+        suffix = ""
     elif Central._declared_output_schema(request) is not None:
         status = "structured_contract_preserved"
-        suffix = ""
-    elif status != "candidate_profile":
         suffix = ""
     baseline = Central._build_prompt(
         identity,

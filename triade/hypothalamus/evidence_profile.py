@@ -87,7 +87,7 @@ def propose_evidence_profile(
     raw_input = profile["input_hints"]
     raw_output = profile["output_hints"]
     if not isinstance(raw_input, list) or not isinstance(raw_output, list):
-        raise ValueError("invalid prompt profile")
+        raise TypeError("invalid prompt profile")
     input_hints = list(raw_input)
     output_hints = list(raw_output)
     if profile["status"] == "candidate_profile":

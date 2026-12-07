@@ -117,3 +117,49 @@ def test_tamper_rejected():
     draft["candidate_prompt"] += " altered"
     with pytest.raises(ValueError, match="integrity"):
         verify_shadow(draft, expected=expected)
+
+
+def _declare_schema(args):
+    args["request"].context["declared_output_schema"] = {
+        "type": "object",
+        "properties": {"answer": {"type": "string"}},
+        "required": ["answer"],
+        "additionalProperties": False,
+    }
+
+
+def test_structured_output_preserves_baseline():
+    args = case()
+    _declare_schema(args)
+    draft = build_shadow(**args)
+    assert draft["status"] == "structured_contract_preserved"
+    assert draft["candidate_system"] == draft["baseline_system"]
+    assert draft["candidate_prompt"] == draft["baseline_prompt"]
+
+
+def test_structured_output_does_not_override_resource_review():
+    args = case()
+    _declare_schema(args)
+    args["profile"].update(
+        status="resource_review", input_hints=[], output_hints=[]
+    )
+    draft = build_shadow(**args)
+    assert draft["status"] == "resource_review"
+    assert draft["candidate_system"] == draft["baseline_system"]
+
+
+def test_human_approval_precedes_structured_output():
+    args = case()
+    _declare_schema(args)
+    args["safety"].human_approval_required = True
+    draft = build_shadow(**args)
+    assert draft["status"] == "safety_review"
+    assert draft["candidate_system"] == draft["baseline_system"]
+
+
+def test_critical_signal_precedes_approved_safety():
+    args = case()
+    args["signals"].risk = "critical"
+    draft = build_shadow(**args)
+    assert draft["status"] == "safety_review"
+    assert draft["candidate_system"] == draft["baseline_system"]
