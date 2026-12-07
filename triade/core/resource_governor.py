@@ -271,6 +271,8 @@ def _build_decision(
         "full_local_guarded",
         "execute_missions",
     )
+    # Provider availability is not permission to start a model workload.
+    can_run_embeddings = can_embed and can_workers
     can_write = effective_mode in (
         "balanced_background",
         "full_local",
@@ -319,7 +321,7 @@ def _build_decision(
         allowed_actions.append("run_build")
     if can_safe_shell:
         allowed_actions.append("run_safe_shell")
-    if can_embed:
+    if can_run_embeddings:
         allowed_actions.append("semantic_embedding")
     else:
         blocked.append("semantic_embedding")
@@ -353,6 +355,8 @@ def _build_decision(
         "effective_mode": effective_mode,
         "reason": "; ".join(filter(None, reasons)),
         "can_run_ollama": can_reason,
+        "embedding_provider_available": can_embed,
+        "can_run_embeddings": can_run_embeddings,
         "can_run_workers": can_workers,
         "can_nourish_neurons": can_nourish,
         "can_evaluate_learning": can_evaluate,
