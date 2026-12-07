@@ -143,7 +143,7 @@ class QualiaStore:
     def store_experience(
         self, exp: NeuronExperience, *, _conn: sqlite3.Connection | None = None
     ) -> str:
-        with (nullcontext(_conn) if _conn is not None else self._connect()) as conn:
+        with nullcontext(_conn) if _conn is not None else self._connect() as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO qualia_experiences
                 (id, run_id, neuron_id, neuron_type, mission, source, source_type, observation,
@@ -174,7 +174,7 @@ class QualiaStore:
     def store_signal(
         self, signal: QualiaSignal, *, _conn: sqlite3.Connection | None = None
     ) -> str:
-        with (nullcontext(_conn) if _conn is not None else self._connect()) as conn:
+        with nullcontext(_conn) if _conn is not None else self._connect() as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO qualia_signals
                 (id, run_id, experience_id, signal_type, intensity, valence, urgency, curiosity, risk,
@@ -201,7 +201,7 @@ class QualiaStore:
     def store_central_packet(
         self, packet: CentralKnowledgePacket, *, _conn: sqlite3.Connection | None = None
     ) -> str:
-        with (nullcontext(_conn) if _conn is not None else self._connect()) as conn:
+        with nullcontext(_conn) if _conn is not None else self._connect() as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO qualia_central_packets
                 (id, run_id, experience_id, claim, hypothesis, decision_hint, validation_need,
@@ -227,7 +227,7 @@ class QualiaStore:
     def store_storage_packet(
         self, packet: StorageMemoryPacket, *, _conn: sqlite3.Connection | None = None
     ) -> str:
-        with (nullcontext(_conn) if _conn is not None else self._connect()) as conn:
+        with nullcontext(_conn) if _conn is not None else self._connect() as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO qualia_storage_packets
                 (id, run_id, experience_id, memory_type, category, subcategory, content, source,
@@ -251,8 +251,10 @@ class QualiaStore:
             )
         return packet.id
 
-    def store_state(self, state: QualiaState) -> int:
-        with self._connect() as conn:
+    def store_state(
+        self, state: QualiaState, *, _conn: sqlite3.Connection | None = None
+    ) -> int:
+        with nullcontext(_conn) if _conn is not None else self._connect() as conn:
             cur = conn.execute(
                 """INSERT INTO qualia_states
                 (run_id, curiosity, confidence, risk, urgency, coherence, novelty, usefulness,
@@ -275,20 +277,29 @@ class QualiaStore:
             )
             return int(cur.lastrowid or -1)
 
-    def persist_bundle(self, bundle: Any) -> dict[str, Any]:
+    def persist_bundle(
+        self, bundle: Any, *, _conn: sqlite3.Connection | None = None
+    ) -> dict[str, Any]:
         experience = bundle.experience
         parts = (bundle.signal, bundle.central_packet, bundle.storage_packet)
-        if not experience.id or not experience.run_id or any(
-            not part.id
-            or part.run_id != experience.run_id
-            or part.experience_id != experience.id
-            for part in parts
+        if (
+            not experience.id
+            or not experience.run_id
+            or any(
+                not part.id
+                or part.run_id != experience.run_id
+                or part.experience_id != experience.id
+                for part in parts
+            )
         ):
             raise ValueError("inconsistent Qualia bundle identity")
         # The four writes use one owned connection. Borrowed connections
         # must not enter ClosingConnection's committing/closing context.
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with nullcontext(_conn) if _conn is not None else self._connect() as conn:
+            if _conn is None:
+                conn.execute("BEGIN IMMEDIATE")
+            elif not conn.in_transaction:
+                raise ValueError("owned transaction required")
             for query, item in (
                 (
                     "SELECT run_id FROM qualia_experiences WHERE id = ?",
@@ -319,12 +330,17 @@ class QualiaStore:
         }
 
     def list_experiences(
-        self, run_id: str | None = None, limit: int = 50
+        self,
+        run_id: str | None = None,
+        limit: int = 50,
+        *,
+        _conn: sqlite3.Connection | None = None,
     ) -> list[dict[str, Any]]:
         return self._list(
             "qualia_experiences",
             run_id,
             limit,
+            _conn=_conn,
             json_fields={
                 "emotional_signal_json": "emotional_signal",
                 "evidence_refs_json": "evidence_refs",
@@ -332,9 +348,13 @@ class QualiaStore:
         )
 
     def list_signals(
-        self, run_id: str | None = None, limit: int = 50
+        self,
+        run_id: str | None = None,
+        limit: int = 50,
+        *,
+        _conn: sqlite3.Connection | None = None,
     ) -> list[dict[str, Any]]:
-        return self._list("qualia_signals", run_id, limit)
+        return self._list("qualia_signals", run_id, limit, _conn=_conn)
 
     def list_central_packets(
         self,
@@ -429,8 +449,10 @@ class QualiaStore:
         run_id: str | None,
         limit: int,
         json_fields: dict[str, str] | None = None,
+        *,
+        _conn: sqlite3.Connection | None = None,
     ) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with nullcontext(_conn) if _conn is not None else self._connect() as conn:
             if run_id:
                 rows = conn.execute(
                     f"SELECT * FROM {table} WHERE run_id = ? ORDER BY rowid DESC LIMIT ?",

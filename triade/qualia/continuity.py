@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,12 @@ class ContinuityEngine:
                     "CREATE INDEX IF NOT EXISTS idx_experience_chain "
                     "ON experience_continuity(chain_id, depth)"
                 )
+
+    def shares_database(self, db_path: Path) -> bool:
+        return (
+            self._db_path is not None
+            and Path(self._db_path).resolve() == db_path.resolve()
+        )
 
     def _find_anchor(
         self, packet_id: str, conn: sqlite3.Connection | None = None
@@ -109,12 +116,20 @@ class ContinuityEngine:
         parent_packet_id: str = "",
         parent_run_id: str = "",
         summary_hash: str = "",
+        _conn: sqlite3.Connection | None = None,
     ) -> ExperienceAnchor:
         if not packet_id or not run_id or not chain_id:
             raise ValueError("anchor identity required")
+        if _conn is not None and not self._db_path:
+            raise ValueError("persistent continuity required")
         if self._db_path:
-            with sqlite3.connect(self._db_path) as conn:
-                conn.execute("BEGIN IMMEDIATE")
+            with nullcontext(_conn) if _conn is not None else sqlite3.connect(
+                self._db_path
+            ) as conn:
+                if _conn is None:
+                    conn.execute("BEGIN IMMEDIATE")
+                elif not conn.in_transaction:
+                    raise ValueError("owned transaction required")
                 result = self._make_anchor(
                     packet_id,
                     run_id,
@@ -194,10 +209,11 @@ class ContinuityEngine:
         parent_run_id: str = "",
         run_id: str = "",
         hops: list[str] | None = None,
+        _conn: sqlite3.Connection | None = None,
     ) -> dict[str, Any]:
         if parent_packet_id and not run_id:
             raise ValueError("child run required")
-        parent = self._parent(packet_id, parent_packet_id, parent_run_id)
+        parent = self._parent(packet_id, parent_packet_id, parent_run_id, _conn)
         hop_list = list(hops or [])
         if parent:
             hop_list.append(parent.packet_id)
