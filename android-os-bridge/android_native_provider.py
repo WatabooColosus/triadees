@@ -6,6 +6,7 @@ The caller owns lifecycle. Android laboratory supplies a JNI transport.
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -16,6 +17,9 @@ from .model_provider import ModelProvider
 
 MODEL = "qwen2.5:0.5b"
 PROVIDER = "llama.cpp-android-jni"
+EMBEDDING_MODEL = "nomic-embed-text-v2-moe"
+EMBEDDING_SHA = "b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22"
+EMBEDDING_DIM = 768
 MODEL_SHA = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
 
 
@@ -43,11 +47,11 @@ class NativeEmbeddingResult:
     model: str
     embeddings: list[list[float]] = field(default_factory=list)
     provider: str = PROVIDER
-    error: str = "native embeddings not implemented"
+    error: str | None = "native embeddings not implemented"
 
     @property
     def dimensions(self):
-        return 0
+        return len(self.embeddings[0]) if self.ok and self.embeddings else 0
 
     def to_dict(self, include_vectors=False):
         result = asdict(self)
@@ -60,10 +64,19 @@ class NativeEmbeddingResult:
 class AndroidNativeProvider(ModelProvider):
     provider = PROVIDER
 
-    def __init__(self, transport: Callable[[str, str, int], str]):
+    def __init__(
+        self,
+        transport: Callable[[str, str, int], str],
+        *,
+        embedding_transport: Callable[[str, str], str] | None = None,
+    ):
         if not callable(transport):
             raise TypeError("native transport required")
+        if embedding_transport is not None and not callable(embedding_transport):
+            raise TypeError("native embedding transport must be callable")
         self._transport = transport
+        self._embedding_transport = embedding_transport
+        self._embedding_observed = False
         self._lock = Lock()
         self._observed = False
 
@@ -73,7 +86,8 @@ class AndroidNativeProvider(ModelProvider):
             "provider": self.provider,
             "model": MODEL,
             "native_generation_observed": self._observed,
-            "embeddings_supported": False,
+            "embeddings_supported": self._embedding_transport is not None,
+            "native_embedding_observed": self._embedding_observed,
             "peft_supported": False,
             "structured_output_supported": False,
             "network_required": False,
@@ -177,5 +191,63 @@ class AndroidNativeProvider(ModelProvider):
         finally:
             self._lock.release()
 
-    def embed(self, model, input_text, truncate=True, dimensions=None):
-        return NativeEmbeddingResult(False, model)
+    def embed(self, model, input_text, truncate=True, dimensions=None, *, role=None):
+        """Opt-in semantic transport; never guess query vs document or truncate."""
+
+        def fail(reason):
+            return NativeEmbeddingResult(False, model, error=reason)
+
+        if self._embedding_transport is None:
+            return fail("native embeddings not implemented")
+        if model != EMBEDDING_MODEL or role not in ("query", "document"):
+            return fail("explicit embedding model and role required")
+        if dimensions is not None and (
+            type(dimensions) is not int or dimensions != EMBEDDING_DIM
+        ):
+            return fail("unsupported embedding dimensions")
+        if type(truncate) is not bool:
+            return fail("invalid truncation option")
+        texts = [input_text] if isinstance(input_text, str) else input_text
+        if not isinstance(texts, list) or not 1 <= len(texts) <= 8:
+            return fail("invalid embedding batch")
+        if any(
+            not isinstance(value, str)
+            or not value.strip()
+            or "\x00" in value
+            or len(value.encode("utf-8", errors="replace")) > 512
+            for value in texts
+        ):
+            return fail("invalid embedding input")
+        if not self._lock.acquire(blocking=False):
+            return fail("native model busy")
+        try:
+            vectors = []
+            for value in texts:
+                raw = self._embedding_transport(role, value)
+                if not isinstance(raw, str) or len(raw.encode("utf-8")) > 65536:
+                    return fail("invalid embedding result size")
+                result = json.loads(raw)
+                if (
+                    not isinstance(result, dict)
+                    or result.get("status") != "PASS"
+                    or result.get("model_sha256") != EMBEDDING_SHA
+                ):
+                    return fail("native embedding identity not verified")
+                vector = result.get("vector")
+                if (
+                    not isinstance(vector, list)
+                    or len(vector) != EMBEDDING_DIM
+                    or any(
+                        type(x) not in (int, float) or not math.isfinite(x)
+                        for x in vector
+                    )
+                    or abs(math.hypot(*vector) - 1.0) > 0.001
+                ):
+                    return fail("invalid normalized embedding")
+                vectors.append([float(x) for x in vector])
+            self._embedding_observed = True
+            return NativeEmbeddingResult(True, model, vectors, error=None)
+        except Exception as exc:  # noqa: BLE001 - foreign JNI boundary, fail closed
+            return fail("native embedding transport failure: " + type(exc).__name__)
+        finally:
+            self._lock.release()
