@@ -58,6 +58,7 @@ def test_evidence_does_not_promote_identity():
             == "blocked"
         )
 
+
 def test_learning_route_from_hypothalamus():
     result = learning_route(
         run_id="r", need="learn a skill", evidence_refs=["r:1"], reuse_capability=False
@@ -89,4 +90,3 @@ def test_learning_route_without_evidence():
     assert result["status"] == "needs_evidence"
     assert result["steps"] == []
     assert result["execution_authorized"] is False
-
