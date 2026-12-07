@@ -22,4 +22,12 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Verify isolated storage and scoring
         working-directory: android-os-cognition
-        run: python -m unittest -v test_pv16_ontology_candidate test_pv16_language_candidate test_pv16_learning_ledger
+        run: python -m unittest -v test_pv16_ontology_candidate test_pv16_language_candidate test_pv16_learning_ledger test_pv16_metabolic_benchmark
+      - name: Measure bounded host operations
+        working-directory: android-os-cognition
+        run: python pv16_metabolic_benchmark.py | tee pv16-host-costs.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv16-host-costs-${{ matrix.python }}
+          path: android-os-cognition/pv16-host-costs.json
+          if-no-files-found: error
