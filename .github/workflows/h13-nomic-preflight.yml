@@ -1,0 +1,133 @@
+name: H13 Nomic preflight denial contract
+on:
+  push:
+    branches: [triade-h13-nomic-preflight-lab]
+    paths: ['.github/workflows/h13-nomic-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e6eff4d7f120c984ef492999ee7acfa7583304f8
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile exact NomicProbe with controlled host-only Android boundary doubles
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d)"
+          export FIXTURE_ROOT="$root"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          root = Path(os.environ["FIXTURE_ROOT"])
+          sources = {
+          "android/app/ActivityManager.java": """
+          package android.app;
+          public class ActivityManager {
+            public static class MemoryInfo { public boolean lowMemory; public long availMem; }
+            public boolean low=false; public long ram=4096L*1048576; public int calls=0;
+            public void getMemoryInfo(MemoryInfo m){calls++;m.lowMemory=low;m.availMem=ram;}
+          }""",
+          "android/os/PowerManager.java": """
+          package android.os;
+          public class PowerManager {public int thermal=0;public int getCurrentThermalStatus(){return thermal;}}
+          """,
+          "android/os/Build.java": """
+          package android.os;
+          public class Build {public static class VERSION {public static int SDK_INT=36;}}
+          """,
+          "android/os/SystemClock.java": """
+          package android.os;
+          public class SystemClock {public static long elapsedRealtime(){return 0;}}
+          """,
+          "android/content/Context.java": """
+          package android.content;
+          public class Context {
+            public android.app.ActivityManager memory=new android.app.ActivityManager();
+            public android.os.PowerManager power=new android.os.PowerManager();
+            public <T> T getSystemService(Class<T> type){
+              return type==android.app.ActivityManager.class?type.cast(memory):type.cast(power);
+            }
+          }""",
+          "org/json/JSONObject.java": """
+          package org.json;
+          public class JSONObject {public JSONObject put(String k,Object v){return this;}}
+          """,
+          "org/json/JSONArray.java": """
+          package org.json;
+          public class JSONArray {public JSONArray put(Object v){return this;}}
+          """,
+          "co/wataboo/triade/standalone/VerifiedModelStore.java": """
+          package co.wataboo.triade.standalone;
+          import android.content.Context;
+          import java.io.File;
+          final class VerifiedModelStore {
+            enum Model { NOMIC }
+            static int calls=0;
+            static boolean pressureAfterPrepare=false;
+            static File acquire(Context c,Model m){
+              calls++;if(pressureAfterPrepare)c.memory.low=true;
+              return new File("/fixture/nomic-v2.gguf");
+            }
+          }""",
+          "co/wataboo/triade/standalone/NativeInference.java": """
+          package co.wataboo.triade.standalone;
+          final class NativeInference {
+            static int calls=0;
+            static float[] embedNomic(String path,byte[] data){
+              calls++;float[] v=new float[768];v[0]=1;return v;
+            }
+          }""",
+          "co/wataboo/triade/standalone/PreflightTest.java": """
+          package co.wataboo.triade.standalone;
+          import android.content.Context;
+          public class PreflightTest {
+            interface Op {void run()throws Exception;}
+            static void denied(Op op,int store,int nativeCalls)throws Exception{
+              try {op.run();throw new AssertionError("unexpected admission");}
+              catch(IllegalStateException expected){}
+              if(VerifiedModelStore.calls!=store||NativeInference.calls!=nativeCalls)
+                throw new AssertionError("unexpected preparation or inference");
+            }
+            public static void main(String[] args)throws Exception{
+              Context c=new Context();c.memory.low=true;
+              denied(()->NomicProbe.vector(c,"query","prueba"),0,0);
+              denied(()->NomicProbe.run(c),0,0);
+              c.memory.low=false;c.memory.ram=1024L*1048576;
+              denied(()->NomicProbe.vector(c,"query","prueba"),0,0);
+              c.memory.ram=4096L*1048576;c.power.thermal=3;
+              denied(()->NomicProbe.vector(c,"query","prueba"),0,0);
+              c.power=null;
+              denied(()->NomicProbe.vector(c,"query","prueba"),0,0);
+              c.power=new android.os.PowerManager();
+              VerifiedModelStore.pressureAfterPrepare=true;
+              denied(()->NomicProbe.vector(c,"query","prueba"),1,0);
+              VerifiedModelStore.pressureAfterPrepare=false;c.memory.low=false;
+              NomicProbe.vector(c,"query","prueba");
+              if(VerifiedModelStore.calls!=2||NativeInference.calls!=1)
+                throw new AssertionError("healthy route not exercised");
+              System.out.println("NOMIC_PREFLIGHT_HOST_PASS denied_before_prepare=5 denied_after_prepare=1 healthy=1 real_android=false real_inference=false");
+            }
+          }"""
+          }
+          for name, source in sources.items():
+              path = root / name
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_text(source)
+          PY
+          cp android-os-profiles/NomicProbe.java "$root/co/wataboo/triade/standalone/"
+          javac -d "$root/classes" $(find "$root" -name '*.java')
+          java -cp "$root/classes" co.wataboo.triade.standalone.PreflightTest | tee preflight.txt
+          grep -Fx 'NOMIC_PREFLIGHT_HOST_PASS denied_before_prepare=5 denied_after_prepare=1 healthy=1 real_android=false real_inference=false' preflight.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: h13-nomic-preflight-host
+          path: preflight.txt
