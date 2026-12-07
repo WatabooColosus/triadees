@@ -1,0 +1,25 @@
+name: PV16 learning continuity
+on:
+  push:
+    branches: [experiment/pv16-learning-continuity]
+    paths:
+      - 'android-os-cognition/*pv16*'
+      - '.github/workflows/pv16-learning-continuity.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  continuity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        python: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify isolated storage and scoring
+        working-directory: android-os-cognition
+        run: python -m unittest -v test_pv16_ontology_candidate test_pv16_language_candidate test_pv16_learning_ledger
