@@ -152,7 +152,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: integrated-nomic-ci-only
+          name: h13-jni-lease-ci-only
           path: dist
       - uses: android-actions/setup-android@v4
         with:
