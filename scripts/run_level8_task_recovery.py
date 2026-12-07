@@ -21,6 +21,9 @@ from triade.runtime.task_artifacts import AtomicArtifactWriter
 from triade.runtime.task_leases import AutonomousTaskStore
 
 ROOT = Path(__file__).resolve().parents[1]
+# Avoid inheriting locks and threads from the long-running pytest/runtime parent.
+# Each supervisor and worker must import its own runtime state.
+PROCESS_CONTEXT = mp.get_context("spawn")
 
 
 def worker(root, supervisor_pid):
@@ -84,7 +87,7 @@ def worker(root, supervisor_pid):
 
 def supervise(root):
     for attempt in range(2):
-        child = mp.Process(target=worker, args=(root, os.getpid()))
+        child = PROCESS_CONTEXT.Process(target=worker, args=(root, os.getpid()))
         child.start()
         child.join(45)
         print(
@@ -117,7 +120,7 @@ def run(root):
         idempotency_key="sum-recovery-47",
         max_attempts=3,
     )
-    supervisor = mp.Process(target=supervise, args=(str(root),))
+    supervisor = PROCESS_CONTEXT.Process(target=supervise, args=(str(root),))
     supervisor.start()
     deadline = time.monotonic() + 30
     marker = root / "checkpoint-1.json"

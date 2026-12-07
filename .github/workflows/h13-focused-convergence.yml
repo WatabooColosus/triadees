@@ -29,7 +29,8 @@ jobs:
             tests/test_architecture_contract.py \
             tests/test_qualia_bus.py \
             tests/test_qualia_store.py \
-            tests/test_learning_pipeline.py
+            tests/test_learning_pipeline.py \
+            tests/test_level8_closure_protocols.py
       - name: Preserve test evidence
         if: always()
         uses: actions/upload-artifact@v4
