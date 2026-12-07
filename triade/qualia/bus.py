@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from triade.db import sqlite3
-from triade.learning.pipeline import LearningPipeline
 
 from .continuity import ContinuityEngine
 from .contracts import NeuronExperience, QualiaState
@@ -28,6 +27,9 @@ from .router import QualiaBundle, QualiaRouter
 from .state import compute_qualia_state
 from .store import QualiaStore
 
+if TYPE_CHECKING:
+    from triade.learning.pipeline import LearningPipeline
+
 
 class QualiaBus:
     def __init__(
@@ -40,11 +42,16 @@ class QualiaBus:
         continuity: ContinuityEngine | None = None,
         meaning: MeaningEngine | None = None,
         fragmentation: FragmentationDetector | None = None,
+        *,
+        allow_default_learning_pipeline: bool = True,
     ) -> None:
+        if type(allow_default_learning_pipeline) is not bool:
+            raise TypeError("explicit learning backend policy required")
         self.db_path = Path(db_path)
         self.store = store or QualiaStore(db_path=self.db_path)
         self.router = router or QualiaRouter()
         self.learning_pipeline = learning_pipeline
+        self.allow_default_learning_pipeline = allow_default_learning_pipeline
         self.introspector = introspector or QualiaIntrospector()
         self.continuity = continuity or ContinuityEngine(db_path=db_path)
         self.meaning = meaning or MeaningEngine()
@@ -54,6 +61,8 @@ class QualiaBus:
         self, experience: NeuronExperience, *, ingest_learning: bool = True
     ) -> dict[str, Any]:
         bundle = self.router.route(experience)
+        if ingest_learning and bundle.learning_candidate:
+            self._require_learning_backend()
         persisted = self.persist_bundle(bundle)
         learning_result = (
             self.route_to_learning(experience) if ingest_learning else None
@@ -117,6 +126,8 @@ class QualiaBus:
                 _conn=conn,
             )
             bundle = self.router.route(experience)
+            if ingest_learning and not defer_learning and bundle.learning_candidate:
+                self._require_learning_backend()
             self.store.persist_bundle(bundle, _conn=conn)
             state = self.compute_state(experience.run_id, _conn=conn)
 
@@ -190,12 +201,22 @@ class QualiaBus:
     def route_to_storage(self, experience: NeuronExperience) -> dict[str, Any]:
         return self.router.to_storage_packet(experience).to_dict()
 
+    def _require_learning_backend(self) -> None:
+        if self.learning_pipeline is None and not self.allow_default_learning_pipeline:
+            raise RuntimeError("learning backend unavailable; use deferred publication")
+
     def route_to_learning(self, experience: NeuronExperience) -> dict[str, Any] | None:
         candidate = self.router.to_learning_candidate(experience)
         if not candidate:
             return None
         source_ref = candidate.get("source_ref", "")
-        pipe = self.learning_pipeline or LearningPipeline(db_path=self.db_path)
+        self._require_learning_backend()
+        pipe = self.learning_pipeline
+        if pipe is None:
+            # Desktop compatibility: load only when immediate ingestion is requested.
+            from triade.learning.pipeline import LearningPipeline
+
+            pipe = LearningPipeline(db_path=self.db_path)
         if source_ref:
             existing = pipe.list_candidates(status="candidate", limit=200)
             for row in existing:
