@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import concurrent.futures
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -87,6 +89,28 @@ def test_concurrent_wal_connections_return_to_baseline(tmp_path: Path) -> None:
 
 
 def test_resource_metrics_report_live_descriptors(tmp_path: Path) -> None:
+    # The counters are process-wide, not per database. Preserve the exact
+    # lifecycle assertions in a dedicated interpreter so unrelated runtime
+    # threads in the full suite cannot change their baseline.
+    script = (
+        "import runpy, sys; from pathlib import Path; "
+        "runpy.run_path(sys.argv[1])"
+        "['_assert_resource_metrics_report_live_descriptors'](Path(sys.argv[2]))"
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(Path(__file__).resolve()),
+            str(tmp_path),
+        ],
+        check=True,
+        timeout=30,
+    )
+
+
+def _assert_resource_metrics_report_live_descriptors(tmp_path: Path) -> None:
     database = tmp_path / "resources.db"
     before = sqlite3.resource_metrics(database)
     connection = sqlite3.connect(database)

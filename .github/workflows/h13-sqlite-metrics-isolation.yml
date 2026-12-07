@@ -1,0 +1,105 @@
+name: H13 SQLite metrics isolation evidence
+on:
+  push:
+    branches: [triade-h13-db-metrics-isolation-audit]
+    paths: ['.github/workflows/h13-sqlite-metrics-isolation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a54b079b22a2d341e6328c6edf3d7a42c5000caa
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e '.[dev]'
+      - name: Demonstrate process-wide interference without a leaked connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python - <<'PY' | tee evidence/interference.json
+          import json, tempfile, threading
+          from pathlib import Path
+          from triade.db import sqlite3
+          with tempfile.TemporaryDirectory() as root:
+              db = Path(root) / "target.db"
+              other = Path(root) / "unrelated.db"
+              started = threading.Event()
+              release = threading.Event()
+              finished = threading.Event()
+              errors = []
+              def worker():
+                  try:
+                      with sqlite3.connect(other) as connection:
+                          connection.execute("CREATE TABLE unrelated(value INTEGER)")
+                          started.set()
+                          if not release.wait(10):
+                              raise RuntimeError("release timeout")
+                  except Exception as exc:
+                      errors.append(str(exc))
+                  finally:
+                      finished.set()
+              before = sqlite3.resource_metrics(db)
+              target = sqlite3.connect(db)
+              thread = threading.Thread(target=worker)
+              try:
+                  target.execute("PRAGMA journal_mode=WAL")
+                  during = sqlite3.resource_metrics(db)
+                  assert during["open_connections"] == before["open_connections"] + 1
+                  assert during["db_file_descriptors"] >= 1
+                  thread.start()
+                  assert started.wait(10), errors
+                  target.close()
+                  after = sqlite3.resource_metrics(db)
+                  assert after["open_connections"] == before["open_connections"] + 1
+                  assert after["db_file_descriptors"] == before["db_file_descriptors"]
+                  try:
+                      target.execute("SELECT 1")
+                  except sqlite3.ProgrammingError:
+                      pass
+                  else:
+                      raise AssertionError("target remained open")
+              finally:
+                  target.close()
+                  release.set()
+                  if thread.ident is not None:
+                      thread.join(10)
+              assert finished.is_set() and not errors, errors
+              final = sqlite3.resource_metrics(db)
+              assert final["open_connections"] == before["open_connections"]
+              assert final["opened_total"] - before["opened_total"] == 2
+              assert final["closed_total"] - before["closed_total"] == 2
+              print(json.dumps({"status":"PASS","scope":"controlled interference, not original failure causality","before":before,"during":during,"after_target_close":after,"after_all_close":final}, indent=2))
+          PY
+      - name: Repeat original assertions in isolated interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in 1 2 3 4 5; do
+            python -m pytest -q tests/test_db_connection_lifecycle.py::test_resource_metrics_report_live_descriptors --junitxml="$GITHUB_WORKSPACE/evidence/repeat-$n.xml"
+          done
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          reports = sorted(Path("evidence").glob("repeat-*.xml"))
+          assert len(reports) == 5
+          for report in reports:
+              cases = ET.parse(report).findall(".//testcase")
+              assert len(cases) == 1
+              assert all(cases[0].find(tag) is None for tag in ("error","failure","skipped"))
+          print("SQLITE_ISOLATION_REPEATED_PASS cases=5")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-sqlite-isolation-${{ matrix.python }}
+          path: evidence/
