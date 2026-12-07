@@ -380,6 +380,61 @@ class SemanticMemoryTests(unittest.TestCase):
                 "PAUSED",
             )
 
+    def test_failed_oldest_turn_does_not_starve_backlog(self):
+        from semantic_memory import auto_step
+
+        class RetryTransport(Transport):
+            failing = True
+
+            def metabolicSensors(self):
+                return json.dumps({"ram_available_mb": 4096, "thermal": 0})
+
+            def nomicVector(self, role, text):
+                if self.failing and text == "Primera pregunta":
+                    return json.dumps({"status": "BLOCKED"})
+                return super().nomicVector(role, text)
+
+        with tempfile.TemporaryDirectory() as root:
+            transport = RetryTransport()
+            token = json.loads(
+                dispatch(
+                    root,
+                    "",
+                    "localRegister",
+                    json.dumps({"username": "retrylab", "password": "test-only-pass"}),
+                    transport,
+                )
+            )["token"]
+            cid = json.loads(dispatch(root, token, "localNew", "{}", transport))["id"]
+            with closing(_connect(root)) as con, con:
+                for ident, question in (
+                    ("first", "Primera pregunta"),
+                    ("second", "Segunda pregunta"),
+                ):
+                    con.execute(
+                        "INSERT INTO turns(id,conversation,question,status) "
+                        "VALUES (?,?,?,'completed')",
+                        (ident, cid, question),
+                    )
+            first = auto_step(root, token, transport)
+            self.assertEqual(first["reason"], "embedding_retry_scheduled")
+            self.assertEqual(first["retry_waiting"], 1)
+            self.assertEqual(auto_step(root, token, transport)["added"], 1)
+            self.assertEqual(auto_step(root, token, transport)["reason"], "retry_backoff")
+            with closing(_connect(root)) as con, con:
+                con.execute("UPDATE memory_auto_retry SET retry_at=0")
+            transport.failing = False
+            self.assertEqual(auto_step(root, token, transport)["added"], 1)
+            with closing(_connect(root)) as con:
+                self.assertEqual(
+                    con.execute("SELECT count(*) FROM memory_auto_retry").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    con.execute("SELECT count(*) FROM semantic_turns").fetchone()[0],
+                    2,
+                )
+
     def test_retrieval_beyond_legacy_capacity(self):
         import struct
 

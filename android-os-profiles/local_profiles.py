@@ -50,6 +50,13 @@ def _connect(root):
             turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS memory_auto_settings(
             owner TEXT PRIMARY KEY REFERENCES accounts(id), enabled INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS memory_auto_retry(
+            owner TEXT NOT NULL REFERENCES accounts(id),
+            turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+            model_sha TEXT NOT NULL,
+            failures INTEGER NOT NULL,
+            retry_at INTEGER NOT NULL,
+            PRIMARY KEY(owner,turn,model_sha));
         CREATE TABLE IF NOT EXISTS memory_auto_migrations(name TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS semantic_observation(
             owner TEXT PRIMARY KEY REFERENCES accounts(id),

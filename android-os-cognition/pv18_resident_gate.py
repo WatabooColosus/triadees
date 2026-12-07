@@ -22,7 +22,9 @@ class ResidentGate:
         )
 
     def review_json(self, raw: str, native_now_ns: int) -> str:
-        return json.dumps(self.review(json.loads(str(raw)), native_now_ns=native_now_ns))
+        return json.dumps(
+            self.review(json.loads(str(raw)), native_now_ns=native_now_ns)
+        )
 
     def review(self, reading: dict, *, native_now_ns: int) -> dict:
         self._state, rest = advise(

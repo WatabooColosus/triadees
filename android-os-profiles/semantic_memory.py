@@ -8,6 +8,7 @@ import json
 import math
 import re
 import struct
+import time
 import unicodedata
 from contextlib import closing
 
@@ -211,6 +212,7 @@ def search(con, owner, text, transport):
 
 def clear(con, owner):
     deleted = con.execute("DELETE FROM semantic_turns WHERE owner=?", (owner,)).rowcount
+    con.execute("DELETE FROM memory_auto_retry WHERE owner=?", (owner,))
     return {"status": "PASS", "deleted": deleted}
 
 
@@ -235,6 +237,18 @@ def auto_status(con, owner):
         (owner, MODEL_SHA),
     ).fetchone()[0]
     indexed = count(con, owner)
+    retry_waiting = con.execute(
+        "SELECT count(*) FROM memory_auto_retry r JOIN turns t ON t.id=r.turn "
+        "JOIN conversations c ON c.id=t.conversation "
+        "WHERE r.owner=? AND c.owner=? AND r.model_sha=? AND r.retry_at>? "
+        "AND t.status='completed' AND NOT EXISTS "
+        "(SELECT 1 FROM memory_excluded e WHERE e.turn=t.id) "
+        "AND NOT EXISTS (SELECT 1 FROM semantic_turns s WHERE s.owner=r.owner "
+        "AND s.turn=r.turn AND s.model_sha=r.model_sha) "
+        "AND length(CAST(t.question AS BLOB)) BETWEEN 1 AND 512 "
+        "AND length(trim(t.question))>0",
+        (owner, owner, MODEL_SHA, int(time.time())),
+    ).fetchone()[0]
     return {
         "enabled": setting is None or setting[0] == 1,
         "eligible": eligible,
@@ -243,6 +257,7 @@ def auto_status(con, owner):
         "deferred": deferred,
         "indexable_pending": max(0, eligible - indexed - deferred),
         "capacity": CAP,
+        "retry_waiting": retry_waiting,
         "scope": "authenticated_foreground_idle",
     }
 
@@ -276,11 +291,18 @@ def auto_step(root, token, transport, permit=None):
             "AND NOT EXISTS (SELECT 1 FROM semantic_turns s WHERE s.owner=c.owner "
             "AND s.turn=t.id AND s.model_sha=?) "
             "AND length(CAST(t.question AS BLOB)) BETWEEN 1 AND 512 "
-            "AND length(trim(t.question))>0 ORDER BY t.rowid LIMIT 1",
-            (owner, MODEL_SHA),
+            "AND length(trim(t.question))>0 AND NOT EXISTS "
+            "(SELECT 1 FROM memory_auto_retry r WHERE r.owner=c.owner "
+            "AND r.turn=t.id AND r.model_sha=? AND r.retry_at>?) "
+            "ORDER BY t.rowid LIMIT 1",
+            (owner, MODEL_SHA, MODEL_SHA, int(time.time())),
         ).fetchone()
     if row is None:
-        return {**state, "status": "BLOCKED", "reason": "pending_unavailable"}
+        return {
+            **state,
+            "status": "PAUSED" if state["retry_waiting"] else "BLOCKED",
+            "reason": "retry_backoff" if state["retry_waiting"] else "pending_unavailable",
+        }
     if not callable(getattr(transport, "metabolicSensors", None)):
         return {**state, "status": "BLOCKED", "reason": "telemetry_unavailable"}
     reading = json.loads(str(transport.metabolicSensors()))
@@ -297,7 +319,45 @@ def auto_step(root, token, transport, permit=None):
     if permit is not None and not permit.allowed():
         return {"status": "PAUSED", "reason": "authorization_changed"}
     text = row["question"]
-    vector = struct.pack("<768f", *embed(transport, "document", text))
+    try:
+        vector = struct.pack("<768f", *embed(transport, "document", text))
+    except (ValueError, TypeError, RuntimeError, OSError):
+        with closing(_connect(root)) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            if (
+                (permit is not None and not permit.allowed())
+                or _owner(root, token) != owner
+                or not auto_status(con, owner)["enabled"]
+            ):
+                return {"status": "PAUSED", "reason": "authorization_changed"}
+            current = con.execute(
+                "SELECT t.question FROM turns t JOIN conversations c "
+                "ON c.id=t.conversation WHERE c.owner=? AND t.id=? "
+                "AND t.status='completed' AND NOT EXISTS "
+                "(SELECT 1 FROM memory_excluded e WHERE e.turn=t.id)",
+                (owner, row["id"]),
+            ).fetchone()
+            if current is None or current[0] != text:
+                return {"status": "BLOCKED", "reason": "source_changed"}
+            old = con.execute(
+                "SELECT failures FROM memory_auto_retry "
+                "WHERE owner=? AND turn=? AND model_sha=?",
+                (owner, row["id"], MODEL_SHA),
+            ).fetchone()
+            failures = min(8, (old[0] if old else 0) + 1)
+            delay = min(3600, 60 * 2 ** (failures - 1))
+            con.execute(
+                "INSERT INTO memory_auto_retry VALUES (?,?,?,?,?) "
+                "ON CONFLICT(owner,turn,model_sha) DO UPDATE SET "
+                "failures=excluded.failures,retry_at=excluded.retry_at",
+                (owner, row["id"], MODEL_SHA, failures, int(time.time()) + delay),
+            )
+            return {
+                **auto_status(con, owner),
+                "status": "PAUSED",
+                "reason": "embedding_retry_scheduled",
+                "retry_delay_seconds": delay,
+            }
     with closing(_connect(root)) as con, con:
         con.execute("BEGIN IMMEDIATE")
         if (
@@ -320,6 +380,10 @@ def auto_step(root, token, transport, permit=None):
             (owner, row["id"], MODEL_SHA, digest(text), vector),
         ).rowcount
         if added:
+            con.execute(
+                "DELETE FROM memory_auto_retry WHERE owner=? AND turn=? AND model_sha=?",
+                (owner, row["id"], MODEL_SHA),
+            )
             con.execute("DELETE FROM semantic_observation WHERE owner=?", (owner,))
         return {**auto_status(con, owner), "status": "PASS", "added": added}
 

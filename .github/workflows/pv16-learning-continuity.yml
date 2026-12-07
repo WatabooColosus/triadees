@@ -8,6 +8,9 @@ on:
       - 'android-os-cognition/*pv18*'
       - 'android-os-cognition/package_mobile.py'
       - 'android-os-google-auth/Monitor.java'
+      - 'android-os-profiles/semantic_memory.py'
+      - 'android-os-profiles/local_profiles.py'
+      - 'android-os-profiles/test_semantic_memory.py'
       - '.github/workflows/pv16-learning-continuity.yml'
   workflow_dispatch:
 permissions:
@@ -33,6 +36,11 @@ jobs:
         run: |
           python android-os-cognition/package_mobile.py . "$RUNNER_TEMP/pv18-mobile"
           python -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import pv18_resident_gate; import mobile_governor; import pv17_rest_policy; from pathlib import Path; root = Path(sys.argv[1]).resolve(); assert all(Path(m.__file__).resolve().is_relative_to(root) for m in (pv18_resident_gate, mobile_governor, pv17_rest_policy))' "$RUNNER_TEMP/pv18-mobile"
+      - name: Verify private Bodega against packaged mobile modules
+        run: |
+          cp android-os-profiles/local_profiles.py android-os-profiles/semantic_memory.py "$RUNNER_TEMP/pv18-mobile/"
+          cd /tmp
+          PYTHONPATH="$RUNNER_TEMP/pv18-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_semantic_memory.py -v
       - name: Measure bounded host operations
         working-directory: android-os-cognition
         run: python pv16_metabolic_benchmark.py | tee pv16-host-costs.json
