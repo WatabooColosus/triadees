@@ -9,7 +9,6 @@ from typing import Any
 
 from teaching_receipt_candidate import digest
 from teaching_uncertainty_candidate import evaluate, prompt_for, protocol
-
 from triade.models.android_native_provider import (
     MODEL,
     MODEL_SHA,
