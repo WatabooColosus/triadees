@@ -41,7 +41,9 @@ def measure(cache: str, transport: Any) -> str:
     _write(root / "protocol.json", plan)
     for trial in plan["trials"]:
         system, question = prompt_for(trial["trial_id"])
-        output = provider.generate(MODEL, question, system=system, options=plan["options"])
+        output = provider.generate(
+            MODEL, question, system=system, options=plan["options"]
+        )
         rows.append(
             {
                 "trial_id": trial["trial_id"],

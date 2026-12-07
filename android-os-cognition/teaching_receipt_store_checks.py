@@ -17,7 +17,11 @@ class StoreChecks(unittest.TestCase):
         self.folder = TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.db = Path(self.folder.name) / "synthetic.db"
-        self.args = {"profile": "lab-A", "candidate": "candidate-1", "model_sha": MODEL_SHA}
+        self.args = {
+            "profile": "lab-A",
+            "candidate": "candidate-1",
+            "model_sha": MODEL_SHA,
+        }
 
     def test_child_write_parent_reopen(self):
         script = (
@@ -35,9 +39,13 @@ class StoreChecks(unittest.TestCase):
             check=True,
             timeout=15,
         )
-        result = reopen_receipt(self.db, expected_anchor=child.stdout.strip(), **self.args)
+        result = reopen_receipt(
+            self.db, expected_anchor=child.stdout.strip(), **self.args
+        )
         self.assertEqual(result["trials"], 48)
-        self.assertEqual(result["scores"], {"baseline": 8, "lesson": 16, "irrelevant": 8})
+        self.assertEqual(
+            result["scores"], {"baseline": 8, "lesson": 16, "irrelevant": 8}
+        )
         self.assertFalse(result["competence_certified"])
         self.assertFalse(result["production_activated"])
 
@@ -45,15 +53,22 @@ class StoreChecks(unittest.TestCase):
         anchor = save_receipt(self.db, receipt=receipt(), **self.args)
         with self.assertRaises(sqlite3.IntegrityError):
             save_receipt(self.db, receipt=receipt(), **self.args)
-        self.assertEqual(reopen_receipt(self.db, expected_anchor=anchor, **self.args)["trials"], 48)
+        self.assertEqual(
+            reopen_receipt(self.db, expected_anchor=anchor, **self.args)["trials"], 48
+        )
 
     def test_changed_response_detected_after_reopen(self):
         anchor = save_receipt(self.db, receipt=receipt(), **self.args)
         with sqlite3.connect(self.db) as conn:
-            row = conn.execute("SELECT envelope FROM synthetic_teaching_receipts").fetchone()
+            row = conn.execute(
+                "SELECT envelope FROM synthetic_teaching_receipts"
+            ).fetchone()
             envelope = json.loads(row[0])
             envelope["receipt"]["rows"][0]["actual"] = "NORI"
-            conn.execute("UPDATE synthetic_teaching_receipts SET envelope=?", (json.dumps(envelope),))
+            conn.execute(
+                "UPDATE synthetic_teaching_receipts SET envelope=?",
+                (json.dumps(envelope),),
+            )
         with self.assertRaises(ValueError):
             reopen_receipt(self.db, expected_anchor=anchor, **self.args)
 

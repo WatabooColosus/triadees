@@ -60,12 +60,14 @@ def interpret(rule: Rule, *, subject: str, evidence: tuple[Evidence, ...]) -> di
                 bool(match["negation"]),
             )
             facts.append(fact)
-            receipts.append({
-                "source": record.source,
-                "text_sha256": digest,
-                "clause": clause.strip(),
-                "negated": fact.negated,
-            })
+            receipts.append(
+                {
+                    "source": record.source,
+                    "text_sha256": digest,
+                    "clause": clause.strip(),
+                    "negated": fact.negated,
+                }
+            )
     result = resolve(rule, subject=subject.lower(), facts=tuple(facts))
     if rejected:
         result["status"] = "unparsed"

@@ -16,7 +16,9 @@ def fixture():
             {
                 "trial_id": trial["trial_id"],
                 "ok": True,
-                "actual": trial["expected"] if trial["condition"] == "structured" else "TAV",
+                "actual": trial["expected"]
+                if trial["condition"] == "structured"
+                else "TAV",
                 "tokens": 2,
                 "prompt_tokens": 40,
                 "duration_ns": 1000,
@@ -35,7 +37,10 @@ class UncertaintyChecks(unittest.TestCase):
         for condition in plan["contexts"]:
             for category in ("known", "missing", "conflict", "unsupported"):
                 self.assertEqual(
-                    sum(t["condition"] == condition and t["category"] == category for t in trials),
+                    sum(
+                        t["condition"] == condition and t["category"] == category
+                        for t in trials
+                    ),
                     8,
                 )
 

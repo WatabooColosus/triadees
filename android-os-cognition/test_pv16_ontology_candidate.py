@@ -25,34 +25,62 @@ class OntologyCandidateTests(unittest.TestCase):
                 ("known-a", (fa,), "known", label_a),
                 ("known-b", (fb,), "known", label_b),
                 ("missing-a", (), "unknown", None),
-                ("missing-b", (Fact("target", relation, a, "source", True),),
-                 "unknown", None),
+                (
+                    "missing-b",
+                    (Fact("target", relation, a, "source", True),),
+                    "unknown",
+                    None,
+                ),
                 ("conflict-a", (fa, fb), "contradictory", None),
-                ("conflict-b", (fa, Fact("target", relation, a, "denial", True)),
-                 "contradictory", None),
-                ("unsupported-a", (Fact("target", relation, "other", "source"),),
-                 "unknown", None),
-                ("unsupported-b", (Fact("other", relation, a, "source"),
-                                    Fact("target", "unrelated", b, "source")),
-                 "unknown", None),
+                (
+                    "conflict-b",
+                    (fa, Fact("target", relation, a, "denial", True)),
+                    "contradictory",
+                    None,
+                ),
+                (
+                    "unsupported-a",
+                    (Fact("target", relation, "other", "source"),),
+                    "unknown",
+                    None,
+                ),
+                (
+                    "unsupported-b",
+                    (
+                        Fact("other", relation, a, "source"),
+                        Fact("target", "unrelated", b, "source"),
+                    ),
+                    "unknown",
+                    None,
+                ),
             )
             for case, facts, status, answer in cases:
                 with self.subTest(domain=domain, case=case):
                     actual = resolve(rule, subject="target", facts=facts)
-                    self.assertEqual((actual["status"], actual["answer"]), (status, answer))
+                    self.assertEqual(
+                        (actual["status"], actual["answer"]), (status, answer)
+                    )
                     self.assertFalse(actual["production_activated"])
                     self.assertFalse(actual["weights_changed"])
-                    self.assertEqual(actual, resolve(rule, subject="target",
-                                                     facts=tuple(reversed(facts))))
+                    self.assertEqual(
+                        actual,
+                        resolve(rule, subject="target", facts=tuple(reversed(facts))),
+                    )
                 total += 1
         self.assertEqual(total, 24)
 
     def test_provenance_duplicates_and_untrusted_empty_source(self) -> None:
         rule = Rule("archive", "stamp", (("circle", "A"), ("square", "B")))
         fact = Fact("target", "stamp", "circle", "receipt-1")
-        result = resolve(rule, subject="target", facts=(
-            fact, fact, Fact("target", "stamp", "square", " "),
-        ))
+        result = resolve(
+            rule,
+            subject="target",
+            facts=(
+                fact,
+                fact,
+                Fact("target", "stamp", "square", " "),
+            ),
+        )
         self.assertEqual(result["answer"], "A")
         self.assertEqual(result["sources"], ["receipt-1"])
         self.assertEqual(result["positive"], ["circle"])

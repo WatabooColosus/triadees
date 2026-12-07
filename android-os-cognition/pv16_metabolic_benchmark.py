@@ -39,8 +39,12 @@ def inference_cost(receipt: dict, *, expected_anchor: str) -> dict:
             "battery_percent": None,
             "thermal_status": None,
         }
-    return {"costs": costs, "source": "provider_receipt",
-            "capture_authenticated": False, "production_authorized": False}
+    return {
+        "costs": costs,
+        "source": "provider_receipt",
+        "capture_authenticated": False,
+        "production_authorized": False,
+    }
 
 
 def _sample(operation, count: int) -> dict:
@@ -53,35 +57,60 @@ def _sample(operation, count: int) -> dict:
         durations.append(perf_counter_ns() - tick)
     wall_ns = perf_counter_ns() - start
     cpu_ns = process_time_ns() - cpu_start
-    return {"operations": count, "wall_ns": wall_ns, "process_cpu_ns": cpu_ns,
-            "median_operation_ns": median(durations),
-            "max_operation_ns": max(durations)}
+    return {
+        "operations": count,
+        "wall_ns": wall_ns,
+        "process_cpu_ns": cpu_ns,
+        "median_operation_ns": median(durations),
+        "max_operation_ns": max(durations),
+    }
 
 
 def host_benchmark() -> dict:
     """Bounded Linux host experiment, using explicitly synthetic receipts."""
     plan = protocol()
     cases = plan["cases"]
-    rows = [{"trial_id": trial["trial_id"], "ok": True, "actual": UNKNOWN,
-             "tokens": 1, "prompt_tokens": 20, "duration_ns": 1000}
-            for trial in plan["trials"]]
-    receipt = {"model_sha256": MODEL_SHA, "backend": "llama.cpp-android-jni",
-               "protocol_sha256": digest(plan), "rows": rows}
+    rows = [
+        {
+            "trial_id": trial["trial_id"],
+            "ok": True,
+            "actual": UNKNOWN,
+            "tokens": 1,
+            "prompt_tokens": 20,
+            "duration_ns": 1000,
+        }
+        for trial in plan["trials"]
+    ]
+    receipt = {
+        "model_sha256": MODEL_SHA,
+        "backend": "llama.cpp-android-jni",
+        "protocol_sha256": digest(plan),
+        "rows": rows,
+    }
     anchor = digest(receipt)
-    ontology = _sample(
-        lambda index: symbolic(cases[index % len(cases)]), 2400
-    )
+    ontology = _sample(lambda index: symbolic(cases[index % len(cases)]), 2400)
     with tempfile.TemporaryDirectory() as root:
         db = Path(root) / "lab.db"
         anchors = []
 
         def save(index):
-            anchors.append(record(db, profile="synthetic", candidate=str(index),
-                                  receipt=receipt, expected_anchor=anchor))
+            anchors.append(
+                record(
+                    db,
+                    profile="synthetic",
+                    candidate=str(index),
+                    receipt=receipt,
+                    expected_anchor=anchor,
+                )
+            )
 
         def load(index):
-            result = recover(db, profile="synthetic", candidate=str(index),
-                             expected_envelope_anchor=anchors[index])
+            result = recover(
+                db,
+                profile="synthetic",
+                candidate=str(index),
+                expected_envelope_anchor=anchors[index],
+            )
             if result["learning_admitted"]:
                 raise RuntimeError("unexpected promotion")
 
@@ -93,11 +122,15 @@ def host_benchmark() -> dict:
     return {
         "source": "host_process_synthetic_benchmark",
         "platform": sys.platform,
-        "ontology": ontology, "ledger_write": write, "ledger_read": read,
+        "ontology": ontology,
+        "ledger_write": write,
+        "ledger_read": read,
         "database_bytes": storage_bytes,
         "process_lifetime_peak_rss_bytes": peak_bytes,
-        "model_calls": 0, "physical_android": False,
-        "production_authorized": False, "thermal_status": None,
+        "model_calls": 0,
+        "physical_android": False,
+        "production_authorized": False,
+        "thermal_status": None,
         "battery_percent": None,
     }
 

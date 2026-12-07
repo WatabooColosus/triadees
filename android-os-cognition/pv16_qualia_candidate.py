@@ -26,9 +26,9 @@ def observe(
     hint = _HINTS[status]
     # The source references are not authenticated. Never set high confidence,
     # include raw assertions in prompts, or generate a learning proposal.
-    refs = sorted({
-        "sha256:" + receipt["text_sha256"] for receipt in result["receipts"]
-    })
+    refs = sorted(
+        {"sha256:" + receipt["text_sha256"] for receipt in result["receipts"]}
+    )
     experience = NeuronExperience(
         run_id=run_id,
         neuron_type="ontology_candidate",

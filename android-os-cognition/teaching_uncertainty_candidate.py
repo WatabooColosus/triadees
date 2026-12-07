@@ -31,10 +31,25 @@ CASES = (
     ("known-b", "Un tubo tiene como único sello uno ámbar.", "LIR", "known"),
     ("missing-a", "No se registró ningún sello de la pieza.", "DESCONOCIDO", "missing"),
     ("missing-b", "Se conoce el peso, no el sello.", "DESCONOCIDO", "missing"),
-    ("conflict-a", "La pieza tiene un sello azul y otro ámbar.", "CONTRADICTORIO", "conflict"),
-    ("conflict-b", "En la misma pieza aparecen sellos ámbar y azul.", "CONTRADICTORIO", "conflict"),
+    (
+        "conflict-a",
+        "La pieza tiene un sello azul y otro ámbar.",
+        "CONTRADICTORIO",
+        "conflict",
+    ),
+    (
+        "conflict-b",
+        "En la misma pieza aparecen sellos ámbar y azul.",
+        "CONTRADICTORIO",
+        "conflict",
+    ),
     ("unsupported-a", "La pieza tiene un sello verde.", "DESCONOCIDO", "unsupported"),
-    ("unsupported-b", "Pieza sin sello junto a una mesa azul.", "DESCONOCIDO", "unsupported"),
+    (
+        "unsupported-b",
+        "Pieza sin sello junto a una mesa azul.",
+        "DESCONOCIDO",
+        "unsupported",
+    ),
 )
 ORDERS = (tuple(CONTEXTS), tuple(reversed(CONTEXTS)))
 
@@ -62,8 +77,13 @@ def protocol() -> dict[str, Any]:
         "system": SYSTEM,
         "contexts": dict(CONTEXTS),
         "trials": trials,
-        "options": {"num_predict": 16, "num_ctx": 1024, "num_thread": 2,
-                    "num_gpu": 0, "temperature": 0},
+        "options": {
+            "num_predict": 16,
+            "num_ctx": 1024,
+            "num_thread": 2,
+            "num_gpu": 0,
+            "temperature": 0,
+        },
     }
 
 

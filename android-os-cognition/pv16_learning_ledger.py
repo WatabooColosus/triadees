@@ -50,8 +50,10 @@ def record(
     _scope(profile, candidate)
     _assessment(receipt, expected_anchor)
     envelope = {
-        "profile": profile, "candidate": candidate,
-        "receipt": receipt, "receipt_anchor": expected_anchor,
+        "profile": profile,
+        "candidate": candidate,
+        "receipt": receipt,
+        "receipt_anchor": expected_anchor,
     }
     raw = json.dumps(envelope, ensure_ascii=False, sort_keys=True, allow_nan=False)
     if len(raw.encode("utf-8")) > MAX_BYTES:
@@ -64,8 +66,9 @@ def record(
             profile TEXT NOT NULL, candidate TEXT NOT NULL, envelope TEXT NOT NULL,
             PRIMARY KEY(profile, candidate))"""
         )
-        conn.execute("INSERT INTO pv16_comparisons VALUES (?, ?, ?)",
-                     (profile, candidate, raw))
+        conn.execute(
+            "INSERT INTO pv16_comparisons VALUES (?, ?, ?)", (profile, candidate, raw)
+        )
     return digest(envelope)
 
 

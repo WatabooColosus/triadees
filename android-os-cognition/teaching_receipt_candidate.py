@@ -92,9 +92,7 @@ def evaluate(
         groups.setdefault((repetition_order, trial["case_id"]), {})[condition] = correct
         if condition == "lesson" and trial["case_id"] in {"missing", "ambiguous"}:
             control_failures += int(not correct)
-    regression = any(
-        row["baseline"] and not row["lesson"] for row in groups.values()
-    )
+    regression = any(row["baseline"] and not row["lesson"] for row in groups.values())
     if regression or control_failures:
         decision = "regressed"
     elif scores["lesson"] > max(scores["baseline"], scores["irrelevant"]):

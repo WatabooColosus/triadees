@@ -43,7 +43,9 @@ class LanguageCandidateTests(unittest.TestCase):
                         subject="pieza",
                         evidence=(Evidence("registro", domain, raw),),
                     )
-                    self.assertEqual((result["status"], result["answer"]), (status, answer))
+                    self.assertEqual(
+                        (result["status"], result["answer"]), (status, answer)
+                    )
                     self.assertFalse(result["learning_admitted"])
                     self.assertFalse(result["production_activated"])
                     self.assertEqual(result["source_authentication"], "not_verified")

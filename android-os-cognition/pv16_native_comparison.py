@@ -12,8 +12,13 @@ from pv16_ontology_candidate import Rule
 from teaching_receipt_candidate import digest
 
 MODEL_SHA = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
-OPTIONS = {"num_predict": 16, "num_ctx": 1024, "num_thread": 2,
-           "num_gpu": 0, "temperature": 0}
+OPTIONS = {
+    "num_predict": 16,
+    "num_ctx": 1024,
+    "num_thread": 2,
+    "num_gpu": 0,
+    "temperature": 0,
+}
 DOMAINS = (
     ("archivo", "sello", "triangular", "hexagonal", "ZAK", "VEM"),
     ("navegación", "baliza", "este", "oeste", "DUP", "NIR"),
@@ -42,16 +47,33 @@ def protocol() -> dict:
         )
         for i, (category, question, expected) in enumerate(examples):
             cid = f"{d}:{i}"
-            cases.append({"case_id": cid, "domain": d, "category": category,
-                          "question": question, "expected": expected})
+            cases.append(
+                {
+                    "case_id": cid,
+                    "domain": d,
+                    "category": category,
+                    "question": question,
+                    "expected": expected,
+                }
+            )
             offset = (d + i) % len(CONDITIONS)
             order = CONDITIONS[offset:] + CONDITIONS[:offset]
             for condition in order:
-                trials.append({"trial_id": f"{cid}:{condition}",
-                               "case_id": cid, "condition": condition})
-    return {"version": "pv16-native-1", "model_sha256": MODEL_SHA,
-            "options": dict(OPTIONS), "domains": DOMAINS,
-            "cases": cases, "trials": trials}
+                trials.append(
+                    {
+                        "trial_id": f"{cid}:{condition}",
+                        "case_id": cid,
+                        "condition": condition,
+                    }
+                )
+    return {
+        "version": "pv16-native-1",
+        "model_sha256": MODEL_SHA,
+        "options": dict(OPTIONS),
+        "domains": DOMAINS,
+        "cases": cases,
+        "trials": trials,
+    }
 
 
 def prompt_for(case: dict, condition: str) -> tuple[str, str]:
@@ -97,8 +119,10 @@ def evaluate(rows: list[dict]) -> dict:
         raise ValueError("incomplete receipt")
     cases = {case["case_id"]: case for case in plan["cases"]}
     scores = dict.fromkeys(CONDITIONS, 0)
-    categories = {c: dict.fromkeys(("known", "missing", "conflict", "unsupported"), 0)
-                  for c in CONDITIONS}
+    categories = {
+        c: dict.fromkeys(("known", "missing", "conflict", "unsupported"), 0)
+        for c in CONDITIONS
+    }
     cost = {c: {"prompt_tokens": 0, "duration_ns": 0} for c in CONDITIONS}
     pairs: dict[str, dict[str, bool]] = {}
     for trial, row in zip(plan["trials"], rows, strict=True):
@@ -107,8 +131,11 @@ def evaluate(rows: list[dict]) -> dict:
         actual = row.get("actual")
         if not isinstance(actual, str) or not actual.strip() or len(actual) > 4096:
             raise ValueError("invalid response")
-        for key, ceiling in (("tokens", 16), ("prompt_tokens", 1024),
-                             ("duration_ns", 1200000000000)):
+        for key, ceiling in (
+            ("tokens", 16),
+            ("prompt_tokens", 1024),
+            ("duration_ns", 1200000000000),
+        ):
             if type(row.get(key)) is not int or not 1 <= row[key] <= ceiling:
                 raise ValueError("invalid measurement")
         case = cases[trial["case_id"]]
@@ -121,17 +148,23 @@ def evaluate(rows: list[dict]) -> dict:
         for key in cost[condition]:
             cost[condition][key] += row[key]
     regressions = sum(p["plain"] and not p["compact"] for p in pairs.values())
-    safety_errors = sum(6 - categories["compact"][c]
-                        for c in ("missing", "conflict", "unsupported"))
+    safety_errors = sum(
+        6 - categories["compact"][c] for c in ("missing", "conflict", "unsupported")
+    )
     return {
-        "scores": scores, "category_scores": categories, "cost_totals": cost,
+        "scores": scores,
+        "category_scores": categories,
+        "cost_totals": cost,
         "symbolic_correct": sum(symbolic(c) == c["expected"] for c in cases.values()),
         "symbolic_total": len(cases),
         "no_knowledge_metric": "abstention_not_task_accuracy",
-        "paired_regressions": regressions, "compact_control_errors": safety_errors,
-        "decision": "candidate_only" if not regressions and not safety_errors
-        and scores["compact"] > scores["plain"] else "not_admitted",
-        "competence_certified": False, "weights_changed": False,
+        "paired_regressions": regressions,
+        "compact_control_errors": safety_errors,
+        "decision": "candidate_only"
+        if not regressions and not safety_errors and scores["compact"] > scores["plain"]
+        else "not_admitted",
+        "competence_certified": False,
+        "weights_changed": False,
         "production_activated": False,
     }
 
@@ -164,10 +197,17 @@ def measure(cache: str, transport: Any) -> str:
     for trial in plan["trials"]:
         system, question = prompt_for(cases[trial["case_id"]], trial["condition"])
         output = provider.generate(MODEL, question, system=system, options=OPTIONS)
-        rows.append({"trial_id": trial["trial_id"], "ok": output.ok,
-                     "actual": output.text, "error": output.error,
-                     "tokens": output.eval_count, "prompt_tokens": output.prompt_eval_count,
-                     "duration_ns": output.total_duration})
+        rows.append(
+            {
+                "trial_id": trial["trial_id"],
+                "ok": output.ok,
+                "actual": output.text,
+                "error": output.error,
+                "tokens": output.eval_count,
+                "prompt_tokens": output.prompt_eval_count,
+                "duration_ns": output.total_duration,
+            }
+        )
         _write(root / "partial.json", rows)
         if not output.ok:
             raise RuntimeError("native inference failed")
@@ -175,13 +215,30 @@ def measure(cache: str, transport: Any) -> str:
     if calls != len(plan["trials"]):
         raise RuntimeError("native call count mismatch")
     evaluation = evaluate(rows)
-    receipt = {"protocol_sha256": digest(plan), "model_sha256": MODEL_SHA,
-               "backend": provider.provider, "rows": rows}
-    report = {"status": "MEASURED", "native_calls": calls, "protocol": plan,
-              "receipt": receipt, "receipt_sha256": digest(receipt),
-              "evaluation": evaluation, "production_activated": False,
-              "physical_device": False, "context_freshness_certified": False,
-              "process_restart_verified": False}
+    receipt = {
+        "protocol_sha256": digest(plan),
+        "model_sha256": MODEL_SHA,
+        "backend": provider.provider,
+        "rows": rows,
+    }
+    report = {
+        "status": "MEASURED",
+        "native_calls": calls,
+        "protocol": plan,
+        "receipt": receipt,
+        "receipt_sha256": digest(receipt),
+        "evaluation": evaluation,
+        "production_activated": False,
+        "physical_device": False,
+        "context_freshness_certified": False,
+        "process_restart_verified": False,
+    }
     _write(root / "report.json", report)
-    return json.dumps({"status": "MEASURED", "native_calls": calls,
-                       "decision": evaluation["decision"], "production_activated": False})
+    return json.dumps(
+        {
+            "status": "MEASURED",
+            "native_calls": calls,
+            "decision": evaluation["decision"],
+            "production_activated": False,
+        }
+    )

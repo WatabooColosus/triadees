@@ -21,9 +21,7 @@ class Rule:
     alternatives: tuple[tuple[str, str], ...]
 
 
-def resolve(
-    rule: Rule, *, subject: str, facts: tuple[Fact, ...]
-) -> dict[str, object]:
+def resolve(rule: Rule, *, subject: str, facts: tuple[Fact, ...]) -> dict[str, object]:
     """Resolve only supported assertions, preserving provenance and uncertainty."""
     if not rule.domain or not rule.relation or not subject:
         raise ValueError("invalid query")
