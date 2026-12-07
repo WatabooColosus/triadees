@@ -7,7 +7,7 @@ from typing import Any
 
 CORE = ("central", "hypothalamus", "bodega")
 INTERNAL = {
-    "central": ("creator", "trainer"),
+    "central": ("creator", "trainer", "educator"),
     "hypothalamus": ("pv7", "curiosity", "prompt_in", "prompt_out", "qualia"),
     "bodega": ("memory", "indexing", "history"),
     "qualia": ("ontology",),
@@ -39,6 +39,13 @@ LINKS = (
     ("crystal", "qualia"),
     ("crystal", "bodega"),
     ("bodega", "crystal"),
+    ("central", "creator"),
+    ("central", "trainer"),
+    ("central", "educator"),
+    ("creator", "trainer"),
+    ("trainer", "educator"),
+    ("educator", "central"),
+    ("educator", "qualia"),
 )
 
 
@@ -47,7 +54,7 @@ def architecture_snapshot() -> dict[str, Any]:
     return json.loads(
         json.dumps(
             {
-                "version": "1.0.0",
+                "version": "1.1.0",
                 "kind": "design_contract",
                 "core": CORE,
                 "internal": INTERNAL,
@@ -73,6 +80,45 @@ def review_experience(
     ):
         return "blocked"
     return "candidate_for_governed_review"
+
+
+def learning_route(
+    *, run_id: str, need: str, evidence_refs: list[str], reuse_capability: bool
+) -> dict[str, Any]:
+    """Describe a Central-led candidate route; no side effects or authority."""
+    if not run_id.strip() or not need.strip():
+        raise ValueError("run and learning need required")
+    if not evidence_refs or any(not ref.strip() for ref in evidence_refs):
+        return {
+            "run_id": run_id,
+            "status": "needs_evidence",
+            "steps": [],
+            "execution_authorized": False,
+            "promotion_allowed": False,
+        }
+    steps = ["hypothalamus", "central"]
+    steps.append("reuse_capability" if reuse_capability else "creator")
+    steps.extend(
+        [
+            "trainer",
+            "educator",
+            "independent_verification",
+            "central",
+            "qualia",
+            "crystal_candidate_review",
+            "bodega_candidate",
+            "hypothalamus",
+        ]
+    )
+    return {
+        "run_id": run_id,
+        "need": need,
+        "evidence_refs": list(evidence_refs),
+        "status": "candidate_plan",
+        "steps": steps,
+        "execution_authorized": False,
+        "promotion_allowed": False,
+    }
 
 
 if __name__ == "__main__":

@@ -81,8 +81,10 @@ def project_ontology(
             refs = json.loads(edge["evidence_refs"] or "null")
         except (TypeError, ValueError):
             refs = None
-        if not isinstance(refs, list) or not refs or any(
-            not isinstance(ref, str) or not ref.strip() for ref in refs
+        if (
+            not isinstance(refs, list)
+            or not refs
+            or any(not isinstance(ref, str) or not ref.strip() for ref in refs)
         ):
             edge["evidence_refs"] = []
             edge["provenance"] = "missing_or_invalid"
