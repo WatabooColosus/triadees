@@ -21,6 +21,9 @@ from triade.runtime.task_artifacts import AtomicArtifactWriter
 from triade.runtime.task_leases import AutonomousTaskStore
 
 ROOT = Path(__file__).resolve().parents[1]
+# Start clean interpreters even when pytest has active threads or SQLite state.
+# Keep the isolation local to this probe; do not change the global MP policy.
+PROCESS_CONTEXT = mp.get_context("spawn")
 
 
 def worker(root, supervisor_pid):
@@ -77,7 +80,7 @@ def worker(root, supervisor_pid):
 
 def supervise(root):
     for attempt in range(2):
-        child = mp.Process(target=worker, args=(root, os.getpid()))
+        child = PROCESS_CONTEXT.Process(target=worker, args=(root, os.getpid()))
         child.start()
         child.join(45)
         if child.is_alive():
@@ -105,15 +108,20 @@ def run(root):
         idempotency_key="sum-recovery-47",
         max_attempts=3,
     )
-    supervisor = mp.Process(target=supervise, args=(str(root),))
+    supervisor = PROCESS_CONTEXT.Process(target=supervise, args=(str(root),))
     supervisor.start()
     deadline = time.monotonic() + 30
     marker = root / "checkpoint-1.json"
     try:
         while not marker.exists() and time.monotonic() < deadline:
+            if not supervisor.is_alive():
+                break
             time.sleep(0.1)
         if not marker.exists():
-            raise RuntimeError("worker never reached persisted checkpoint")
+            raise RuntimeError(
+                "worker never reached persisted checkpoint; "
+                f"supervisor exitcode={supervisor.exitcode}"
+            )
         first = json.loads(marker.read_text())
         before = store.get(task["task_id"])
         if first.get("supervisor_pid") != supervisor.pid:
