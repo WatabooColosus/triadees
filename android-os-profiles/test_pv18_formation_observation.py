@@ -37,6 +37,11 @@ class FormationObservationTests(unittest.TestCase):
                         (str(i), cid, "PRIVATE QUESTION", evidence),
                     )
                 con.execute("INSERT INTO memory_excluded VALUES ('3')")
+            with self.assertRaises(PermissionError):
+                op(a, "localDiagnostic", command="formation.observe")
+            a = op(
+                "", "localLogin", username="formationa", password="test-only-pass"
+            )["token"]
             result = op(a, "localDiagnostic", command="formation.observe")
             self.assertEqual(result["counts"], {"response_echo": 3})
             self.assertEqual(len(result["candidates"]), 1)
@@ -44,13 +49,35 @@ class FormationObservationTests(unittest.TestCase):
             self.assertFalse(result["central_authorized"])
             self.assertFalse(result["candidates"][0]["behavior_certified"])
             self.assertNotIn("PRIVATE QUESTION", json.dumps(result))
+            qualia = op(a, "localDiagnostic", command="qualia.observe")
+            self.assertEqual(qualia["status"], "PASS")
+            observation = qualia["observations"][0]
+            self.assertEqual(observation["classification"], "recurrent")
+            self.assertEqual(observation["occurrences"], 3)
+            self.assertEqual(observation["central_status"], "hypothesis")
+            self.assertFalse(qualia["learning_admitted"])
+            self.assertFalse(qualia["stable_memory_written"])
+            self.assertNotIn("PRIVATE QUESTION", json.dumps(qualia))
+            b = op(
+                "", "localLogin", username="formationb", password="test-only-pass"
+            )["token"]
             other = op(b, "localDiagnostic", command="formation.observe")
             self.assertEqual(other["counts"], {"response_echo": 1})
             self.assertEqual(other["candidates"], [])
+            other_qualia = op(b, "localDiagnostic", command="qualia.observe")
+            self.assertEqual(
+                other_qualia["observations"][0]["classification"], "isolated"
+            )
+            a = op(
+                "", "localLogin", username="formationa", password="test-only-pass"
+            )["token"]
             op(a, "localDiagnostic", command="memory.clear")
             paused = op(a, "localDiagnostic", command="formation.observe")
             self.assertEqual(paused["status"], "PAUSED")
             self.assertEqual(paused["observed"], 0)
+            self.assertEqual(
+                op(a, "localDiagnostic", command="qualia.observe")["status"], "PAUSED"
+            )
             with self.assertRaises(PermissionError):
                 op("", "localDiagnostic", command="formation.observe")
 

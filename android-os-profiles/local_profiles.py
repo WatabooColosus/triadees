@@ -845,7 +845,12 @@ def dispatch(root, token, op, raw, transport=None):
             )
         elif op == "localDiagnostic":
             command = args.get("command")
-            if command == "formation.observe":
+            if command == "qualia.observe":
+                from pv18_qualia_observation import observe_runtime
+
+                with closing(_connect(root)) as con:
+                    result = observe_runtime(con, owner)
+            elif command == "formation.observe":
                 from pv18_formation_observation import observe
 
                 with closing(_connect(root)) as con:
