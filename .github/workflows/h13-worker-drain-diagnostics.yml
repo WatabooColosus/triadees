@@ -35,57 +35,70 @@ jobs:
           import time
           from pathlib import Path
           import pytest
-          from triade.runtime.backpressure import QueueDrainBudget
-          from triade.runtime.task_leases import AutonomousTaskStore
-
-          events = []
-          seen = set()
-          budgets = []
-          def emit(kind, **fields):
-              events.append({"at": time.monotonic(), "event": kind, **fields})
-
-          init = QueueDrainBudget.__init__
-          exhausted = QueueDrainBudget.exhausted.fget
-          record = QueueDrainBudget.record
-          claim = AutonomousTaskStore.claim
-          defer = AutonomousTaskStore.defer_unstarted
-          def trace_init(self, *args, **kwargs):
-              init(self, *args, **kwargs)
-              budgets.append(self)
-              emit("budget_start", budget=id(self), max_seconds=self.max_seconds,
-                   max_tasks=self.max_tasks, per_type=self.per_type)
-          def trace_exhausted(self):
-              result = exhausted(self)
-              if result and id(self) not in seen:
-                  seen.add(id(self))
-                  emit("budget_exhausted", budget=id(self), total=self.total,
-                       elapsed=time.monotonic()-self.started,
-                       by_type=dict(self.by_type))
-              return result
-          def trace_record(self, task_type):
-              record(self, task_type)
-              emit("budget_record", budget=id(self), task_type=task_type, total=self.total)
-          @functools.wraps(claim)
-          def trace_claim(self, worker_id, *args, **kwargs):
-              result = claim(self, worker_id, *args, **kwargs)
-              emit("claim", worker=worker_id,
-                   excluded=sorted(kwargs.get("excluded_task_types") or ()),
-                   task_type=result.get("task_type") if result else None)
-              return result
-          @functools.wraps(defer)
-          def trace_defer(self, task_id, worker_id, lease_generation, reason, **kwargs):
-              result = defer(self, task_id, worker_id, lease_generation, reason, **kwargs)
-              emit("defer_unstarted", worker=worker_id, task_id=task_id,
-                   reason=reason, result=result)
-              return result
           class Trace:
+              def __init__(self):
+                  self.events = []
+
               @pytest.hookimpl(hookwrapper=True)
               def pytest_runtest_call(self, item):
+                  from triade.runtime.backpressure import QueueDrainBudget
+                  from triade.runtime.task_leases import AutonomousTaskStore
+                  from triade.workers.worker_loop import WorkerLoop
+
+                  events = self.events
+                  seen = set()
+                  budgets = []
+                  def emit(kind, **fields):
+                      events.append({"at": time.monotonic(), "event": kind, **fields})
+
+                  init = QueueDrainBudget.__init__
+                  exhausted = QueueDrainBudget.exhausted.fget
+                  record = QueueDrainBudget.record
+                  claim = AutonomousTaskStore.claim
+                  defer = AutonomousTaskStore.defer_unstarted
+                  run = WorkerLoop.run
+                  def trace_init(self, *args, **kwargs):
+                      init(self, *args, **kwargs)
+                      budgets.append(self)
+                      emit("budget_start", budget=id(self), max_seconds=self.max_seconds,
+                           max_tasks=self.max_tasks, per_type=self.per_type)
+                  def trace_exhausted(self):
+                      result = exhausted(self)
+                      if result and id(self) not in seen:
+                          seen.add(id(self))
+                          emit("budget_exhausted", budget=id(self), total=self.total,
+                               elapsed=time.monotonic()-self.started,
+                               by_type=dict(self.by_type))
+                      return result
+                  def trace_record(self, task_type):
+                      record(self, task_type)
+                      emit("budget_record", budget=id(self), task_type=task_type, total=self.total)
+                  @functools.wraps(claim)
+                  def trace_claim(self, worker_id, *args, **kwargs):
+                      result = claim(self, worker_id, *args, **kwargs)
+                      emit("claim", worker=worker_id,
+                           excluded=sorted(kwargs.get("excluded_task_types") or ()),
+                           task_type=result.get("task_type") if result else None)
+                      return result
+                  @functools.wraps(defer)
+                  def trace_defer(self, task_id, worker_id, lease_generation, reason, **kwargs):
+                      result = defer(self, task_id, worker_id, lease_generation, reason, **kwargs)
+                      emit("defer_unstarted", worker=worker_id, task_id=task_id,
+                           reason=reason, result=result)
+                      return result
+                  @functools.wraps(run)
+                  def trace_run(self, *args, **kwargs):
+                      result = run(self, *args, **kwargs)
+                      emit("worker_result", status=result.get("status"),
+                           tasks_completed=result.get("tasks_completed"),
+                           errors=result.get("errors"), shutdown=result.get("concurrency_shutdown"))
+                      return result
                   QueueDrainBudget.__init__ = trace_init
                   QueueDrainBudget.exhausted = property(trace_exhausted)
                   QueueDrainBudget.record = trace_record
                   AutonomousTaskStore.claim = trace_claim
                   AutonomousTaskStore.defer_unstarted = trace_defer
+                  WorkerLoop.run = trace_run
                   try:
                       yield
                   finally:
@@ -94,16 +107,21 @@ jobs:
                       QueueDrainBudget.record = record
                       AutonomousTaskStore.claim = claim
                       AutonomousTaskStore.defer_unstarted = defer
+                      WorkerLoop.run = run
                       for budget in budgets:
                           emit("budget_final", budget=id(budget), total=budget.total,
                                elapsed=time.monotonic()-budget.started,
                                by_type=dict(budget.by_type))
-          out = Path(sys.argv[1]).resolve()
-          args = sys.argv[2:]
-          code = pytest.main(args, plugins=[Trace()])
-          out.write_text(json.dumps({"pytest_exit":int(code),"events":events},indent=2))
-          print("WORKER_TRACE", json.dumps({"pytest_exit":int(code),"events":events}))
-          sys.exit(code)
+
+          if __name__ == "__main__":
+              out = Path(sys.argv[1]).resolve()
+              args = sys.argv[2:]
+              trace = Trace()
+              code = pytest.main(args, plugins=[trace])
+              result = {"pytest_exit": int(code), "events": trace.events}
+              out.write_text(json.dumps(result, indent=2))
+              print("WORKER_TRACE", json.dumps(result))
+              sys.exit(code)
           PY
           failures=0
           for n in 1 2 3 4 5; do
