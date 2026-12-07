@@ -192,11 +192,21 @@ Java_co_wataboo_triade_standalone_NativeInference_pairProbeNative(JNIEnv* env,jc
     auto first=decode_with_model(model.get(),"Answer in Spanish. Return only the number.","Responde solo con el numero: 7 + 5",8,load,a);
     auto second=decode_with_model(model.get(),"Answer in Spanish. Return only the number.","Responde solo con el numero: 8 + 6",8,0,b);
     if(first.empty()||second.empty()||a[1]<1||b[1]<1)throw std::runtime_error("missing pair output");
+    // Fixed test inputs only. Accept ASCII whitespace and an optional period,
+    // not an arbitrary answer containing the expected number.
+    auto exact=[](const std::string& value,const std::string& expected){
+        auto begin=value.find_first_not_of(" \t\r\n");
+        if(begin==std::string::npos)return false;
+        auto end=value.find_last_not_of(" \t\r\n");
+        auto trimmed=value.substr(begin,end-begin+1);
+        return trimmed==expected||trimmed==expected+".";
+    };
+    bool correct_first=exact(first,"12"),correct_second=exact(second,"14");
     // Destruction precedes publication, while gate is still owned.
     model.reset();
-    jlong values[]={1,1,a[1],b[1],load,a[5],b[5]};
-    jlongArray out=env->NewLongArray(7);
-    if(out)env->SetLongArrayRegion(out,0,7,values);
+    jlong values[]={1,1,a[1],b[1],load,a[5],b[5],correct_first?1:0,correct_second?1:0,a[3],b[3],ms(start)};
+    jlongArray out=env->NewLongArray(12);
+    if(out)env->SetLongArrayRegion(out,0,12,values);
     return out;
  }catch(const std::exception& e){
     jclass cls=env->FindClass("java/lang/IllegalStateException");if(cls)env->ThrowNew(cls,e.what());return nullptr;

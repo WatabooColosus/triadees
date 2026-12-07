@@ -53,7 +53,7 @@ native.write_text(source[:start] + """ private static File model(Context c)throw
      p.getCurrentThermalStatus()>1||p.isPowerSaveMode())
    throw new IllegalStateException("pair resource limit");
   long[] result=pairProbeNative(f.getAbsolutePath());
-  if(result==null||result.length!=7||result[0]!=1||result[1]!=1||result[2]<1||result[3]<1)
+  if(result==null||result.length!=12||result[0]!=1||result[1]!=1||result[2]<1||result[3]<1||result[7]<0||result[7]>1||result[8]<0||result[8]>1||result[9]<0||result[10]<0||result[11]<0)
    throw new IOException("pair evidence invalid");
   return result;
  }
