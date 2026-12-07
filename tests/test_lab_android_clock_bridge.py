@@ -65,7 +65,11 @@ def test_symbolic_does_not_collect():
 
 def test_unavailable_boot_clock_does_not_collect():
     read = Mock()
-    with patch(\n        "triade.learning.lab_android_clock_bridge.time.CLOCK_BOOTTIME",\n        None,\n        create=True,\n    ):
+    with patch(
+        "triade.learning.lab_android_clock_bridge.time.CLOCK_BOOTTIME",
+        None,
+        create=True,
+    ):
         result = admit_from_live_android_reading(
             read, requested=True, working_set_mib=512
         )
