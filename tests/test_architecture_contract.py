@@ -1,4 +1,8 @@
-from triade.core.architecture_contract import architecture_snapshot, review_experience
+from triade.core.architecture_contract import (
+    architecture_snapshot,
+    learning_route,
+    review_experience,
+)
 
 
 def test_exact_triad_and_internal_crystal():
@@ -11,7 +15,7 @@ def test_exact_triad_and_internal_crystal():
 
 def test_neurons_and_ontology_ownership():
     s = architecture_snapshot()
-    assert s["internal"]["central"] == ["creator", "trainer"]
+    assert s["internal"]["central"] == ["creator", "trainer", "educator"]
     assert "qualia" in s["internal"]["hypothalamus"]
     assert s["internal"]["qualia"] == ["ontology"]
     assert ["ontology", "qualia"] in s["links"]
@@ -53,3 +57,36 @@ def test_evidence_does_not_promote_identity():
             )
             == "blocked"
         )
+
+def test_learning_route_from_hypothalamus():
+    result = learning_route(
+        run_id="r", need="learn a skill", evidence_refs=["r:1"], reuse_capability=False
+    )
+    assert result["steps"][:5] == [
+        "hypothalamus",
+        "central",
+        "creator",
+        "trainer",
+        "educator",
+    ]
+    assert result["steps"][-1] == "hypothalamus"
+    assert result["execution_authorized"] is False
+    assert result["promotion_allowed"] is False
+
+
+def test_learning_route_reuses_capability():
+    result = learning_route(
+        run_id="r", need="review skill", evidence_refs=["r:1"], reuse_capability=True
+    )
+    assert "creator" not in result["steps"]
+    assert "reuse_capability" in result["steps"]
+
+
+def test_learning_route_without_evidence():
+    result = learning_route(
+        run_id="r", need="learn a skill", evidence_refs=[], reuse_capability=False
+    )
+    assert result["status"] == "needs_evidence"
+    assert result["steps"] == []
+    assert result["execution_authorized"] is False
+
