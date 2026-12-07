@@ -47,6 +47,33 @@ public final class NomicInstrumentation extends Instrumentation {
     throw new IllegalStateException("Unexpected semantic evidence");
    for(int i=0;i<cases.length();i++)if(!cases.getJSONObject(i).getBoolean("pass"))
     throw new IllegalStateException("Incorrect retrieval");
+   // Both real GGUF targets share the same native slot, including store preparation.
+   File existing=VerifiedModelStore.acquire(context,VerifiedModelStore.Model.NOMIC);
+   String modelPath=existing.getAbsolutePath();
+   NativeInference.withModelStoreLease(modelPath,()->{
+    for(VerifiedModelStore.Model model:VerifiedModelStore.Model.values()){
+     boolean busy=false;
+     try{VerifiedModelStore.acquire(context,model);}
+     catch(IllegalStateException e){busy="model slot busy or unavailable".equals(e.getMessage());}
+     if(!busy)throw new IllegalStateException("Writer ignored occupied slot");
+    }
+    boolean nativeBusy=false;
+    try{NativeInference.embedNomic(context,modelPath,"search_query: recurso".getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+    catch(IllegalStateException e){nativeBusy="model slot busy or unavailable".equals(e.getMessage());}
+    if(!nativeBusy)throw new IllegalStateException("Reader ignored occupied slot");
+    return existing;
+   });
+   boolean failed=false;
+   try{NativeInference.withModelStoreLease(modelPath,()->{throw new java.io.IOException("fixture failure");});}
+   catch(java.io.IOException e){failed="fixture failure".equals(e.getMessage());}
+   if(!failed)throw new IllegalStateException("Store callback failure not propagated");
+   File recovered=VerifiedModelStore.acquire(context,VerifiedModelStore.Model.NOMIC);
+   if(!existing.equals(recovered)||!VerifiedModelStore.Model.NOMIC.sha.equals(VerifiedModelStore.digest(recovered)))
+    throw new IllegalStateException("Store recovery identity mismatch");
+   float[] recoveredVector=NativeInference.embedNomic(context,modelPath,"search_query: recurso".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+   if(recoveredVector==null||recoveredVector.length!=768)throw new IllegalStateException("Native recovery failed");
+   for(float value:recoveredVector)if(!Float.isFinite(value))throw new IllegalStateException("Native recovery vector invalid");
+   Log.i("TriadeNomicCI","ANDROID_MODEL_STORE_LEASE_PASS both_writers_denied=true reader_denied=true callback_failure_recovered=true real_embedding=768");
    JSONObject health=new JSONObject(profiles.callAttr("dispatch",root,token,"localStatus","{}",transport).toString());
    if(!health.getBoolean("nomic_diagnostic_available")||health.getBoolean("semantic_recall")||
       !"PASS".equals(health.getJSONObject("nomic_diagnostic").getString("status")))
