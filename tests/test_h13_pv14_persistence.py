@@ -32,9 +32,7 @@ state.save_snapshot(trigger_event="synthetic-test")
     expected = {name: i / 20 for i, name in enumerate(ALL_DIMENSIONS)}
     with sqlite3.connect(db) as conn:
         conn.row_factory = sqlite3.Row
-        row = conn.execute(
-            "SELECT state_id, run_id FROM vice_virtue_state"
-        ).fetchone()
+        row = conn.execute("SELECT state_id, run_id FROM vice_virtue_state").fetchone()
         assert row is not None
         assert row["run_id"] == "synthetic-run"
         restored = ViceVirtueState.load(row["state_id"], conn)
