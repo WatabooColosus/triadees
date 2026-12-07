@@ -30,6 +30,16 @@ class ResidentGateTests(unittest.TestCase):
         report = gate.review(sample(17, cpuCount=8), native_now_ns=17 * SECOND)
         self.assertEqual(report["status"], "DEFERRED")
 
+    def test_supervisor_cadence_and_gap_reset(self) -> None:
+        gate = ResidentGate(supervisor_cadence=True)
+        for tick in (1, 31, 61, 91):
+            report = gate.review(sample(tick, cpuCount=8), native_now_ns=tick * SECOND)
+            expected = "DEFERRED" if tick < 91 else "PREVIEW_ELIGIBLE"
+            self.assertEqual(report["status"], expected)
+        report = gate.review(sample(130, cpuCount=8), native_now_ns=130 * SECOND)
+        self.assertEqual(report["status"], "DEFERRED")
+        self.assertEqual(report["rest"]["healthy_samples"], 1)
+
     def test_replayed_sample_is_not_eligible(self) -> None:
         gate = ResidentGate()
         for tick in (1, 6, 11, 16):

@@ -20,6 +20,18 @@ public final class Monitor extends Service {
  private JSONObject qualia=new JSONObject();
  private JSONObject life=new JSONObject();
  private JSONObject bodega=new JSONObject();
+ private com.chaquo.python.PyObject adaptiveGate;
+ private JSONObject adaptiveRest(JSONObject reading)throws JSONException{
+  if(!authorizedInProcess||!requested(this)||!running||!com.chaquo.python.Python.isStarted()){
+   adaptiveGate=null;
+   return new JSONObject().put("status","PAUSED").put("reason","authorization_or_runtime_unavailable");
+  }
+  try{
+   if(adaptiveGate==null)adaptiveGate=com.chaquo.python.Python.getInstance().getModule("pv18_resident_gate").callAttr("ResidentGate",true);
+   String raw=adaptiveGate.callAttr("review_json",reading.toString(),SystemClock.elapsedRealtimeNanos()).toString();
+   return new JSONObject(raw).put("source","foreground_supervisor").put("observed_at_ms",System.currentTimeMillis());
+  }catch(Exception|LinkageError e){adaptiveGate=null;return new JSONObject().put("status","DEFERRED").put("reason",e.getClass().getSimpleName());}
+ }
  private static volatile String bodegaToken="";
  static final java.util.concurrent.locks.ReentrantLock profileLock=new java.util.concurrent.locks.ReentrantLock(true);
  static void authorizeBodega(String token){bodegaToken=token==null?"":token;}
@@ -137,6 +149,7 @@ public final class Monitor extends Service {
   executor=Executors.newSingleThreadScheduledExecutor();
   executor.scheduleWithFixedDelay(()->{try{
    if(!requested(this)){stopSelf();return;}
+   long sampleStart=SystemClock.elapsedRealtimeNanos();
    JSONObject j=new JSONObject();
    j.put("timestamp",System.currentTimeMillis()).put("elapsed",SystemClock.elapsedRealtime());
    ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
@@ -154,6 +167,9 @@ public final class Monitor extends Service {
    j.put("charging",plugged<0?JSONObject.NULL:plugged>0);
    j.put("diskGiB",getFilesDir().getUsableSpace()/1073741824.0);
    j.put("cpuCount",Runtime.getRuntime().availableProcessors());
+   long sampleFinish=SystemClock.elapsedRealtimeNanos();
+   JSONObject restReading=new JSONObject(j.toString()).put("clock","android_elapsed_realtime_nanos").put("scope","android_app_process").put("sampleStartedElapsedNanos",sampleStart).put("sampleFinishedElapsedNanos",sampleFinish);
+   j.put("adaptive_rest",adaptiveRest(restReading));
    long elapsed=SystemClock.elapsedRealtime();
    if(!authorizedInProcess){
     metabolic=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");

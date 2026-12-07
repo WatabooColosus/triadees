@@ -7,6 +7,7 @@ on:
       - 'android-os-cognition/*pv17*'
       - 'android-os-cognition/*pv18*'
       - 'android-os-cognition/package_mobile.py'
+      - 'android-os-google-auth/Monitor.java'
       - '.github/workflows/pv16-learning-continuity.yml'
   workflow_dispatch:
 permissions:

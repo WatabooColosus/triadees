@@ -34,8 +34,11 @@ def advise(
     need: MetabolicNeed,
     policy: PolicyEngine,
     mode: str,
+    max_gap_ns: int = 5 * SECOND,
 ) -> tuple[RestState, dict]:
     """Consume one fresh native-clock sample and produce a restrictive advisory."""
+    if type(max_gap_ns) is not int or not SECOND <= max_gap_ns <= 35 * SECOND:
+        raise ValueError("invalid sampling cadence")
     finish = reading.get("sampleFinishedElapsedNanos")
     start = reading.get("sampleStartedElapsedNanos")
     valid = (
@@ -82,7 +85,7 @@ def advise(
             reason = "limited_resources"
         else:
             since = previous.healthy_since_ns
-            if since is None or finish - previous.last_sample_ns > 5 * SECOND:
+            if since is None or finish - previous.last_sample_ns > max_gap_ns:
                 since = finish
                 count = 1
             else:
