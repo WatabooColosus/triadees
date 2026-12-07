@@ -107,6 +107,18 @@ def persist(path: Path, receipt: dict[str, Any]) -> str:
     raw = canonical(receipt)
     if len(raw) > MAX_BYTES:
         raise ValueError("receipt too large")
+    # Android SELinux can prohibit hard links even within app-private storage.
+    # A permanent exclusive reservation fences cooperating publishers. An
+    # interrupted publication remains reserved and must be investigated, not
+    # silently overwritten. This is not protection against hostile same-UID code.
+    reservation = path.with_name(path.name + ".reserved")
+    reservation_fd = os.open(reservation, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.fsync(reservation_fd)
+    finally:
+        os.close(reservation_fd)
+    if os.path.lexists(path):
+        raise FileExistsError(str(path))
     fd, name = tempfile.mkstemp(prefix=".teaching-", dir=path.parent)
     tmp = Path(name)
     try:
@@ -114,7 +126,7 @@ def persist(path: Path, receipt: dict[str, Any]) -> str:
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(tmp, path)  # atomic no-overwrite publication
+        os.replace(tmp, path)  # atomic publication under exclusive reservation
         directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.fsync(directory)
