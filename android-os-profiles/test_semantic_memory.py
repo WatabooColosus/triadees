@@ -420,7 +420,9 @@ class SemanticMemoryTests(unittest.TestCase):
             self.assertEqual(first["reason"], "embedding_retry_scheduled")
             self.assertEqual(first["retry_waiting"], 1)
             self.assertEqual(auto_step(root, token, transport)["added"], 1)
-            self.assertEqual(auto_step(root, token, transport)["reason"], "retry_backoff")
+            self.assertEqual(
+                auto_step(root, token, transport)["reason"], "retry_backoff"
+            )
             with closing(_connect(root)) as con, con:
                 con.execute("UPDATE memory_auto_retry SET retry_at=0")
             transport.failing = False

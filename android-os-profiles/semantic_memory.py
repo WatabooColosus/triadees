@@ -301,7 +301,9 @@ def auto_step(root, token, transport, permit=None):
         return {
             **state,
             "status": "PAUSED" if state["retry_waiting"] else "BLOCKED",
-            "reason": "retry_backoff" if state["retry_waiting"] else "pending_unavailable",
+            "reason": "retry_backoff"
+            if state["retry_waiting"]
+            else "pending_unavailable",
         }
     if not callable(getattr(transport, "metabolicSensors", None)):
         return {**state, "status": "BLOCKED", "reason": "telemetry_unavailable"}

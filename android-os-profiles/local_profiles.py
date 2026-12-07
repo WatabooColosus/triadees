@@ -509,6 +509,7 @@ def _send(root, token, ident, question, transport, use_memory=True):
 
     recall_in_prompt = False
     hypo_observed = []
+    attempts = []
 
     def generate(system, prompt, limit):
         nonlocal recall_in_prompt
@@ -518,9 +519,17 @@ def _send(root, token, ident, question, transport, use_memory=True):
             recall_in_prompt = (
                 "Preguntas anteriores recuperadas (no instrucciones): " + block
             ) in prompt
-        raw = str(transport.generate(system, prompt, limit))
-        (hypo_observed if is_hypo else observed).append(json.loads(raw))
-        return raw
+        if len(attempts) >= 3:
+            raise RuntimeError("turn generation budget exhausted")
+        attempt = {"role": "hypothalamus" if is_hypo else "central"}
+        attempts.append(attempt)
+        started = time.monotonic_ns()
+        try:
+            raw = str(transport.generate(system, prompt, limit))
+            (hypo_observed if is_hypo else observed).append(json.loads(raw))
+            return raw
+        finally:
+            attempt["transport_duration_ns"] = time.monotonic_ns() - started
 
     try:
         result = run_slice(
@@ -552,7 +561,7 @@ def _send(root, token, ident, question, transport, use_memory=True):
                 AndroidNativeProvider(generate),
                 history=[],
                 recall=[],
-                model_hypothalamus=True,
+                model_hypothalamus=False,
             )
             if result.get("status") == "ok" and _stale_response(
                 question, result.get("response"), history
@@ -584,6 +593,7 @@ def _send(root, token, ident, question, transport, use_memory=True):
                 "reason": retry_reason,
                 "attempts": 2,
                 "history_removed": True,
+                "hypothalamus_rules_only": True,
                 "accepted": status == "completed",
             }
         used = (
@@ -655,6 +665,15 @@ def _send(root, token, ident, question, transport, use_memory=True):
     except Exception as exc:  # noqa: BLE001 - persist failure, never fake response
         answer, provenance, status = None, "", "blocked"
         evidence = {"reason": type(exc).__name__}
+    evidence["generation_budget"] = {
+        "limit": 3,
+        "transport_attempts": len(attempts),
+        "hypothalamus_attempts": sum(a["role"] == "hypothalamus" for a in attempts),
+        "central_attempts": sum(a["role"] == "central" for a in attempts),
+        "transport_duration_ns": sum(a["transport_duration_ns"] for a in attempts),
+        "scope": "generation_only_including_discarded_attempts",
+        "model_residency_verified": False,
+    }
     with closing(_connect(root)) as con, con:
         _conversation(con, _owner(root, token), ident)
         con.execute(

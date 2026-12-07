@@ -197,11 +197,19 @@ class ProfileTests(unittest.TestCase):
                 second["turns"][-1]["answer"], "La Luna es un satélite natural."
             )
             self.assertTrue(second["last"]["context_retry"]["accepted"])
+            self.assertTrue(second["last"]["context_retry"]["hypothalamus_rules_only"])
+            budget = second["last"]["generation_budget"]
+            self.assertEqual(budget["transport_attempts"], 3)
+            self.assertEqual(budget["hypothalamus_attempts"], 1)
+            self.assertEqual(budget["central_attempts"], 2)
+            self.assertGreater(budget["transport_duration_ns"], 0)
+            self.assertFalse(budget["model_residency_verified"])
             self.assertNotIn("manzana", transport.prompts[-1])
             third = op(token, "localSend", id=cid, text="Describe un planeta")
             self.assertEqual(third["status"], "blocked", third)
             self.assertIsNone(third["turns"][-1]["answer"])
             self.assertEqual(third["last"]["reason"], "stale_context_response")
+            self.assertEqual(third["last"]["generation_budget"]["transport_attempts"], 3)
 
     def test_failed_generation_is_not_template(self):
         with tempfile.TemporaryDirectory() as root:
