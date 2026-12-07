@@ -845,7 +845,12 @@ def dispatch(root, token, op, raw, transport=None):
             )
         elif op == "localDiagnostic":
             command = args.get("command")
-            if command == "memory.auto":
+            if command == "formation.observe":
+                from pv18_formation_observation import observe
+
+                with closing(_connect(root)) as con:
+                    result = observe(con, owner)
+            elif command == "memory.auto":
                 import semantic_memory
 
                 try:

@@ -209,7 +209,9 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(third["status"], "blocked", third)
             self.assertIsNone(third["turns"][-1]["answer"])
             self.assertEqual(third["last"]["reason"], "stale_context_response")
-            self.assertEqual(third["last"]["generation_budget"]["transport_attempts"], 3)
+            self.assertEqual(
+                third["last"]["generation_budget"]["transport_attempts"], 3
+            )
 
     def test_failed_generation_is_not_template(self):
         with tempfile.TemporaryDirectory() as root:
