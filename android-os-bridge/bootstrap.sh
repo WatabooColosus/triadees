@@ -24,7 +24,8 @@ edit("app/src/main/cpp/inference.cpp",[
     if(env->ExceptionCheck())return nullptr;
     if(system.find('\\0')!=std::string::npos||system.find("<|")!=std::string::npos)throw std::runtime_error("invalid system control characters");
     if(prompt.find"""),
-    ('{"system","You are a helpful assistant. Answer in the user\'s language."}','{"system",system.c_str()}')
+    ('{"system","You are a helpful assistant. Answer in the user\'s language."}','{"system",system.c_str()}'),
+    ('decode_with_model(model.get(),"You are a helpful assistant. Answer in the user\'s language.",prompt,max_tokens,load_ms,values)','decode_with_model(model.get(),system,prompt,max_tokens,load_ms,values)')
 ])
 edit("app/src/main/java/co/wataboo/triade/standalone/NativeInference.java",[
     ("generate(String path,byte[] prompt,int tokens,int[] stats)","generate(String path,byte[] system,byte[] prompt,int tokens,int[] stats)"),

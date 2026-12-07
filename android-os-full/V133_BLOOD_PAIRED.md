@@ -10,3 +10,6 @@ private canonical cache after APK installation; APK assets remain model-free.
 The test runs normal generation and the pair, checks actual token counts
 and empty engine before/after. Timings are evidence, not a promised speedup.
 Emulator test pending; physical ARM64 performance not certified.
+
+## Fix 01
+The full application bridge rewrites the native system message after base inference generation. Refactoring had moved the template into a helper without passing the system argument. Fix: explicit system parameter in the shared decoder and a corresponding bridge rewrite for the ordinary route. Fixed diagnostic prompts keep their own constant system message. The first compile failed at ARM64 before emulator execution; this correction is not yet certified.

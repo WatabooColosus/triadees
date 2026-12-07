@@ -86,7 +86,7 @@ static void fill(llama_batch_ext * b,const llama_token * tokens,int count,llama_
 }
 // Each call creates its own context, sampler and batch. No conversation
 // state is carried across queries even when weights are reused.
-static std::string decode_with_model(llama_model* model,const std::string& prompt,int max_tokens,jint load_ms,jint* values){
+static std::string decode_with_model(llama_model* model,const std::string& system,const std::string& prompt,int max_tokens,jint load_ms,jint* values){
     auto setup_start=Clock::now();
     auto vocab=llama_model_get_vocab(model);
     const char * tmpl=llama_model_chat_template(model,nullptr);
@@ -157,7 +157,7 @@ Java_co_wataboo_triade_standalone_NativeInference_generate(
     if(!model||llama_model_has_encoder(model.get()))throw std::runtime_error("model load failed");
     const jint load_ms=ms(load_start);
     jint values[6]={};
-    std::string answer=decode_with_model(model.get(),prompt,max_tokens,load_ms,values);
+    std::string answer=decode_with_model(model.get(),"You are a helpful assistant. Answer in the user's language.",prompt,max_tokens,load_ms,values);
     env->SetIntArrayRegion(stats,0,6,values);
     jbyteArray out=env->NewByteArray(answer.size());
     if(out)env->SetByteArrayRegion(out,0,answer.size(),reinterpret_cast<const jbyte*>(answer.data()));
@@ -189,8 +189,8 @@ Java_co_wataboo_triade_standalone_NativeInference_pairProbeNative(JNIEnv* env,jc
     std::unique_ptr<llama_model,decltype(&llama_model_free)> model(llama_model_load_from_file(path.c_str(),mp),llama_model_free);
     if(!model||llama_model_has_encoder(model.get()))throw std::runtime_error("model load failed");
     jint load=ms(start),a[6]={},b[6]={};
-    auto first=decode_with_model(model.get(),"Responde solo con el numero: 7 + 5",8,load,a);
-    auto second=decode_with_model(model.get(),"Responde solo con el numero: 8 + 6",8,0,b);
+    auto first=decode_with_model(model.get(),"Answer in Spanish. Return only the number.","Responde solo con el numero: 7 + 5",8,load,a);
+    auto second=decode_with_model(model.get(),"Answer in Spanish. Return only the number.","Responde solo con el numero: 8 + 6",8,0,b);
     if(first.empty()||second.empty()||a[1]<1||b[1]<1)throw std::runtime_error("missing pair output");
     // Destruction precedes publication, while gate is still owned.
     model.reset();
