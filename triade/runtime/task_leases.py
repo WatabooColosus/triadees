@@ -1074,6 +1074,26 @@ class AutonomousTaskStore:
         result["status"] = "recovered"
         return result
 
+    def active_backlog_snapshot(self) -> dict[str, Any]:
+        """Read the database-wide active queue without claiming or renewing work."""
+        from triade.runtime.task_status import ELIGIBLE, IN_FLIGHT, sql_placeholders
+
+        placeholders, states = sql_placeholders(ACTIVE)
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                f"""SELECT status, COUNT(*) AS total FROM autonomous_tasks
+                WHERE status IN ({placeholders}) GROUP BY status""",
+                states,
+            ).fetchall()
+        by_status = {str(row["status"]): int(row["total"]) for row in rows}
+        return {
+            "scope": "database_active_queue",
+            "by_status": by_status,
+            "waiting": sum(by_status.get(state, 0) for state in ELIGIBLE),
+            "in_flight": sum(by_status.get(state, 0) for state in IN_FLIGHT),
+            "active": sum(by_status.values()),
+        }
+
     def get(self, task_id: str) -> dict[str, Any] | None:
         with closing(self._connect()) as conn:
             row = conn.execute(

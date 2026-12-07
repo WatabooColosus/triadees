@@ -704,6 +704,15 @@ class WorkerLoop:
             summary["live_scheduler"] = live_scheduler.snapshot()
             summary["heartbeat"] = self.live_heartbeat.snapshot()
             summary["autonomous_tasks_governed"] = True
+            try:
+                summary["backlog_at_exit"] = (
+                    self.autonomous_tasks.active_backlog_snapshot()
+                )
+            except sqlite3.Error:
+                summary["backlog_at_exit"] = {
+                    "scope": "database_active_queue",
+                    "available": False,
+                }
             orphaned = int(
                 (summary.get("concurrency_shutdown") or {}).get("still_running") or 0
             )
