@@ -24,7 +24,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pytest -q -ra --junitxml=h13-regression.xml \
+          python -m pytest -q -ra --junitxml="$RUNNER_TEMP/h13-regression.xml" -o addopts="" \
             tests/test_h13_*.py \
             tests/test_architecture_contract.py \
             tests/test_qualia_bus.py \
@@ -35,8 +35,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: h13-focused-regression
-          path: h13-regression.xml
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/h13-regression.xml
+          if-no-files-found: error
   style:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -45,8 +45,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install -e '.[dev]'
+      - run: python -m pip install ruff
       - name: Check repository style without rewriting source
         run: |
-          ruff check .
-          ruff format --check --diff .
+          python -m ruff check .
+          python -m ruff format --check --diff .
