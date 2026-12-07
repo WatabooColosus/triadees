@@ -13,10 +13,14 @@ from triade.qualia.contracts import NeuronExperience
 @pytest.mark.parametrize(
     "trigger",
     [
-        "CREATE TRIGGER fail_state BEFORE INSERT ON qualia_states "
-        "BEGIN SELECT RAISE(ABORT, 'state failed'); END",
-        "CREATE TRIGGER fail_anchor BEFORE INSERT ON experience_continuity "
-        "BEGIN SELECT RAISE(ABORT, 'anchor failed'); END",
+        (
+            "CREATE TRIGGER fail_state BEFORE INSERT ON qualia_states "
+            "BEGIN SELECT RAISE(ABORT, 'state failed'); END"
+        ),
+        (
+            "CREATE TRIGGER fail_anchor BEFORE INSERT ON experience_continuity "
+            "BEGIN SELECT RAISE(ABORT, 'anchor failed'); END"
+        ),
     ],
 )
 def test_publication_rolls_back_on_late_failure(tmp_path: Path, trigger: str) -> None:

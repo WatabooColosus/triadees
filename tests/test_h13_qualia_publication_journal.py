@@ -42,9 +42,7 @@ def test_duplicate_publication_rolls_back(tmp_path: Path) -> None:
 def test_tampered_publication_rejected(tmp_path: Path) -> None:
     db = tmp_path / "tamper.db"
     bus = QualiaBus(db)
-    bus.publish_qualia_packet(
-        NeuronExperience(run_id="r1"), defer_learning=True
-    )
+    bus.publish_qualia_packet(NeuronExperience(run_id="r1"), defer_learning=True)
     with sqlite3.connect(db) as conn:
         conn.execute("UPDATE qualia_candidate_publications SET payload = '{}'")
     with pytest.raises(ValueError, match="integrity"):
@@ -54,9 +52,7 @@ def test_tampered_publication_rejected(tmp_path: Path) -> None:
 def test_missing_anchor_rejected(tmp_path: Path) -> None:
     db = tmp_path / "anchor.db"
     bus = QualiaBus(db)
-    bus.publish_qualia_packet(
-        NeuronExperience(run_id="r1"), defer_learning=True
-    )
+    bus.publish_qualia_packet(NeuronExperience(run_id="r1"), defer_learning=True)
     with sqlite3.connect(db) as conn:
         conn.execute("DELETE FROM experience_continuity")
     with pytest.raises(ValueError, match="anchor"):

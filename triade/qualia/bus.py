@@ -14,6 +14,7 @@ from .contracts import NeuronExperience, QualiaState
 from .fragmentation import FragmentationDetector
 from .introspection import IntrospectionReport, QualiaIntrospector
 from .meaning import MeaningEngine
+from .publication_journal import record_publication
 from .qualia_packet import (
     ContinuityChain,
     EvidenceVector,
@@ -22,7 +23,6 @@ from .qualia_packet import (
     QualiaPacket,
     build_qualia_packet,
 )
-from .publication_journal import record_publication
 from .reports import build_qualia_report
 from .router import QualiaBundle, QualiaRouter
 from .state import compute_qualia_state

@@ -39,9 +39,7 @@ def record_publication(
         raise ValueError("foreign experience")
     if candidate is not None and candidate.get("source_ref") != f"qualia:{experience_id}":
         raise ValueError("foreign candidate")
-    payload = _encode(
-        {"packet": packet.to_dict(), "learning_intent": candidate}
-    )
+    payload = _encode({"packet": packet.to_dict(), "learning_intent": candidate})
     if len(payload.encode("utf-8")) > MAX_BYTES:
         raise ValueError("publication exceeds budget")
     conn.execute(
