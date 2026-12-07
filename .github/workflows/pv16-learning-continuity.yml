@@ -5,6 +5,8 @@ on:
     paths:
       - 'android-os-cognition/*pv16*'
       - 'android-os-cognition/*pv17*'
+      - 'android-os-cognition/*pv18*'
+      - 'android-os-cognition/package_mobile.py'
       - '.github/workflows/pv16-learning-continuity.yml'
   workflow_dispatch:
 permissions:
@@ -25,7 +27,11 @@ jobs:
         run: python -m pip install -e .
       - name: Verify isolated storage and scoring
         working-directory: android-os-cognition
-        run: python -m unittest -v test_pv16_ontology_candidate test_pv16_language_candidate test_pv16_learning_ledger test_pv16_metabolic_benchmark test_pv17_hypothalamus_bridge test_pv17_central_bridge test_pv17_neuron_formation test_pv17_crystal_continuity test_pv17_rest_policy test_pv17_integrated_cycle
+        run: python -m unittest -v test_pv16_ontology_candidate test_pv16_language_candidate test_pv16_learning_ledger test_pv16_metabolic_benchmark test_pv17_hypothalamus_bridge test_pv17_central_bridge test_pv17_neuron_formation test_pv17_crystal_continuity test_pv17_rest_policy test_pv17_integrated_cycle test_pv18_resident_gate
+      - name: Verify packaged Android subset imports
+        run: |
+          python android-os-cognition/package_mobile.py . "$RUNNER_TEMP/pv18-mobile"
+          python -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import pv18_resident_gate; import mobile_governor; import pv17_rest_policy; from pathlib import Path; root = Path(sys.argv[1]).resolve(); assert all(Path(m.__file__).resolve().is_relative_to(root) for m in (pv18_resident_gate, mobile_governor, pv17_rest_policy))' "$RUNNER_TEMP/pv18-mobile"
       - name: Measure bounded host operations
         working-directory: android-os-cognition
         run: python pv16_metabolic_benchmark.py | tee pv16-host-costs.json

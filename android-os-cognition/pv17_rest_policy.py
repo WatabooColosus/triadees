@@ -22,9 +22,7 @@ class RestState:
 
 def _number(value, minimum: float, maximum: float) -> bool:
     return (
-        type(value) in (int, float)
-        and isfinite(value)
-        and minimum <= value <= maximum
+        type(value) in (int, float) and isfinite(value) and minimum <= value <= maximum
     )
 
 
