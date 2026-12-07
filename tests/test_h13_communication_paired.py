@@ -47,6 +47,7 @@ def fixture():
                     "system_sha256": fingerprint(payload[f"{arm}_system"]),
                     "options_sha256": fingerprint(payload["options"]),
                     "tokens": 2,
+                    "prompt_tokens": 10,
                     "duration_ns": 100,
                 }
             )
@@ -125,5 +126,22 @@ def test_external_anchor_mismatch(tmp_path):
 def test_invalid_cost(tmp_path):
     suite, receipt = fixture()
     receipt["rows"][0]["tokens"] = True
+    with pytest.raises(ValueError, match="cost"):
+        run(suite, receipt, tmp_path)
+
+
+def test_efficiency_keeps_missing_resource_measurements_unknown(tmp_path):
+    suite, receipt = fixture()
+    result = run(suite, receipt, tmp_path)
+    assert result["efficiency"]["baseline"]["seconds_per_correct"] is None
+    assert result["efficiency"]["candidate"]["tokens_per_correct"] == 12
+    assert result["resource_observations"]["ram_peak_bytes"] is None
+    assert result["resource_observations"]["energy_joules"] is None
+    assert result["resource_observations"]["cpu_seconds"] is None
+
+
+def test_missing_prompt_token_measurement_rejected(tmp_path):
+    suite, receipt = fixture()
+    del receipt["rows"][0]["prompt_tokens"]
     with pytest.raises(ValueError, match="cost"):
         run(suite, receipt, tmp_path)

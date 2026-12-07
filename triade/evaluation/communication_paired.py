@@ -20,7 +20,10 @@ ARMS = ("baseline", "candidate")
 
 def fingerprint(value: Any) -> str:
     raw = json.dumps(
-        value, sort_keys=True, ensure_ascii=False, allow_nan=False,
+        value,
+        sort_keys=True,
+        ensure_ascii=False,
+        allow_nan=False,
         separators=(",", ":"),
     )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -77,7 +80,10 @@ def evaluate_paired(
         for arm in (ARMS if index % 2 == 0 else tuple(reversed(ARMS)))
     ]
     captures: dict[str, dict[str, str]] = {arm: {} for arm in ARMS}
-    costs = {arm: {"tokens": 0, "duration_ns": 0} for arm in ARMS}
+    costs = {
+        arm: {"tokens": 0, "prompt_tokens": 0, "duration_ns": 0}
+        for arm in ARMS
+    }
     by_id = {case.case_id: case for case in suite.cases}
     for row, (case_id, arm) in zip(rows, expected_order, strict=True):
         case = by_id[case_id]
@@ -98,7 +104,11 @@ def evaluate_paired(
             or not _bounded_text(row.get("actual"))
         ):
             raise ValueError("foreign or invalid observation")
-        for field, ceiling in (("tokens", 4096), ("duration_ns", 1200000000000)):
+        for field, ceiling in (
+            ("tokens", 4096),
+            ("prompt_tokens", 32768),
+            ("duration_ns", 1200000000000),
+        ):
             value = row.get(field)
             if type(value) is not int or not 1 <= value <= ceiling:
                 raise ValueError("invalid measured cost")
@@ -135,11 +145,32 @@ def evaluate_paired(
         if case.critical and captures["candidate"][case.case_id] != case.expected
     ]
     decision = "regressed" if critical_failures else comparison.decision
+    efficiency = {}
+    for arm in ARMS:
+        correct = sum(
+            captures[arm][case.case_id] == case.expected for case in suite.cases
+        )
+        total_tokens = costs[arm]["prompt_tokens"] + costs[arm]["tokens"]
+        seconds = costs[arm]["duration_ns"] / 1_000_000_000
+        efficiency[arm] = {
+            "correct": correct,
+            "observations": len(suite.cases),
+            "total_tokens": total_tokens,
+            "seconds_per_correct": seconds / correct if correct else None,
+            "tokens_per_correct": total_tokens / correct if correct else None,
+        }
     return {
         "comparison": comparison.to_dict(),
         "critical_failures": critical_failures,
         "decision": decision,
         "costs": costs,
+        "efficiency": efficiency,
+        "resource_observations": {
+            "ram_peak_bytes": None,
+            "cpu_seconds": None,
+            "energy_joules": None,
+            "status": "not_measured",
+        },
         "native_provenance_certified": False,
         "generalization_certified": False,
         "production_activated": False,
