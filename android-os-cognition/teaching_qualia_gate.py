@@ -8,17 +8,13 @@ from triade.qualia.contracts import NeuronExperience
 from triade.qualia.router import QualiaRouter
 
 
-def route_receipt(
-    path: Path, *, expected_sha: str, candidate_id: int
-) -> dict:
+def route_receipt(path: Path, *, expected_sha: str, candidate_id: int) -> dict:
     """Do not persist, activate, or establish native provenance here.
 
     The caller must obtain the digest and candidate identity independently.
     An internally consistent receipt is not proof of real inference.
     """
-    receipt = verify(
-        path, expected_sha=expected_sha, candidate_id=candidate_id
-    )
+    receipt = verify(path, expected_sha=expected_sha, candidate_id=candidate_id)
     if receipt["decision"] != "improved" or not receipt["controls_pass"]:
         return {
             "status": "AUDIT_ONLY",

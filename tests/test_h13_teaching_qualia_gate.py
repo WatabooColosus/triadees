@@ -46,7 +46,7 @@ def test_positive_remains_hypothesis(tmp_path, modules):
     assert result["native_provenance_verified"] is False
     assert result["production_activated"] is False
     assert result["competence_certified"] is False
-    assert set(p.name for p in tmp_path.iterdir()) == {
+    assert {p.name for p in tmp_path.iterdir()} == {
         "receipt.json",
         "receipt.json.reserved",
     }
