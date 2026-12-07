@@ -12,6 +12,8 @@ on:
       - 'android-os-profiles/local_profiles.py'
       - 'android-os-profiles/test_semantic_memory.py'
       - 'android-os-profiles/test_profiles.py'
+      - 'android-os-profiles/profile-ui.jsx'
+      - 'android-os-profiles/health-policy*.mjs'
       - 'android-os-profiles/test_pv18_formation_observation.py'
       - '.github/workflows/pv16-learning-continuity.yml'
   workflow_dispatch:
@@ -46,6 +48,8 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/pv18-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_profiles.py -v
           PYTHONPATH="$RUNNER_TEMP/pv18-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v
           PYTHONPATH="$RUNNER_TEMP/pv18-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_pv18_formation_observation.py -v
+      - name: Verify supervisor presentation policy
+        run: node --test android-os-profiles/health-policy.test.mjs
       - name: Measure bounded host operations
         working-directory: android-os-cognition
         run: python pv16_metabolic_benchmark.py | tee pv16-host-costs.json

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {healthSummary} from './health-policy.mjs';
+import {healthSummary,adaptiveRestSummary} from './health-policy.mjs';
 const now=1700000000000;
 const device={localAuthenticated:true,ram:2618,native:{thermal:0},running:true,checks:{timestamp:now-1000,scope:'resource_heartbeat_only'}};
 const ledger={checked_at_ms:now,sqlite:'ok',foreign_keys_ok:true,last:{status:'completed'},last_native:{status:'completed',evidence:JSON.stringify({trace_integrity:'verified',generated_tokens:32})},runner_connected:false,semantic_recall:false};
@@ -65,4 +65,18 @@ test('resident LifePulse requires a verified Qualia chain and protected observat
  }
  assert.notEqual(level({...d,checks:{...d.checks,qualia:{...qualia,status:'BLOCKED'}}}),'ok');
  assert.equal(item(healthSummary(d,ledger,now),'runner').level,'degraded');
+});
+
+
+test('adaptive rest shows only fresh authenticated advisory evidence',()=>{
+ const rest={source:'foreground_supervisor',observed_at_ms:now,scope:'bounded_resident_maintenance_preview',status:'PREVIEW_ELIGIBLE',execution_authorized:false,production_activated:false,model_generation_allowed:false,rest:{recommendation:'eligible_for_native_review',healthy_samples:4},canonical:{status:'PASS'}};
+ const d={...device,checks:{...device.checks,adaptive_rest:rest}};
+ assert.equal(adaptiveRestSummary(d,now).label,'Recuperación observada');
+ for(const patch of [{execution_authorized:true},{observed_at_ms:now-91000},{production_activated:true},{model_generation_allowed:true},{canonical:{status:'BLOCKED'}},{rest:{recommendation:'eligible_for_native_review',healthy_samples:2}}]){
+  assert.equal(adaptiveRestSummary({...d,checks:{...d.checks,adaptive_rest:{...rest,...patch}}},now).level,'unknown');
+ }
+ assert.equal(adaptiveRestSummary({...d,running:false},now).level,'unknown');
+ assert.equal(adaptiveRestSummary({...d,localAuthenticated:false},now).level,'unknown');
+ const deferred={...rest,status:'DEFERRED',rest:{recommendation:'rest',healthy_samples:0}};
+ assert.equal(adaptiveRestSummary({...d,checks:{...d.checks,adaptive_rest:deferred}},now).label,'Descanso recomendado');
 });

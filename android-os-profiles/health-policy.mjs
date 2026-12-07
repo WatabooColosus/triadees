@@ -1,4 +1,24 @@
 // Deterministic health policy. Never promotes an absent component to PASS.
+export function adaptiveRestSummary(device, now=Date.now()) {
+ const r=device?.checks?.adaptive_rest;
+ const fresh=stamp=>Number.isFinite(stamp)&&stamp<=now&&now-stamp<=90000;
+ const unknown={level:'unknown',label:'Sin evidencia reciente',detail:'El estado adaptativo no está disponible.',samples:null};
+ if(device?.localAuthenticated!==true||device.running!==true||
+    device.checks?.scope!=='resource_heartbeat_only'||!fresh(device.checks.timestamp)||
+    r?.source!=='foreground_supervisor'||!fresh(r.observed_at_ms))return unknown;
+ if(r.scope!=='bounded_resident_maintenance_preview'||r.execution_authorized!==false||
+    r.production_activated!==false||r.model_generation_allowed!==false)return unknown;
+ const rest=r.rest;
+ const samples=Number.isInteger(rest?.healthy_samples)&&rest.healthy_samples>=0?rest.healthy_samples:null;
+ if(r.status==='PREVIEW_ELIGIBLE'&&rest?.recommendation==='eligible_for_native_review'&&
+    r.canonical?.status==='PASS'&&samples>=4)
+  return {level:'ok',label:'Recuperación observada',detail:'Mantenimiento candidato; no autoriza inferencias.',samples};
+ if(r.status==='DEFERRED'&&rest?.recommendation==='rest')
+  return {level:'degraded',label:'Descanso recomendado',detail:'Presión de recursos o medición no válida.',samples};
+ if(r.status==='DEFERRED'&&rest?.recommendation==='observe')
+  return {level:'degraded',label:'Observación y recuperación',detail:'Esperando muestras saludables; sin ejecución autorizada.',samples};
+ return unknown;
+}
 export function healthSummary(device, ledger, now=Date.now()) {
  const checks=[];
  const add=(id,name,level,reason,action,page)=>checks.push({id,name,level,reason,action,page});

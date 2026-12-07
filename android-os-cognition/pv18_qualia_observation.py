@@ -40,7 +40,9 @@ def observe_runtime(con, owner: str) -> dict:
     # Counts are metadata-derived; frequency classification is a policy.
     for reason, count in sorted(report["counts"].items()):
         frequency = "recurrente" if count >= MIN_OCCURRENCES else "aislada"
-        anchor = digest({"reason": reason, "count": count, "window": report["observed"]})
+        anchor = digest(
+            {"reason": reason, "count": count, "window": report["observed"]}
+        )
         result = observe(
             _RULE,
             run_id=run_id,

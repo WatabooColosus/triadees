@@ -39,9 +39,9 @@ class FormationObservationTests(unittest.TestCase):
                 con.execute("INSERT INTO memory_excluded VALUES ('3')")
             with self.assertRaises(PermissionError):
                 op(a, "localDiagnostic", command="formation.observe")
-            a = op(
-                "", "localLogin", username="formationa", password="test-only-pass"
-            )["token"]
+            a = op("", "localLogin", username="formationa", password="test-only-pass")[
+                "token"
+            ]
             result = op(a, "localDiagnostic", command="formation.observe")
             self.assertEqual(result["counts"], {"response_echo": 3})
             self.assertEqual(len(result["candidates"]), 1)
@@ -58,9 +58,9 @@ class FormationObservationTests(unittest.TestCase):
             self.assertFalse(qualia["learning_admitted"])
             self.assertFalse(qualia["stable_memory_written"])
             self.assertNotIn("PRIVATE QUESTION", json.dumps(qualia))
-            b = op(
-                "", "localLogin", username="formationb", password="test-only-pass"
-            )["token"]
+            b = op("", "localLogin", username="formationb", password="test-only-pass")[
+                "token"
+            ]
             other = op(b, "localDiagnostic", command="formation.observe")
             self.assertEqual(other["counts"], {"response_echo": 1})
             self.assertEqual(other["candidates"], [])
@@ -68,9 +68,9 @@ class FormationObservationTests(unittest.TestCase):
             self.assertEqual(
                 other_qualia["observations"][0]["classification"], "isolated"
             )
-            a = op(
-                "", "localLogin", username="formationa", password="test-only-pass"
-            )["token"]
+            a = op("", "localLogin", username="formationa", password="test-only-pass")[
+                "token"
+            ]
             op(a, "localDiagnostic", command="memory.clear")
             paused = op(a, "localDiagnostic", command="formation.observe")
             self.assertEqual(paused["status"], "PAUSED")
