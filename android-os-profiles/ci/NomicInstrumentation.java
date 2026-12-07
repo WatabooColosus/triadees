@@ -47,6 +47,25 @@ public final class NomicInstrumentation extends Instrumentation {
     throw new IllegalStateException("Unexpected semantic evidence");
    for(int i=0;i<cases.length();i++)if(!cases.getJSONObject(i).getBoolean("pass"))
     throw new IllegalStateException("Incorrect retrieval");
+   // CI-only fault injection: remove access to PowerManager for a single JNI call.
+   // This invokes the actual under-lease Java guard, not a simulated kernel lock.
+   Context missingPower=new android.content.ContextWrapper(context){
+    @Override public Object getSystemService(String name){
+     if(Context.POWER_SERVICE.equals(name))return null;
+     return super.getSystemService(name);
+    }
+   };
+   File nativeModel=new File(new File(context.getFilesDir(),"models"),"nomic-v2.gguf");
+   if(!nativeModel.isFile())throw new IllegalStateException("Missing prepared model fixture");
+   byte[] nativeQuery="search_query: batería de prueba".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+   boolean leaseDenied=false;
+   try{NativeInference.embedNomic(missingPower,nativeModel.getAbsolutePath(),nativeQuery);}
+   catch(IllegalStateException ex){leaseDenied="Resource telemetry unavailable".equals(ex.getMessage());}
+   if(!leaseDenied)throw new IllegalStateException("JNI under-lease missing sensor not denied");
+   float[] recoveredVector=NativeInference.embedNomic(context,nativeModel.getAbsolutePath(),nativeQuery);
+   if(recoveredVector==null||recoveredVector.length!=768)throw new IllegalStateException("JNI lease did not recover");
+   for(float value:recoveredVector)if(!Float.isFinite(value))throw new IllegalStateException("Invalid recovery vector");
+   Log.i("TriadeNomicCI","JNI_DENIAL_RECOVERY_PASS missing_sensor=denied next_real_embedding=768 physical_pressure=false");
    JSONObject health=new JSONObject(profiles.callAttr("dispatch",root,token,"localStatus","{}",transport).toString());
    if(!health.getBoolean("nomic_diagnostic_available")||health.getBoolean("semantic_recall")||
       !"PASS".equals(health.getJSONObject("nomic_diagnostic").getString("status")))
