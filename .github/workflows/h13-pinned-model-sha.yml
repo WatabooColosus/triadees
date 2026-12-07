@@ -1,0 +1,28 @@
+name: H13 pinned model SHA host laboratory
+on:
+  push:
+    branches: [triade-h13-pinned-model-identity-lab]
+    paths:
+      - 'android-os-profiles/h13_pinned_model_file.hpp'
+      - 'android-os-profiles/ci/h13_pinned_model_sha_probe.cpp'
+      - '.github/workflows/h13-pinned-model-sha.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify SHA-256 of pinned descriptor
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror -O2 android-os-profiles/ci/h13_pinned_model_sha_probe.cpp -lcrypto -o "$RUNNER_TEMP/pinned-sha"
+          "$RUNNER_TEMP/pinned-sha" | tee evidence.txt
+          grep -Fx 'PINNED_SHA_HOST_PASS original_verified=true renamed_descriptor_verified=true replacement_denied=true recovered=true android=false real_inference=false' evidence.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: h13-pinned-sha-host-evidence
+          path: evidence.txt
