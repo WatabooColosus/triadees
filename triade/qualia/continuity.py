@@ -123,9 +123,11 @@ class ContinuityEngine:
         if _conn is not None and not self._db_path:
             raise ValueError("persistent continuity required")
         if self._db_path:
-            with nullcontext(_conn) if _conn is not None else sqlite3.connect(
-                self._db_path
-            ) as conn:
+            with (
+                nullcontext(_conn)
+                if _conn is not None
+                else sqlite3.connect(self._db_path) as conn
+            ):
                 if _conn is None:
                     conn.execute("BEGIN IMMEDIATE")
                 elif not conn.in_transaction:

@@ -16,7 +16,11 @@ MAX_BYTES = 262144
 
 def _encode(value: dict[str, Any]) -> str:
     return json.dumps(
-        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        value,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
     )
 
 
@@ -37,7 +41,10 @@ def record_publication(
         raise ValueError("experience identity required")
     if packet.experience.get("run_id") != packet.run_id:
         raise ValueError("foreign experience")
-    if candidate is not None and candidate.get("source_ref") != f"qualia:{experience_id}":
+    if (
+        candidate is not None
+        and candidate.get("source_ref") != f"qualia:{experience_id}"
+    ):
         raise ValueError("foreign candidate")
     payload = _encode({"packet": packet.to_dict(), "learning_intent": candidate})
     if len(payload.encode("utf-8")) > MAX_BYTES:

@@ -127,7 +127,9 @@ class QualiaBus:
             )
 
             recent: list[NeuronExperience | dict[str, Any]] = list(
-                self.store.list_experiences(run_id=experience.run_id, limit=50, _conn=conn)
+                self.store.list_experiences(
+                    run_id=experience.run_id, limit=50, _conn=conn
+                )
             )
             frag = self.fragmentation.detect(experiences=recent, state=state)
 
@@ -153,7 +155,9 @@ class QualiaBus:
                 chain_id=chain["chain_id"],
                 parent_packet_id=parent_packet_id,
                 parent_run_id=parent_run_id,
-                summary_hash=hashlib.sha256(experience.observation.encode()).hexdigest(),
+                summary_hash=hashlib.sha256(
+                    experience.observation.encode()
+                ).hexdigest(),
                 _conn=conn,
             )
             if defer_learning:
