@@ -40,6 +40,23 @@ end = source.index(" static JSONObject run(Context c", start)
 native.write_text(source[:start] + """ private static File model(Context c)throws Exception{
   return VerifiedModelStore.acquire(c,VerifiedModelStore.Model.QWEN);
  }
+ static long[] pairProbe(Context c)throws Exception{
+  // This method has no bridge action or production caller. A separate
+  // instrumentation APK supplies a verified, app-private fixture.
+  if((c.getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0)
+   throw new SecurityException("CI diagnostic only");
+  File f=model(c);
+  android.app.ActivityManager.MemoryInfo m=new android.app.ActivityManager.MemoryInfo();
+  c.getSystemService(android.app.ActivityManager.class).getMemoryInfo(m);
+  android.os.PowerManager p=c.getSystemService(android.os.PowerManager.class);
+  if(m.lowMemory||m.availMem<2560L*1048576||android.os.Build.VERSION.SDK_INT<29||
+     p.getCurrentThermalStatus()>1||p.isPowerSaveMode())
+   throw new IllegalStateException("pair resource limit");
+  long[] result=pairProbeNative(f.getAbsolutePath());
+  if(result==null||result.length!=7||result[0]!=1||result[1]!=1||result[2]<1||result[3]<1)
+   throw new IOException("pair evidence invalid");
+  return result;
+ }
 """ + source[end:])
 replace(root + "NativeInference.java",
         " private static native byte[] generate(",
