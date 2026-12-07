@@ -49,9 +49,12 @@ def review_budget(
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA query_only=ON")
         conn.execute("BEGIN")
-        if conn.execute(
-            "SELECT 1 FROM metabolic_cycle WHERE cycle_id=?", (cycle_id,)
-        ).fetchone() is None:
+        if (
+            conn.execute(
+                "SELECT 1 FROM metabolic_cycle WHERE cycle_id=?", (cycle_id,)
+            ).fetchone()
+            is None
+        ):
             raise ValueError("unknown metabolic cycle")
         rows = conn.execute(
             """SELECT r.cycle_id,r.need_id,r.finished_at,r.cpu_seconds,

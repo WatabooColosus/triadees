@@ -13,9 +13,7 @@ def inputs():
         experience={"id": "e1", "run_id": "r1"},
         evidence=EvidenceVector(sources=["declared:e1"]),
         metadata={
-            "state": QualiaState(
-                run_id="r1", confidence=0.99, curiosity=0.8
-            ).to_dict()
+            "state": QualiaState(run_id="r1", confidence=0.99, curiosity=0.8).to_dict()
         },
     )
     return {

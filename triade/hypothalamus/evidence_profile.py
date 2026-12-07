@@ -48,8 +48,7 @@ def propose_evidence_profile(
         not isinstance(refs, list)
         or len(refs) > 64
         or any(
-            not isinstance(ref, str) or not 0 < len(ref.strip()) <= 1024
-            for ref in refs
+            not isinstance(ref, str) or not 0 < len(ref.strip()) <= 1024 for ref in refs
         )
     ):
         raise ValueError("invalid declared evidence")

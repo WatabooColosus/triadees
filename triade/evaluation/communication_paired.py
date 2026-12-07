@@ -80,10 +80,7 @@ def evaluate_paired(
         for arm in (ARMS if index % 2 == 0 else tuple(reversed(ARMS)))
     ]
     captures: dict[str, dict[str, str]] = {arm: {} for arm in ARMS}
-    costs = {
-        arm: {"tokens": 0, "prompt_tokens": 0, "duration_ns": 0}
-        for arm in ARMS
-    }
+    costs = {arm: {"tokens": 0, "prompt_tokens": 0, "duration_ns": 0} for arm in ARMS}
     by_id = {case.case_id: case for case in suite.cases}
     for row, (case_id, arm) in zip(rows, expected_order, strict=True):
         case = by_id[case_id]

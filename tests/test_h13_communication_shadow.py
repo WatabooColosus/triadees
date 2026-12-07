@@ -70,7 +70,9 @@ def test_real_builder_and_shadow_verification():
     draft = build_shadow(**args)
     assert args["request"].to_dict() == before
     assert draft["candidate_prompt"] == draft["baseline_prompt"]
-    assert draft["candidate_prompt"].endswith("Usuario: Responde exactamente X.\nRespuesta:")
+    assert draft["candidate_prompt"].endswith(
+        "Usuario: Responde exactamente X.\nRespuesta:"
+    )
     assert draft["candidate_system"].startswith(Central.system_prompt())
     assert "No resuelvas conflictos sin evidencia." in draft["candidate_system"]
     assert "UNTRUSTED_SENTINEL" not in draft["candidate_system"]
@@ -89,9 +91,7 @@ def test_safety_precedence():
 
 def test_resource_precedence():
     args = case()
-    args["profile"].update(
-        status="resource_review", input_hints=[], output_hints=[]
-    )
+    args["profile"].update(status="resource_review", input_hints=[], output_hints=[])
     draft = build_shadow(**args)
     assert draft["candidate_system"] == draft["baseline_system"]
 
@@ -140,9 +140,7 @@ def test_structured_output_preserves_baseline():
 def test_structured_output_does_not_override_resource_review():
     args = case()
     _declare_schema(args)
-    args["profile"].update(
-        status="resource_review", input_hints=[], output_hints=[]
-    )
+    args["profile"].update(status="resource_review", input_hints=[], output_hints=[])
     draft = build_shadow(**args)
     assert draft["status"] == "resource_review"
     assert draft["candidate_system"] == draft["baseline_system"]

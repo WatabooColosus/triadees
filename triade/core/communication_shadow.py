@@ -71,8 +71,7 @@ def build_shadow(
     if (
         not request.run_id
         or any(
-            item.run_id != request.run_id
-            for item in (signals, memory, crystal, safety)
+            item.run_id != request.run_id for item in (signals, memory, crystal, safety)
         )
         or profile.get("run_id") != request.run_id
     ):
