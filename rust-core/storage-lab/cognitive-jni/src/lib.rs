@@ -529,6 +529,10 @@ mod v132_curriculum_boundary_tests{
         assert_eq!(output,[11,2,0]);
         assert_eq!(route(raw,transfer,1,&mut decision),0);
         assert_eq!(decision,[11,2,0,0,0]);
+        assert_eq!(route(raw,"Cuadrado es un tipo de cuadrilátero?",1,&mut decision),0);
+        assert_eq!(decision,[11,2,0,0,0]);
+        assert_eq!(route(raw,"¿cuadrado no es un tipo de cuadrilatero?",1,&mut decision),0);
+        assert_eq!(decision,[15,0,2,0,0]);
         assert_eq!(good(raw,1,1),0);
         assert_eq!(good(raw,2,1),1);
         assert_eq!(dispatch(root.to_str().unwrap(),2,"v132:numbers","¿entero es un tipo de real?").unwrap(),11);

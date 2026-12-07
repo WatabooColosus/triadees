@@ -199,9 +199,10 @@ def run_slice(
             if (
                 not isinstance(receipt, dict)
                 or receipt.get("scope") != "resident_symbolic_chat_v134"
-                or receipt.get("model_calls") != 0
-                or receipt.get("inference_permit") != 0
-                or receipt.get("demand") != 0
+                or any(
+                    type(receipt.get(key)) is not int or receipt[key] != 0
+                    for key in ("model_calls", "inference_permit", "demand")
+                )
                 or type(receipt.get("status")) is not int
                 or type(receipt.get("proof_steps")) is not int
             ):
@@ -233,7 +234,17 @@ def run_slice(
                 provider="rust-resident-symbolic",
                 response=response,
                 native_generation=False,
-                symbolic_receipt=receipt,
+                symbolic_receipt={
+                    key: receipt[key]
+                    for key in (
+                        "scope",
+                        "status",
+                        "proof_steps",
+                        "demand",
+                        "model_calls",
+                        "inference_permit",
+                    )
+                },
             )
         hypo_evidence = {"ok": False, "provider": "rules"}
         selected_model = "qwen2.5:0.5b"

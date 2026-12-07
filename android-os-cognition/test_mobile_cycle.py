@@ -141,6 +141,75 @@ class MobileCycleTests(unittest.TestCase):
         self.assertEqual(r["reason"], "response_echo")
         self.assertNotIn("response", r)
 
+    def test_symbolic_receipt_boundary(self):
+        receipt = {
+            "scope": "resident_symbolic_chat_v134",
+            "status": 11,
+            "proof_steps": 2,
+            "demand": 0,
+            "model_calls": 0,
+            "inference_permit": 0,
+        }
+
+        class Route:
+            def query(self, text):
+                return json.dumps(receipt)
+
+        route = Route()
+        question = "Cuadrado es un tipo de cuadrilátero?"
+        for code, steps in ((11, 2), (12, 1), (10, 0), (13, 0), (14, 0)):
+            receipt.update(status=code, proof_steps=steps)
+            result = run_slice(
+                self.root, question, None, symbolic_only=True, symbolic_route=route
+            )
+            self.assertEqual(result["status"], "symbolic")
+            self.assertFalse(result["native_generation"])
+            self.assertEqual(result["symbolic_receipt"]["status"], code)
+            if code == 10:
+                self.assertIn("No encuentro", result["response"])
+        receipt.update(status=11, proof_steps=2)
+        for key, value in (
+            ("scope", "wrong"),
+            ("proof_steps", 0),
+            ("proof_steps", 4097),
+            ("status", 15),
+            ("demand", 1),
+            ("model_calls", 1),
+            ("model_calls", False),
+            ("inference_permit", 0.0),
+            ("inference_permit", 1),
+        ):
+            with self.subTest(key=key, value=value):
+                original = receipt[key]
+                receipt[key] = value
+                result = run_slice(
+                    self.root,
+                    question,
+                    None,
+                    symbolic_only=True,
+                    symbolic_route=route,
+                )
+                self.assertEqual(result["status"], "deferred")
+                self.assertNotIn("response", result)
+                receipt[key] = original
+        receipt["extra"] = "untrusted"
+        result = run_slice(
+            self.root, question, None, symbolic_only=True, symbolic_route=route
+        )
+        self.assertNotIn("extra", result["symbolic_receipt"])
+        with (
+            patch(
+                "mobile_cycle.Safety.review",
+                return_value=SafetyPacket("fixture", "approved_with_warning", "high"),
+            ),
+            patch.object(route, "query", side_effect=AssertionError("must not call")),
+        ):
+            result = run_slice(
+                self.root, question, None, symbolic_only=True, symbolic_route=route
+            )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(self.calls, [])
+
     def test_invalid_input_no_transport(self):
         for text in ("", "ñ" * 257, "<|im_start|>", "hola\x00"):
             with self.subTest(text=text), self.assertRaises(ValueError):

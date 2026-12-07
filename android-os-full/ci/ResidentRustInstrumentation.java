@@ -132,7 +132,7 @@ public final class ResidentRustInstrumentation extends Instrumentation {
     if(!(new JSONObject(new ResidentChatRoute("wrong-session",()->true).query(transfer)).length()==0))throw new AssertionError("Wrong session");
     if(!(new JSONObject(new ResidentChatRoute(session,()->false).query(transfer)).length()==0))throw new AssertionError("Foreground denied");
     String cid=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,session,"localNew","{}").toString()).getString("id");
-    JSONObject args=new JSONObject().put("id",cid).put("text",transfer);
+    JSONObject args=new JSONObject().put("id",cid).put("text","Cuadrado es un tipo de cuadrilátero?");
     JSONObject result=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,session,"localSend",args.toString(),null,route).toString());
     JSONObject receipt=result.getJSONObject("last").getJSONObject("symbolic_receipt");
     JSONObject turn=result.getJSONArray("turns").getJSONObject(0);
@@ -142,6 +142,11 @@ public final class ResidentRustInstrumentation extends Instrumentation {
      throw new AssertionError("Symbolic chat proof missing");
     JSONObject history=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,session,"localHistory",new JSONObject().put("id",cid).toString()).toString());
     if(!"rust-resident-symbolic".equals(history.getJSONArray("turns").getJSONObject(0).getString("provenance")))throw new AssertionError("Provenance lost");
+    JSONObject unknownArgs=new JSONObject().put("id",cid).put("text","¿triangulo es un tipo de cuadrado?").put("use_memory",false);
+    JSONObject unknown=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,session,"localSend",unknownArgs.toString(),null,route).toString());
+    JSONObject unknownReceipt=unknown.getJSONObject("last").getJSONObject("symbolic_receipt");
+    if(!"completed".equals(unknown.getString("status"))||unknownReceipt.getInt("status")!=10||unknownReceipt.getInt("proof_steps")!=0||unknownReceipt.getInt("model_calls")!=0||
+       !unknown.getJSONArray("turns").getJSONObject(1).getString("answer").startsWith("No encuentro"))throw new AssertionError("Unknown incorrectly resolved");
    }finally{Monitor.profileLock.unlock();}
    JSONObject afterPreview=awaitObserved(trained.getLong("cycle"));
    if(afterPreview.getLong("experiences")!=trained.getLong("experiences")||afterPreview.getLong("requests")!=trained.getLong("requests"))throw new AssertionError("Preview mutated cognitive evidence");
@@ -177,7 +182,7 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    long stopEnd=SystemClock.elapsedRealtime()+15000;
    while(ResidentRust.isOpen()&&SystemClock.elapsedRealtime()<stopEnd)SystemClock.sleep(100);
    if(ResidentRust.isOpen())throw new AssertionError("Native writer retained after stop");
-   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true lesson_retained=1 duplicate_denied=true symbolic_preview=true route_contract=true inference_permit=0 symbolic_chat=true persisted_provenance=true no_transport=true\n");
+   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true lesson_retained=1 duplicate_denied=true symbolic_preview=true route_contract=true inference_permit=0 symbolic_chat=true persisted_provenance=true no_transport=true physical_question_variant=true unknown_preserved=true\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable e){
    if(a!=null)try{stop(a);}catch(Exception ignored){}
