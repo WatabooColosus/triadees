@@ -1,0 +1,31 @@
+name: H13 coordinated model writer host laboratory
+on:
+  push:
+    branches: [triade-h13-model-writer-interop-lab]
+    paths:
+      - 'android-os-profiles/ci/h13_model_reader.cpp'
+      - 'android-os-profiles/ci/h13_model_writer_probe.py'
+      - '.github/workflows/h13-model-writer-interop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Certify actual Python writer and C++ reader exclusivity
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror -O2 android-os-profiles/ci/h13_model_reader.cpp -o "$RUNNER_TEMP/model-reader"
+          PYTHONPATH="$PWD" python android-os-profiles/ci/h13_model_writer_probe.py "$RUNNER_TEMP/model-reader" | tee evidence.txt
+          grep -Fx 'MODEL_WRITER_INTEROP_PASS reader_blocks_writer=true writer_blocks_reader=true invalid_hash_denied=true replacement_verified=true recovered=true physical_android=false' evidence.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: h13-model-writer-interop-evidence
+          path: evidence.txt
