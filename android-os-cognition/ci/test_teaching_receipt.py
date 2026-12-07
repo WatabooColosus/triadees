@@ -30,9 +30,11 @@ class ReceiptTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-c",
-                    "import sys, pathlib, teaching_receipt as t; "
-                    "print(t.verify(pathlib.Path(sys.argv[1]), "
-                    "expected_sha=sys.argv[2],candidate_id=7)['decision'])",
+                    (
+                        "import sys, pathlib, teaching_receipt as t; "
+                        "print(t.verify(pathlib.Path(sys.argv[1]), "
+                        "expected_sha=sys.argv[2],candidate_id=7)['decision'])"
+                    ),
                     str(path),
                     sha,
                 ],
@@ -75,9 +77,8 @@ class ReceiptTests(unittest.TestCase):
         self.assertFalse(receipt["competence_certified"])
 
     def test_missing_file(self):
-        with tempfile.TemporaryDirectory() as folder:
-            with self.assertRaises(FileNotFoundError):
-                lab.verify(Path(folder) / "missing.json", expected_sha="0" * 64, candidate_id=7)
+        with tempfile.TemporaryDirectory() as folder, self.assertRaises(FileNotFoundError):
+            lab.verify(Path(folder) / "missing.json", expected_sha="0" * 64, candidate_id=7)
 
 
 if __name__ == "__main__":

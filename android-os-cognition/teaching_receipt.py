@@ -123,7 +123,7 @@ def verify(path: Path, *, expected_sha: str, candidate_id: int) -> dict[str, Any
         raise ValueError("receipt integrity mismatch")
     receipt = json.loads(raw)
     if not isinstance(receipt, dict):
-        raise ValueError("invalid receipt")
+        raise TypeError("invalid receipt")
     rebuilt = build_receipt(candidate_id, receipt["observations"])
     if canonical(rebuilt) != raw:
         raise ValueError("receipt contract mismatch")
