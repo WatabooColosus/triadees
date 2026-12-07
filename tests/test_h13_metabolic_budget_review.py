@@ -137,3 +137,33 @@ def test_read_only_and_duplicate_receipt(tmp_path):
     result = review(db)
     assert "duplicate_execution_receipt" in result["reasons"]
     assert db.read_bytes() == before
+
+
+def test_recent_other_cycle_missing_receipt(tmp_path):
+    db = database(tmp_path)
+    add(db, "other", cycle=2, stage="verify")
+    result = review(db)
+    assert result["status"] == "review_required"
+    assert "unresolved_or_missing_execution_receipt" in result["reasons"]
+
+
+def test_old_running_need_still_requires_review(tmp_path):
+    db = database(tmp_path)
+    add(db, "other", cycle=2, stage="verify", stamp=NOW - timedelta(days=2))
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE metabolic_needs SET status='running'")
+    assert "unresolved_or_missing_execution_receipt" in review(db)["reasons"]
+
+
+def test_old_completed_need_outside_window(tmp_path):
+    db = database(tmp_path)
+    add(db, "other", cycle=2, stage="verify", stamp=NOW - timedelta(days=2))
+    assert "unresolved_or_missing_execution_receipt" not in review(db)["reasons"]
+
+
+def test_malformed_other_cycle_timestamp_requires_review(tmp_path):
+    db = database(tmp_path)
+    add(db, "other", cycle=2, stage="verify")
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE metabolic_needs SET created_at='invalid'")
+    assert "unresolved_or_missing_execution_receipt" in review(db)["reasons"]

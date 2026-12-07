@@ -67,13 +67,20 @@ def review_budget(
         ).fetchall()
         unresolved = conn.execute(
             """SELECT 1 FROM metabolic_needs n
-            WHERE n.cycle_id=? AND n.status IN ('running','completed','error','failure')
+            WHERE n.status IN ('running','completed','error','failure')
+            AND (
+                n.cycle_id=? OR n.status='running'
+                OR julianday(COALESCE(n.finished_at,n.started_at,n.created_at))
+                    >= julianday(?)
+                OR julianday(COALESCE(n.finished_at,n.started_at,n.created_at))
+                    IS NULL
+            )
             AND NOT EXISTS (
                 SELECT 1 FROM metabolic_receipts r
                 WHERE r.need_id=n.need_id AND r.cycle_id=n.cycle_id
                 AND r.stage='execute' AND r.status!='dry_run'
             ) LIMIT 1""",
-            (cycle_id,),
+            (cycle_id, day_start.isoformat()),
         ).fetchone()
     if len(rows) > MAX_RECEIPTS:
         raise ValueError("receipt budget exceeded")
