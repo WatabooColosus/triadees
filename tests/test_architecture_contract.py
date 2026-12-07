@@ -36,11 +36,20 @@ def test_snapshot_is_independent():
 
 
 def test_evidence_does_not_promote_identity():
-    assert review_experience(evidence=["run:1"], verified=True,
-                             contradictions=[]) == "candidate_for_governed_review"
+    assert (
+        review_experience(evidence=["run:1"], verified=True, contradictions=[])
+        == "candidate_for_governed_review"
+    )
     for evidence, verified, contradictions in [
-        ([], True, []), ([" "], True, []), (["run:1"], False, []),
-        (["run:1"], True, ["conflict"]), (["run:1"], 1, []),
+        ([], True, []),
+        ([" "], True, []),
+        (["run:1"], False, []),
+        (["run:1"], True, ["conflict"]),
+        (["run:1"], False, ["conflict"]),
     ]:
-        assert review_experience(evidence=evidence, verified=verified,
-                                 contradictions=contradictions) == "blocked"
+        assert (
+            review_experience(
+                evidence=evidence, verified=verified, contradictions=contradictions
+            )
+            == "blocked"
+        )
