@@ -1,0 +1,113 @@
+name: H13 exact C++ model lease interoperability
+on:
+  push:
+    branches: [triade-h13-cpp-lease-interop-lab]
+    paths: ['.github/workflows/h13-cpp-lease-interop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  interop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile exact JNI lease header in host process
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          cat > evidence/holder.cpp <<'CPP'
+          #include "h13_model_lease.hpp"
+          #include <iostream>
+          int main(int argc, char** argv) {
+              if (argc != 2) return 2;
+              try {
+                  TriadeModelLease lease(argv[1]);
+                  std::cout << "ACQUIRED" << std::endl;
+                  std::string line;
+                  std::getline(std::cin, line);
+                  return 0;
+              } catch (const std::exception& e) {
+                  std::cerr << e.what() << std::endl;
+                  return 3;
+              }
+          }
+          CPP
+          c++ -std=c++17 -Wall -Wextra -Werror -I android-os-profiles evidence/holder.cpp -o /tmp/triade-cpp-holder
+      - name: Exercise same inode with Python and both C++ model identities
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import importlib.util,json,os,select,subprocess,tempfile
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location("lab_model_slot",Path("triade/learning/lab_model_slot.py"))
+          module=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          acquire=module.acquire_model_slot
+          binary="/tmp/triade-cpp-holder"
+          def attempt(path):
+              return subprocess.run([binary,str(path)],input="",text=True,capture_output=True,timeout=5)
+          rows=[]
+          with tempfile.TemporaryDirectory(prefix="triade-cpp-") as root:
+              directory=Path(root)
+              slot=directory/"native.slot"
+              qwen=directory/"qwen.gguf"
+              nomic=directory/"nomic-v2.gguf"
+              with acquire(directory) as fd:
+                  inode=os.fstat(fd).st_ino
+                  for model in (qwen,nomic):
+                      result=attempt(model)
+                      assert result.returncode==3 and "model slot busy" in result.stderr
+              rows.append("python_denies_both_cpp_identities")
+              for model,other in ((qwen,nomic),(nomic,qwen)):
+                  proc=subprocess.Popen([binary,str(model)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                  try:
+                      assert select.select([proc.stdout],[],[],5)[0]
+                      assert proc.stdout.readline().strip()=="ACQUIRED"
+                      result=attempt(other)
+                      assert result.returncode==3 and "model slot busy" in result.stderr
+                      try:
+                          with acquire(directory):
+                              raise AssertionError("Python acquired occupied slot")
+                      except module.ModelSlotDenied as e:
+                          assert str(e)=="model_slot_busy"
+                      proc.kill()
+                      assert proc.wait(timeout=5)<0
+                      with acquire(directory) as fd:
+                          assert os.fstat(fd).st_ino==inode
+                      assert attempt(other).returncode==0
+                      rows.append(model.name+"_denies_other_and_python_recovers")
+                  finally:
+                      if proc.poll() is None:
+                          proc.kill()
+                          proc.wait(timeout=5)
+                      proc.stdin.close()
+                      proc.stdout.close()
+                      proc.stderr.close()
+              assert attempt(directory/"unknown.gguf").returncode==3
+              rows.append("unknown_identity_denied")
+              directory.chmod(0o755)
+              assert attempt(qwen).returncode==3
+              directory.chmod(0o700)
+              rows.append("public_directory_denied")
+              # Separate adversarial inode fixture; never unlink a live slot.
+              bad=directory/"bad"
+              bad.mkdir(mode=0o700)
+              (bad/"native.slot").symlink_to(slot)
+              assert attempt(bad/"qwen.gguf").returncode==3
+              rows.append("symlink_denied")
+          result={"cases_passed":len(rows),"cases":rows,"exact_jni_header":True,"real_os_processes":True,"linux_host_only":True,"models_loaded":False,"physical_android":False,"production":False}
+          Path("evidence/result.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+          cp android-os-profiles/h13_model_lease.hpp evidence/
+          cp triade/learning/lab_model_slot.py evidence/
+          (cd evidence && sha256sum *.cpp *.hpp *.py *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h13-cpp-lease-interop
+          path: evidence/
