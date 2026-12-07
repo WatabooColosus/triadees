@@ -1,4 +1,5 @@
 """Host execution of the same bounded Rust C ABI; no Android claims."""
+
 import ctypes as C
 import sys
 import tempfile
@@ -7,24 +8,52 @@ from pathlib import Path
 
 lib = C.CDLL(sys.argv[1])
 read_type = C.CFUNCTYPE(C.c_int32, C.c_void_p, C.POINTER(C.c_int64))
+
+
 @read_type
 def reading(_ctx, out):
     out[0] = time.monotonic_ns() // 1_000_000
     out[1] = 4 * 1024 * 1024
     return 0
 
+
 pulse = lib.triade_cognitive_pulse_android
-pulse.argtypes = [C.c_char_p, C.c_size_t, C.c_int32, C.c_int64, C.c_int64,
-                  C.c_int32, C.c_int32, C.c_int32, C.c_int32, C.c_int32,
-                  C.c_void_p, read_type]
+pulse.argtypes = [
+    C.c_char_p,
+    C.c_size_t,
+    C.c_int32,
+    C.c_int64,
+    C.c_int64,
+    C.c_int32,
+    C.c_int32,
+    C.c_int32,
+    C.c_int32,
+    C.c_int32,
+    C.c_void_p,
+    read_type,
+]
 pulse.restype = C.c_int64
 dash = lib.triade_dashboard
 dash.argtypes = [C.c_char_p, C.c_size_t, C.POINTER(C.c_int64), C.c_size_t]
 dash.restype = C.c_int32
 
+
 def call(root, op):
-    return pulse(root, len(root), op, time.monotonic_ns() // 1_000_000,
-                 4096, 0, 90, 0, 0, 2, None, reading)
+    return pulse(
+        root,
+        len(root),
+        op,
+        time.monotonic_ns() // 1_000_000,
+        4096,
+        0,
+        90,
+        0,
+        0,
+        2,
+        None,
+        reading,
+    )
+
 
 def main():
     with tempfile.TemporaryDirectory() as d:
@@ -50,6 +79,7 @@ def main():
         assert call(root, 2) == 0
         assert not list(b.iterdir())
     print("RESIDENT_RUST_HOST_LIFECYCLE_PASS")
+
 
 if __name__ == "__main__":
     main()
