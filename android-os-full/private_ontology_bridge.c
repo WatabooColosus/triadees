@@ -60,3 +60,14 @@ JNIEXPORT jint JNICALL Java_co_wataboo_triade_ResidentRust_curriculumNative(JNIE
  if((*env)->ExceptionCheck(env))return -2;
  return triade_resident_curriculum_v132(bytes,n,id,1,now,sampled,ram,thermal,battery,plug,low?1:0);
 }
+
+extern int32_t triade_resident_needs_v132(const uint8_t*,size_t,int64_t*,size_t,int32_t);
+JNIEXPORT jlongArray JNICALL Java_co_wataboo_triade_ResidentRust_needsNative(JNIEnv* env,jclass cls,jbyteArray path,jboolean authorized){
+ (void)cls;if(authorized!=JNI_TRUE||!path)return NULL;
+ jsize n=(*env)->GetArrayLength(env,path);if(n<1||n>1024)return NULL;
+ uint8_t bytes[1024];int64_t values[8];(*env)->GetByteArrayRegion(env,path,0,n,(jbyte*)bytes);
+ if((*env)->ExceptionCheck(env)||triade_resident_needs_v132(bytes,n,values,8,1)!=0)return NULL;
+ jlongArray a=(*env)->NewLongArray(env,8);
+ if(a)(*env)->SetLongArrayRegion(env,a,0,8,(const jlong*)values);
+ return a;
+}

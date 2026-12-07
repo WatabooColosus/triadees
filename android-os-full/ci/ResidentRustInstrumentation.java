@@ -26,6 +26,9 @@ public final class ResidentRustInstrumentation extends Instrumentation {
        r.getBoolean("authorizesMissions")||r.getBoolean("personalMemoryConnected")||
        !"existing_android_monitor".equals(r.optString("scheduler")))
      throw new AssertionError("Unexpected privileges: "+r);
+    JSONObject backlog=r.getJSONObject("formationBacklog");
+    if(!"OBSERVED".equals(backlog.optString("status"))||backlog.getInt("schema")!=1||backlog.getBoolean("authorizesLearning"))throw new AssertionError("Missing scoped needs evidence: "+backlog);
+    for(String key:new String[]{"research","vocabulary","conflicts","review","budget","staged","pendingAssessment","interrupted"})if(backlog.getLong(key)<0)throw new AssertionError("Invalid backlog counter");
     return r;
    }
    SystemClock.sleep(250);
@@ -88,6 +91,7 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    awaitFormation("Lección evaluada");
    JSONObject trained=awaitObserved(second.getLong("cycle"));
    if(trained.getInt("reviewedLessons")!=1)throw new AssertionError("Native lesson count missing");
+   if(trained.getJSONObject("formationBacklog").getLong("pendingAssessment")!=0)throw new AssertionError("Reviewed lesson counted as pending");
    if(!Monitor.requestFormation("synthetic-ci-permit",1,()->true))throw new AssertionError("Duplicate request rejected prematurely");
    awaitFormation("Lección ya evaluada");
    Monitor.revokeBodega();

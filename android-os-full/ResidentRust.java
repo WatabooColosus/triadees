@@ -22,6 +22,7 @@ final class ResidentRust {
  static ResidentRust create(Context c){return new ResidentRust(c);}
  private native long pulseNative(byte[] path,int op,long now,long ram,int thermal,int battery,int plugged,boolean low);
  private static native long[] dashboardNative(byte[] path);
+ private static native long[] needsNative(byte[] path,boolean authorized);
  private static native int curriculumNative(byte[] path,int id,boolean authorized,long now,long sampled,long ram,int thermal,int battery,int plugged,boolean low);
  int teach(int id,BooleanSupplier permit){
   synchronized(LOCK){
@@ -104,12 +105,23 @@ final class ResidentRust {
     long policy=pulseNative(root,1,now,m.availMem/1048576,thermal,battery,plug>0?1:0,m.lowMemory);
     long next=pulse(3), interruptions=pulse(4);
     long[] counts=dashboardNative(root);
+    long[] backlog=needsNative(root,permitted.getAsBoolean());
     if(!permitted.getAsBoolean()){closeLocked();return out.put("status","PAUSED").put("reason","authorization_changed");}
     if(policy<0||next<=cycle||interruptions<0||counts==null||counts.length!=18||counts[0]!=1){
      closeLocked();return out.put("status","BLOCKED").put("reason","native_evidence_invalid");
     }
     cycle=next;
-    return out.put("status","OBSERVED").put("cycle",cycle).put("interruptions",interruptions)
+    JSONObject needs=new JSONObject().put("status","UNVERIFIED");
+    if(backlog!=null&&backlog.length==8){
+     String[] names={"research","vocabulary","conflicts","review","budget","staged","pendingAssessment","interrupted"};
+     boolean valid=true;
+     for(long value:backlog)if(value<0)valid=false;
+     if(valid){
+      needs.put("status","OBSERVED").put("schema",1).put("authorizesLearning",false);
+      for(int i=0;i<names.length;i++)needs.put(names[i],backlog[i]);
+     }
+    }
+    return out.put("formationBacklog",needs).put("status","OBSERVED").put("cycle",cycle).put("interruptions",interruptions)
       .put("policyCode",policy).put("observed_at_ms",System.currentTimeMillis())
       .put("registered",counts[1]).put("activeNeurons",counts[2]).put("experiences",counts[3])
       .put("relations",counts[5]).put("needs",counts[6]).put("proposals",counts[9])

@@ -36,6 +36,9 @@ pulse.restype = C.c_int64
 dash = lib.triade_dashboard
 dash.argtypes = [C.c_char_p, C.c_size_t, C.POINTER(C.c_int64), C.c_size_t]
 dash.restype = C.c_int32
+needs = lib.triade_resident_needs_v132
+needs.argtypes = [C.c_char_p, C.c_size_t, C.POINTER(C.c_int64), C.c_size_t, C.c_int32]
+needs.restype = C.c_int32
 
 
 def call(root, op):
@@ -64,6 +67,9 @@ def main():
         root, other = str(a).encode(), str(b).encode()
         values = (C.c_int64 * 18)()
         assert dash(root, len(root), values, 18) < 0
+        backlog = (C.c_int64 * 8)()
+        assert needs(root, len(root), backlog, 8, 0) == -1
+        assert needs(root, len(root), backlog, 8, 1) < 0
         start = call(root, 0)
         assert start > 0, start
         assert call(root, 0) < 0
@@ -73,7 +79,12 @@ def main():
         assert cycle > start
         assert dash(root, len(root), values, 18) == 0
         assert values[0] == 1 and values[16] == 0 and values[17] == 0
+        assert needs(root, len(root), backlog, 8, 1) == 0
+        assert list(backlog) == [0] * 8
+        assert needs(other, len(other), backlog, 8, 1) < 0
+        assert needs(root, len(root), backlog, 7, 1) == -2
         assert call(root, 2) == 0
+        assert needs(root, len(root), backlog, 8, 1) < 0
         assert dash(root, len(root), values, 18) < 0
         assert call(root, 0) > cycle
         assert call(root, 2) == 0

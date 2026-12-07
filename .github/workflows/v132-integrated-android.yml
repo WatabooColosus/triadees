@@ -1,12 +1,12 @@
 name: V132 integrated Android resident lifecycle
 on:
   push:
-    branches: [triade-v132-resident-convergence, triade-v132-neuron-formation]
+    branches: [triade-v132-resident-convergence, triade-v132-neuron-formation, triade-v132-qualia-needs]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: v132-integrated-resident
+  group: v132-integrated-resident-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   compile:
