@@ -1,3 +1,4 @@
+import time
 from unittest.mock import Mock, patch
 
 import pytest
@@ -113,3 +114,52 @@ def test_recheck_after_governor_decision(final_boot, allowed):
     read.assert_called_once_with()
     governor.assert_called_once()
     assert governor.call_args.args[0]["sampleMonotonic"] == 17.0
+
+
+@pytest.mark.skipif(
+    not hasattr(time, "CLOCK_BOOTTIME"), reason="requires Linux boottime"
+)
+@pytest.mark.parametrize(
+    ("overrides", "working_set", "expected"),
+    [
+        ({}, 1024, "optional_native_allowed"),
+        ({"batteryPercent": 20}, 1024, "battery_low"),
+        ({"diskGiB": 1}, 1024, "disk_low"),
+        ({"load1min": None}, 1024, "telemetry_incomplete"),
+        ({"load1min": 17}, 1024, "cpu_pressure"),
+        ({"ramMiB": 1500}, 1024, "ram_reserve"),
+        ({"thermal": 3}, 1024, "android_thermal_not_normal"),
+        ({"powerSave": True}, 1024, "android_power_save_or_unknown"),
+        ({}, 0, "working_set_unknown"),
+    ],
+)
+def test_live_clock_through_real_canonical_policy(overrides, working_set, expected):
+    # Real host clock and real governor; resource values are controlled fixtures.
+    def collect():
+        start = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        sample = {
+            **reading(),
+            "ramMiB": 3072,
+            "diskGiB": 10,
+            "cpuCount": 8,
+            "load1min": 1.0,
+            "batteryPercent": 80,
+            "charging": False,
+            "thermal": 0,
+            "lowMemory": False,
+            "powerSave": False,
+            **overrides,
+        }
+        end = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        return {
+            **sample,
+            "sampleStartedElapsedNanos": start,
+            "sampleFinishedElapsedNanos": end,
+            "collectionDurationNanos": end - start,
+        }
+
+    result = admit_from_live_android_reading(
+        collect, requested=True, working_set_mib=working_set
+    )
+    assert result.reason == expected
+    assert result.allowed is (expected == "optional_native_allowed")
