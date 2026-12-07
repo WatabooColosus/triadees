@@ -1,0 +1,74 @@
+name: Promote certified V132 to official experimental update channel
+on:
+  push:
+    branches: [android-native-v0.1]
+    paths: ['.github/workflows/android-promote-132.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: triade-android-signed
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Validate certified source and exact artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          RUN=47725798646
+          gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
+          jq -e '.head_sha=="ed7ac901dacca216b43f71310573072cba069a92" and .conclusion=="success" and .head_branch=="android-native-v0.1"' run.json >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/16020322944" | jq -e '.expired==false and .name=="v132-signed-upgrade-tested" and .digest=="sha256:6bdfd40ce414b00fc93f47e3f233a1e600af0b25229ba946f1d3cae9a632ae86" and .workflow_run.id==47725798646' >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/16020406552" | jq -e '.expired==false and .name=="v132-signed-upgrade-evidence" and .digest=="sha256:923b8f47aa997ebf3efc7573438ccec309323772200ad86d4300ba9e240390f2" and .workflow_run.id==47725798646' >/dev/null
+          gh run download "$RUN" --repo "$GH_REPO" --name v132-signed-upgrade-tested --dir dist
+          gh run download "$RUN" --repo "$GH_REPO" --name v132-signed-upgrade-evidence --dir evidence
+          for gate in PERMANENT_SIGNER_MATCH SAME_PACKAGE_UPGRADE_131 INSTALL_IDENTITY_PRESERVED UNREGISTERED_OFFLINE_GATE; do grep -Fx "$gate: PASS" evidence/STATUS.txt; done
+          grep -Fx 'EXTERNAL_STANDALONE_BYPASS: DENIED' evidence/STATUS.txt
+          grep -Fx 'UNREGISTERED_RESIDENT_SERVICE: DENIED' evidence/STATUS.txt
+          grep -Fx 'GOOGLE_LIVE_SIGN_IN: NOT_TESTED' evidence/STATUS.txt
+          grep -Fx 'PRODUCTION_PUBLICATION: NOT_ATTEMPTED' evidence/STATUS.txt
+          grep -Ex '[0-9a-f]{64}  Triade-Android.apk' dist/SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+          test "$(stat -c %s dist/Triade-Android.apk)" -le "$((1024*1024*1024))"
+          sdkmanager 'build-tools;35.0.0'
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk > signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb' signature.txt
+          "$BT/aapt" dump badging dist/Triade-Android.apk > badging.txt
+          grep -F "package: name='co.wataboo.triade' versionCode='132'" badging.txt
+          unzip -Z1 dist/Triade-Android.apk > contents.txt
+          if grep -Ei '\.gguf$' contents.txt; then exit 1; fi
+          gh api "repos/$GH_REPO/actions/runs/47725317074" | jq -e '.conclusion=="success" and .head_sha=="e3c4b85b35bc172b9cb3db817c2cf62a691ef971"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47725317042" | jq -e '.conclusion=="success" and .head_sha=="e3c4b85b35bc172b9cb3db817c2cf62a691ef971"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47725317041" | jq -e '.conclusion=="success" and .head_sha=="e3c4b85b35bc172b9cb3db817c2cf62a691ef971"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47725317045" | jq -e '.conclusion=="success" and .head_sha=="e3c4b85b35bc172b9cb3db817c2cf62a691ef971"' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/47725317093" | jq -e '.conclusion=="success" and .head_sha=="e3c4b85b35bc172b9cb3db817c2cf62a691ef971"' >/dev/null
+          echo EXACT_CERTIFIED_CANDIDATE_VERIFIED
+      - name: Publish explicitly authorized experimental update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          HEAD="$(gh api "repos/$GH_REPO/git/ref/heads/android-native-v0.1" --jq '.object.sha')"
+          test "$HEAD" = "$GITHUB_SHA" || { echo "::error::Superseded promotion"; exit 1; }
+          # Never overwrite a release, or downgrade a newer published update.
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | .tag_name' > tags.txt
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          codes=[int(m.group(1)) for line in Path("tags.txt").read_text().splitlines() if (m:=re.fullmatch(r"android-native-v(\d+)",line))]
+          assert max(codes,default=0)==131, "Expected latest published baseline 131"
+          PY
+          gh release create android-native-v132 dist/Triade-Android.apk dist/SHA256SUMS --repo "$GH_REPO" --target ed7ac901dacca216b43f71310573072cba069a92 --title "Tríade OS 132 · Núcleo residente y formación neuronal" --notes "APK exacta certificada en run 47725798646. Misma firma y actualización desde V131 verificadas en emulador. Núcleo Rust residente, formación curricular explícita y contadores de Qualia, sin GGUF. No modifica el enrutamiento del chat normal ni migra la Bodega. No certifica GPU, aprendizaje autónomo general ni Runner Full. Pendiente validación física autenticada en tablet. No desinstalar ni borrar datos." --prerelease
+          gh release view android-native-v132 --repo "$GH_REPO" --json tagName,isPrerelease,isDraft,assets --jq '{tagName,isPrerelease,isDraft,assets:[.assets[].name]}'
+          echo EXPERIMENTAL_UPDATE_132_PUBLISHED
