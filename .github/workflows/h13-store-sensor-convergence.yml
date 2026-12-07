@@ -1,7 +1,7 @@
-name: H13 native uncertainty laboratory
+name: PV16 native cognitive comparison
 on:
   push:
-    branches: [experiment/h13-native-uncertainty]
+    branches: [experiment/pv16-uncertainty-evidence-audit]
     paths:
       - 'android-os-bridge/**'
       - 'android-os-profiles/**'
@@ -186,7 +186,7 @@ jobs:
           echo no | avdmanager create avd --force --name nomic --package 'system-images;android-36;google_apis;x86_64'
           "$ANDROID_HOME/emulator/emulator" -avd nomic -memory 6144 -partition-size 8192 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           EMU_PID=$!
-          trap 'adb exec-out run-as co.wataboo.triade cat cache/h13-uncertainty-evidence/partial.json > uncertainty-partial.json || true; adb logcat -d -s TriadeNomicCI:I > nomic-log.txt || true; adb logcat -b crash -d > crash.txt || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          trap 'adb exec-out run-as co.wataboo.triade cat cache/pv16-comparison/partial.json > uncertainty-partial.json || true; adb logcat -d -s TriadeNomicCI:I > nomic-log.txt || true; adb logcat -b crash -d > crash.txt || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
           timeout 300 adb wait-for-device
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
           adb shell svc wifi disable
@@ -196,19 +196,22 @@ jobs:
           adb shell pm list instrumentation | grep -F 'co.wataboo.triade.standalone.NomicInstrumentation'
           adb logcat -c
           timeout 2100 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee instrumentation.txt
-          adb exec-out run-as co.wataboo.triade cat cache/h13-uncertainty-evidence/partial.json > uncertainty-partial.json || true
-          adb exec-out run-as co.wataboo.triade cat cache/h13-uncertainty-evidence/report.json > uncertainty-report.json
+          adb exec-out run-as co.wataboo.triade cat cache/pv16-comparison/partial.json > uncertainty-partial.json || true
+          adb exec-out run-as co.wataboo.triade cat cache/pv16-comparison/report.json > uncertainty-report.json
           python3 - <<'PY'
           import json
           from pathlib import Path
           report = json.loads(Path("uncertainty-report.json").read_text())
-          assert report["native_calls"] == 96
-          assert len(report["receipt"]["rows"]) == 96
+          assert report["native_calls"] == 72
+          assert len(report["receipt"]["rows"]) == 72
           assert report["production_activated"] is False
           assert report["evaluation"]["competence_certified"] is False
-          assert report["receipt"]["protocol_sha256"] == "c163a72bc7496c52b9b45545266fd782cdc02000093c59f140130ae3f32e60ff"
+          assert report["evaluation"]["symbolic_total"] == 24
+          assert report["evaluation"]["symbolic_correct"] == 24
+          assert report["evaluation"]["weights_changed"] is False
+          assert report["context_freshness_certified"] is False
           PY
-          grep -E '^H13_UNCERTAINTY_MEASURED calls=96 production=false decision=(context_transfer_candidate|inconclusive|regressed)$' <(tr -d '\r' < instrumentation.txt)
+          grep -E '^PV16_COMPARISON_MEASURED calls=72 production=false decision=(candidate_only|not_admitted)$' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'NOMIC_ANDROID_CPU_AUTHENTICATED_PASS cases=14 dimension=768' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'BODEGA_NATIVE_SEARCH_PASS indexed=2 ranking=verified isolation=verified deletion=verified' <(tr -d '\r' < instrumentation.txt)
@@ -244,7 +247,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: h13-native-uncertainty-evidence
+          name: pv16-native-comparison-evidence
           path: |
             instrumentation.txt
             uncertainty-report.json
