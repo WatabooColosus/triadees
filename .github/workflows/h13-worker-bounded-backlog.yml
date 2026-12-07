@@ -39,12 +39,14 @@ jobs:
                                 runs_dir=tmp_path / "runs",
                                 lock_file=tmp_path / "lock",
                                 stop_file=tmp_path / "stop")
-              def plan(run_ref, config):
+              def plan(scheduler, run_ref, config):
                   return [
-                      loop.queue.enqueue("pulse_check", {"fixture": True}, priority=1, run_ref=run_ref).to_dict(),
-                      loop.queue.enqueue("system_debt_scan", {"fixture": True}, priority=2, run_ref=run_ref).to_dict(),
+                      scheduler.queue.enqueue("pulse_check", {"fixture": True}, priority=1, run_ref=run_ref).to_dict(),
+                      scheduler.queue.enqueue("system_debt_scan", {"fixture": True}, priority=2, run_ref=run_ref).to_dict(),
                   ]
-              monkeypatch.setattr(loop.scheduler, "schedule_cycle", plan)
+              # Patch the class in the controller only. An instance-local function
+              # would be serialized with WorkerLoop into the spawn child.
+              monkeypatch.setattr(type(loop.scheduler), "schedule_cycle", plan)
               config = WorkerRunConfig(max_iterations=1, sleep_seconds=0, once=True,
                                        max_tasks_per_drain=1,
                                        runs_dir=str(tmp_path / "runs"),
