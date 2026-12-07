@@ -13,6 +13,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
       - name: Verify bounded demand without dispatch
         run: |
           set -euo pipefail
@@ -20,6 +24,9 @@ jobs:
           cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml -p triade-cognitive-jni v132_curriculum_boundary_tests -- --nocapture | tee demand.txt
           grep -Fx 'V133_BLOOD_DEMAND_PASS symbolic=0 unknown=0 ambiguity=1 unsupported=2 no_dispatch=true' demand.txt
           cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml --workspace
+          bash android-os-full/v133_engine_observation_probe.sh | tee engine.txt
+          grep -Fx 'V133_SHARED_ENGINE_OBSERVATION_PASS idle=0 busy=1 released=0 no_reservation=true' engine.txt
+          bash -n android-os-profiles/bootstrap.sh
           printf 'BLOOD_DEMAND_HOST: PASS\nMODEL_EXECUTION: NOT_CONNECTED\nGPU: NOT_TESTED\nANDROID_ADAPTER: NOT_CONNECTED\n' > STATUS.txt
       - uses: actions/upload-artifact@v4
         if: always()
@@ -27,4 +34,5 @@ jobs:
           name: v133-blood-demand-evidence
           path: |
             demand.txt
+            engine.txt
             STATUS.txt

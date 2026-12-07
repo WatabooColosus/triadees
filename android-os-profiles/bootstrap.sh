@@ -22,7 +22,7 @@ esac
 cp app/src/main/assets/QWEN-LICENSE.txt app/src/main/assets/NOMIC-LICENSE.txt
 cat ../android-os-profiles/nomic_jni.cpp >> app/src/main/cpp/inference.cpp
 cp ../android-os-profiles/NomicProbe.java ../android-os-profiles/VerifiedModelStore.java app/src/main/java/co/wataboo/triade/standalone/
-cp ../android-os-profiles/ModelAcquisition.java app/src/main/java/co/wataboo/triade/standalone/
+cp ../android-os-profiles/ModelAcquisition.java ../android-os-profiles/BloodEngineObservation.java app/src/main/java/co/wataboo/triade/standalone/
 python3 - <<'PY'
 from pathlib import Path
 
@@ -43,7 +43,7 @@ native.write_text(source[:start] + """ private static File model(Context c)throw
 """ + source[end:])
 replace(root + "NativeInference.java",
         " private static native byte[] generate(",
-        " static native float[] embedNomic(String path,byte[] text);\n private static native byte[] generate(")
+        " static native float[] embedNomic(String path,byte[] text);\n static native int engineStateNative();\n private static native byte[] generate(")
 replace(root + "ProviderTransport.java",
         " public synchronized int getCalls()",
         " public synchronized String nomicProbe() throws Exception { try { return NomicProbe.run(context).toString(); } catch(Exception e) { return new org.json.JSONObject().put(\"status\",\"BLOCKED\").put(\"reason\",e instanceof IllegalStateException?\"resource_or_inference_guard\":e.getClass().getSimpleName()).toString(); } }\n public synchronized String nomicVector(String role,String text) throws Exception { return NomicProbe.vector(context,role,text).toString(); }\n public synchronized String metabolicSensors() throws Exception { android.app.ActivityManager.MemoryInfo m=new android.app.ActivityManager.MemoryInfo(); context.getSystemService(android.app.ActivityManager.class).getMemoryInfo(m); android.os.PowerManager p=context.getSystemService(android.os.PowerManager.class); return new org.json.JSONObject().put(\"ram_available_mb\",m.availMem/1048576.0).put(\"thermal\",android.os.Build.VERSION.SDK_INT>=29?p.getCurrentThermalStatus():-1).toString(); }\n public synchronized String deviceClock() throws Exception { java.util.Calendar c=java.util.Calendar.getInstance(); return new org.json.JSONObject().put(\"year\",c.get(java.util.Calendar.YEAR)).put(\"month\",c.get(java.util.Calendar.MONTH)+1).put(\"day\",c.get(java.util.Calendar.DAY_OF_MONTH)).put(\"hour\",c.get(java.util.Calendar.HOUR_OF_DAY)).put(\"minute\",c.get(java.util.Calendar.MINUTE)).put(\"timezone\",c.getTimeZone().getID()).toString(); }\n public synchronized int getCalls()")

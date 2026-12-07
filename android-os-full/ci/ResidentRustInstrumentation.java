@@ -26,6 +26,8 @@ public final class ResidentRustInstrumentation extends Instrumentation {
        r.getBoolean("authorizesMissions")||r.getBoolean("personalMemoryConnected")||
        !"existing_android_monitor".equals(r.optString("scheduler")))
      throw new AssertionError("Unexpected privileges: "+r);
+    JSONObject engine=new JSONObject(Monitor.snapshot).getJSONObject("bloodEngine");
+    if(!"shared_native_engine_instantaneous".equals(engine.optString("scope"))||engine.getBoolean("reservation")||engine.getBoolean("authorizesInference")||engine.getBoolean("authorizesDownload")||engine.getBoolean("retainsModelBetweenCalls")||!"empty_at_sample".equals(engine.optString("state")))throw new AssertionError("Unexpected model-free engine state: "+engine);
     JSONObject backlog=r.getJSONObject("formationBacklog");
     if(!"OBSERVED".equals(backlog.optString("status"))||backlog.getInt("schema")!=1||backlog.getBoolean("authorizesLearning"))throw new AssertionError("Missing scoped needs evidence: "+backlog);
     for(String key:new String[]{"research","vocabulary","conflicts","review","budget","staged","pendingAssessment","interrupted"})if(backlog.getLong(key)<0)throw new AssertionError("Invalid backlog counter");

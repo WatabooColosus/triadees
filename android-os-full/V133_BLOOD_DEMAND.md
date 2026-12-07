@@ -10,3 +10,6 @@ same reviewed curriculum and assert unchanged resident counters.
 Next gate: reconcile existing canonical model acquisition, transport lock,
 real model residency, measured resource governor and bounded interpretation
 callback. Do not enable any production fallback until those gates pass.
+
+## Shared native engine observation
+Source audit: existing Qwen and Nomic JNI functions both hold the same C++ gate and create model/context as local RAII objects. Therefore no model is retained between successful calls. New JNI observation tries the actual mutex, releases immediately, and reports empty-at-sample or busy-unknown-model, never a lease. No cache rehash on heartbeat. Host contention test extracts the exact new function; full Android emulator test checks the model-free observation. Existing engine execution is untouched; admission and real GPU testing remain future gates.

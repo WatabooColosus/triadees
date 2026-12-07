@@ -1,7 +1,7 @@
 name: V132 integrated Android resident lifecycle
 on:
   push:
-    branches: [triade-v132-resident-convergence, triade-v132-neuron-formation, triade-v132-qualia-needs, triade-v133-central-symbolic]
+    branches: [triade-v132-resident-convergence, triade-v132-neuron-formation, triade-v132-qualia-needs, triade-v133-central-symbolic, triade-v133-blood-demand]
   workflow_dispatch:
 permissions:
   contents: read

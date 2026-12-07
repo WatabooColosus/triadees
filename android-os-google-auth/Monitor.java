@@ -302,6 +302,8 @@ public final class Monitor extends Service {
    bodega=bodegaTick(j);
    if(!requested(this)||!running||Thread.currentThread().isInterrupted())return;
    j.put("bodega",authorizedInProcess&&!bodegaToken.isEmpty()?bodega:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
+   if(authorizedInProcess&&!bodegaToken.isEmpty())
+    j.put("bloodEngine",co.wataboo.triade.standalone.BloodEngineObservation.read());
    j.put("modelAcquisition",authorizedInProcess
     ?co.wataboo.triade.standalone.ModelAcquisition.observation()
     :new JSONObject().put("state","unknown").put("reason","session_not_restored")

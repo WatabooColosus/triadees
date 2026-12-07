@@ -75,3 +75,17 @@ Java_co_wataboo_triade_standalone_NativeInference_embedNomic(
     return nullptr;
  }
 }
+
+
+// Snapshot only: both existing native callers hold gate until their
+// local model/context destructors finish. Busy does not identify a model;
+// empty describes this instant, never a reservation or execution permit.
+extern "C" JNIEXPORT jint JNICALL
+Java_co_wataboo_triade_standalone_NativeInference_engineStateNative(JNIEnv*,jclass){
+    try {
+        std::unique_lock<std::mutex> lock(gate,std::try_to_lock);
+        return lock.owns_lock()?0:1;
+    } catch(...) {
+        return -1;
+    }
+}
