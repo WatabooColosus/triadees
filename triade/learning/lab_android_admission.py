@@ -31,7 +31,7 @@ def admit_android_native(
     if type(thermal) is not int or thermal != 0:
         return NativeAdmission(False, "android_thermal_not_normal")
     ram = reading.get("ramMiB")
-    if type(ram) not in (int, float):
+    if not isinstance(ram, (int, float)) or type(ram) not in (int, float):
         return NativeAdmission(False, "telemetry_incomplete")
     sample = {
         "sample_monotonic": reading.get("sampleMonotonic"),
