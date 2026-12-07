@@ -1,0 +1,22 @@
+name: H13 durable teaching receipt host laboratory
+on:
+  push:
+    branches: [triade-h13-durable-teaching-receipt-lab]
+    paths:
+      - 'android-os-cognition/teaching_receipt.py'
+      - 'android-os-cognition/ci/test_teaching_receipt.py'
+      - '.github/workflows/h13-teaching-receipt.yml'
+permissions:
+  contents: read
+jobs:
+  receipt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          PYTHONPATH=android-os-cognition python -m unittest discover -s android-os-cognition/ci -p test_teaching_receipt.py -v
+          echo 'TEACHING_RECEIPT_HOST_PASS subprocess_reopen=true tamper_denied=true wrong_identity_denied=true negative_control_regression=true real_inference=false activation=false'
