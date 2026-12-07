@@ -1,0 +1,30 @@
+name: V132 resident neuron formation boundary
+on:
+  push:
+    branches: [triade-v132-neuron-formation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  formation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run resident education and full Rust storage regression
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml -p triade-cognitive-jni v132_curriculum_boundary_tests -- --nocapture | tee formation.txt
+          grep -Fx 'V132_RESIDENT_FORMATION_PASS reviewed=2 transfer=2 model_calls=0 replay=denied scope=isolated' formation.txt
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml --workspace
+          printf 'RESIDENT_CURRICULUM_HOST: PASS\nANDROID_UI: NOT_CONNECTED\nPERSONAL_MEMORY: NOT_CONNECTED\nAUTONOMOUS_EDUCATION: DISABLED\n' > STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v132-resident-formation-evidence
+          path: |
+            formation.txt
+            STATUS.txt

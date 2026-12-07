@@ -375,3 +375,105 @@ pub unsafe extern "C" fn triade_private_ontology_v1(path:*const u8,len:usize,op:
         match op{0=>verify(p,true),1=>advance(p,true),2=>revoke(p,true),3=>symbolic_query(p,true,false),4=>symbolic_query(p,true,true),_=>unreachable!()}.unwrap_or(-3)
     })).unwrap_or(-4)
 }
+
+
+/// V132 next-stage boundary: a resident Central may teach exactly one
+/// reviewed catalog lesson per explicitly authorized call. No user text,
+/// remote content, model callback, personal profile or autonomous budget.
+/// This ABI is not yet connected to the production Android UI.
+#[no_mangle]
+pub unsafe extern "C" fn triade_resident_curriculum_v132(
+    root:*const u8,len:usize,catalog:i32,authorized:i32,now:i64,sampled:i64,
+    ram:i64,thermal:i32,battery:i32,plugged:i32,low:i32
+)->i32{
+    use triade_core::governor::{admit,Resources,Work,Decision};
+    if authorized!=1{return -1;}
+    if root.is_null()||len==0||len>1024{return -2;}
+    let (id,run)=match catalog{
+        1=>("geometry-v1","catalog:geometry-v1"),
+        2=>("numbers-v1","catalog:numbers-v1"),
+        _=>return -2,
+    };
+    if sampled<0||now<sampled||now-sampled>5000||ram<2048||
+        !(0..=2).contains(&thermal)||!(25..=100).contains(&battery)||
+        plugged!=1||low!=0||
+        admit(Some(Resources{available_mib:ram as u64,thermal:thermal as u8}),Work::Formation,true)!=Decision::Allowed{
+        return -5;
+    }
+    catch_unwind(AssertUnwindSafe(||{
+        let Ok(raw)=std::str::from_utf8(unsafe{std::slice::from_raw_parts(root,len)}) else{return -2;};
+        if raw.contains('\0')||!Path::new(raw).is_absolute(){return -2;}
+        let mut slot=match CENTRAL.try_lock(){
+            Ok(s)=>s,
+            Err(_)=>return -7,
+        };
+        let Some(resident)=slot.as_mut().filter(|s|s.root==Path::new(raw)) else{return -3;};
+        // The owner must not have an armed independent education loop.
+        if resident.education_budget!=0{return -7;}
+        let g=Grants{scope:"android-cognitive-lab",query:true,learning:true,diagnostic:false};
+        match resident.central.lesson_state(g,run){
+            Ok(None)=>{},
+            // A reviewed lesson is historical; do not re-teach it even
+            // if its evidence was subsequently withdrawn.
+            Ok(Some(state)) if state=="reviewed"=>return 0,
+            Ok(Some(_))=>return -6,
+            Err(_)=>return -3,
+        }
+        resident.requests=match resident.requests.checked_add(1){Some(n)=>n,None=>return -3};
+        match resident.central.teach_curriculum(g,id){
+            Ok(receipt) if receipt.starts_with("ImprovedExperimental:1/4/4:transfer=1/2:reviewed=2:regressions=0:model_calls=0")=>1,
+            _=>-6,
+        }
+    })).unwrap_or(-4)
+}
+
+#[cfg(test)]
+mod v132_curriculum_boundary_tests{
+    use super::*;
+    #[test]
+    fn resident_education_requires_scope_resources_and_explicit_consent(){
+        let root=std::env::temp_dir().join(format!("triade-v132-curriculum-{}",std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let other=root.join("other");
+        std::fs::create_dir(&other).unwrap();
+        let raw=root.to_str().unwrap().as_bytes();
+        let other_raw=other.to_str().unwrap().as_bytes();
+        let call=|p:&[u8],id,auth,now,sampled,ram,thermal,battery,plugged,low|
+            unsafe{triade_resident_curriculum_v132(p.as_ptr(),p.len(),id,auth,now,sampled,ram,thermal,battery,plugged,low)};
+        let good=|p:&[u8],id,auth|call(p,id,auth,10000,10000,4096,0,90,1,0);
+        assert_eq!(good(raw,1,0),-1);
+        assert_eq!(good(raw,1,1),-3);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(),1);
+        assert!(pulse(&root,0,0,0,0,0,0,0,0).unwrap()>0);
+        assert_eq!(good(other_raw,1,1),-3);
+        assert_eq!(good(raw,3,1),-2);
+        assert_eq!(call(raw,1,1,10000,4999,4096,0,90,1,0),-5);
+        assert_eq!(call(raw,1,1,10000,10000,2047,0,90,1,0),-5);
+        assert_eq!(call(raw,1,1,10000,10000,4096,3,90,1,0),-5);
+        assert_eq!(call(raw,1,1,10000,10000,4096,0,90,0,0),-5);
+        assert_eq!(call(raw,1,1,10000,10000,4096,0,24,1,0),-5);
+        assert_eq!(call(raw,1,1,10000,10000,4096,0,90,1,1),-5);
+        let mut counts=[0i64;18];
+        let dashboard=|counts:&mut[i64;18]|unsafe{triade_dashboard(raw.as_ptr(),raw.len(),counts.as_mut_ptr(),18)};
+        assert_eq!(dashboard(&mut counts),0);
+        assert_eq!(counts[10],0);assert_eq!(counts[16],0);
+        assert_eq!(good(raw,1,1),1);
+        assert_eq!(good(raw,1,1),0);
+        assert_eq!(dispatch(root.to_str().unwrap(),2,"v132:transfer","¿cuadrado es un tipo de cuadrilatero?").unwrap(),11);
+        assert_eq!(dispatch(root.to_str().unwrap(),2,"v132:control","¿triangulo es un tipo de cuadrado?").unwrap(),10);
+        assert_eq!(dashboard(&mut counts),0);
+        assert_eq!(counts[10],1);assert_eq!(counts[13],0);assert_eq!(counts[17],0);
+        assert_eq!(pulse(&root,2,0,0,0,0,0,0,0).unwrap(),0);
+        assert_eq!(good(raw,2,1),-3);
+        assert!(pulse(&root,0,0,0,0,0,0,0,0).unwrap()>0);
+        assert_eq!(good(raw,1,1),0);
+        assert_eq!(good(raw,2,1),1);
+        assert_eq!(dispatch(root.to_str().unwrap(),2,"v132:numbers","¿entero es un tipo de real?").unwrap(),11);
+        assert_eq!(dashboard(&mut counts),0);
+        assert_eq!(counts[10],2);assert_eq!(counts[13],0);
+        assert_eq!(pulse(&root,2,0,0,0,0,0,0,0).unwrap(),0);
+        assert_eq!(std::fs::read_dir(&other).unwrap().count(),0);
+        std::fs::remove_dir_all(root).unwrap();
+        println!("V132_RESIDENT_FORMATION_PASS reviewed=2 transfer=2 model_calls=0 replay=denied scope=isolated");
+    }
+}
