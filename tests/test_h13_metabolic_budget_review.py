@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from triade.db import sqlite3 as canonical_sqlite3
 from triade.metabolism.budget_review import review_budget
 from triade.metabolism.contracts import ResourceBudget
 
@@ -167,3 +168,13 @@ def test_malformed_other_cycle_timestamp_requires_review(tmp_path):
     with sqlite3.connect(db) as conn:
         conn.execute("UPDATE metabolic_needs SET created_at='invalid'")
     assert "unresolved_or_missing_execution_receipt" in review(db)["reasons"]
+
+
+def test_review_releases_canonical_connection(tmp_path):
+    db = database(tmp_path)
+    add(db, "a")
+    before = canonical_sqlite3.connection_metrics()
+    review(db)
+    after = canonical_sqlite3.connection_metrics()
+    assert after["opened_total"] >= before["opened_total"] + 1
+    assert after["closed_total"] >= before["closed_total"] + 1

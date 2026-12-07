@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from math import isfinite
 from pathlib import Path
 from typing import Any
+
+from triade.db import sqlite3
 
 from .budget import BudgetTracker
 from .contracts import ResourceBudget
