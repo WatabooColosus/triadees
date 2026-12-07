@@ -232,7 +232,7 @@ jobs:
           adb shell pm list instrumentation | grep -F 'co.wataboo.triade.ResidentRustInstrumentation'
           timeout 900 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.ResidentRustInstrumentation | tee instrumentation.txt
           grep -F 'V132_INTEGRATED_RUST_PASS' instrumentation.txt
-          grep -F 'route_contract=true inference_permit=0' instrumentation.txt
+          grep -F 'route_contract=true inference_permit=0 symbolic_chat=true persisted_provenance=true no_transport=true' instrumentation.txt
           grep -F 'INSTRUMENTATION_CODE: -1' instrumentation.txt
           adb shell dumpsys battery reset
           adb logcat -b crash -d > crash.txt

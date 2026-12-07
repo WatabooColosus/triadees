@@ -388,7 +388,9 @@ def _stale_response(question, answer, history):
     return False
 
 
-def _send(root, token, ident, question, transport, use_memory=True, symbolic_route=None):
+def _send(
+    root, token, ident, question, transport, use_memory=True, symbolic_route=None
+):
     owner = _owner(root, token)
     if (
         not isinstance(question, str)
@@ -474,13 +476,16 @@ def _send(root, token, ident, question, transport, use_memory=True, symbolic_rou
             except Exception:  # noqa: BLE001 - do not infer an identity
                 recall_state = "unavailable"
     elif symbolic_route is not None:
-        candidate = run_slice(
-            Path(root) / "scratch",
-            question,
-            None,
-            symbolic_route=symbolic_route,
-            symbolic_only=True,
-        )
+        try:
+            candidate = run_slice(
+                Path(root) / "scratch",
+                question,
+                None,
+                symbolic_route=symbolic_route,
+                symbolic_only=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - fail closed before model route
+            candidate = {"status": "blocked", "reason": type(exc).__name__}
         if candidate.get("status") in {"symbolic", "blocked"}:
             symbolic_result = candidate
             recall_state = "symbolic_not_requested"

@@ -49,7 +49,7 @@ public final class Monitor extends Service {
    try{
     JSONObject reading=new JSONObject(snapshot);
     long sampled=reading.optLong("timestamp",-1),now=System.currentTimeMillis();
-    if(sampled<0||now<sampled||now-sampled>90000||!"PASS".equals(reading.getJSONObject("governor").optString("status")))return null;
+    if(!"resource_heartbeat_only".equals(reading.optString("scope"))||sampled<0||now<sampled||now-sampled>90000||!"PASS".equals(reading.getJSONObject("governor").optString("status")))return null;
    }catch(Exception e){return null;}
   }
   final long deadline=SystemClock.elapsedRealtime()+5000L;

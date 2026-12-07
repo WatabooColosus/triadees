@@ -214,11 +214,17 @@ def run_slice(
                     + f"por el currículo residente ({steps} pasos de prueba)."
                 )
             elif code == 10 and steps == 0:
-                response = "No encuentro una relación comprobada en el currículo residente."
+                response = (
+                    "No encuentro una relación comprobada en el currículo residente."
+                )
             elif code == 13 and steps == 0:
-                response = "El currículo contiene evidencias en conflicto. Requiere revisión."
+                response = (
+                    "El currículo contiene evidencias en conflicto. Requiere revisión."
+                )
             elif code == 14 and steps == 0:
-                response = "Se agotó el presupuesto de razonamiento del currículo residente."
+                response = (
+                    "Se agotó el presupuesto de razonamiento del currículo residente."
+                )
             else:
                 return dict(base, status="deferred")
             return dict(

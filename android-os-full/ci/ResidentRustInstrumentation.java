@@ -12,6 +12,8 @@ import org.json.JSONObject;
 
 /** Test APK only. No fixture credential or authorization hook in release. */
 public final class ResidentRustInstrumentation extends Instrumentation {
+ private String session="";
+ private String fixtureRoot="";
  @Override public void onCreate(Bundle args){super.onCreate(args);start();}
  private JSONObject rust() throws Exception{
   JSONObject core=new JSONObject(Monitor.snapshot).optJSONObject("rustCore");
@@ -38,11 +40,11 @@ public final class ResidentRustInstrumentation extends Instrumentation {
   throw new AssertionError("Resident not observed: "+Monitor.snapshot);
  }
  private void preview(String question,String expected)throws Exception{
-  if(!Monitor.requestPreview("synthetic-ci-permit",question,()->true))throw new AssertionError("Preview not admitted");
+  if(!Monitor.requestPreview(session,question,()->true))throw new AssertionError("Preview not admitted");
   long end=SystemClock.elapsedRealtime()+30000;
   while(SystemClock.elapsedRealtime()<end){
-   if(!Monitor.previewBusy("synthetic-ci-permit")){
-    String result=Monitor.previewState("synthetic-ci-permit");
+   if(!Monitor.previewBusy(session)){
+    String result=Monitor.previewState(session);
     if(!result.startsWith(expected))throw new AssertionError("Preview outcome: "+result);
     return;
    }
@@ -53,9 +55,9 @@ public final class ResidentRustInstrumentation extends Instrumentation {
  private void awaitFormation(String prefix)throws Exception{
   long end=SystemClock.elapsedRealtime()+30000;
   while(SystemClock.elapsedRealtime()<end){
-   String state=Monitor.formationState("synthetic-ci-permit");
-   if(!Monitor.formationBusy("synthetic-ci-permit")&&state.startsWith(prefix))return;
-   if(!Monitor.formationBusy("synthetic-ci-permit"))throw new AssertionError("Formation outcome: "+state);
+   String state=Monitor.formationState(session);
+   if(!Monitor.formationBusy(session)&&state.startsWith(prefix))return;
+   if(!Monitor.formationBusy(session))throw new AssertionError("Formation outcome: "+state);
    SystemClock.sleep(100);
   }
   throw new AssertionError("Formation deadline");
@@ -68,7 +70,7 @@ public final class ResidentRustInstrumentation extends Instrumentation {
  }
  private void startMonitor(Activity a,boolean permit) throws Exception{
   runOnMainSync(()->{
-   if(permit){Monitor.setRequested(a,true);Monitor.authorizeBodega("synthetic-ci-permit");}
+   if(permit){Monitor.setRequested(a,true);Monitor.authorizeBodega(session);}
    else a.getSharedPreferences("local_supervisor",0).edit().putBoolean("enabled",true).commit();
    a.startForegroundService(new Intent(a,Monitor.class));
   });
@@ -96,16 +98,23 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    }
    if(!deniedObserved||!Monitor.running||root.exists()||rust()!=null||ResidentRust.isOpen())throw new AssertionError("Unauthorized start");
    stop(a);
+   // Test APK only: create an isolated real Python profile, not a production
+   // account. The Monitor permit and Python session share the same token.
+   fixtureRoot=new File(context.getCacheDir(),"symbolic-chat-ci").getAbsolutePath();
+   if(!com.chaquo.python.Python.isStarted())throw new AssertionError("Python unavailable");
+   com.chaquo.python.PyObject profiles=com.chaquo.python.Python.getInstance().getModule("local_profiles");
+   JSONObject registered=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,"","localRegister",new JSONObject().put("username","fixture-chat").put("password","fixture-only-passphrase").toString()).toString());
+   session=registered.getString("token");
    startMonitor(a,true);
    JSONObject first=awaitObserved(0),second=awaitObserved(first.getLong("cycle"));
    if(!root.isDirectory())throw new AssertionError("No native ledger");
    if(!new File(root,"resident-life.sqlite3").isFile())throw new AssertionError("Ledger missing");
    String transfer="¿cuadrado es un tipo de cuadrilatero?";
-   if(Monitor.requestPreview("",transfer,()->true)||Monitor.requestPreview("synthetic-ci-permit",transfer,()->false))throw new AssertionError("Preview authorization bypass");
+   if(Monitor.requestPreview("",transfer,()->true)||Monitor.requestPreview(session,transfer,()->false))throw new AssertionError("Preview authorization bypass");
    preview(transfer,"No interpretable");
-   if(Monitor.requestFormation("",1,()->true)||Monitor.requestFormation("synthetic-ci-permit",1,()->false))
+   if(Monitor.requestFormation("",1,()->true)||Monitor.requestFormation(session,1,()->false))
     throw new AssertionError("Invalid formation consent accepted");
-   if(!Monitor.requestFormation("synthetic-ci-permit",1,()->true))throw new AssertionError("Formation request rejected");
+   if(!Monitor.requestFormation(session,1,()->true))throw new AssertionError("Formation request rejected");
    awaitFormation("Lección evaluada");
    JSONObject trained=awaitObserved(second.getLong("cycle"));
    if(trained.getInt("reviewedLessons")!=1)throw new AssertionError("Native lesson count missing");
@@ -113,14 +122,38 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    preview("¿triangulo es un tipo de cuadrado?","Desconocida");
    preview("¿cuadrado es un cuadrilatero?","No interpretable por Central simbólica · ambigüedad candidata a Blood; inferencia no autorizada");
    preview("Resume mi historia personal","No interpretable por Central simbólica · fuera del alcance");
+   // Same callback as MainActivity uses, with no model transport at all.
+   // Calling without the profile lock must fail. Under the lock the real
+   // Python ledger must accept and persist the proven native response.
+   ResidentChatRoute route=new ResidentChatRoute(session,()->true);
+   if(!(new JSONObject(route.query(transfer)).length()==0))throw new AssertionError("Route without lock");
+   Monitor.profileLock.lock();
+   try{
+    if(!(new JSONObject(new ResidentChatRoute("wrong-session",()->true).query(transfer)).length()==0))throw new AssertionError("Wrong session");
+    if(!(new JSONObject(new ResidentChatRoute(session,()->false).query(transfer)).length()==0))throw new AssertionError("Foreground denied");
+    String cid=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,session,"localNew","{}").toString()).getString("id");
+    JSONObject args=new JSONObject().put("id",cid).put("text",transfer);
+    JSONObject result=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,session,"localSend",args.toString(),null,route).toString());
+    JSONObject receipt=result.getJSONObject("last").getJSONObject("symbolic_receipt");
+    JSONObject turn=result.getJSONArray("turns").getJSONObject(0);
+    if(!"completed".equals(result.getString("status"))||!"approved".equals(result.getJSONObject("last").getString("safety"))||
+       !"rust-resident-symbolic".equals(turn.getString("provenance"))||receipt.getInt("status")!=11||
+       receipt.getInt("proof_steps")!=2||receipt.getInt("model_calls")!=0||receipt.getInt("inference_permit")!=0)
+     throw new AssertionError("Symbolic chat proof missing");
+    JSONObject history=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,session,"localHistory",new JSONObject().put("id",cid).toString()).toString());
+    if(!"rust-resident-symbolic".equals(history.getJSONArray("turns").getJSONObject(0).getString("provenance")))throw new AssertionError("Provenance lost");
+   }finally{Monitor.profileLock.unlock();}
    JSONObject afterPreview=awaitObserved(trained.getLong("cycle"));
    if(afterPreview.getLong("experiences")!=trained.getLong("experiences")||afterPreview.getLong("requests")!=trained.getLong("requests"))throw new AssertionError("Preview mutated cognitive evidence");
    if(trained.getJSONObject("formationBacklog").getLong("pendingAssessment")!=0)throw new AssertionError("Reviewed lesson counted as pending");
-   if(!Monitor.requestFormation("synthetic-ci-permit",1,()->true))throw new AssertionError("Duplicate request rejected prematurely");
+   if(!Monitor.requestFormation(session,1,()->true))throw new AssertionError("Duplicate request rejected prematurely");
    awaitFormation("Lección ya evaluada");
    Monitor.revokeBodega();
-   if(!Monitor.previewState("synthetic-ci-permit").isEmpty()||Monitor.requestPreview("synthetic-ci-permit",transfer,()->true))throw new AssertionError("Revoked preview accepted");
-   if(Monitor.requestFormation("synthetic-ci-permit",2,()->true))throw new AssertionError("Revoked lesson accepted");
+   Monitor.profileLock.lock();
+   try{if(new JSONObject(route.query(transfer)).length()!=0)throw new AssertionError("Revoked chat route");}
+   finally{Monitor.profileLock.unlock();}
+   if(!Monitor.previewState(session).isEmpty()||Monitor.requestPreview(session,transfer,()->true))throw new AssertionError("Revoked preview accepted");
+   if(Monitor.requestFormation(session,2,()->true))throw new AssertionError("Revoked lesson accepted");
    long closeEnd=SystemClock.elapsedRealtime()+15000;
    while(ResidentRust.isOpen()&&SystemClock.elapsedRealtime()<closeEnd)SystemClock.sleep(100);
    if(ResidentRust.isOpen())throw new AssertionError("Native writer retained after revocation");
@@ -144,7 +177,7 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    long stopEnd=SystemClock.elapsedRealtime()+15000;
    while(ResidentRust.isOpen()&&SystemClock.elapsedRealtime()<stopEnd)SystemClock.sleep(100);
    if(ResidentRust.isOpen())throw new AssertionError("Native writer retained after stop");
-   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true lesson_retained=1 duplicate_denied=true symbolic_preview=true route_contract=true inference_permit=0\n");
+   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true lesson_retained=1 duplicate_denied=true symbolic_preview=true route_contract=true inference_permit=0 symbolic_chat=true persisted_provenance=true no_transport=true\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable e){
    if(a!=null)try{stop(a);}catch(Exception ignored){}

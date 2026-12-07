@@ -14,3 +14,6 @@ callback; not an independent cryptographic proof. The previous physical chat
 defect is not yet certified fixed. Host tests and Android compilation pending;
 full authenticated end-to-end chat still requires an Android test and physical
 confirmation. V133 release is unchanged.
+
+## Integration certification hardening
+Apply exact formatter suggestions, fail closed if the preflight itself raises, and require the scoped governor snapshot. Extend Android instrumentation using a real isolated Python test profile and its process-local token as the synthetic Monitor authorization, with no transport/model files. It calls the same ResidentChatRoute and checks persistence/provenance, wrong session, no lock, denied permit, and revocation. This is not a real Google sign-in or a WebView interaction test. All new checks pending; no claim of fixing the general response_echo issue.

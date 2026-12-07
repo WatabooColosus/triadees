@@ -89,9 +89,9 @@ class ProfileTests(unittest.TestCase):
                     dispatch(root, token, name, json.dumps(values), transport, Route())
                 )
 
-            token = op("", "localRegister", username="symbolic", password="test-only-pass")[
-                "token"
-            ]
+            token = op(
+                "", "localRegister", username="symbolic", password="test-only-pass"
+            )["token"]
             cid = op(token, "localNew")["id"]
             result = op(
                 token,
@@ -100,7 +100,9 @@ class ProfileTests(unittest.TestCase):
                 text="¿cuadrado es un tipo de cuadrilatero?",
             )
             self.assertEqual(result["status"], "completed")
-            self.assertEqual(result["turns"][-1]["provenance"], "rust-resident-symbolic")
+            self.assertEqual(
+                result["turns"][-1]["provenance"], "rust-resident-symbolic"
+            )
             self.assertIn("2 pasos de prueba", result["turns"][-1]["answer"])
             self.assertEqual(result["last"]["symbolic_receipt"]["model_calls"], 0)
             self.assertEqual(result["last"]["safety"], "approved")
