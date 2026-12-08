@@ -465,5 +465,53 @@ class LocalExperimentTests(unittest.TestCase):
         self.assertNotIn("scores", report)
 
 
+class ExperimentReceiptTests(unittest.TestCase):
+    def test_receipt_isolated_idempotent_and_validated(self):
+        from unittest.mock import Mock
+
+        from triade.models.ollama_client import ModelResult
+        from triade.neurons.experiment_evidence_store import ExperimentEvidenceStore
+        from triade.neurons.local_experiment import run_prompt_experiment
+
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "memory.db"
+            with sqlite3.connect(db) as conn:
+                conn.execute("CREATE TABLE sentinel(value TEXT)")
+            before = db.read_bytes()
+            client = Mock()
+            client.generate.return_value = ModelResult(
+                ok=True, model="local", text="incorrecto"
+            )
+            report = run_prompt_experiment(
+                client, domain="python_text", model="local", lesson="Material privado"
+            )
+            store = ExperimentEvidenceStore(db)
+            receipt = store.record(report)
+            self.assertEqual(store.record(report), receipt)
+            restored = store.read(receipt)
+            self.assertEqual(restored["report"], report)
+            self.assertEqual(restored["provenance"], "local_report_not_attested")
+            self.assertEqual(db.read_bytes(), before)
+            self.assertIsNone(store.read("missing"))
+            self.assertNotIn(b"Material privado", store.path.read_bytes())
+            report["scores"]["post"]["lesson"] = 1.0
+            with self.assertRaisesRegex(ValueError, "inconsistent"):
+                store.record(report)
+            report["scores"]["post"]["lesson"] = 0.0
+            report["promotion_allowed"] = True
+            with self.assertRaisesRegex(ValueError, "invalid"):
+                store.record(report)
+            with sqlite3.connect(store.path) as conn:
+                self.assertEqual(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM experiment_receipts"
+                    ).fetchone()[0],
+                    1,
+                )
+                conn.execute("UPDATE experiment_receipts SET payload='{}'")
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                store.read(receipt)
+
+
 if __name__ == "__main__":
     unittest.main()
