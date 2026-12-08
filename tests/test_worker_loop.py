@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from triade.core import orchestrator_coord
+from triade.core.orchestrator_coord import OrchestratorCoordinator
 from triade.runtime import task_leases
 from triade.runtime.task_leases import AutonomousTaskStore
 from triade.workers.contracts import WorkerRunConfig
@@ -211,3 +213,43 @@ def test_expired_worker_lease_fences_interrupted_owner(
     assert finished is not None
     assert finished["status"] == "dry_run"
     assert reopened.claim("verification-worker") is None
+
+
+def test_coordination_expired_guard_cannot_release_successor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stale guard must not release a new turn in the same process."""
+    clock = 1000.0
+    monkeypatch.setattr(orchestrator_coord.time, "time", lambda: clock)
+    db_path = tmp_path / "coordination.db"
+    worker = OrchestratorCoordinator(db_path)
+    supervisor = OrchestratorCoordinator(db_path)
+    pulse = OrchestratorCoordinator(db_path)
+    key = worker.LOCK_MISSIONS
+
+    old_guard = worker.guard(key, "worker", ttl=2)
+    new_guard = worker.guard(key, "worker", ttl=20)
+    with old_guard as old_acquired:
+        assert old_acquired
+        assert not supervisor.can_execute_missions("supervisor")
+        assert pulse.can_scan_memory_gaps("pulse")
+        clock += 3
+        assert new_guard.__enter__()
+    try:
+        assert not supervisor.can_execute_missions("supervisor")
+        assert pulse.cleanup() == 0
+    finally:
+        new_guard.__exit__(None, None, None)
+    assert supervisor.can_execute_missions("supervisor")
+    supervisor.release(key, "supervisor")
+
+
+def test_coordination_guard_releases_on_exception(tmp_path: Path) -> None:
+    coordinator = OrchestratorCoordinator(tmp_path / "coordination.db")
+    key = coordinator.LOCK_LEARNING
+    with pytest.raises(RuntimeError, match="interrupted"):
+        with coordinator.guard(key, "worker") as acquired:
+            assert acquired
+            raise RuntimeError("interrupted")
+    with coordinator.guard(key, "supervisor") as acquired:
+        assert acquired
