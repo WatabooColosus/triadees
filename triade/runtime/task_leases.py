@@ -163,9 +163,12 @@ class AutonomousTaskStore:
         *,
         lease_seconds: int = 60,
         excluded_task_types: set[str] | None = None,
+        allowed_task_types: set[str] | None = None,
     ) -> dict[str, Any] | None:
         if not worker_id.strip():
             raise ValueError("worker_id_required")
+        if allowed_task_types is not None and not allowed_task_types:
+            return None
         now = _now()
         expires = _iso(now + timedelta(seconds=max(1, lease_seconds)))
         with closing(self._connect()) as conn:
@@ -177,6 +180,11 @@ class AutonomousTaskStore:
                 placeholders = ",".join("?" for _ in exclusions)
                 exclusion_sql = f" AND task_type NOT IN ({placeholders})"
                 params.extend(exclusions)
+            if allowed_task_types is not None:
+                allowed = sorted(allowed_task_types)
+                placeholders = ",".join("?" for _ in allowed)
+                exclusion_sql += f" AND task_type IN ({placeholders})"
+                params.extend(allowed)
             params.append(_iso(now))
             row = conn.execute(
                 f"""SELECT task_id FROM autonomous_tasks
@@ -418,6 +426,30 @@ class AutonomousTaskStore:
         return self._terminal_transition(
             task_id, worker_id, lease_generation, "observed", reason=reason
         )
+
+    def mark_observed_live(
+        self, task_id: str, worker_id: str, lease_generation: int, reason: str
+    ) -> bool:
+        """Record an observation only while the exact running lease is live."""
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = _iso()
+            changed = conn.execute(
+                """UPDATE autonomous_tasks SET status='observed',last_error=?,
+                updated_at=?,lease_expires_at=NULL,heartbeat_at=NULL
+                WHERE task_id=? AND worker_id=? AND lease_generation=?
+                AND status='running' AND lease_expires_at>?""",
+                (reason, now, task_id, worker_id, lease_generation, now),
+            ).rowcount
+            if changed == 1:
+                conn.execute(
+                    """INSERT INTO autonomous_task_transitions
+                    (task_id,worker_id,lease_generation,from_status,to_status,reason,created_at)
+                    VALUES(?,?,?,'running','observed',?,?)""",
+                    (task_id, worker_id, lease_generation, reason, now),
+                )
+            conn.commit()
+        return changed == 1
 
     def mark_timeout(
         self,
