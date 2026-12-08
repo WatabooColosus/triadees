@@ -41,7 +41,9 @@ FORBIDDEN_ACTIONS = [
 ]
 
 
-def form_candidate(raw: dict[str, Any]) -> dict[str, Any]:
+def form_candidate(
+    raw: dict[str, Any], *, candidate_only: bool = False
+) -> dict[str, Any]:
     """Forma una candidata con Creadora + Formadora sin activarla automáticamente."""
     raw = raw if isinstance(raw, dict) else {}
 
@@ -130,8 +132,17 @@ def form_candidate(raw: dict[str, Any]) -> dict[str, Any]:
         "auto_code_modification_allowed": False,
         "auto_memory_stable_write_allowed": False,
     }
+    if candidate_only:
+        formed["activation"] = "not_activated"
+        formed["activation_policy"].update(
+            {"auto_approve": False, "auto_stable_allowed": False}
+        )
+        formed["policy"] = "central_review_candidate_only"
+        formed["execution_authorized"] = False
+        formed["learning_admitted"] = False
     formed["success_metrics"] = spec.success_metrics
-    formed["policy"] = "creator_trainer_governed_candidate_auto_approve"
+    if not candidate_only:
+        formed["policy"] = "creator_trainer_governed_candidate_auto_approve"
 
     return formed
 
