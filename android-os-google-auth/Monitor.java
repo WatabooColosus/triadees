@@ -215,6 +215,24 @@ public final class Monitor extends Service {
   }catch(Exception|LinkageError e){return new JSONObject().put("status","BLOCKED").put("reason",e.getClass().getSimpleName());}
   finally{profileLock.unlock();}
  }
+ // Resident background work shares the authenticated profile admission gate.
+ // Timed zero-wait tryLock respects fair-lock waiters, unlike plain tryLock.
+ static boolean tryResidentProfileTurn(){
+  if(profileLock.isHeldByCurrentThread()||Thread.currentThread().isInterrupted())return false;
+  try{return profileLock.tryLock(0,TimeUnit.MILLISECONDS);}
+  catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
+ }
+ private JSONObject residentRustStep(String token,long epoch)throws JSONException{
+  if(!tryResidentProfileTurn())return new JSONObject().put("status","PAUSED")
+   .put("reason","interactive_priority").put("scope","resident_rust_observer_v132")
+   .put("scheduler","existing_android_monitor").put("modelCalls",0)
+   .put("authorizesLearning",false).put("authorizesMissions",false)
+   .put("personalMemoryConnected",false);
+  try{
+   return rustResident.step(()->authorizedInProcess&&running&&requested(this)&&!token.isEmpty()
+    &&token.equals(bodegaToken)&&epoch==sessionEpoch&&!Thread.currentThread().isInterrupted(),governor);
+  }finally{profileLock.unlock();}
+ }
  private long lastMissionAttempt=-300000L;
  private long lastMetabolicAttempt=-60000L;
  static boolean requested(Context c){return c.getSharedPreferences("local_supervisor",0).getBoolean("enabled",false);}
@@ -363,7 +381,7 @@ public final class Monitor extends Service {
       .put("authorizesDownload",false).put("authorizesInference",false));
    JSONObject rust=co.wataboo.triade.rustcore.RustObservation.observe(m.availMem/1048576,t,authorizedInProcess&&!bodegaToken.isEmpty());
    String rustToken=bodegaToken;
-   rust.put("resident",rustResident.step(()->authorizedInProcess&&running&&requested(this)&&!rustToken.isEmpty()&&rustToken.equals(bodegaToken)&&sampleEpoch==sessionEpoch&&!Thread.currentThread().isInterrupted(),governor));
+   rust.put("resident",residentRustStep(rustToken,sampleEpoch));
    if(!authorizedInProcess||rustToken.isEmpty()||!rustToken.equals(bodegaToken))rust.remove("resident");
    if(!running||!requested(this))return;
    j.put("rustCore",rust);
