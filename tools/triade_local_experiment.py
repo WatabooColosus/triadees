@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from triade.models.ollama_client import OllamaClient
+from triade.neurons.experiment_evidence_store import ExperimentEvidenceStore
 from triade.neurons.local_experiment import MAX_LESSON_CHARS, run_prompt_experiment
 
 
@@ -16,6 +17,7 @@ def main() -> int:
     parser.add_argument("--model", required=True)
     parser.add_argument("--lesson-file", type=Path, required=True)
     parser.add_argument("--db", type=Path, required=True)
+    parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
     if not args.db.is_file():
         parser.error("existing local coordination database required")
@@ -29,7 +31,13 @@ def main() -> int:
     report = run_prompt_experiment(
         client, domain=args.domain, model=args.model, lesson=lesson
     )
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if args.record and report["status"] == "completed":
+        receipt = ExperimentEvidenceStore(args.db).record(report)
+        print(
+            json.dumps({"receipt": receipt, "report": report}, ensure_ascii=False, indent=2)
+        )
+    else:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["status"] == "completed" else 1
 
 
