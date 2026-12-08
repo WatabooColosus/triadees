@@ -95,6 +95,37 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
      !first.getString("artifact_sha256").equals(repeat.getString("artifact_sha256")))
    throw new AssertionError("PV26 durable idempotency");
  }
+ // Detached real Monitor object: tests epoch-local cache invalidation,
+ // not an authenticated Android service lifecycle.
+ private static void verifyPV26EpochIsolation() throws Exception {
+  Monitor monitor=new Monitor();
+  monitor.resetResidentObservationsIfEpochChanged(10);
+  String[] names={"metabolic","governor","mission","qualia","life","bodega"};
+  for(String name:names){
+   java.lang.reflect.Field field=Monitor.class.getDeclaredField(name);
+   field.setAccessible(true);
+   field.set(monitor,new JSONObject().put("status","PASS").put("test_epoch",10));
+  }
+  monitor.resetResidentObservationsIfEpochChanged(10);
+  for(String name:names){
+   java.lang.reflect.Field field=Monitor.class.getDeclaredField(name);
+   field.setAccessible(true);
+   if(!"PASS".equals(((JSONObject)field.get(monitor)).getString("status")))
+    throw new AssertionError("same epoch unexpectedly reset "+name);
+  }
+  monitor.resetResidentObservationsIfEpochChanged(11);
+  for(String name:names){
+   java.lang.reflect.Field field=Monitor.class.getDeclaredField(name);
+   field.setAccessible(true);
+   JSONObject value=(JSONObject)field.get(monitor);
+   if(!"PAUSED".equals(value.getString("status"))||
+      !"session_changed".equals(value.getString("reason"))||value.has("test_epoch"))
+    throw new AssertionError("stale epoch cache "+name);
+  }
+  Monitor.MaintenanceHost host=new Monitor.MaintenanceHost(monitor,"fixture",11,
+   new JSONObject().put("elapsed",android.os.SystemClock.elapsedRealtime()));
+  if(host.allowed())throw new AssertionError("detached monitor granted authority");
+ }
  @Override public void onStart(){
   Bundle out=new Bundle();
   try{
@@ -120,7 +151,8 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
    verifyProfileAuthority();
    verifyResourceTrend();
    verifyPV26Bridge(context);
-   out.putString("stream","PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false\nPV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false\nPV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false\nPV26_ANDROID_BRIDGE_PASS fixture=true production=false\n");
+   verifyPV26EpochIsolation();
+   out.putString("stream","PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false\nPV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false\nPV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false\nPV26_ANDROID_BRIDGE_PASS fixture=true production=false\nPV26_EPOCH_CACHE_PASS detached=true production=false\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable error){
    out.putString("stream","PV22_EXACT_ROUTE_BLOCKED "+error.toString()+"\n");
