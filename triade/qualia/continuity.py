@@ -8,6 +8,7 @@ declara explícitamente su padre si existe.
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -91,6 +92,7 @@ class ContinuityEngine:
         parent_packet_id: str = "",
         summary_hash: str = "",
         packet: QualiaPacket | None = None,
+        connection: sqlite3.Connection | None = None,
     ) -> ExperienceAnchor:
         """Registra un ancla de continuidad para un paquete."""
         if not packet_id or not run_id or not chain_id:
@@ -117,7 +119,7 @@ class ContinuityEngine:
         if packet is not None and not self._db_path:
             raise ValueError("packet archive requires persistent continuity")
         if self._db_path:
-            self._persist_anchor(anchor, packet)
+            self._persist_anchor(anchor, packet, connection=connection)
         else:
             self._anchors.append(anchor)
 
@@ -255,7 +257,11 @@ class ContinuityEngine:
         return None
 
     def _persist_anchor(
-        self, anchor: ExperienceAnchor, packet: QualiaPacket | None = None
+        self,
+        anchor: ExperienceAnchor,
+        packet: QualiaPacket | None = None,
+        *,
+        connection: sqlite3.Connection | None = None,
     ) -> None:
         if not self._db_path:
             return
@@ -267,7 +273,11 @@ class ContinuityEngine:
             )
             if len(payload.encode("utf-8")) > MAX_ARCHIVE_BYTES:
                 raise ValueError("Qualia archive exceeds byte budget")
-        with sqlite3.connect(self._db_path) as conn:
+        with (
+            sqlite3.connect(self._db_path)
+            if connection is None
+            else nullcontext(connection)
+        ) as conn:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute(
                 """
