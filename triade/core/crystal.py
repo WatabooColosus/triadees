@@ -118,7 +118,7 @@ class Crystal:
             chain = item.continuity
             observation = item.experience.get("observation")
             if not isinstance(observation, str):
-                raise ValueError("invalid experience observation")
+                raise TypeError("invalid experience observation")
             anchors = continuity.get_history(packet_id=item.id, limit=1)
             if len(anchors) != 1:
                 raise ValueError("experience anchor missing")
