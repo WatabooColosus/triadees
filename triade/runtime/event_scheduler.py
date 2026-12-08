@@ -86,9 +86,25 @@ class EventDrivenScheduler:
                     due.append(job)
         return sorted(due, key=lambda item: item.priority)
 
-    def execute_due(self, now: float | None = None) -> list[dict[str, Any]]:
+    def execute_due(
+        self, now: float | None = None, *, max_jobs: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Optionally limit callbacks per turn; caller supplies execution authority.
+
+        Deferred jobs retain their deadlines and priority. This is a count
+        budget, not a timeout or permission to execute arbitrary callbacks.
+        """
+        if max_jobs is not None and (type(max_jobs) is not int or max_jobs < 1):
+            raise ValueError("max_jobs must be a positive integer")
+        due = self.get_due_jobs(now)
+        if max_jobs is not None:
+            with self._lock:
+                for job in due[max_jobs:]:
+                    if job.enabled:
+                        heapq.heappush(self._jobs, job)
+            due = due[:max_jobs]
         results: list[dict[str, Any]] = []
-        for job in self.get_due_jobs(now):
+        for job in due:
             started = self._clock()
             job.last_started_at = started
             try:
