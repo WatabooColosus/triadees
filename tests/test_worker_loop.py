@@ -253,3 +253,35 @@ def test_coordination_guard_releases_on_exception(tmp_path: Path) -> None:
             raise RuntimeError("interrupted")
     with coordinator.guard(key, "supervisor") as acquired:
         assert acquired
+
+
+def test_coordination_renewal_cannot_resurrect_expired_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = 1000.0
+    monkeypatch.setattr(orchestrator_coord.time, "time", lambda: clock)
+    lock = orchestrator_coord.CoordinationLock(tmp_path / "renewal.db")
+    key = "exec:missions"
+    assert lock.try_acquire(key, "worker-1", ttl_seconds=5)
+    clock += 3
+    assert not lock.renew(key, "supervisor", ttl_seconds=20)
+    assert lock.renew(key, "worker-1", ttl_seconds=10)
+    assert lock.renew(key, "worker-1", ttl_seconds=1)
+    clock += 6
+    assert not lock.try_acquire(key, "supervisor")
+    clock += 4
+    assert not lock.renew(key, "worker-1")
+    assert lock.try_acquire(key, "supervisor", ttl_seconds=10)
+    assert not lock.renew(key, "worker-1")
+    lock.release(key, "worker-1")
+    assert not lock.try_acquire(key, "pulse")
+    lock.release(key, "supervisor")
+    assert lock.try_acquire(key, "pulse")
+
+
+@pytest.mark.parametrize("ttl", [0.0, -1.0, float("nan"), float("inf")])
+def test_coordination_renewal_rejects_invalid_ttl(tmp_path: Path, ttl: float) -> None:
+    lock = orchestrator_coord.CoordinationLock(tmp_path / "renewal.db")
+    assert lock.try_acquire("exec:missions", "worker")
+    with pytest.raises(ValueError, match="finite and positive"):
+        lock.renew("exec:missions", "worker", ttl_seconds=ttl)
