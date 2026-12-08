@@ -117,8 +117,7 @@ def test_educator_selects_distinct_origins_within_domain(tmp_path):
     )
     with sqlite3.connect(path) as conn:
         conn.execute(
-            "UPDATE learning_queue SET domain='unrelated' "
-            "WHERE title='Otro dominio'"
+            "UPDATE learning_queue SET domain='unrelated' WHERE title='Otro dominio'"
         )
     result = NeuronEducationCycle(path).run_once()
     assert result["status"] == "lesson_prepared"
@@ -133,9 +132,7 @@ def test_educator_does_not_use_other_domain_to_meet_threshold(tmp_path):
     _material(path, "https://docs.python.org", "Python", "código pruebas")
     _material(path, "https://sqlite.org", "Otro", "código pruebas")
     with sqlite3.connect(path) as conn:
-        conn.execute(
-            "UPDATE learning_queue SET domain='unrelated' WHERE title='Otro'"
-        )
+        conn.execute("UPDATE learning_queue SET domain='unrelated' WHERE title='Otro'")
     result = NeuronEducationCycle(path).run_once()
     assert result["status"] == "needs_research"
     assert result["independent_sources"] == 1

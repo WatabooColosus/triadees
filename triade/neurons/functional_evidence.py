@@ -216,12 +216,16 @@ def register_actual_probe(
                 "Caso no corresponde a una competencia funcional de la neurona"
             )
         row = conn.execute(
-            "SELECT source,status FROM runs WHERE run_id=?", (run_id,)
+            "SELECT source,status,user_input FROM runs WHERE run_id=?", (run_id,)
         ).fetchone()
         if not row or str(row[0]) != "neuron_functional_probe" or str(row[1]) != "ok":
             raise ValueError(
                 "Origen o estado no es una prueba funcional real terminada"
             )
+        expected_question = CASES_BY_ID[case_id].question
+        permitted_prompt = f"{expected_question}\nContexto de dominio: {neuron[1]}."
+        if row[2] not in (expected_question, permitted_prompt):
+            raise ValueError("La pregunta registrada no corresponde al examen")
         exists = conn.execute(
             "SELECT 1 FROM neuron_activity WHERE run_id=? AND neuron_id=? AND activated=1",
             (run_id, neuron_id),
@@ -274,7 +278,7 @@ def register_actual_probe(
             (run_id, neuron_id),
         ).fetchone()
         when = str(date[0]) if date else ""
-        if not when:
+        if not when or conn.execute("SELECT datetime(?)", (when,)).fetchone()[0] is None:
             raise ValueError("Run sin fecha acreditada")
         if phase == "post":
             session = conn.execute(
@@ -284,16 +288,24 @@ def register_actual_probe(
             if not session or int(session[0]) != int(neuron_id):
                 raise ValueError("Sesión educativa ajena o inexistente")
             if conn.execute(
-                "SELECT datetime(?)<=datetime(?)", (when, str(session[1]))
-            ).fetchone()[0]:
+                "SELECT datetime(?)>datetime(?)", (when, str(session[1]))
+            ).fetchone()[0] != 1:
                 raise ValueError("La prueba post precede la lección")
         ensure_schema(conn)
         prior = conn.execute(
-            "SELECT neuron_id,case_id,phase,session_id,score FROM neuron_functional_assessments WHERE run_id=?",
+            "SELECT neuron_id,case_id,phase,session_id,score,answer_digest "
+            "FROM neuron_functional_assessments WHERE run_id=?",
             (run_id,),
         ).fetchone()
         if prior:
-            if tuple(prior) != (neuron_id, case_id, phase, session_id, result["score"]):
+            if tuple(prior) != (
+                neuron_id,
+                case_id,
+                phase,
+                session_id,
+                result["score"],
+                result["answer_digest"],
+            ):
                 raise ValueError("Run ya registrado con otro contenido")
             return {"status": "already_recorded", **result}
         conn.execute(

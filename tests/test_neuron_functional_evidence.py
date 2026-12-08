@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from triade.neurons.functional_evidence import (
+    CASES_BY_ID,
     assess_answer,
     functional_comparison,
     register_actual_probe,
@@ -11,7 +12,7 @@ from triade.neurons.functional_evidence import (
 
 SCHEMA = """
 CREATE TABLE neurons(id INTEGER PRIMARY KEY,name TEXT,domain TEXT);
-CREATE TABLE runs(run_id TEXT PRIMARY KEY,source TEXT,status TEXT NOT NULL DEFAULT 'ok');
+CREATE TABLE runs(run_id TEXT PRIMARY KEY,source TEXT,status TEXT NOT NULL DEFAULT 'ok',user_input TEXT);
 CREATE TABLE neuron_activity(id INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT,neuron_id INTEGER,activated INTEGER,created_at TEXT);
 CREATE TABLE verification_reports(id INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT,status TEXT,safety_score REAL,errors TEXT NOT NULL DEFAULT '[]',warnings TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE neuron_education_sessions(session_id TEXT PRIMARY KEY,neuron_id INTEGER,created_at TEXT);
@@ -50,11 +51,13 @@ class ProbeTests(unittest.TestCase):
         errors="[]",
         warnings="[]",
         run_status="ok",
+        case_id="vis1",
+        prompt=None,
     ):
         with sqlite3.connect(self.db) as c:
             c.execute(
-                "INSERT INTO runs(run_id,source,status) VALUES(?,?,?)",
-                (run, origin, run_status),
+                "INSERT INTO runs(run_id,source,status,user_input) VALUES(?,?,?,?)",
+                (run, origin, run_status, prompt or CASES_BY_ID[case_id].question),
             )
             c.execute(
                 "INSERT INTO neuron_activity(run_id,neuron_id,activated,created_at) VALUES(?,?,?,?)",
@@ -279,6 +282,42 @@ class ProbeTests(unittest.TestCase):
                 1,
             )
 
+    def test_wrong_question_rejected(self):
+        self.run_event("mismatch", self.before, case_id="vis2")
+        with self.assertRaisesRegex(ValueError, "pregunta registrada"):
+            register_actual_probe(
+                self.db,
+                run_id="mismatch",
+                neuron_id=11,
+                case_id="vis1",
+                phase="pre",
+                answer="#ff0000",
+            )
+
+    def test_same_score_different_answer_rejected(self):
+        self.run_event("immutable", self.before)
+        args = {
+            "run_id": "immutable",
+            "neuron_id": 11,
+            "case_id": "vis1",
+            "phase": "pre",
+        }
+        register_actual_probe(self.db, answer="incorrecto A", **args)
+        with self.assertRaisesRegex(ValueError, "otro contenido"):
+            register_actual_probe(self.db, answer="incorrecto B", **args)
+
+    def test_invalid_timestamp_rejected(self):
+        self.run_event("bad-date", "not-a-date")
+        with self.assertRaisesRegex(ValueError, "fecha acreditada"):
+            register_actual_probe(
+                self.db,
+                run_id="bad-date",
+                neuron_id=11,
+                case_id="vis1",
+                phase="pre",
+                answer="#ff0000",
+            )
+
     def test_not_enough_distinct_cases(self):
         self.run_event("pre", self.before)
         register_actual_probe(
@@ -312,7 +351,7 @@ class ProbeTests(unittest.TestCase):
     def test_pre_post_same_domain_measured(self):
         for i, case in enumerate(("vis1", "vis2", "vis3")):
             run = f"pre{i}"
-            self.run_event(run, f"2026-10-20T09:0{i}:00+00:00")
+            self.run_event(run, f"2026-10-20T09:0{i}:00+00:00", case_id=case)
             register_actual_probe(
                 self.db,
                 run_id=run,
@@ -323,7 +362,7 @@ class ProbeTests(unittest.TestCase):
             )
         for i, case in enumerate(("vis1", "vis2", "vis3", "vis1", "vis2")):
             run = f"post{i}"
-            self.run_event(run, f"2026-10-22T10:{i:02d}:00+00:00")
+            self.run_event(run, f"2026-10-22T10:{i:02d}:00+00:00", case_id=case)
             ans = {"vis1": "#ff0000", "vis2": "negro", "vis3": "horizontal"}[case]
             register_actual_probe(
                 self.db,
