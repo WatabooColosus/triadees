@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from types import SimpleNamespace
 
 import pytest
@@ -23,8 +23,8 @@ from triade.memory.hypothalamus_store import EmotionalState, mood_from_signals
 from triade.models import ollama_client
 from triade.models.hardware_profile import HardwareProfile
 from triade.models.model_router import ModelRouter
-from triade.runtime import backpressure, task_leases
-from triade.runtime.inference_authority import inference_turn
+from triade.runtime import backpressure, inference_authority, task_leases
+from triade.runtime.inference_authority import foreground_inference, inference_turn
 from triade.runtime.process_lock import (
     LockInspection,
     RuntimeProcessLock,
@@ -959,5 +959,42 @@ def test_inference_turn_released_on_exception(tmp_path: Path) -> None:
     ):
         assert acquired
         raise RuntimeError("interrupted")
+    with inference_turn(db) as acquired:
+        assert acquired
+
+
+def test_foreground_inference_waits_without_preemption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import contextmanager
+
+    db = tmp_path / "triade.db"
+    reserved = Event()
+    original = inference_authority._writer_turn
+
+    @contextmanager
+    def observe_gate(path, timeout):
+        with original(path, timeout) as acquired:
+            if acquired and timeout > 0 and path.name.endswith(
+                ".inference-admission.sqlite3"
+            ):
+                reserved.set()
+            yield acquired
+
+    monkeypatch.setattr(inference_authority, "_writer_turn", observe_gate)
+
+    def interactive():
+        with foreground_inference(), inference_turn(db) as acquired:
+            return acquired
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with inference_turn(db) as acquired:
+            assert acquired
+            future = pool.submit(interactive)
+            assert reserved.wait(1.0)
+            assert not future.done()
+            with inference_turn(db) as background:
+                assert not background
+        assert future.result(timeout=3.0)
     with inference_turn(db) as acquired:
         assert acquired
