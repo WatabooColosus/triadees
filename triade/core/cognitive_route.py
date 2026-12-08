@@ -52,7 +52,9 @@ def select_cognitive_route(
         return CognitiveRoute(
             "symbolic", "exact_arithmetic", f"Resultado exacto: {answer}."
         )
-    logic = re.fullmatch(r"/logica ((?:[A-Z]|\\b(?:no|y|o)\\b|[() =>\\t])+)", text.strip())
+    logic = re.fullmatch(
+        r"/logica ((?:[A-Z]|\b(?:no|y|o)\b|[() =>\t])+)", text.strip()
+    )
     if logic:
         try:
             result = evaluate_logic(logic.group(1))
