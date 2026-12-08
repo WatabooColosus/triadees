@@ -35,7 +35,7 @@ def validate_receipt(report: dict[str, Any]) -> None:
         or not re.fullmatch(r"[0-9a-f]{64}", str(report.get("lesson_sha256")))
     ):
         raise ValueError("invalid experimental receipt")
-    expected = []
+    expected: list[tuple[str, str, int, str]] = []
     for phase, key in (
         ("baseline", "baseline_cases"),
         ("post", "post_cases"),
