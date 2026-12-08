@@ -13,7 +13,6 @@ from triade.consciousness import FocusModulator, SalienceEngine, WorkingMemory
 from triade.constitution.enforcer import ConstitutionEnforcer
 from triade.constitution.safety_composition import apply_constitution_veto
 from triade.db import sqlite3
-from triade.learning.post_run import schedule_learning_from_run
 from triade.memory.semantic_embedding_engine import SemanticEmbeddingEngine
 from triade.memory.semantic_governance import SemanticMemoryGovernance
 from triade.memory.semantic_search import SemanticSearchEngine
@@ -31,7 +30,6 @@ from .config import load_config
 from .context_scope import build_comparison_basis
 from .contracts import InputPacket
 from .crystal import Crystal
-from .edge_context import build_edge_context
 from .hypothalamus import Hypothalamus
 from .model_quality import score_central, score_hypothalamus
 from .neuron_candidate_gate import evaluate_neuron_candidate_worthiness
@@ -47,7 +45,6 @@ from .run_artifacts import (
     write_run_artifacts,
     write_run_integrity,
 )
-from .run_learning import RunLearningService
 from .run_memory_trace import build_run_memory_trace
 from .run_neuron_orchestrator import orchestrate_run_neurons
 from .run_result import build_run_result
@@ -60,6 +57,18 @@ from .runner_preflight import enrich_research, prepare_input
 from .safety import Safety
 from .triadic_cycle import build_triadic_cycle_trace, verify_triadic_cycle_trace
 from .verification import Verifier
+
+
+def build_edge_context(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from .edge_context import build_edge_context as build
+
+    return build(*args, **kwargs)
+
+
+def schedule_learning_from_run(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    from triade.learning.post_run import schedule_learning_from_run as schedule
+
+    return schedule(*args, **kwargs)
 
 
 def _process_neuron_contributions(
@@ -192,6 +201,7 @@ class TriadeRunner:
         injected_model_client: Any | None = None,
         shared_model: str | None = None,
         local_only: bool = False,
+        constructor_only: bool = False,
     ) -> None:
         from .runtime_scope import is_test_runtime, isolated_runtime_paths
 
@@ -212,6 +222,9 @@ class TriadeRunner:
             "reason": "manual_or_disabled",
         }
         self.local_only = local_only
+        self.constructor_only = constructor_only
+        if constructor_only and (not local_only or use_ollama):
+            raise ValueError("constructor probe requires local-only explicit model policy")
         self._injected_model_client = injected_model_client is not None
         self.model_client = injected_model_client
         if self._injected_model_client:
@@ -272,6 +285,10 @@ class TriadeRunner:
         self.constitution = ConstitutionEnforcer(db_path=str(self.db_path))
         self.safety = Safety()
         self.verifier = Verifier()
+
+    def close(self) -> None:
+        """Release the Runner-owned constitution connection."""
+        self.constitution.close()
 
     def _inject_verified_knowledge(self, input_packet: Any) -> Any:
         """Recupera saberes verificados y los deja en el contexto del run."""
@@ -353,6 +370,8 @@ class TriadeRunner:
     def _get_semantic_search_engine(self) -> SemanticSearchEngine:
         if self.semantic_search_engine is not None:
             return self.semantic_search_engine
+        if self.local_only or self._injected_model_client:
+            raise RuntimeError("explicit semantic provider required")
         store = SemanticMemoryStore(db_path=self.db_path)
         client = create_model_client(
             self.model_provider,
@@ -541,6 +560,8 @@ class TriadeRunner:
         semantic_allow_experimental: bool = False,
         propose_neurons: bool = True,
     ) -> dict[str, Any]:
+        if self.constructor_only:
+            raise RuntimeError("constructor probe cannot execute runs")
         input_packet = InputPacket(
             user_input=user_input,
             source=source,
@@ -1353,6 +1374,8 @@ class TriadeRunner:
         output.memory_diff["learning_outcome_evidence_ref"] = (
             f"verification_report:{verification_id}"
         )
+        from .run_learning import RunLearningService
+
         learning = RunLearningService(db_path=self.db_path)
         post_run_learning = learning.post_run_learning_candidate(
             input_packet=input_packet,
