@@ -11,28 +11,35 @@ from mobile_governor import admission
 from triade.constitution.mobile_authority import review_mobile_task
 from triade.db import sqlite3
 from triade.runtime.cancellation import CancellationToken
+from triade.runtime.live_heartbeat import LiveHeartbeat
 from triade.runtime.task_leases import AutonomousTaskStore
 
 
 class WorkerObservationLab:
-    def __init__(self, *, db_path, host, read_resources, worker_id):
+    def __init__(
+        self, *, db_path, host, read_resources, worker_id, persist_heartbeat=False
+    ):
         self._store = AutonomousTaskStore(db_path)
         self._host = host
         self._read_resources = read_resources
         self._worker_id = worker_id
         self._gate = Lock()
+        self._heartbeat = LiveHeartbeat(db_path) if persist_heartbeat else None
+        self._last_ram = None
 
     def _allowed(self):
         try:
             decision = review_mobile_task("pulse_check", self._host)
             reading = self._read_resources()
             age = reading.get("ageMillis")
-            return (
+            allowed = (
                 decision["admitted"]
                 and type(age) is int
                 and 0 <= age <= 5000
                 and admission(reading)["status"] == "PASS"
             )
+            self._last_ram = reading["ramMiB"] if allowed else None
+            return allowed
         except Exception:  # noqa: BLE001 - foreign host boundary fails closed
             return False
 
@@ -100,7 +107,11 @@ class WorkerObservationLab:
                     "status": "discarded",
                     "task_id": task["task_id"],
                 }
-            changed = self._store.mark_observed_live(*identity, "synthetic_db_read_ok")
+            changed = self._store.mark_observed_live(
+                *identity,
+                "synthetic_db_read_ok",
+                heartbeat_ram_mib=self._last_ram if self._heartbeat else None,
+            )
             return {
                 **base,
                 "status": "observed" if changed else "lease_lost",
