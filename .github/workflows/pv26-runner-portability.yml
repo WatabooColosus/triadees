@@ -39,6 +39,7 @@ jobs:
         run: |
           cd /tmp
           PYTHONPATH=/tmp/pv26-mobile python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv26_scheduler_budget.py -v
+          PYTHONPATH=/tmp/pv26-mobile python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv26_maintenance_dispatch.py -v
       - uses: actions/upload-artifact@v4
         with:
           name: pv26-runner-inventory
