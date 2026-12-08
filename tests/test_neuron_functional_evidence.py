@@ -382,5 +382,35 @@ class ProbeTests(unittest.TestCase):
             self.assertFalse(x["causal_attribution"])
 
 
+class ExaminationDesignTests(unittest.TestCase):
+    def test_design_separates_transfer_and_control(self):
+        from triade.neurons.functional_experiment import examination_design
+
+        for domain in ("visual_text", "python_text", "android_cli_text"):
+            with self.subTest(domain=domain):
+                design = examination_design(domain)
+                self.assertEqual(design, examination_design(domain))
+                self.assertEqual(len(design["design_sha256"]), 64)
+                self.assertEqual(len(set(design["baseline_cases"])), 3)
+                self.assertEqual(len(design["post_cases"]), 5)
+                self.assertEqual(
+                    set(design["baseline_cases"]), set(design["post_cases"])
+                )
+                self.assertEqual(len(design["transfer_cases"]), 2)
+                self.assertFalse(
+                    set(design["baseline_cases"]) & set(design["transfer_cases"])
+                )
+                self.assertEqual(design["arms"], ["lesson", "no_lesson_control"])
+                self.assertFalse(design["causal_attribution"])
+                self.assertFalse(design["promotion_allowed"])
+                self.assertNotIn("expected", design)
+
+    def test_unsupported_domain_refuses_design(self):
+        from triade.neurons.functional_experiment import examination_design
+
+        with self.assertRaisesRegex(ValueError, "insufficient cases"):
+            examination_design("system_governance")
+
+
 if __name__ == "__main__":
     unittest.main()
