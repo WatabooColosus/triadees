@@ -5,7 +5,6 @@ import unittest
 from unittest.mock import patch
 
 from echo_inference_lab import measure_echo_case
-
 from triade.models.android_native_provider import MODEL_SHA, AndroidNativeProvider
 
 
