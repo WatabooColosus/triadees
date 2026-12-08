@@ -881,7 +881,9 @@ def test_ollama_residency_unreachable_is_not_empty(
     report = ollama_client.OllamaClient().residency_snapshot()
     assert report["status"] == "unavailable"
     assert report["loaded_count"] is None
-    remote = ollama_client.OllamaClient(base_url="http://example.test").residency_snapshot()
+    remote = ollama_client.OllamaClient(
+        base_url="http://example.test"
+    ).residency_snapshot()
     assert remote["status"] == "unsupported_remote"
     assert remote["loaded_models"] is None
 
@@ -982,8 +984,10 @@ def test_foreground_inference_waits_without_preemption(
     @contextmanager
     def observe_gate(path, timeout):
         with original(path, timeout) as acquired:
-            if acquired and timeout > 0 and path.name.endswith(
-                ".inference-admission.sqlite3"
+            if (
+                acquired
+                and timeout > 0
+                and path.name.endswith(".inference-admission.sqlite3")
             ):
                 reserved.set()
             yield acquired
