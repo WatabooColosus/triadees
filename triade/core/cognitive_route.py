@@ -1,4 +1,4 @@
-"""Exact read-only architecture queries, with conservative generative fallback."""
+"""Exact read-only symbolic queries, with conservative generative fallback."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 
 from triade.core.architecture_contract import INTERNAL
+from triade.core.symbolic_arithmetic import exact_arithmetic
 
 _LABELS = {
     "central": "Central",
@@ -39,6 +40,17 @@ def select_cognitive_route(
     """Select only full-match symbolic queries; never execute an action."""
     if risk != "low" or structured:
         return CognitiveRoute("generative", "risk_or_output_contract")
+    expression = re.fullmatch(r"/calcular ([0-9+*/() \t-]+)", text.strip())
+    if expression:
+        try:
+            answer = exact_arithmetic(expression.group(1))
+        except ValueError as exc:
+            return CognitiveRoute(
+                "symbolic", "arithmetic_error", f"Cálculo rechazado: {exc}."
+            )
+        return CognitiveRoute(
+            "symbolic", "exact_arithmetic", f"Resultado exacto: {answer}."
+        )
     match = re.fullmatch(
         r"/ontologia organos (central|hipotalamo|hipotálamo|bodega|qualia)",
         text.strip().casefold(),
