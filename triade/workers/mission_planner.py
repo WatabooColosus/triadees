@@ -365,6 +365,17 @@ class MissionPlanner:
 
                     need = next_refresh_need(conn)
                     if need is not None:
+                        if os.getenv("TRIADE_DIRECTED_CURIOSITY") == "1":
+                            from triade.hypothalamus.directed_curiosity import (
+                                assess_curiosity,
+                            )
+                            from triade.runtime.rest_observation import read_worker_rest
+
+                            curiosity = assess_curiosity(
+                                need, read_worker_rest(self.db_path)
+                            )
+                            if curiosity["state"] == "deferred_pressure":
+                                return []
                         return [
                             PlannedTask(
                                 task_type="research_curriculum",
