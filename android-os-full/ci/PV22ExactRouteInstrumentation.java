@@ -1,0 +1,43 @@
+package co.wataboo.triade;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.os.Bundle;
+import com.chaquo.python.Python;
+import com.chaquo.python.android.AndroidPlatform;
+import java.io.File;
+import org.json.JSONObject;
+
+public final class PV22ExactRouteInstrumentation extends Instrumentation {
+ @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+ @Override public void onStart(){
+  Bundle out=new Bundle();
+  try{
+   Context context=getTargetContext().getApplicationContext();
+   if(!Python.isStarted())Python.start(new AndroidPlatform(context));
+   String root=new File(context.getCacheDir(),"pv22-exact-lab").getAbsolutePath();
+   String[] expressions={"sum(range(6))","len('casa')","4**2","17//3"};
+   String[] answers={"15","4","16","5"};
+   com.chaquo.python.PyObject module=Python.getInstance().getModule("pv22_device_lab");
+   for(int i=0;i<expressions.length;i++){
+    JSONObject result=new JSONObject(module.callAttr("probe",root,"Calcula exactamente: "+expressions[i]).toString());
+    JSONObject receipt=result.getJSONObject("experimental_receipt");
+    if(!"experimental_symbolic".equals(result.getString("status"))||
+       !"approved".equals(result.getString("safety"))||!answers[i].equals(result.getString("response"))||
+       result.getBoolean("native_generation")||result.getBoolean("memory_persisted")||
+       result.getBoolean("production_authorized")||result.getBoolean("tools_executed")||
+       receipt.getInt("model_calls")!=0||receipt.getBoolean("arbitrary_code_executed"))
+      throw new AssertionError("route contract");
+   }
+   JSONObject rejected=new JSONObject(module.callAttr("probe",root,"Calcula exactamente: 1+2").toString());
+   if(!"deferred".equals(rejected.getString("status"))||rejected.has("response"))
+     throw new AssertionError("unsupported route");
+   out.putString("stream","PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false\n");
+   finish(Activity.RESULT_OK,out);
+  }catch(Throwable error){
+   out.putString("stream","PV22_EXACT_ROUTE_BLOCKED "+error.toString()+"\n");
+   finish(Activity.RESULT_CANCELED,out);
+  }
+ }
+}
