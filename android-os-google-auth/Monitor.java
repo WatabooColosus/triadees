@@ -270,8 +270,10 @@ public final class Monitor extends Service {
  private long lastMetabolicAttempt=-60000L;
  static boolean requested(Context c){return c.getSharedPreferences("local_supervisor",0).getBoolean("enabled",false);}
  static void setRequested(Context c,boolean enabled){
-  authorizedInProcess=enabled;if(!enabled)revokeBodega();
-  c.getSharedPreferences("local_supervisor",0).edit().putBoolean("enabled",enabled).commit();
+  synchronized(SESSION_LOCK){
+   authorizedInProcess=enabled;if(!enabled)revokeBodega();
+   c.getSharedPreferences("local_supervisor",0).edit().putBoolean("enabled",enabled).commit();
+  }
  }
  // Called only by the existing foreground supervisor. No chat, documents,
  // model inference, network, or personal data is accessible through this path.
@@ -313,6 +315,30 @@ public final class Monitor extends Service {
     reading.optLong("elapsed",-1)>=0&&age>=0&&age<=5000;
   }
   public boolean foregroundPending(){return profileLock.hasQueuedThreads();}
+  // Only publish fixed technical observation formats from sibling staging
+  // directories. No arbitrary file operations and no Python callback under lock.
+  public boolean publishObservation(String staged,String target)throws java.io.IOException{
+   synchronized(SESSION_LOCK){
+    if(!allowed()||foregroundPending())return false;
+    java.io.File root=new java.io.File(service.getFilesDir(),"resident-metabolism-v1").getCanonicalFile();
+    java.io.File src=new java.io.File(staged),dst=new java.io.File(target);
+    if(!src.isAbsolute()||!dst.isAbsolute()||!src.equals(src.getCanonicalFile())||
+       !dst.equals(dst.getCanonicalFile())||!src.isFile()||dst.exists())return false;
+    String prefix=root.getPath()+java.io.File.separator;
+    if(!dst.getPath().startsWith(prefix))return false;
+    String rel=dst.getPath().substring(prefix.length());
+    boolean qualia=rel.matches("qualia-observations/(segments-v2/[0-9]+/)?task-[0-9a-f]{32}[.]sqlite3");
+    boolean life=rel.matches("life-observations/(segments-v2/[0-9]+/)?task-[0-9a-f]{32}[.]json");
+    if(!qualia&&!life)return false;
+    java.io.File stage=src.getParentFile();
+    if(stage==null||!stage.getName().startsWith("staging-")||
+       !dst.getParentFile().equals(stage.getParentFile())||
+       !src.getName().equals(qualia?"observation.sqlite3":"report.json"))return false;
+    if(!allowed()||foregroundPending())return false;
+    java.nio.file.Files.move(src.toPath(),dst.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    return true;
+   }
+  }
   public String readResources()throws JSONException{
    return new JSONObject(reading.toString()).put("ageMillis",ageMillis()).toString();
   }
@@ -334,8 +360,8 @@ public final class Monitor extends Service {
   }finally{profileLock.unlock();}
  }
  // Re-acquire fair profile admission per downstream stage; do not carry a lock
- // across independent observations. Python rechecks this cooperative permit
- // before publishing staged evidence; the check and rename are not atomic.
+ // across independent observations. Publication uses the native session lock
+ // and an atomic same-filesystem move; staged computation stays outside it.
  private JSONObject observeVerifiedMission(String module,JSONObject reading,JSONObject verifiedMission,long epoch,String token)throws JSONException{
   if(!tryResidentProfileTurn())
    return new JSONObject().put("status","PAUSED").put("reason","interactive_priority");
@@ -374,12 +400,11 @@ public final class Monitor extends Service {
   NotificationManager n=getSystemService(NotificationManager.class);
   n.createNotificationChannel(new NotificationChannel("triade_monitor","Supervisor Tríade",NotificationManager.IMPORTANCE_LOW));
   startForeground(11,notification("Iniciando observación de recursos"));
-  running=true;
-  snapshot="{}";
+  synchronized(SESSION_LOCK){running=true;snapshot="{}";}
   overlay=new ResidentOverlay(this);overlay.start();
   rustResident=ResidentRust.create(this);
   executor=Executors.newSingleThreadScheduledExecutor();
-  instance=this;
+  synchronized(SESSION_LOCK){instance=this;}
   heartbeatTask=executor.scheduleWithFixedDelay(()->{try{
    if(!requested(this)){stopSelf();return;}
    final long sampleEpoch;
@@ -472,6 +497,6 @@ public final class Monitor extends Service {
   if((intent!=null&&"STOP".equals(intent.getAction()))||!requested(this)){setRequested(this,false);ResidentOverlay.setRequested(this,false);stopSelf();return START_NOT_STICKY;}
   return START_STICKY;
  }
- @Override public void onDestroy(){running=false;authorizedInProcess=false;if(instance==this)instance=null;revokeBodega();awakeUntil=0;if(overlay!=null)overlay.close();if(heartbeatTask!=null)heartbeatTask.cancel(false);if(executor!=null){executor.execute(()->rustResident.close());executor.shutdown();}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){synchronized(SESSION_LOCK){running=false;authorizedInProcess=false;if(instance==this)instance=null;revokeBodega();}awakeUntil=0;if(overlay!=null)overlay.close();if(heartbeatTask!=null)heartbeatTask.cancel(false);if(executor!=null){executor.execute(()->rustResident.close());executor.shutdown();}stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
  @Override public IBinder onBind(Intent intent){return null;}
 }
