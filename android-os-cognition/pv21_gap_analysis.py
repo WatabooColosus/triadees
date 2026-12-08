@@ -21,11 +21,11 @@ def report_digest(report):
         body[key] = float(value)
     rows = body.get("cases")
     if not isinstance(rows, list):
-        raise ValueError("invalid cases")
+        raise TypeError("invalid cases")
     normalized = []
     for row in rows:
         if not isinstance(row, dict):
-            raise ValueError("invalid case")
+            raise TypeError("invalid case")
         row = dict(row)
         score = row.get("score")
         if score is not None:

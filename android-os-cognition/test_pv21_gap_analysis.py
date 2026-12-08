@@ -29,9 +29,7 @@ class GapAnalysisTests(unittest.TestCase):
         self.assertEqual(len(domains["android_cli_text"]["cases"]["pass"]), 2)
         self.assertFalse(result["learning_authorized"])
         self.assertFalse(result["neuron_creation_authorized"])
-        self.assertTrue(
-            all(not p["curriculum_authorized"] for p in result["proposals"])
-        )
+        self.assertTrue(all(not p["curriculum_authorized"] for p in result["proposals"]))
 
     def test_transport_numeric_types_preserve_original_digest(self):
         report = load()
@@ -42,6 +40,16 @@ class GapAnalysisTests(unittest.TestCase):
         self.assertEqual(report_digest(report), report["sha256"])
         report["cases"][0]["score"] = False
         with self.assertRaises(ValueError):
+            diagnose(report)
+
+    def test_invalid_container_types(self):
+        report = load()
+        report["cases"] = {}
+        with self.assertRaises(TypeError):
+            diagnose(report)
+        report = load()
+        report["cases"][0] = None
+        with self.assertRaises(TypeError):
             diagnose(report)
 
     def test_wrong_digest(self):
