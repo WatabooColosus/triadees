@@ -213,9 +213,7 @@ class GovernedResearchWorker:
             from triade.neurons.curriculum import DOMAIN_QUERIES
 
             domains = [
-                domain
-                for domain, query in DOMAIN_QUERIES.items()
-                if query == question
+                domain for domain, query in DOMAIN_QUERIES.items() if query == question
             ]
             candidate_domain = (
                 domains[0] if scope == "goal_research" and len(domains) == 1 else scope

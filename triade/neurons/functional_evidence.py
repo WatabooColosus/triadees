@@ -257,7 +257,8 @@ def register_actual_probe(
                 if (
                     not material
                     or material[1] != neuron[1]
-                    or material[2] not in (
+                    or material[2]
+                    not in (
                         "internally_checked",
                         "experimental",
                         "validated_in_runs",
