@@ -36,8 +36,7 @@ def verify_claim(claim: str) -> dict[str, Any]:
     left, right = (part.strip() for part in match.groups())
     try:
         python_values = [
-            evaluate_integer_expression(expression, {})
-            for expression in (left, right)
+            evaluate_integer_expression(expression, {}) for expression in (left, right)
         ]
         # Only validated digits, parentheses, spaces and + - * enter this
         # private query-only connection. No identifiers, comments or literals.
