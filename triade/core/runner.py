@@ -28,7 +28,7 @@ from .bodega import Bodega
 from .central import Central
 from .config import load_config
 from .context_scope import build_comparison_basis
-from .contracts import InputPacket
+from .contracts import InputPacket, OutputPacket
 from .crystal import Crystal
 from .hypothalamus import Hypothalamus
 from .model_quality import score_central, score_hypothalamus
@@ -202,6 +202,7 @@ class TriadeRunner:
         shared_model: str | None = None,
         local_only: bool = False,
         constructor_only: bool = False,
+        isolated_cycle: bool = False,
     ) -> None:
         from .runtime_scope import is_test_runtime, isolated_runtime_paths
 
@@ -223,6 +224,18 @@ class TriadeRunner:
         }
         self.local_only = local_only
         self.constructor_only = constructor_only
+        self.isolated_cycle = isolated_cycle
+        if isolated_cycle and (
+            not local_only
+            or constructor_only
+            or use_ollama
+            or injected_model_client is not None
+            or semantic_search_engine is not None
+            or semantic_governance is not None
+            or str(db_path) == "triade/memory/triade.db"
+            or str(runs_dir) == "runs"
+        ):
+            raise ValueError("isolated cycle requires explicit lab paths and rules only")
         if constructor_only and (not local_only or use_ollama):
             raise ValueError("constructor probe requires local-only explicit model policy")
         self._injected_model_client = injected_model_client is not None
@@ -505,7 +518,7 @@ class TriadeRunner:
         context = {
             "modifies_identity": identity_mutation,
             "critical": str(signals.risk) == "critical",
-            "human_approved": bool(
+            "human_approved": not self.local_only and bool(
                 input_packet.context.get("human_approved_by")
                 or input_packet.context.get("approved_by")
             ),
@@ -562,6 +575,13 @@ class TriadeRunner:
     ) -> dict[str, Any]:
         if self.constructor_only:
             raise RuntimeError("constructor probe cannot execute runs")
+        if self.isolated_cycle and (
+            source != "synthetic_lab"
+            or context
+            or semantic_recall_enabled
+            or propose_neurons
+        ):
+            raise ValueError("isolated cycle accepts only explicit synthetic runs")
         input_packet = InputPacket(
             user_input=user_input,
             source=source,
@@ -578,7 +598,11 @@ class TriadeRunner:
         self.bodega.create_run(input_packet)
         run_path = self.runs_dir / input_packet.run_id
         run_path.mkdir(parents=True, exist_ok=True)
-        signals = self.hypothalamus.analyze(input_packet)
+        signals = (
+            self.hypothalamus._analyze_rules(input_packet, mood=None)
+            if self.isolated_cycle
+            else self.hypothalamus.analyze(input_packet)
+        )
         try:
             recent_qualia_signals = QualiaStore(db_path=self.db_path).list_signals(
                 limit=10
@@ -640,7 +664,16 @@ class TriadeRunner:
                 or getattr(input_packet, "raw_text", None)
                 or ""
             )
-            edge_context = build_edge_context(edge_text, enable_summary=False)
+            edge_context = (
+                {
+                    "enabled": False,
+                    "used_edge": False,
+                    "accepted": False,
+                    "truth": "local_only: federation not requested",
+                }
+                if self.local_only
+                else build_edge_context(edge_text, enable_summary=False)
+            )
         except (
             OSError,
             ImportError,
@@ -784,6 +817,24 @@ class TriadeRunner:
         )
         plan_dict["constitution"] = constitution_state
         safety_id = self.bodega.store_safety(safety)
+        if self.isolated_cycle:
+            from .runner_isolated_cycle import finish_isolated_cycle
+
+            return finish_isolated_cycle(
+                self,
+                input_packet,
+                signals,
+                memory,
+                crystal,
+                plan,
+                plan_dict,
+                safety,
+                run_path,
+                signal_id,
+                crystal_id,
+                safety_id,
+                hypothalamus_model_result,
+            )
         sandbox_result = None
 
         # Saberes verificados al contexto, ANTES de generar. Sólo
@@ -796,9 +847,12 @@ class TriadeRunner:
         knowledge_injection = self._inject_verified_knowledge(input_packet)
 
         if safety.status == "blocked":
-            output = self.central.respond(input_packet, signals, memory, crystal, plan)
-            output.response = "La acción fue bloqueada por Safety."
-            output.status = "blocked"
+            output = OutputPacket(
+                input_packet.run_id,
+                "La acción fue bloqueada por Safety.",
+                status="blocked",
+                actions_taken=["safety_veto"],
+            )
         elif safety.status == "sandbox_only":
             try:
                 from triade.sandbox import run_in_sandbox
@@ -840,11 +894,12 @@ class TriadeRunner:
             output.response = f"[sandbox] {sandbox_result.get('status', 'completed')}: {sandbox_result.get('stdout', 'ok')}"
             output.status = "sandbox"
         elif safety.status == "requires_human_approval":
-            output = self.central.respond(input_packet, signals, memory, crystal, plan)
-            output.response = (
-                f"Acción pendiente de aprobación humana. Razón: {safety.reason}"
+            output = OutputPacket(
+                input_packet.run_id,
+                f"Acción pendiente de aprobación humana. Razón: {safety.reason}",
+                status="pending_approval",
+                actions_taken=["approval_required"],
             )
-            output.status = "pending_approval"
         else:
             output = self.central.respond(input_packet, signals, memory, crystal, plan)
         if attention_state.get("status") == "active":
