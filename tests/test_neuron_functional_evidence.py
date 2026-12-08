@@ -518,6 +518,7 @@ class ExperimentReceiptTests(unittest.TestCase):
 class LessonTransferTests(unittest.TestCase):
     def test_prepared_lesson_rechecks_provenance_and_preserves_database(self):
         import json
+        from datetime import UTC, datetime, timedelta
 
         from triade.neurons.lesson_transfer import load_prepared_lesson
         from triade.qualia.evidence_provenance import freeze_materials
@@ -552,13 +553,13 @@ class LessonTransferTests(unittest.TestCase):
                     CREATE TABLE neuron_education_sessions(
                     session_id TEXT, neuron_id INTEGER, state TEXT,
                     lesson_json TEXT, independent_source_count INTEGER,
-                    material_refs_json TEXT, evaluation_json TEXT);
+                    material_refs_json TEXT, evaluation_json TEXT, created_at TEXT);
                     CREATE TABLE learning_queue(candidate_id TEXT, content TEXT,
                     domain TEXT, status TEXT, source_ref TEXT, source_type TEXT);"""
                 )
                 conn.execute("INSERT INTO neurons VALUES (1,'Python','python')")
                 conn.execute(
-                    "INSERT INTO neuron_education_sessions VALUES (?,?,?,?,?,?,?)",
+                    "INSERT INTO neuron_education_sessions VALUES (?,?,?,?,?,?,?,?)",
                     (
                         "session",
                         1,
@@ -567,6 +568,7 @@ class LessonTransferTests(unittest.TestCase):
                         2,
                         json.dumps(refs),
                         json.dumps({"required_independent_sources": 2}),
+                        datetime.now(UTC).isoformat(),
                     ),
                 )
                 conn.executemany(
@@ -581,6 +583,9 @@ class LessonTransferTests(unittest.TestCase):
             before = db.read_bytes()
             prepared = load_prepared_lesson(db, "session")
             self.assertEqual(prepared["domain"], "python_text")
+            self.assertEqual(
+                prepared["temporal_review"]["state"], "within_review_window"
+            )
             self.assertEqual(prepared["candidate_ids"], ["a", "b"])
             self.assertEqual(prepared["source_refs"], sorted(refs))
             self.assertFalse(prepared["promotion_allowed"])
@@ -600,6 +605,17 @@ class LessonTransferTests(unittest.TestCase):
             self.assertNotIn("claim", projected["context_projection"]["selected"][0])
             self.assertEqual(db.read_bytes(), before)
             with sqlite3.connect(db) as conn:
+                conn.execute(
+                    "UPDATE neuron_education_sessions SET created_at=?",
+                    ((datetime.now(UTC) - timedelta(days=31)).isoformat(),),
+                )
+            with self.assertRaisesRegex(ValueError, "temporal review"):
+                load_prepared_lesson(db, "session")
+            with sqlite3.connect(db) as conn:
+                conn.execute(
+                    "UPDATE neuron_education_sessions SET created_at=?",
+                    (datetime.now(UTC).isoformat(),),
+                )
                 conn.execute(
                     "UPDATE learning_queue SET source_type='tool' WHERE candidate_id='a'"
                 )
@@ -1269,7 +1285,10 @@ class EpistemicVerifierTests(unittest.TestCase):
 
 class EvidenceProvenanceTests(unittest.TestCase):
     def test_full_content_integrity_and_unverified_independence(self):
-        from triade.qualia.evidence_provenance import compare_materials, freeze_materials
+        from triade.qualia.evidence_provenance import (
+            compare_materials,
+            freeze_materials,
+        )
 
         materials = [
             {
@@ -1299,6 +1318,69 @@ class EvidenceProvenanceTests(unittest.TestCase):
         current = freeze_materials(materials)
         self.assertEqual(compare_materials(frozen, current)["status"], "changed")
         self.assertFalse(compare_materials(frozen, current)["promotion_allowed"])
+
+
+class EvidenceTemporalTests(unittest.TestCase):
+    def test_age_boundary_and_unknown_clock(self):
+        from datetime import UTC, datetime, timedelta
+
+        from triade.qualia.evidence_temporal import review_prepared_age
+
+        now = datetime(2026, 12, 8, tzinfo=UTC)
+        for age, expected in (
+            (timedelta(days=29), "within_review_window"),
+            (timedelta(days=30), "review_due"),
+            (timedelta(seconds=-1), "unknown"),
+        ):
+            report = review_prepared_age((now - age).isoformat(), now=now)
+            self.assertEqual(report["state"], expected)
+            self.assertFalse(report["external_freshness_verified"])
+        self.assertEqual(review_prepared_age(None, now=now)["state"], "unknown")
+
+    def test_existing_lifecycle_preserves_history(self):
+        import hashlib
+
+        from triade.qualia.evidence_temporal import review_material_lifecycle
+
+        material = {
+            "content": "test claim",
+            "domain": "python",
+            "source_ref": "source:a",
+        }
+        with sqlite3.connect(":memory:") as conn:
+            for status, expected in (
+                ("archived", "historical"),
+                ("rejected", "revoked_eligibility"),
+                ("consolidated", "locally_eligible"),
+                ("candidate", "unknown"),
+            ):
+                report = review_material_lifecycle(conn, status=status, **material)
+                self.assertEqual(report["state"], expected)
+            conn.execute(
+                """CREATE TABLE semantic_documents(document_id TEXT, status TEXT,
+                content_hash TEXT, content TEXT, domain TEXT, source_ref TEXT)"""
+            )
+            conn.execute(
+                "INSERT INTO semantic_documents VALUES (?,?,?,?,?,?)",
+                (
+                    "sem-old",
+                    "superseded",
+                    hashlib.sha256(b"test claim").hexdigest(),
+                    material["content"],
+                    material["domain"],
+                    material["source_ref"],
+                ),
+            )
+            report = review_material_lifecycle(
+                conn, status="consolidated", **material
+            )
+            self.assertEqual(report["state"], "superseded")
+            self.assertEqual(report["semantic_document_id"], "sem-old")
+            self.assertFalse(report["promotion_allowed"])
+            self.assertEqual(
+                conn.execute("SELECT status FROM semantic_documents").fetchone()[0],
+                "superseded",
+            )
 
 
 if __name__ == "__main__":
