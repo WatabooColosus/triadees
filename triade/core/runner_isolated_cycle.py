@@ -43,6 +43,10 @@ def finish_isolated_cycle(
             actions_taken=["isolated_inference_failed"],
         )
     else:
+        if inference:
+            from .runner_isolated_inference import prepare_compact_context
+
+            prepare_compact_context(runner, packet, memory)
         output = runner.central.respond(packet, signals, memory, crystal, plan)
         if inference:
             from mobile_cycle import is_response_echo
@@ -51,6 +55,9 @@ def finish_isolated_cycle(
                 not output.model_ok
                 or output.model_provider != runner.model_provider
                 or is_response_echo(packet.user_input, output.response)
+                or "<|" in output.response
+                or "\x00" in output.response
+                or len(output.response.encode("utf-8")) > 2048
             ):
                 output = OutputPacket(
                     packet.run_id,
@@ -59,7 +66,16 @@ def finish_isolated_cycle(
                     actions_taken=["isolated_inference_failed"],
                 )
     gate = sanitize_user_response(output.response, packet.user_input, signals.intent)
-    output.response = gate["response"]
+    if inference and output.model_ok and gate["modified"]:
+        output = OutputPacket(
+            packet.run_id,
+            "Respuesta del modelo no admitida en el laboratorio.",
+            status="blocked",
+            actions_taken=["isolated_output_gate_rejected"],
+            model_error=gate["reason"],
+        )
+    else:
+        output.response = gate["response"]
     output.memory_diff = {
         **runner.bodega.store_episode(packet, output),
         "signal_id": signal_id,
@@ -68,6 +84,7 @@ def finish_isolated_cycle(
         "hypothalamus_model_ok": bool(model_result.get("ok")),
         "central_model_ok": output.model_ok,
         "learning_admitted": False,
+        "compact_context": packet.context.get("compact_context_receipt"),
         "scope": scope,
     }
     report = runner.verifier.verify(output, safety, crystal=crystal, memory=memory)
