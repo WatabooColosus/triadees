@@ -4,6 +4,7 @@ on:
     branches: [experiment/pv19-crystal-confidence]
     paths:
       - 'triade/core/crystal.py'
+      - 'tests/test_pv20_crystal_chain.py'
       - 'triade/core/central.py'
       - 'triade/core/hypothalamus.py'
       - 'triade/neurons/curriculum.py'
@@ -46,7 +47,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -r requirements.txt
-      - run: python -m pytest -q tests/test_pv19_crystal_confidence.py tests/test_neuron_education_cycle.py tests/test_curriculum_prefers_measurable_neurons.py tests/test_architecture_contract.py tests/test_neuron_functional_evidence.py tests/test_pv19_experience_continuity.py tests/test_pv19_process_continuity.py tests/test_pv19_qualia_packet_contract.py tests/test_pv20_neuron_reuse.py tests/test_pv20_hypothalamus_feedback.py
+      - run: python -m pytest -q tests/test_pv19_crystal_confidence.py tests/test_neuron_education_cycle.py tests/test_curriculum_prefers_measurable_neurons.py tests/test_architecture_contract.py tests/test_neuron_functional_evidence.py tests/test_pv19_experience_continuity.py tests/test_pv19_process_continuity.py tests/test_pv19_qualia_packet_contract.py tests/test_pv20_neuron_reuse.py tests/test_pv20_hypothalamus_feedback.py tests/test_pv20_crystal_chain.py
       - name: Verify packaged mobile Qualia and Crystal without desktop dependencies
         run: |
           python android-os-cognition/package_mobile.py . "$RUNNER_TEMP/pv19-mobile"
