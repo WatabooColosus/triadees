@@ -16,6 +16,7 @@ from typing import Any
 
 from triade.core.cognitive_route import select_cognitive_route
 from triade.hypothalamus.cognitive_load import CognitiveLoad, CognitiveSnapshot
+from triade.hypothalamus.directed_curiosity import observe_curiosity
 from triade.hypothalamus.senses import SystemSenses, SystemSnapshot
 from triade.hypothalamus.vice_virtue import ViceVirtueState
 from triade.memory.hypothalamus_store import EmotionalState, HypothalamusStateStore
@@ -471,6 +472,9 @@ class Hypothalamus:
             "señal operativa, no fatiga emocional ni autorización de ejecución."
         )
 
+    def directed_curiosity(self) -> dict[str, Any]:
+        return observe_curiosity(self._rest_db_path)
+
     def _save_and_return(
         self,
         run_id: str,
@@ -479,6 +483,13 @@ class Hypothalamus:
         user_input: str = "",
     ) -> SignalPacket:
         self._annotate_operational_rest(signals)
+        if os.getenv("TRIADE_DIRECTED_CURIOSITY") == "1":
+            curiosity = self.directed_curiosity()
+            if curiosity["state"] in {"review_candidate", "deferred_pressure"}:
+                signals.notes.append(
+                    f"Curiosidad cognitiva: {curiosity['state']}; "
+                    "necesidad curricular, no autorización de ejecución."
+                )
         if self.state_store is not None:
             # PV-14: Preparar cognitive snapshot para persistencia
             cognitive_data = {}
