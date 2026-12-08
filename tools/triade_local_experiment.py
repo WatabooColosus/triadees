@@ -21,17 +21,24 @@ def main() -> int:
     material.add_argument("--session")
     parser.add_argument("--db", type=Path, required=True)
     parser.add_argument("--record", action="store_true")
+    parser.add_argument(
+        "--context-budget", type=int, help="Experimental character limit"
+    )
     args = parser.parse_args()
     if not args.db.is_file():
         parser.error("existing local coordination database required")
     prepared = None
     if args.session:
-        prepared = load_prepared_lesson(args.db, args.session)
+        prepared = load_prepared_lesson(
+            args.db, args.session, context_budget=args.context_budget
+        )
         if args.domain and args.domain != prepared["domain"]:
             parser.error("domain differs from prepared session")
         args.domain = prepared["domain"]
         lesson = prepared["lesson"]
     else:
+        if args.context_budget is not None:
+            parser.error("--context-budget requires --session")
         if not args.domain:
             parser.error("--domain required for a standalone lesson file")
         with args.lesson_file.open(encoding="utf-8") as source:
