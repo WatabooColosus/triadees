@@ -596,7 +596,8 @@ class WorkerLoop:
                     # A legacy task must pass the same resource gate as v2.
                     if not self.backpressure.allows(
                         task.task_type,
-                        effectful=task.task_type not in self.READ_ONLY_TASKS_WITHOUT_BLOOD,
+                        effectful=task.task_type
+                        not in self.READ_ONLY_TASKS_WITHOUT_BLOOD,
                     ):
                         resource_deferrals += 1
                         self.autonomous_tasks.defer_unstarted(
