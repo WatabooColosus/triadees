@@ -648,7 +648,11 @@ class WorkerLoop:
                 )
                 now = time.monotonic()
                 rest.observe(pressure, now)
-                report = rest.report(now)
+                report = {
+                    **rest.report(now),
+                    "observed_at_epoch": time.time(),
+                    "pressure_reasons": list(pressure.reasons),
+                }
                 summary["adaptive_rest"] = report
                 self.store.set_state("worker_rest", {"run_ref": run_ref, **report})
                 dispatch_job.interval_seconds = rest.interval_seconds
