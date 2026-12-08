@@ -185,14 +185,15 @@ class ProfileTests(unittest.TestCase):
                     dispatch(root, token, name, json.dumps(values), transport)
                 )
 
-            owner = op(
-                "", "localRegister", username="physical", password="test-only-pass"
-            )["token"]
+            op("", "localRegister", username="physical", password="test-only-pass")
             other = op(
                 "", "localRegister", username="other", password="test-only-pass"
             )["token"]
             cid = op(other, "localNew")["id"]
             op(other, "localSend", id=cid, text="Tema ajeno")
+            owner = op(
+                "", "localLogin", username="physical", password="test-only-pass"
+            )["token"]
             for prompt, allowed in (
                 ("Aprender bateria", True),
                 ("Tema excluido", False),
