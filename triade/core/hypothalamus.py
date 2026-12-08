@@ -230,7 +230,11 @@ class Hypothalamus:
                 )
                 self.last_model_result = {
                     "provider": "rules",
-                    "name": "symbolic-architecture",
+                    "name": (
+                        "symbolic-architecture"
+                        if route.reason == "architecture_contract"
+                        else "symbolic-arithmetic"
+                    ),
                     "ok": True,
                     "error": None,
                 }
