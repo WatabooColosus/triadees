@@ -215,9 +215,7 @@ def test_expired_worker_lease_fences_interrupted_owner(
         task_id, "interrupted-worker", old_generation, "stale-owner"
     )
     assert reopened.start(task_id, "replacement-worker", generation)
-    assert reopened.mark_dry_run(
-        task_id, "replacement-worker", generation, "recovered"
-    )
+    assert reopened.mark_dry_run(task_id, "replacement-worker", generation, "recovered")
     finished = reopened.get(task_id)
     assert finished is not None
     assert finished["status"] == "dry_run"
@@ -457,9 +455,7 @@ def test_combined_disk_and_budget_pressure(
     assert snapshot.state == expected_state
     assert "daily_budget_exhausted" in snapshot.reasons
     assert pressure.allows("pulse_check", effectful=False)
-    assert (
-        pressure.allows("neural_learning_distribution", effectful=True) is allowed
-    )
+    assert pressure.allows("neural_learning_distribution", effectful=True) is allowed
 
 
 def test_legacy_dispatch_respects_resource_gate(
