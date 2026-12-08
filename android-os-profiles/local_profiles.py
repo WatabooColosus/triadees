@@ -854,7 +854,13 @@ def dispatch(root, token, op, raw, transport=None):
                 from pv18_formation_observation import observe
 
                 with closing(_connect(root)) as con:
-                    result = observe(con, owner)
+                    result = observe(
+                        con,
+                        owner,
+                        registry_path=Path(root)
+                        / "neuron-registries"
+                        / (owner + ".sqlite3"),
+                    )
             elif command == "memory.auto":
                 import semantic_memory
 

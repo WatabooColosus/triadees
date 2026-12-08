@@ -53,6 +53,10 @@ class FormationObservationTests(unittest.TestCase):
             self.assertTrue(decision["proposal_allowed"])
             self.assertFalse(decision["execution_authorized"])
             self.assertFalse(decision["capability_reuse_checked"])
+            self.assertEqual(
+                decision["capability_lookup"]["status"], "registry_unavailable"
+            )
+            self.assertFalse(decision["creation_permitted"])
             self.assertFalse(candidate["educator_executed"])
             self.assertEqual(len(set(decision["route"]["evidence_refs"])), 3)
             self.assertEqual(

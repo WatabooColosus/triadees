@@ -11,7 +11,6 @@ from teaching_receipt_candidate import digest
 from triade.core.central import Central
 from triade.core.contracts import InputPacket, MemoryPacket, SignalPacket
 from triade.core.crystal import Crystal
-
 from triade.core.neuron_creator import NeuronCreator
 from triade.core.neuron_trainer import NeuronTrainer
 
@@ -31,7 +30,7 @@ _MISSIONS = {
 }
 
 
-def observe(con, owner: str) -> dict:
+def observe(con, owner: str, *, registry_path=None) -> dict:
     """Only inspect operational metadata, never question or answer text."""
     setting = con.execute(
         "SELECT enabled FROM memory_auto_settings WHERE owner=?", (owner,)
@@ -77,6 +76,7 @@ def observe(con, owner: str) -> dict:
                 digest({"turn": turn_id, "evidence": data, "status": status})
             )
     candidates = []
+    reuse_reviews = []
     for reason, occurrences in sorted(counts.items()):
         if occurrences < MIN_OCCURRENCES:
             continue
@@ -96,8 +96,16 @@ def observe(con, owner: str) -> dict:
             crystal,
             need=_MISSIONS[reason],
             evidence_refs=sorted(set(references[reason])),
+            registry_path=registry_path,
+            capability_name="pv18-" + reason.replace("_", "-"),
+            capability_domain="mobile_cognition",
+            capability_trigger="repeated:" + reason,
         )
         if not decision["proposal_allowed"]:
+            continue
+        lookup = decision["capability_lookup"]
+        if lookup["status"] in {"compatible_definition", "existing_requires_review"}:
+            reuse_reviews.append({"reason": reason, "central_plan": decision})
             continue
         spec = NeuronCreator().create(
             name="pv18-" + reason.replace("_", "-"),
@@ -129,4 +137,5 @@ def observe(con, owner: str) -> dict:
         "observed": len(rows),
         "counts": dict(counts),
         "candidates": candidates,
+        "reuse_reviews": reuse_reviews,
     }
