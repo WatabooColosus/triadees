@@ -520,6 +520,7 @@ class LessonTransferTests(unittest.TestCase):
         import json
 
         from triade.neurons.lesson_transfer import load_prepared_lesson
+        from triade.qualia.evidence_provenance import freeze_materials
 
         with tempfile.TemporaryDirectory() as folder:
             db = Path(folder) / "memory.db"
@@ -528,11 +529,22 @@ class LessonTransferTests(unittest.TestCase):
                 "Python range excludes the end.",
             ]
             refs = ["https://docs.python.org/a", "https://example.org/b"]
+            materials = [
+                {
+                    "candidate_id": ident,
+                    "content": claim,
+                    "source_ref": ref,
+                    "domain": "python",
+                    "source_type": "web",
+                }
+                for ident, claim, ref in zip(["a", "b"], claims, refs, strict=True)
+            ]
             lesson = {
                 "candidate_ids": ["a", "b"],
                 "claims": claims,
                 "provenance": refs,
                 "truth_status": "candidate",
+                "material_manifest": freeze_materials(materials),
             }
             with sqlite3.connect(db) as conn:
                 conn.executescript(
@@ -542,7 +554,7 @@ class LessonTransferTests(unittest.TestCase):
                     lesson_json TEXT, independent_source_count INTEGER,
                     material_refs_json TEXT, evaluation_json TEXT);
                     CREATE TABLE learning_queue(candidate_id TEXT, content TEXT,
-                    domain TEXT, status TEXT, source_ref TEXT);"""
+                    domain TEXT, status TEXT, source_ref TEXT, source_type TEXT);"""
                 )
                 conn.execute("INSERT INTO neurons VALUES (1,'Python','python')")
                 conn.execute(
@@ -558,9 +570,9 @@ class LessonTransferTests(unittest.TestCase):
                     ),
                 )
                 conn.executemany(
-                    "INSERT INTO learning_queue VALUES (?,?,?,?,?)",
+                    "INSERT INTO learning_queue VALUES (?,?,?,?,?,?)",
                     [
-                        (ident, claim, "python", "internally_checked", ref)
+                        (ident, claim, "python", "internally_checked", ref, "web")
                         for ident, claim, ref in zip(
                             ["a", "b"], claims, refs, strict=True
                         )
@@ -572,6 +584,12 @@ class LessonTransferTests(unittest.TestCase):
             self.assertEqual(prepared["candidate_ids"], ["a", "b"])
             self.assertEqual(prepared["source_refs"], sorted(refs))
             self.assertFalse(prepared["promotion_allowed"])
+            self.assertTrue(
+                prepared["material_provenance"]["preparation_integrity_verified"]
+            )
+            self.assertFalse(
+                prepared["material_provenance"]["source_independence_verified"]
+            )
             self.assertEqual(db.read_bytes(), before)
             projected = load_prepared_lesson(db, "session", context_budget=128)
             self.assertLessEqual(len(projected["lesson"]), 128)
@@ -582,6 +600,15 @@ class LessonTransferTests(unittest.TestCase):
             self.assertNotIn("claim", projected["context_projection"]["selected"][0])
             self.assertEqual(db.read_bytes(), before)
             with sqlite3.connect(db) as conn:
+                conn.execute(
+                    "UPDATE learning_queue SET source_type='tool' WHERE candidate_id='a'"
+                )
+            with self.assertRaisesRegex(ValueError, "provenance changed"):
+                load_prepared_lesson(db, "session")
+            with sqlite3.connect(db) as conn:
+                conn.execute(
+                    "UPDATE learning_queue SET source_type='web' WHERE candidate_id='a'"
+                )
                 conn.execute(
                     "UPDATE learning_queue SET content='changed' WHERE candidate_id='a'"
                 )
@@ -1238,6 +1265,40 @@ class EpistemicVerifierTests(unittest.TestCase):
                 self.assertEqual(report["state"], "unknown")
                 self.assertFalse(report["truth_verified"])
                 self.assertFalse(report["promotion_allowed"])
+
+
+class EvidenceProvenanceTests(unittest.TestCase):
+    def test_full_content_integrity_and_unverified_independence(self):
+        from triade.qualia.evidence_provenance import compare_materials, freeze_materials
+
+        materials = [
+            {
+                "candidate_id": "a",
+                "content": "x" * 280 + "original",
+                "source_ref": "https://example.org/a",
+                "source_type": "web",
+                "domain": "python",
+            },
+            {
+                "candidate_id": "b",
+                "content": "contains https://other.example/a",
+                "source_ref": "https://EXAMPLE.org/b",
+                "source_type": "web",
+                "domain": "python",
+            },
+        ]
+        frozen = freeze_materials(materials)
+        self.assertEqual(frozen["primary_web_host_count"], 1)
+        self.assertFalse(frozen["source_independence_verified"])
+        self.assertFalse(frozen["external_freshness_verified"])
+        self.assertEqual(compare_materials(None, frozen)["status"], "legacy_unbound")
+        self.assertTrue(
+            compare_materials(frozen, frozen)["preparation_integrity_verified"]
+        )
+        materials[0]["content"] = "x" * 280 + "changed"
+        current = freeze_materials(materials)
+        self.assertEqual(compare_materials(frozen, current)["status"], "changed")
+        self.assertFalse(compare_materials(frozen, current)["promotion_allowed"])
 
 
 if __name__ == "__main__":
