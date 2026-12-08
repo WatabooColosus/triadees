@@ -16,13 +16,9 @@ def test_reopened_chain_preserves_depth_and_bridges(tmp_path):
     assert chain["chain_id"] == "chain"
     assert chain["depth"] == 2
     assert chain["bridged_sessions"] == 1
-    second.anchor(
-        packet_id="b", run_id="r2", chain_id="chain", parent_packet_id="a"
-    )
+    second.anchor(packet_id="b", run_id="r2", chain_id="chain", parent_packet_id="a")
     third = ContinuityEngine(db)
-    third.anchor(
-        packet_id="c", run_id="r2", chain_id="chain", parent_packet_id="b"
-    )
+    third.anchor(packet_id="c", run_id="r2", chain_id="chain", parent_packet_id="b")
     fourth = ContinuityEngine(db)
     assert fourth.chain_length("chain") == 3
     assert [row["depth"] for row in fourth.get_history(chain_id="chain")] == [3, 2, 1]

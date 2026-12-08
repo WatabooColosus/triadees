@@ -198,7 +198,12 @@ class ContinuityEngine:
             return [
                 dict(
                     zip(
-                        ("child_packet", "child_run", "parent_packet", "bridged_sessions"),
+                        (
+                            "child_packet",
+                            "child_run",
+                            "parent_packet",
+                            "bridged_sessions",
+                        ),
                         row,
                         strict=True,
                     )
