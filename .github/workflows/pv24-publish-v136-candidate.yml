@@ -1,0 +1,134 @@
+name: Publish verified V136 Android candidate
+on:
+  push:
+    branches: [android-native-v0.1]
+    paths: ['.github/workflows/pv24-publish-v136-candidate.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: triade-android-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE: 0938e781bd8530a119b2ff551ec2a8e124b3b83f
+      SIGNING_SHA: 02b0f6684a807a8624e5aef0ec021b7d8f11751a
+      SIGNING_RUN: '48150389085'
+      ARTIFACT: '16209388956'
+      ARTIFACT_DIGEST: sha256:7772c2d7764fbc7969059e0e4a59353f382c9d1d25a610f64340b7a82725544d
+      TAG: android-native-v136
+    steps:
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Verify exact certified source, signing run and artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          for entry in '48145639107:PV22 Central exact route Android laboratory' '48145639554:PV22 Central exact route laboratory' '48145639685:Runtime Truth CI' '48145639092:Tríade Tests' '48145639396:Python Tests' '48145639501:PV23 regression repair' '48145639181:PV22 WorkerLoop drain diagnostics' '48145639022:H13.83 coordinated cognitive runtime and supervisor recovery'; do
+            RUN="${entry%%:*}"
+            NAME="${entry#*:}"
+            gh api "repos/$GH_REPO/actions/runs/$RUN" | jq -e --arg sha "$SOURCE" --arg name "$NAME" '.head_sha==$sha and .name==$name and .status=="completed" and .conclusion=="success"'
+          done
+          gh api "repos/$GH_REPO/actions/runs/$SIGNING_RUN" | jq -e --arg sha "$SIGNING_SHA" '.head_sha==$sha and .head_branch=="android-native-v0.1" and .name=="PV24 V136 signed Full Light candidate" and .status=="completed" and .conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT" | jq -e --arg digest "$ARTIFACT_DIGEST" --arg sha "$SIGNING_SHA" --argjson run "$SIGNING_RUN" '.name=="pv24-v136-v133-v135-upgrade-tested" and .expired==false and .digest==$digest and .workflow_run.id==$run and .workflow_run.head_sha==$sha'
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT/zip" > signed.zip
+          printf '%s  signed.zip\n' "${ARTIFACT_DIGEST#sha256:}" | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import shutil
+          required = {"Triade-Android.apk", "SHA256SUMS", "CORE_SOURCE_SHA"}
+          with ZipFile("signed.zip") as archive:
+              entries = archive.infolist()
+              print("Verified archive entries:", archive.namelist())
+              selected = {}
+              for entry in entries:
+                  name = PurePosixPath(entry.filename)
+                  assert not name.is_absolute() and ".." not in name.parts
+                  if entry.is_dir() or name.name not in required:
+                      continue
+                  assert name.name not in selected, "Ambiguous artifact member"
+                  selected[name.name] = entry
+              assert set(selected) == required, "Missing certified artifact member"
+              assert len({PurePosixPath(e.filename).parent for e in selected.values()}) == 1
+              Path("dist").mkdir()
+              for name, entry in selected.items():
+                  with archive.open(entry) as src, (Path("dist") / name).open("xb") as dst:
+                      shutil.copyfileobj(src, dst)
+          print("Required artifact members extracted without rewriting their bytes.")
+          PY
+          test "$(cat dist/CORE_SOURCE_SHA)" = "$SOURCE"
+          grep -Ex '[a-f0-9]{64} [ *]Triade-Android\.apk' dist/SHA256SUMS
+          test "$(wc -l < dist/SHA256SUMS)" = 1
+          (cd dist && sha256sum -c SHA256SUMS)
+          sdkmanager 'build-tools;35.0.0'
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk > signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb' signature.txt
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' signature.txt)" = 1
+          "$BT/aapt" dump badging dist/Triade-Android.apk > badging.txt
+          grep -F "package: name='co.wataboo.triade' versionCode='136'" badging.txt
+          echo VERIFIED_EXACT_SIGNED_ARTIFACT
+      - name: Publish preliminary release only after verifying both assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TRIADE_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::Owner authorization required: configure TRIADE_RELEASE_TOKEN with Contents and Workflows write for this repository only."
+            exit 1
+          fi
+          gh release list --repo "$GH_REPO" --limit 100 --json tagName,isDraft > releases.json
+          python3 - <<'PY'
+          import json,re
+          releases=json.load(open("releases.json"))
+          assert all(r["tagName"]!="android-native-v136" for r in releases), "V136 already exists; inspect, do not overwrite"
+          versions=[int(m.group(1)) for r in releases if not r["isDraft"] and (m:=re.fullmatch(r"android-native-v(\d+)",r["tagName"]))]
+          assert versions and max(versions)==133, "Published baseline changed"
+          PY
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to overwrite"
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          Tríade OS V136 Full Light — candidata de pruebas físicas.
+          
+          APK exacta certificada, sin recompilar. Actualizaciones directas V133 → V136 y V135 → V136 aprobadas en emulador, firma permanente conservada. Modelos no incluidos; adquisición bajo demanda.
+          
+          Código fuente: 0938e781bd8530a119b2ff551ec2a8e124b3b83f
+          Certificación: https://github.com/WatabooColosus/triadees/actions/runs/48150389085
+          
+          Pendiente de validación física: historial autenticado, inicio de sesión Google, caché de modelos, Keystore y supervisor. No desinstalar ni borrar datos. La identidad de instalación se conservó en emulador; el historial autenticado físico aún no se ha probado. Aprendizaje autónomo integral y aceleración GPU/NPU no certificados.
+          EOF
+          gh release create "$TAG" dist/Triade-Android.apk dist/SHA256SUMS --repo "$GH_REPO" --target "$SOURCE" --title "Tríade OS V136 Full Light — candidata certificada" --notes-file notes.md --draft --prerelease --latest=false
+          gh release view "$TAG" --repo "$GH_REPO" --json isDraft,isPrerelease,assets,url > draft.json
+          jq -e '.isDraft and .isPrerelease and (.assets | map(.name) | sort)==["SHA256SUMS","Triade-Android.apk"]' draft.json
+          mkdir verify
+          gh release download "$TAG" --repo "$GH_REPO" --pattern Triade-Android.apk --pattern SHA256SUMS --dir verify
+          cmp dist/SHA256SUMS verify/SHA256SUMS
+          cmp dist/Triade-Android.apk verify/Triade-Android.apk
+          (cd verify && sha256sum -c SHA256SUMS)
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --prerelease --latest=false
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > published.json
+          jq -e --arg tag "$TAG" '.tag_name==$tag and .draft==false and .prerelease==true and ([.assets[] | select(.state=="uploaded") | .name] | sort)==["SHA256SUMS","Triade-Android.apk"]' published.json
+          jq -r '.html_url' published.json
+          cat dist/SHA256SUMS
+          echo V136_UPDATE_CHANNEL_PUBLISHED
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v136-publication-evidence
+          path: |
+            signature.txt
+            badging.txt
+            draft.json
+            published.json
+            dist/SHA256SUMS
+          if-no-files-found: warn
