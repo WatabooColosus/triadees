@@ -639,5 +639,65 @@ class OntologyTransferTests(unittest.TestCase):
             )
 
 
+class OntologyReasoningTests(unittest.TestCase):
+    @staticmethod
+    def edge(ident, source, target, relation="depends_on"):
+        return {
+            "edge_id": ident,
+            "source_id": source,
+            "target_id": target,
+            "relation_type": relation,
+        }
+
+    def test_directed_chains_preserve_proof_and_avoid_cycles(self):
+        from triade.qualia.ontology_reasoning import dependency_paths
+
+        edges = [
+            self.edge(1, 1, 2),
+            self.edge(2, 2, 3),
+            self.edge(3, 3, 1),
+            self.edge(4, 3, 4, "supports"),
+            self.edge(5, 3, 99),
+            self.edge(6, 1, 2),
+        ]
+        result = dependency_paths([1, 2, 3, 4], edges)
+        self.assertEqual(result["status"], "observed")
+        paths = result["paths"]
+        self.assertEqual(len(paths), 3)
+        self.assertIn(
+            {
+                "node_ids": [1, 2, 3],
+                "edge_ids": [1, 2],
+                "kind": "dependency_chain",
+                "truth_verified": False,
+            },
+            paths,
+        )
+        self.assertTrue(
+            all(len(set(p["node_ids"])) == len(p["node_ids"]) for p in paths)
+        )
+        self.assertTrue(all(4 not in p["node_ids"] for p in paths))
+        self.assertTrue(all(99 not in p["node_ids"] for p in paths))
+
+    def test_conflicts_and_budget_fail_without_partial_paths(self):
+        from triade.qualia.ontology_reasoning import dependency_paths
+
+        edges = [self.edge(1, 1, 2), self.edge(2, 2, 3)]
+        result = dependency_paths(
+            [1, 2, 3], [*edges, self.edge(3, 1, 3, "contradicts")]
+        )
+        self.assertEqual(result, {"status": "blocked_conflict", "paths": []})
+        result = dependency_paths(list(range(33)), [])
+        self.assertEqual(result, {"status": "budget_exceeded", "paths": []})
+        dense = [
+            self.edge(i * 8 + j, i, j)
+            for i in range(8)
+            for j in range(8)
+            if i != j
+        ]
+        result = dependency_paths(list(range(8)), dense)
+        self.assertEqual(result, {"status": "budget_exceeded", "paths": []})
+
+
 if __name__ == "__main__":
     unittest.main()
