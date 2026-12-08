@@ -593,6 +593,19 @@ class WorkerLoop:
                             payload={"autonomous_task_id": governed.get("task_id")},
                         )
                         continue
+                    # A legacy task must pass the same resource gate as v2.
+                    if not self.backpressure.allows(
+                        task.task_type,
+                        effectful=task.task_type not in self.READ_ONLY_TASKS_WITHOUT_BLOOD,
+                    ):
+                        resource_deferrals += 1
+                        self.autonomous_tasks.defer_unstarted(
+                            str(leased["task_id"]),
+                            run_ref,
+                            int(leased["lease_generation"]),
+                            "resource_backpressure",
+                        )
+                        continue
                     self._dispatch_autonomous_task(
                         leased, run_ref, artifact_dir, config, summary, pool, deadline
                     )
