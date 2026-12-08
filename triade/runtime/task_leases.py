@@ -427,6 +427,67 @@ class AutonomousTaskStore:
             task_id, worker_id, lease_generation, "observed", reason=reason
         )
 
+    def start_live(self, task_id: str, worker_id: str, lease_generation: int) -> bool:
+        """Start only an unexpired, not-yet-started reservation."""
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = _iso()
+            changed = conn.execute(
+                """UPDATE autonomous_tasks SET status='running',heartbeat_at=?,updated_at=?
+                WHERE task_id=? AND worker_id=? AND lease_generation=?
+                AND status='leased' AND lease_expires_at>?""",
+                (now, now, task_id, worker_id, lease_generation, now),
+            ).rowcount
+            conn.commit()
+        return changed == 1
+
+    def recover_expired_observation(self) -> str | None:
+        """Recover at most one expired synthetic pulse, not other task classes."""
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = _iso()
+            row = conn.execute(
+                """SELECT task_id,worker_id,lease_generation,status,attempt,max_attempts
+                FROM autonomous_tasks WHERE task_type='pulse_check'
+                AND payload_hash=? AND payload_json=?
+                AND status IN ('leased','running') AND lease_expires_at<=?
+                ORDER BY lease_expires_at,task_id LIMIT 1""",
+                (
+                    self.payload_hash({"scope": "synthetic_lab"}),
+                    json.dumps({"scope": "synthetic_lab"}, sort_keys=True),
+                    now,
+                ),
+            ).fetchone()
+            if row is None:
+                conn.commit()
+                return None
+            status = (
+                "recovered" if row["attempt"] < row["max_attempts"] else "dead_letter"
+            )
+            reason = "expired_synthetic_observation"
+            conn.execute(
+                """UPDATE autonomous_tasks SET status=?,worker_id=NULL,
+                lease_acquired_at=NULL,lease_expires_at=NULL,heartbeat_at=NULL,
+                last_error=?,updated_at=? WHERE task_id=?""",
+                (status, reason, now, row["task_id"]),
+            )
+            conn.execute(
+                """INSERT INTO autonomous_task_transitions
+                (task_id,worker_id,lease_generation,from_status,to_status,reason,created_at)
+                VALUES(?,?,?,?,?,?,?)""",
+                (
+                    row["task_id"],
+                    row["worker_id"],
+                    row["lease_generation"],
+                    row["status"],
+                    status,
+                    reason,
+                    now,
+                ),
+            )
+            conn.commit()
+            return str(row["task_id"])
+
     def mark_observed_live(
         self, task_id: str, worker_id: str, lease_generation: int, reason: str
     ) -> bool:
