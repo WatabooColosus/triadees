@@ -1,0 +1,97 @@
+"""Finish the canonical Runner's restricted synthetic rules-only cycle."""
+
+from .contracts import OutputPacket
+from .output_gate import sanitize_user_response
+from .run_artifacts import write_run_artifacts, write_run_integrity
+from .triadic_cycle import build_triadic_cycle_trace, verify_triadic_cycle_trace
+
+
+def finish_isolated_cycle(
+    runner,
+    packet,
+    signals,
+    memory,
+    crystal,
+    plan,
+    plan_dict,
+    safety,
+    run_path,
+    signal_id,
+    crystal_id,
+    safety_id,
+    model_result,
+):
+    if safety.status != "approved" or safety.human_approval_required or plan.tools:
+        output = OutputPacket(
+            packet.run_id,
+            "Ejecución no admitida por la política del laboratorio.",
+            status="blocked",
+            actions_taken=["isolated_cycle_veto"],
+        )
+    else:
+        output = runner.central.respond(packet, signals, memory, crystal, plan)
+    gate = sanitize_user_response(output.response, packet.user_input, signals.intent)
+    output.response = gate["response"]
+    output.memory_diff = {
+        **runner.bodega.store_episode(packet, output),
+        "signal_id": signal_id,
+        "crystal_id": crystal_id,
+        "safety_id": safety_id,
+        "hypothalamus_model_ok": False,
+        "central_model_ok": output.model_ok,
+        "learning_admitted": False,
+        "scope": "synthetic_rules_only",
+    }
+    report = runner.verifier.verify(output, safety, crystal=crystal, memory=memory)
+    verification_id = runner.bodega.store_verification_report(report)
+    output.memory_diff["verification_report_id"] = verification_id
+    trace = build_triadic_cycle_trace(
+        input_packet=packet,
+        signals=signals,
+        memory=memory,
+        crystal=crystal,
+        plan=plan_dict,
+        safety=safety,
+        output=output,
+        hypothalamus_model_result=model_result,
+    )
+    verification = verify_triadic_cycle_trace(trace)
+    if verification["status"] != "verified":
+        raise RuntimeError("isolated cycle trace invalid")
+    artifacts = {
+        "input.json": packet.to_dict(),
+        "signals.json": signals.to_dict(),
+        "memory.json": memory.to_dict(),
+        "crystal.json": crystal.to_dict(),
+        "plan.json": plan_dict,
+        "safety.json": safety.to_dict(),
+        "output.json": output.to_dict(),
+        "report.json": report.to_dict(),
+        "triadic_cycle_trace.json": trace.to_dict(),
+        "triadic_cycle_trace_verification.json": verification,
+    }
+    names = write_run_artifacts(run_path, artifacts)
+    write_run_integrity(
+        run_path=run_path,
+        integrity={
+            "run_id": packet.run_id,
+            "artifacts": names,
+            "scope": "synthetic_rules_only",
+            "trace": verification,
+            "closed": True,
+            "production": False,
+        },
+    )
+    return {
+        "run_id": packet.run_id,
+        "status": output.status,
+        "response": output.response,
+        "report": report.to_dict(),
+        "trace": verification,
+        "degraded_components": trace.degraded_components,
+        "run_path": str(run_path),
+        "scope": "synthetic_rules_only",
+        "full_runner": False,
+        "learning_admitted": False,
+        "production": False,
+    }
