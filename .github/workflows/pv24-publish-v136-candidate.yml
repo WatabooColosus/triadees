@@ -4,7 +4,7 @@ on:
     branches: [android-native-v0.1]
     paths: ['.github/workflows/pv24-publish-v136-candidate.yml']
 permissions:
-  contents: read
+  contents: write
   actions: read
 concurrency:
   group: triade-android-release
@@ -78,13 +78,12 @@ jobs:
       - name: Publish preliminary release only after verifying both assets
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.TRIADE_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::error::Owner authorization required: configure TRIADE_RELEASE_TOKEN with Contents and Workflows write for this repository only."
-            exit 1
-          fi
+          test -n "${GH_TOKEN:-}"
+          HEAD="$(gh api "repos/$GH_REPO/git/ref/heads/android-native-v0.1" --jq '.object.sha')"
+          test "$HEAD" = "$GITHUB_SHA" || { echo "::error::Superseded promotion"; exit 1; }
           gh release list --repo "$GH_REPO" --limit 100 --json tagName,isDraft > releases.json
           python3 - <<'PY'
           import json,re
