@@ -55,9 +55,7 @@ def inference_turn(db_path: str | Path) -> Iterator[bool]:
     interactive = _FOREGROUND.get()
     deadline = time.monotonic() + (2.0 if interactive else 0.0)
     with ExitStack() as turn:
-        with _writer_turn(
-            gate_path, max(0.0, deadline - time.monotonic())
-        ) as gate:
+        with _writer_turn(gate_path, max(0.0, deadline - time.monotonic())) as gate:
             if not gate:
                 yield False
                 return
