@@ -1,7 +1,7 @@
 name: PV22 Central exact route laboratory
 on:
   push:
-    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation]
+    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-regression-repair]
 permissions:
   contents: read
 jobs:
