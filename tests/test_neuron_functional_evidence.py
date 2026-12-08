@@ -1115,7 +1115,7 @@ class OntologyLogicTests(unittest.TestCase):
         self.assertEqual(len(report["checks"]), 3)
         check = next(c for c in report["checks"] if len(c["edge_ids"]) == 3)
         self.assertEqual(check["edge_ids"], [1, 2, 3])
-        self.assertEqual(check["variable_nodes"], dict(A=1, B=2, C=3, D=4))
+        self.assertEqual(check["variable_nodes"], {"A": 1, "B": 2, "C": 3, "D": 4})
         self.assertEqual(check["logic_status"], "se_deduce")
         self.assertEqual(check["assignments_checked"], 16)
         self.assertFalse(check["truth_verified"])
@@ -1138,6 +1138,66 @@ class OntologyLogicTests(unittest.TestCase):
         )
         self.assertEqual(report["status"], "budget_exceeded")
         self.assertEqual(report["checks"], [])
+
+
+class EpistemicStateTests(unittest.TestCase):
+    def test_recorded_levels_are_not_verified_truth(self):
+        from triade.qualia.epistemic_state import project_epistemic_state
+
+        review = {
+            "status": "observed",
+            "nodes": [
+                {"node_id": 1, "node_type": "fact", "evidence_level": "canonical"},
+                {"node_id": 2, "node_type": "hypothesis", "evidence_level": "candidate"},
+            ],
+            "conflicts": [],
+        }
+        result = project_epistemic_state(review)
+        self.assertEqual(result["state"], "observed")
+        self.assertEqual(result["nodes"][0]["state"], "observed")
+        self.assertEqual(result["nodes"][1]["state"], "hypothetical")
+        self.assertFalse(result["truth_verified"])
+        self.assertFalse(result["promotion_allowed"])
+        review["nodes"] = review["nodes"][1:]
+        self.assertEqual(project_epistemic_state(review)["state"], "hypothetical")
+        self.assertEqual(
+            project_epistemic_state({"status": "unavailable"})["state"], "unknown"
+        )
+
+    def test_conditional_deduction_and_conflict_precedence(self):
+        from triade.qualia.epistemic_state import project_epistemic_state
+        from triade.qualia.ontology_logic import check_dependency_conditions
+        from triade.qualia.ontology_reasoning import dependency_paths
+
+        relations = [
+            {
+                "edge_id": i,
+                "source_id": i,
+                "target_id": i + 1,
+                "relation_type": "depends_on",
+            }
+            for i in range(1, 3)
+        ]
+        review = {
+            "status": "observed",
+            "nodes": [
+                {"node_id": i, "node_type": "claim", "evidence_level": "candidate"}
+                for i in range(1, 4)
+            ],
+            "conflicts": [],
+            "conditional_logic": check_dependency_conditions(
+                dependency_paths([1, 2, 3], relations), relations
+            ),
+        }
+        report = project_epistemic_state(review)
+        self.assertEqual(report["state"], "deduced")
+        self.assertEqual(report["deductions"][0]["edge_ids"], [1, 2])
+        self.assertFalse(report["truth_verified"])
+        review["conflicts"] = ["kg_edge:3"]
+        report = project_epistemic_state(review)
+        self.assertEqual(report["state"], "contested")
+        self.assertEqual(report["deductions"], [])
+        self.assertTrue(all(n["state"] == "contested" for n in report["nodes"]))
 
 
 if __name__ == "__main__":
