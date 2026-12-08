@@ -37,7 +37,7 @@ def exact_arithmetic(expression: str) -> str:
             return value if isinstance(node.op, ast.UAdd) else -value
         if isinstance(node, ast.BinOp):
             if not isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
-                raise ValueError("operador no admitido")
+                raise ValueError("operador no admitido")  # noqa: TRY004
             left, right = visit(node.left), visit(node.right)
             if isinstance(node.op, ast.Add):
                 return bounded(left + right)
