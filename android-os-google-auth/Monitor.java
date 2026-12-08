@@ -233,6 +233,29 @@ public final class Monitor extends Service {
     &&token.equals(bodegaToken)&&epoch==sessionEpoch&&!Thread.currentThread().isInterrupted(),governor);
   }finally{profileLock.unlock();}
  }
+ // Reuse the existing heartbeat: process-wide CPU time and PSS, not model attribution.
+ static final class ResourceTrend {
+  private long previousElapsed=-1,previousCpu=-1,previousPss=-1,previousRam=-1,previousEpoch=-1;
+  JSONObject sample(long epoch,long elapsed,long cpu,long pssKiB,long ramMiB)throws JSONException{
+   JSONObject out=new JSONObject().put("scope","android_process_interval")
+    .put("modelMemoryAttributed",false).put("gpuInferenceMeasured",false)
+    .put("energyMeasured",false).put("authorizesExecution",false);
+   boolean valid=epoch>=0&&elapsed>=0&&cpu>=0&&pssKiB>0&&ramMiB>=0;
+   long duration=elapsed-previousElapsed;
+   if(valid&&epoch==previousEpoch&&previousElapsed>=0&&previousCpu>=0
+      &&cpu>=previousCpu&&duration>0&&duration<=120000){
+    out.put("status","OBSERVED").put("intervalMs",duration)
+     .put("cpuTimeDeltaMs",cpu-previousCpu)
+     .put("cpuCoreEquivalent",(cpu-previousCpu)/(double)duration)
+     .put("processPssDeltaMiB",(pssKiB-previousPss)/1024.0)
+     .put("availableRamDeltaMiB",ramMiB-previousRam);
+   }else out.put("status","UNAVAILABLE").put("reason","baseline_or_discontinuity");
+   previousElapsed=valid?elapsed:-1;previousCpu=valid?cpu:-1;
+   previousPss=valid?pssKiB:-1;previousRam=valid?ramMiB:-1;previousEpoch=valid?epoch:-1;
+   return out;
+  }
+ }
+ private final ResourceTrend resourceTrend=new ResourceTrend();
  private long lastMissionAttempt=-300000L;
  private long lastMetabolicAttempt=-60000L;
  static boolean requested(Context c){return c.getSharedPreferences("local_supervisor",0).getBoolean("enabled",false);}
@@ -330,7 +353,10 @@ public final class Monitor extends Service {
    j.put("timestamp",System.currentTimeMillis()).put("elapsed",SystemClock.elapsedRealtime());
    ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
    getSystemService(ActivityManager.class).getMemoryInfo(m);
-   j.put("ramMiB",m.availMem/1048576).put("lowMemory",m.lowMemory).put("processPssMiB",Debug.getPss()/1024.0);
+   long pssKiB=Debug.getPss(),ramMiB=m.availMem/1048576;
+   j.put("ramMiB",ramMiB).put("lowMemory",m.lowMemory).put("processPssMiB",pssKiB/1024.0);
+   j.put("resourceTrend",resourceTrend.sample(sampleEpoch,SystemClock.elapsedRealtime(),
+    android.os.Process.getElapsedCpuTime(),pssKiB,ramMiB));
    PowerManager p=getSystemService(PowerManager.class);
    j.put("powerSave",p.isPowerSaveMode());int t=Build.VERSION.SDK_INT>=29?p.getCurrentThermalStatus():-1;j.put("thermal",t);
    j.put("admission",m.lowMemory||m.availMem<1536L*1048576||t>=3?"blocked":"resource_limits_ok");
