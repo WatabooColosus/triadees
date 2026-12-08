@@ -32,8 +32,12 @@ def _protected(db):
         ]
 
 
-def process(directory, mission, reading):
-    qualia = observe_qualia(directory, mission, reading)
+def process(directory, mission, reading, *, permit=lambda: True):
+    if permit() is not True:
+        return {"status": "PAUSED", "reason": "authorization_changed"}
+    qualia = observe_qualia(directory, mission, reading, permit=permit)
+    if qualia["status"] == "PAUSED":
+        return qualia
     if qualia["status"] != "PASS":
         return {"status": "BLOCKED", "reason": "qualia_not_verified"}
     root = Path(directory).resolve()
@@ -44,6 +48,8 @@ def process(directory, mission, reading):
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {"status": "BUSY", "reason": "metabolic_ledger_busy"}
+        if permit() is not True:
+            return {"status": "PAUSED", "reason": "authorization_changed"}
         try:
             source = observation_path(root, task_id, qualia["cycle_id"])
         except ValueError:
@@ -93,9 +99,13 @@ def process(directory, mission, reading):
                 or report.get("qualia_questions") != qualia["introspection_questions"]
             ):
                 return {"status": "BLOCKED", "reason": "report_invalid"}
+            if permit() is not True:
+                return {"status": "PAUSED", "reason": "authorization_changed"}
             return {**report, "reused": True}
         if shutil.disk_usage(root).free < DISK_RESERVE:
             return {"status": "BLOCKED", "reason": "observation_disk_reserve"}
+        if permit() is not True:
+            return {"status": "PAUSED", "reason": "authorization_changed"}
         folder.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix="staging-", dir=folder) as tmp:
             scratch = Path(tmp)
@@ -155,13 +165,28 @@ def process(directory, mission, reading):
                 json.dump(report, out, ensure_ascii=False, sort_keys=True)
                 out.flush()
                 os.fsync(out.fileno())
+            if permit() is not True:
+                return {"status": "PAUSED", "reason": "authorization_changed"}
             os.replace(staged, target)
+        if permit() is not True:
+            return {"status": "PAUSED", "reason": "authorization_changed"}
         return {**report, "reused": False}
 
 
-def process_json(directory, mission, reading):
+def process_json(directory, mission, reading, host=None):
+    def permit():
+        return (
+            host is None
+            or (host.allowed() is True and host.foregroundPending() is False)
+        )
+
     return json.dumps(
-        process(directory, json.loads(str(mission)), json.loads(str(reading)))
+        process(
+            directory,
+            json.loads(str(mission)),
+            json.loads(str(reading)),
+            permit=permit,
+        )
     )
 
 
