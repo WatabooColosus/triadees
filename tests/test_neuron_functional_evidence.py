@@ -958,9 +958,7 @@ class SymbolicRunnerTests(unittest.TestCase):
             run_path = Path(result["run_path"])
             integrity = json.loads((run_path / "integrity.json").read_text())
             self.assertTrue(integrity["closed"])
-            self.assertEqual(
-                integrity["semantic_recall"]["status"], "vector_skipped"
-            )
+            self.assertEqual(integrity["semantic_recall"]["status"], "vector_skipped")
             self.assertEqual(
                 integrity["semantic_recall"]["governance"]["status"], "applied"
             )
@@ -975,6 +973,74 @@ class SymbolicRunnerTests(unittest.TestCase):
                 "CLOSED",
             ):
                 self.assertTrue((run_path / name).exists(), name)
+
+
+class SymbolicArithmeticTests(unittest.TestCase):
+    def test_exact_rational_operations(self):
+        from triade.core.symbolic_arithmetic import exact_arithmetic
+
+        for expression, expected in (
+            ("2+3*4", "14"),
+            ("(2+3)*4", "20"),
+            ("1/3+1/6", "1/2"),
+            ("-2 * (3-5)", "4"),
+            ("1/(-3)", "-1/3"),
+        ):
+            with self.subTest(expression=expression):
+                self.assertEqual(exact_arithmetic(expression), expected)
+
+    def test_rejects_unsupported_and_unbounded_expressions(self):
+        from triade.core.symbolic_arithmetic import exact_arithmetic
+
+        for expression in (
+            "1/0",
+            "2**100",
+            "4//2",
+            "2.5",
+            "foo()",
+            "9" * 19,
+            "1+" * 30 + "1",
+            "(" * 128 + "1",
+        ):
+            with self.subTest(expression=expression):
+                with self.assertRaises(ValueError):
+                    exact_arithmetic(expression)
+
+    def test_router_and_central_arithmetic_trace(self):
+        from unittest.mock import Mock, patch
+
+        from triade.core.central import Central
+        from triade.core.cognitive_route import select_cognitive_route
+        from triade.core.contracts import (
+            CrystalPacket,
+            InputPacket,
+            MemoryPacket,
+            SignalPacket,
+        )
+
+        client = Mock()
+        central = Central(model_client=client)
+        packet = InputPacket(user_input="/calcular 1/3+1/6")
+        signals = SignalPacket(
+            run_id=packet.run_id,
+            intent="analyze",
+            tone="neutral",
+            urgency="low",
+            risk="low",
+        )
+        memory = MemoryPacket(run_id=packet.run_id)
+        crystal = CrystalPacket(run_id=packet.run_id)
+        with patch.dict("os.environ", {"TRIADE_SYMBOLIC_ONTOLOGY_ROUTE": "1"}):
+            plan = central.plan(packet, signals, memory, crystal)
+            output = central.respond(packet, signals, memory, crystal, plan)
+        self.assertIn("1/2", output.response)
+        self.assertIn("symbolic_exact_arithmetic", output.actions_taken)
+        client.generate.assert_not_called()
+        error = select_cognitive_route("/calcular 1/0", risk="low")
+        self.assertEqual(error.reason, "arithmetic_error")
+        self.assertIn("división por cero", error.response)
+        blocked = select_cognitive_route("/calcular 1+2", risk="medium")
+        self.assertEqual(blocked.mode, "generative")
 
 
 if __name__ == "__main__":
