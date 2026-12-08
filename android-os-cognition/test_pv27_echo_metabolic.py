@@ -64,9 +64,7 @@ class EchoMetabolicTests(unittest.TestCase):
         for key, value in (("allowed", False), ("foreground", True)):
             old = state[key]
             state[key] = value
-            self.assertEqual(
-                lab.step("echo-1", phase="baseline")["status"], "DEFERRED"
-            )
+            self.assertEqual(lab.step("echo-1", phase="baseline")["status"], "DEFERRED")
             state[key] = old
         self.assertEqual(calls, [])
         good = lab.step("echo-1", phase="baseline")
@@ -79,8 +77,6 @@ class EchoMetabolicTests(unittest.TestCase):
         self.assertEqual(discarded["reason"], "foreground")
         self.assertNotIn("report", discarded)
         self.assertEqual(calls, [8, 8])
-        self.assertEqual(
-            lab.step("echo-1", phase="baseline")["status"], "DEFERRED"
-        )
+        self.assertEqual(lab.step("echo-1", phase="baseline")["status"], "DEFERRED")
         self.assertEqual(calls, [8, 8])
         print("PV27_EDUCATION_METABOLIC_PASS fixture=true native=false")
