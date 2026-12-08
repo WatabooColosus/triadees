@@ -62,6 +62,13 @@ jobs:
           grep -Fx 'PV27_CONSTITUTION_LIFECYCLE_PASS cycles=16 production=false' "$GITHUB_WORKSPACE/constitution.log"
           grep -Fx 'PV27_MOBILE_POLICY_PASS fixture=true native=false production=false' "$GITHUB_WORKSPACE/constitution.log"
           if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/constitution.log"; then exit 1; fi
+      - name: Verify shared Android model route and sequential cognitive roles
+        run: |
+          set -o pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/pv27-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v 2>&1 | tee "$GITHUB_WORKSPACE/model-route.log"
+          grep -F 'test_shared_router_uses_two_sequential_model_roles' "$GITHUB_WORKSPACE/model-route.log"
+          if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/model-route.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -71,3 +78,4 @@ jobs:
             bodega.log
             attention.log
             constitution.log
+            model-route.log
