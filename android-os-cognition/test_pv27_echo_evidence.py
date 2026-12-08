@@ -63,7 +63,10 @@ class EchoEvidenceTests(unittest.TestCase):
             bus = QualiaBus(db_path=db, allow_learning=False)
             window = bus.continuity.restore_window(final["packet_id"], predecessors=2)
             self.assertEqual(
-                [json.loads(item.experience["observation"])["phase"] for item in window],
+                [
+                    json.loads(item.experience["observation"])["phase"]
+                    for item in window
+                ],
                 ["unassisted_repeat", "assisted", "baseline"],
             )
             self.assertTrue(final["crystal"]["observation_anchors_matched"])
@@ -72,9 +75,9 @@ class EchoEvidenceTests(unittest.TestCase):
             self.assertFalse(final["promotion_allowed"])
             self.assertEqual(registry.list_neurons(), [])
             with sqlite3.connect(db) as conn:
-                count = conn.execute("SELECT COUNT(*) FROM semantic_documents").fetchone()[
-                    0
-                ]
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM semantic_documents"
+                ).fetchone()[0]
                 self.assertEqual(count, 0)
                 self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
             self.assertEqual(connection_metrics()["open_connections"], baseline)
