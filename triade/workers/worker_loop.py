@@ -1919,6 +1919,17 @@ class WorkerLoop:
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             requested_neuron = task.payload.get("related_neuron_id")
+            refresh_session = task.payload.get("refresh_session_id")
+            if refresh_session:
+                from triade.qualia.research_needs import next_refresh_need
+
+                current_need = next_refresh_need(conn)
+                if (
+                    current_need is None
+                    or current_need["session_id"] != refresh_session
+                    or current_need["related_neuron_id"] != requested_neuron
+                ):
+                    return {"status": "no_evidence", "reason": "refresh_need_changed"}
             row = conn.execute(
                 """SELECT n.id, n.name, n.domain, COUNT(na.id) AS evidence_count,
                           COALESCE((SELECT COUNT(*) FROM neuron_education_sessions es
@@ -1935,6 +1946,8 @@ class WorkerLoop:
             ).fetchone()
         if row is None:
             return {"status": "no_evidence", "reason": "no_neuronal_gap"}
+        if refresh_session and int(row["id"]) != requested_neuron:
+            return {"status": "no_evidence", "reason": "refresh_target_changed"}
         domain_value = str(row["domain"] or "general")
         from triade.neurons.curriculum import domain_query
         from triade.research.governed import (
@@ -2005,6 +2018,8 @@ class WorkerLoop:
                 priority=90,
                 run_ref=run_ref,
             )
+        if refresh_session:
+            result["refresh_session_id"] = refresh_session
         result["curriculum_gap"] = dict(row)
         result["prior_failed_attempts"] = fallos_previos
         result["query_narrowed_after_failures"] = (
