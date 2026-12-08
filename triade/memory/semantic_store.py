@@ -66,11 +66,16 @@ class SemanticMemoryStore:
     def __init__(
         self,
         db_path: str | Path = "triade/memory/triade.db",
-        migration_path: str
-        | Path = "triade/memory/migrations/001_9A_semantic_memory.sql",
+        migration_path: str | Path | None = None,
     ) -> None:
         self.db_path = Path(db_path)
-        self.migration_path = Path(migration_path)
+        self.migration_path = (
+            Path(migration_path)
+            if migration_path is not None
+            else Path(__file__).resolve().parent
+            / "migrations"
+            / "001_9A_semantic_memory.sql"
+        )
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
