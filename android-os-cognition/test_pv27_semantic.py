@@ -110,9 +110,11 @@ class MobileSemanticTests(unittest.TestCase):
             self.assertEqual(actual["matching_candidates"], 48)
             self.assertEqual(actual["skipped_model"], 12)
             self.assertEqual(len(actual["results"]), 5)
-            with self.assertRaises(RuntimeError):
-                with search.store.stream_embeddings(2) as rows:
-                    next(rows)
-                    raise RuntimeError("interrupted scan")
+            with (
+                self.assertRaises(RuntimeError),
+                search.store.stream_embeddings(2) as rows,
+            ):
+                next(rows)
+                raise RuntimeError("interrupted scan")
             self.assertEqual(connection_metrics()["open_connections"], baseline)
             print("PV27_SEMANTIC_BATCH_PASS rows=108 batch=32 top_k=5 production=false")
