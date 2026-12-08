@@ -15,10 +15,9 @@ def review_and_step(turn, packet, signals, memory, crystal):
         "production_activated": False,
         "mission_verified": False,
     }
-    if (
-        not packet.run_id
-        or {signals.run_id, memory.run_id, crystal.run_id} != {packet.run_id}
-    ):
+    if not packet.run_id or {signals.run_id, memory.run_id, crystal.run_id} != {
+        packet.run_id
+    }:
         return {**base, "status": "BLOCKED", "reason": "cross_run"}
     if (
         packet.source != "trusted_maintenance_host"
