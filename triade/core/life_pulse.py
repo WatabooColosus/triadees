@@ -31,6 +31,7 @@ from triade.memory.hypothalamus_store import HypothalamusStateStore, fatigue_dec
 from triade.memory.trust_store import TrustLevelStore
 from triade.observability.cycle_trace import CognitiveCycleTrace
 from triade.runtime.process_lock import inspect_worker_presence
+from triade.runtime.rest_observation import read_worker_rest
 
 from .error_bus import record_internal_error
 from .runner import TriadeRunner
@@ -424,6 +425,7 @@ class LifePulseEngine:
             "integrity": integrity,
             "reflection": reflection,
             "emotional_state": self._get_emotional_state(),
+            "worker_rest": read_worker_rest(self.db_path),
             "stream_of_consciousness": list(self._stream_of_consciousness),
             "auto_identity": self._get_auto_identity(),
             "trust_levels": self._get_trust_levels(),
@@ -997,6 +999,7 @@ class LifePulseEngine:
             counts = integrity.get("counts", {}) if isinstance(integrity, dict) else {}
             return {
                 "source": "continuous_pulse",
+                "worker_rest": read_worker_rest(self.db_path),
                 "mood": emotion.get("primary_emotion", "neutral"),
                 "fatigue": emotion.get("fatigue", 0.0),
                 "runs_completed": counts.get("runs", 0),
