@@ -1,9 +1,11 @@
 """Deterministic transport fixtures, not real model inference."""
+
 import hashlib
 import json
 import unittest
 
 from pv21_knowledge_probe import CASE_IDS, evaluate
+
 from triade.neurons.functional_evidence import CASES_BY_ID
 
 
@@ -36,7 +38,9 @@ class IndependentKnowledgeProbeTests(unittest.TestCase):
         self.assertFalse(report["promotion_authorized"])
         self.assertFalse(report["learning_certified"])
         expected = report.pop("sha256")
-        self.assertEqual(expected, hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest())
+        self.assertEqual(
+            expected, hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
+        )
 
     def test_echo_and_wrong_claims_do_not_pass(self):
         result = evaluate(lambda q: native(q))
@@ -46,10 +50,14 @@ class IndependentKnowledgeProbeTests(unittest.TestCase):
         self.assertEqual(result["counts"]["fail"], 9)
 
     def test_unavailable_and_fake_provenance_never_pass(self):
-        for value in (None, {"status": "ok"}, dict(native("4"), provider="policy"),
-                      dict(native("4"), trace_integrity="invalid"),
-                      dict(native("4"), native_generation=False)):
-            result = evaluate(lambda q: value)
+        for value in (
+            None,
+            {"status": "ok"},
+            dict(native("4"), provider="policy"),
+            dict(native("4"), trace_integrity="invalid"),
+            dict(native("4"), native_generation=False),
+        ):
+            result = evaluate(lambda q, value=value: value)
             self.assertEqual(result["counts"]["unavailable"], 9)
             self.assertEqual(result["coverage"], 0)
             self.assertEqual(result["accuracy_all_cases"], 0)
@@ -60,6 +68,7 @@ class IndependentKnowledgeProbeTests(unittest.TestCase):
         report = evaluate(run)
         self.assertEqual(report["counts"]["unavailable"], 9)
         self.assertTrue(all(row["score"] is None for row in report["cases"]))
+        self.assertTrue(all(row["reason"] == "RuntimeError" for row in report["cases"]))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 Host laboratory only. A callback is not an attestation of hardware execution.
 Never promote an answer, change a model, or claim general factual accuracy.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -45,11 +46,14 @@ def evaluate(run_case):
                     answer_digest=assessment["answer_digest"],
                     rubric=assessment["rubric"],
                 )
-        except Exception:
-            # Failed execution is unavailable, not fabricated evidence.
-            pass
+        except Exception as exc:  # noqa: BLE001 - isolate failed probe execution
+            # Record only exception class, not potentially private messages.
+            row["reason"] = type(exc).__name__
         rows.append(row)
-    counts = {s: sum(r["status"] == s for r in rows) for s in ("pass", "fail", "unavailable")}
+    counts = {
+        s: sum(r["status"] == s for r in rows)
+        for s in ("pass", "fail", "unavailable")
+    }
     report = {
         "version": VERSION,
         "scope": "fixed_text_functional_cases_only",
