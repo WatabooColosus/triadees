@@ -16,6 +16,10 @@ from triade.neurons.local_experiment import MAX_LESSON_CHARS
 from triade.qualia.epistemic_state import project_epistemic_state
 from triade.qualia.epistemic_verifier import verify_claim
 from triade.qualia.evidence_provenance import compare_materials, freeze_materials
+from triade.qualia.evidence_temporal import (
+    review_material_lifecycle,
+    review_prepared_age,
+)
 from triade.qualia.ontology_context import compact_context
 from triade.qualia.ontology_transfer import review_lesson_graph
 
@@ -31,13 +35,16 @@ def load_prepared_lesson(
         conn.execute("BEGIN")
         row = conn.execute(
             """SELECT s.neuron_id,s.state,s.lesson_json,s.independent_source_count,
-            s.material_refs_json,n.name,n.domain,s.evaluation_json
+            s.material_refs_json,n.name,n.domain,s.evaluation_json,s.created_at
             FROM neuron_education_sessions s JOIN neurons n ON n.id=s.neuron_id
             WHERE s.session_id=?""",
             (session_id,),
         ).fetchone()
         if row is None or row[1] != "lesson_prepared":
             raise ValueError("session not prepared")
+        temporal_review = review_prepared_age(row[8])
+        if temporal_review["state"] != "within_review_window":
+            raise ValueError("lesson preparation requires temporal review")
         lesson = json.loads(row[2])
         domain = supported_domain(row[5], row[6])
         if domain is None:
@@ -59,6 +66,7 @@ def load_prepared_lesson(
         context_materials: list[dict[str, str]] = []
         claim_verifications: list[dict[str, Any]] = []
         provenance_materials: list[dict[str, Any]] = []
+        material_lifecycle: list[dict[str, Any]] = []
         for ident, claim in zip(ids, claims, strict=True):
             material = conn.execute(
                 """SELECT content,domain,status,source_ref,source_type FROM learning_queue
@@ -84,6 +92,16 @@ def load_prepared_lesson(
                     "source_type": material[4],
                 }
             )
+            lifecycle = review_material_lifecycle(
+                conn,
+                content=str(material[0]),
+                domain=str(material[1]),
+                source_ref=str(material[3]),
+                status=str(material[2]),
+            )
+            if lifecycle["state"] != "locally_eligible":
+                raise ValueError("material lifecycle no longer eligible")
+            material_lifecycle.append({"candidate_id": ident, **lifecycle})
             verification = verify_claim(str(material[0]))
             if verification.get("claim_refuted"):
                 raise ValueError("lesson contains a refuted arithmetic claim")
@@ -146,6 +164,8 @@ def load_prepared_lesson(
             "epistemic_state": project_epistemic_state(ontology),
             "claim_verifications": claim_verifications,
             "material_provenance": provenance,
+            "temporal_review": temporal_review,
+            "material_lifecycle": material_lifecycle,
             "context_projection": projection,
             "promotion_allowed": False,
         }
