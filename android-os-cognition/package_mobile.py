@@ -39,6 +39,9 @@ FILES = (
     "triade/observability/cycle_trace.py",
     "triade/qualia/__init__.py",
     "triade/qualia/contracts.py",
+    "triade/qualia/bus.py",
+    "triade/qualia/adapters.py",
+    "triade/qualia/reports.py",
     "triade/qualia/router.py",
     "triade/qualia/state.py",
     "triade/qualia/store.py",
@@ -164,7 +167,7 @@ def package(source, target):
     # Import the original pure Qualia components without the desktop learning bus.
     p = target / "triade/qualia/__init__.py"
     p.write_text(
-        '"""Mobile Qualia components; learning bus not packaged."""\n',
+        '"""Mobile Qualia components; learning pipeline not packaged."""\n',
         encoding="utf-8",
     )
     manifest["triade/qualia/__init__.py"]["packaged_sha256"] = sha(p)
