@@ -24,6 +24,7 @@ from triade.models import ollama_client
 from triade.models.hardware_profile import HardwareProfile
 from triade.models.model_router import ModelRouter
 from triade.runtime import backpressure, task_leases
+from triade.runtime.inference_authority import inference_turn
 from triade.runtime.process_lock import (
     LockInspection,
     RuntimeProcessLock,
@@ -922,3 +923,41 @@ def test_shared_cognitive_router_excludes_specialized_models(
         provider="ollama",
     )
     assert router.route("creator").selected_model == "qwen2.5:3b-instruct"
+
+
+def test_serial_inference_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRIADE_SERIAL_INFERENCE", "1")
+    monkeypatch.setenv("TRIADE_ADAPTIVE_MODEL_RESIDENCY", "0")
+    requests = []
+
+    def fake_urlopen(request, *, timeout):
+        requests.append(request.full_url)
+        return BytesIO(b'{"response":"ok","model":"local","embeddings":[[0.1]]}')
+
+    monkeypatch.setattr(ollama_client.urllib.request, "urlopen", fake_urlopen)
+    db = tmp_path / "triade.db"
+    first = ollama_client.OllamaClient(db_path=db)
+    second = ollama_client.OllamaClient(db_path=db)
+    with inference_turn(db) as acquired:
+        assert acquired
+        blocked = second.generate("local", "hello")
+        assert not blocked.ok
+        assert blocked.error == "inference_turn_unavailable"
+        assert not second.embed("local", "hello").ok
+        assert not requests
+    assert first.generate("local", "hello").ok
+    assert second.embed("local", "hello").ok
+    assert len(requests) == 2
+    assert not db.exists()
+
+
+def test_inference_turn_released_on_exception(tmp_path: Path) -> None:
+    db = tmp_path / "triade.db"
+    with (
+        pytest.raises(RuntimeError, match="interrupted"),
+        inference_turn(db) as acquired,
+    ):
+        assert acquired
+        raise RuntimeError("interrupted")
+    with inference_turn(db) as acquired:
+        assert acquired
