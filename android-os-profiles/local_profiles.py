@@ -428,6 +428,7 @@ def _send(
     observed = []
     recall = []
     recall_state = "not_requested"
+    recall_method = "hybrid"
     memory_reply = None
     symbolic_result = None
     name_query = semantic_memory.is_name_query(question)
@@ -517,14 +518,21 @@ def _send(
                 if semantic_memory.count(con, owner) == 0:
                     recall_state = "empty_index"
                 else:
-                    candidates = semantic_memory.search(
-                        con, owner, question, transport
-                    )["hits"]
+                    try:
+                        candidates = semantic_memory.search(
+                            con, owner, question, transport
+                        )["hits"]
+                    except Exception:  # noqa: BLE001 - bounded lexical fallback
+                        recall_method = "exact_indexed_fallback"
+                        hit = semantic_memory.exact_indexed_recall(
+                            con, owner, question, ident
+                        )
+                        candidates = [hit] if hit else []
                     for hit in candidates:
                         text = hit["question"]
                         if (
                             hit["conversation"] != ident
-                            and (hit["score"] >= 0.60 or hit["exact_phrase"])
+                            and (hit["exact_phrase"] or hit["score"] >= 0.60)
                             and "<|" not in text
                             and "\x00" not in text
                             and len(
@@ -534,7 +542,11 @@ def _send(
                         ):
                             recall = [hit]
                             break
-                    recall_state = "selected" if recall else "no_candidate"
+                    recall_state = (
+                        "selected"
+                        if recall
+                        else ("unavailable" if recall_method != "hybrid" else "no_candidate")
+                    )
         except Exception:  # noqa: BLE001 - optional retrieval never invents a memory
             recall_state = "unavailable"
             recall = []
@@ -663,7 +675,7 @@ def _send(
             ),
             "method": "history_overview"
             if overview_query
-            else ("declared_name" if name_query else "hybrid"),
+            else ("declared_name" if name_query else recall_method),
             "sources": [
                 {
                     key: hit[key]
