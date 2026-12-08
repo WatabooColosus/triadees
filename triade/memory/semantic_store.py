@@ -10,7 +10,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -353,6 +354,26 @@ class SemanticMemoryStore:
             else:
                 rows = conn.execute("SELECT * FROM semantic_embeddings").fetchall()
         return [self._decode_embedding(dict(row)) for row in rows]
+
+    @contextmanager
+    def stream_embeddings(
+        self, batch_size: int = 32
+    ) -> Iterator[Iterator[dict[str, Any]]]:
+        """Bound decoded rows and close the cursor even on interrupted search."""
+        if type(batch_size) is not int or not 1 <= batch_size <= 256:
+            raise ValueError("embedding batch size must be in 1..256")
+        with self._connect() as conn:
+            cursor = conn.execute("SELECT * FROM semantic_embeddings ORDER BY id")
+
+            def rows():
+                while batch := cursor.fetchmany(batch_size):
+                    for row in batch:
+                        yield self._decode_embedding(dict(row))
+
+            try:
+                yield rows()
+            finally:
+                cursor.close()
 
     @staticmethod
     def _decode_document(row: dict[str, Any]) -> dict[str, Any]:
