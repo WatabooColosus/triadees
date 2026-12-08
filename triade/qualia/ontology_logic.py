@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import Any
 
 from triade.core.symbolic_logic import evaluate_logic
@@ -51,10 +52,7 @@ def check_dependency_conditions(
             ):
                 return {**result, "status": "invalid_path"}
         variables = "ABCD"[: len(ids)]
-        premises = [
-            f"(no {left} o {right})"
-            for left, right in zip(variables[:-1], variables[1:], strict=True)
-        ]
+        premises = [f"(no {left} o {right})" for left, right in pairwise(variables)]
         formula = " y ".join([*premises, variables[0]]) + f" => {variables[-1]}"
         evaluation = evaluate_logic(formula)
         checks.append(
