@@ -35,9 +35,7 @@ def _protected(db):
 def process(directory, mission, reading, *, permit=lambda: True, publish=None):
     if permit() is not True:
         return {"status": "PAUSED", "reason": "authorization_changed"}
-    qualia = observe_qualia(
-        directory, mission, reading, permit=permit, publish=publish
-    )
+    qualia = observe_qualia(directory, mission, reading, permit=permit, publish=publish)
     if qualia["status"] == "PAUSED":
         return qualia
     if qualia["status"] != "PASS":
@@ -180,9 +178,8 @@ def process(directory, mission, reading, *, permit=lambda: True, publish=None):
 
 def process_json(directory, mission, reading, host=None):
     def permit():
-        return (
-            host is None
-            or (host.allowed() is True and host.foregroundPending() is False)
+        return host is None or (
+            host.allowed() is True and host.foregroundPending() is False
         )
 
     def publish(staged, target):
