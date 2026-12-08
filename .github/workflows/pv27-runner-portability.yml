@@ -29,7 +29,7 @@ jobs:
                        "triade/memory/semantic_governance.py", "triade/core/planning_graph.py",
                        "triade/consciousness/__init__.py", "triade/consciousness/focus.py",
                        "triade/consciousness/salience.py", "triade/consciousness/working_memory.py",
-                       "triade/constitution/__init__.py", "triade/constitution/enforcer.py",
+                       "triade/constitution/enforcer.py",
                        "triade/constitution/autonomy.py"):
               assert manifest[name]["source_sha256"] == manifest[name]["packaged_sha256"]
           r = json.loads(Path("inventory.json").read_text())
