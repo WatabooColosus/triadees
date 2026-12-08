@@ -184,7 +184,7 @@ class TestNoMedidoNoEsMalo:
 
 
 class TestBaseline:
-    def test_el_baseline_sale_de_runs_anteriores(self, tmp_path: Path) -> None:
+    def test_la_media_asociativa_sale_de_runs_anteriores(self, tmp_path: Path) -> None:
         """Misma neurona, misma métrica, antes de la lección."""
         db = _db(tmp_path)
         _run(
@@ -200,9 +200,10 @@ class TestBaseline:
             scores=(0.6, 0.6, 0.6, 0.6, 0.6),
         )
 
-        NeuronEducationApplicationRecorder(db).record_once()
+        result = NeuronEducationApplicationRecorder(db).record_once()
 
-        assert _sesion(db)["baseline_score"] == pytest.approx(0.5)
+        assert result["sessions"][0]["association_baseline"] == pytest.approx(0.5)
+        assert _sesion(db)["baseline_score"] is None
 
     def test_sin_runs_previos_no_se_inventa_baseline(self, tmp_path: Path) -> None:
         db = _db(tmp_path)
@@ -216,6 +217,8 @@ class TestBaseline:
         """Moverlo después invalidaría la comparación ya hecha."""
         db = _db(tmp_path)
         _run(db, "prev-1", cuando="2026-07-29T10:00:00+00:00", scores=(0.4,) * 5)
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE neuron_education_sessions SET baseline_score=0.4")
         recorder = NeuronEducationApplicationRecorder(db)
         recorder.record_once()
 
@@ -317,7 +320,8 @@ class TestFormatosDeFechaMezclados:
         # Lección a las 00:00 del 30; este run es del 29 por la tarde.
         _run(db, "run-previo", cuando="2026-07-29 18:00:00", scores=(0.5,) * 5)
 
-        NeuronEducationApplicationRecorder(db).record_once()
+        result = NeuronEducationApplicationRecorder(db).record_once()
 
         assert _aplicaciones(db) == []
-        assert _sesion(db)["baseline_score"] == 0.5
+        assert result["sessions"][0]["association_baseline"] == 0.5
+        assert _sesion(db)["baseline_score"] is None
