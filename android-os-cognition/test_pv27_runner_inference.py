@@ -91,7 +91,9 @@ class RunnerInferenceTests(unittest.TestCase):
                     runner.close()
             with sqlite3.connect(db) as conn:
                 self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
-                count = conn.execute("SELECT COUNT(*) FROM learning_queue").fetchone()[0]
+                count = conn.execute("SELECT COUNT(*) FROM learning_queue").fetchone()[
+                    0
+                ]
                 self.assertEqual(count, 0)
             self.assertEqual(connection_metrics()["open_connections"], baseline)
             print("PV27_RUNNER_INFERENCE_PASS roles=2 fixture=true native=false")
