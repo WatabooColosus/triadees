@@ -21,6 +21,19 @@ from triade.core.triadic_cycle import (
 from triade.core.verification import Verifier
 
 
+def is_response_echo(question, answer):
+    """Canonical narrow echo detector; not a semantic similarity test."""
+
+    def normalized_words(value):
+        value = unicodedata.normalize("NFKD", value.casefold())
+        return re.findall(
+            r"[^\W_]+",
+            "".join(ch for ch in value if not unicodedata.combining(ch)),
+        )
+
+    return normalized_words(answer) == normalized_words(question)
+
+
 class MobileCentral(Central):
     @staticmethod
     def system_prompt():
@@ -323,14 +336,7 @@ def run_slice(
         if not output.model_ok or output.model_provider != "llama.cpp-android-jni":
             return dict(base, status="blocked", reason="native_generation_unverified")
 
-        def normalized_words(value):
-            value = unicodedata.normalize("NFKD", value.casefold())
-            return re.findall(
-                r"[^\W_]+",
-                "".join(ch for ch in value if not unicodedata.combining(ch)),
-            )
-
-        if normalized_words(output.response) == normalized_words(text):
+        if is_response_echo(text, output.response):
             return dict(base, status="blocked", reason="response_echo")
         output.memory_diff = {
             "stored": False,

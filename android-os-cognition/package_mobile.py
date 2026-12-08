@@ -32,6 +32,12 @@ FILES = (
     "triade/qualia/introspection.py",
     "triade/qualia/meaning.py",
     "triade/qualia/fragmentation.py",
+    "triade/qualia/continuity.py",
+    "triade/qualia/qualia_packet.py",
+    "triade/core/architecture_contract.py",
+    "triade/core/guarded_web.py",
+    "triade/neurons/__init__.py",
+    "triade/neurons/curriculum.py",
     "triade/memory/migrations/004_qualia_bus.sql",
     "triade/metabolism/__init__.py",
     "triade/metabolism/contracts.py",
@@ -125,6 +131,13 @@ def package(source, target):
         "packaged_sha256": sha(target / "triade/runtime/__init__.py"),
         "profile": "metabolism_queue_scheduler",
     }
+    # The curriculum is available, not the desktop education worker.
+    p = target / "triade/neurons/__init__.py"
+    p.write_text(
+        '"""Mobile curriculum only; education worker not packaged."""\n',
+        encoding="utf-8",
+    )
+    manifest["triade/neurons/__init__.py"]["packaged_sha256"] = sha(p)
     # Import the original pure Qualia components without the desktop learning bus.
     p = target / "triade/qualia/__init__.py"
     p.write_text(
@@ -172,6 +185,27 @@ def package(source, target):
             "triade/models/android_native_provider.py",
         ),
         ("android-os-cognition/mobile_cycle.py", "mobile_cycle.py"),
+        (
+            "android-os-cognition/pv18_formation_observation.py",
+            "pv18_formation_observation.py",
+        ),
+        (
+            "android-os-cognition/pv18_qualia_observation.py",
+            "pv18_qualia_observation.py",
+        ),
+        (
+            "android-os-cognition/pv16_language_candidate.py",
+            "pv16_language_candidate.py",
+        ),
+        (
+            "android-os-cognition/pv16_ontology_candidate.py",
+            "pv16_ontology_candidate.py",
+        ),
+        ("android-os-cognition/pv16_qualia_candidate.py", "pv16_qualia_candidate.py"),
+        (
+            "android-os-cognition/teaching_receipt_candidate.py",
+            "teaching_receipt_candidate.py",
+        ),
         ("android-os-cognition/cycle_probe.py", "cycle_probe.py"),
         ("android-os-cognition/mobile_router.py", "mobile_router.py"),
         ("android-os-cognition/metabolic_probe.py", "metabolic_probe.py"),

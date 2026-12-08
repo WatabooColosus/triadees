@@ -850,7 +850,24 @@ def dispatch(root, token, op, raw, transport=None, symbolic_route=None):
             )
         elif op == "localDiagnostic":
             command = args.get("command")
-            if command == "memory.auto":
+            # PV20 scoped diagnostic integration (no symbolic route changes).
+            if command == "qualia.observe":
+                from pv18_qualia_observation import observe_runtime
+
+                with closing(_connect(root)) as con:
+                    result = observe_runtime(con, owner)
+            elif command == "formation.observe":
+                from pv18_formation_observation import observe
+
+                with closing(_connect(root)) as con:
+                    result = observe(
+                        con,
+                        owner,
+                        registry_path=Path(root)
+                        / "neuron-registries"
+                        / (owner + ".sqlite3"),
+                    )
+            elif command == "memory.auto":
                 import semantic_memory
 
                 try:
