@@ -341,3 +341,25 @@ class ContinuityEngine:
         packet = QualiaPacket.from_archive(json.loads(payload))
         self._validate_archive_anchor(packet, anchor)
         return packet
+
+    def restore_window(
+        self, packet_id: str, predecessors: int = 16
+    ) -> list[QualiaPacket]:
+        """Follow explicit parents; never substitute an unrelated experience."""
+        if type(predecessors) is not int or not 0 <= predecessors <= 16:
+            raise ValueError("archive window must be in 0..16 predecessors")
+        result = []
+        seen = set()
+        current = packet_id
+        for _ in range(predecessors + 1):
+            if not current:
+                break
+            if current in seen:
+                raise ValueError("archive ancestry cycle")
+            seen.add(current)
+            packet = self.restore_packet(current)
+            result.append(packet)
+            current = packet.continuity.parent_packet_id
+        if not result:
+            raise ValueError("archive packet identity required")
+        return result
