@@ -76,6 +76,7 @@ class QualiaArchiveTests(unittest.TestCase):
                 count = conn.execute(
                     "SELECT COUNT(*) FROM experience_continuity"
                 ).fetchone()[0]
+            before = bus.store.counts()
             run = InputPacket("failure fixture", source="synthetic_lab")
             bodega.create_run(run)
             with self.assertRaises(sqlite3.IntegrityError):
@@ -83,6 +84,7 @@ class QualiaArchiveTests(unittest.TestCase):
                     NeuronExperience(run_id=run.run_id, observation="failure"),
                     ingest_learning=False,
                 )
+            self.assertEqual(bus.store.counts(), before)
             with sqlite3.connect(db) as conn:
                 self.assertEqual(
                     conn.execute(
@@ -102,3 +104,4 @@ class QualiaArchiveTests(unittest.TestCase):
                 bus.continuity.restore_window(packets[0].id, predecessors=17)
             self.assertEqual(connection_metrics()["open_connections"], baseline)
             print("PV27_ARCHIVE_PASS restart=true atomic_anchor=true production=false")
+            print("PV27_ATOMIC_OBSERVATION_PASS rollback=true production=false")
