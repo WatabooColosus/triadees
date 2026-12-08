@@ -47,6 +47,15 @@ class ProfileTests(unittest.TestCase):
             cid = op(a, "localNew")["id"]
             result = op(a, "localSend", id=cid, text="Analiza el cielo azul.")
             self.assertEqual(result["status"], "completed", result)
+            self.assertEqual(
+                result["last"]["knowledge_verification"],
+                {
+                    "status": "unverified",
+                    "method": "none",
+                    "trace_integrity": "verified",
+                    "eligible_for_knowledge_promotion": False,
+                },
+            )
             result = op(a, "localSend", id=cid, text="Recuerdas el tema anterior?")
             self.assertEqual(result["status"], "completed", result)
             self.assertEqual(len(result["turns"]), 2)

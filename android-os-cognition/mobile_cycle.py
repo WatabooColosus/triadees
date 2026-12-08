@@ -363,6 +363,12 @@ def run_slice(
             response=output.response,
             provider=output.model_provider,
             native_generation=True,
+            knowledge_verification={
+                "status": "unverified",
+                "method": "none",
+                "trace_integrity": integrity["status"],
+                "eligible_for_knowledge_promotion": False,
+            },
             recall_context_count=len(safe_recall),
             trace_integrity=integrity["status"],
             degraded_components=trace.degraded_components,

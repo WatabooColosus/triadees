@@ -598,6 +598,15 @@ def _send(
                 "reason",
             )
         }
+        if status == "completed" and provenance == "llama.cpp-android-jni":
+            # Technical acceptance is not a source-backed factual assessment.
+            # Keep the native answer as conversation, never a verified lesson.
+            evidence["knowledge_verification"] = {
+                "status": "unverified",
+                "method": "none",
+                "trace_integrity": evidence["trace_integrity"],
+                "eligible_for_knowledge_promotion": False,
+            }
         if result.get("status") == "symbolic":
             evidence["symbolic_receipt"] = result["symbolic_receipt"]
         if retry_reason:
