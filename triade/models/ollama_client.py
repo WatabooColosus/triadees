@@ -7,12 +7,14 @@ import os
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from triade.models.model_router import ModelRouter
+from triade.runtime.inference_authority import inference_turn
 
 
 @dataclass(slots=True)
@@ -229,7 +231,46 @@ class OllamaClient:
             pass
         return {"device_reported": "unknown", "size_vram": None}
 
+    @contextmanager
+    def _inference_turn(self) -> Iterator[bool]:
+        from urllib.parse import urlsplit
+
+        if (
+            os.getenv("TRIADE_SERIAL_INFERENCE", "0").strip().lower()
+            in {"1", "true", "yes", "on"}
+            and urlsplit(self.base_url).hostname in {"127.0.0.1", "::1", "localhost"}
+        ):
+            with inference_turn(self.db_path) as acquired:
+                yield acquired
+        else:
+            yield True
+
     def generate(
+        self,
+        model: str,
+        prompt: str,
+        system: str | None = None,
+        options: dict[str, Any] | None = None,
+        *,
+        use_active_peft: bool = False,
+        response_format: str | dict[str, Any] | None = None,
+    ) -> ModelResult:
+        """Request a cooperative inference turn before generating."""
+        with self._inference_turn() as acquired:
+            if not acquired:
+                return ModelResult(
+                    ok=False, text="", model=model, error="inference_turn_unavailable"
+                )
+            return self._generate_admitted(
+                model,
+                prompt,
+                system=system,
+                options=options,
+                use_active_peft=use_active_peft,
+                response_format=response_format,
+            )
+
+    def _generate_admitted(
         self,
         model: str,
         prompt: str,
@@ -469,6 +510,21 @@ class OllamaClient:
             return None
 
     def embed(
+        self,
+        model: str,
+        input_text: str | list[str],
+        truncate: bool = True,
+        dimensions: int | None = None,
+    ) -> EmbeddingResult:
+        """Request the same cooperative turn as generative inference."""
+        with self._inference_turn() as acquired:
+            if not acquired:
+                return EmbeddingResult(
+                    ok=False, model=model, error="inference_turn_unavailable"
+                )
+            return self._embed_admitted(model, input_text, truncate, dimensions)
+
+    def _embed_admitted(
         self,
         model: str,
         input_text: str | list[str],
