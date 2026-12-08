@@ -2,14 +2,7 @@ name: PV20 V134 Full Light Android certification
 on:
   push:
     branches: [experiment/pv20-v134-nonregression]
-    paths:
-      - '.github/workflows/pv20-v134-android-light.yml'
-      - 'android-os-full/**'
-      - 'android-os-cognition/**'
-      - 'android-os-profiles/**'
-      - 'android-os-google-auth/**'
-      - 'triade/**'
-      - 'rust-core/**'
+    # Every candidate commit needs its own exact-source Android evidence.
   workflow_dispatch:
 permissions:
   contents: read
