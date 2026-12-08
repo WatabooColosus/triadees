@@ -11,6 +11,7 @@ from typing import Any
 
 from triade.consciousness import FocusModulator, SalienceEngine, WorkingMemory
 from triade.constitution.enforcer import ConstitutionEnforcer
+from triade.constitution.safety_composition import apply_constitution_veto
 from triade.db import sqlite3
 from triade.learning.post_run import schedule_learning_from_run
 from triade.memory.semantic_embedding_engine import SemanticEmbeddingEngine
@@ -476,15 +477,9 @@ class TriadeRunner:
             for article in (1, 2, 3, 6)
         ]
         violations = [check for check in checks if check["status"] == "violation"]
-        action = "allow"
-        if any(check["article"] in {1, 3} for check in violations):
-            safety.status = "blocked"
-            safety.human_approval_required = False
-            action = "block"
-        elif any(check["article"] == 2 for check in violations):
-            safety.status = "requires_human_approval"
-            safety.human_approval_required = True
-            action = "require_human_approval"
+        action = apply_constitution_veto(
+            safety, (check["article"] for check in violations)
+        )
         if violations:
             safety.risk_types = list(
                 dict.fromkeys([*safety.risk_types, "constitution_violation"])
