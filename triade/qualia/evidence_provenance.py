@@ -8,7 +8,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 _ALLOWED_SOURCES = {
-    "repo", "document", "web", "node", "tool", "conversation", "qualia_bus"
+    "repo",
+    "document",
+    "web",
+    "node",
+    "tool",
+    "conversation",
+    "qualia_bus",
 }
 
 
@@ -72,9 +78,7 @@ def freeze_materials(materials: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def compare_materials(
-    frozen: Any, current: dict[str, Any]
-) -> dict[str, Any]:
+def compare_materials(frozen: Any, current: dict[str, Any]) -> dict[str, Any]:
     """Legacy lessons remain explicitly unbound; changed manifests are stale."""
     if frozen is None:
         status = "legacy_unbound"
