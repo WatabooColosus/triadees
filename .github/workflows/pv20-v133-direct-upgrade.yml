@@ -14,9 +14,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SIGNING_RUN: '47959443735'
-      SIGNING_SHA: 3b14080fe2988fa30f03986bccef916462da8654
-      SOURCE_SHA: 8fbd99d82065f52740d72cf3e9ad03d4f114d526
+      SIGNING_RUN: '47961146223'
+      SIGNING_SHA: fd1931ce9d9673d613be9cd115f60f4a0a0a8df9
+      SOURCE_SHA: cde7cc95973e8d5ca70018b581725c991f94c3c3
     steps:
       - name: Require exact signed candidate workflow success
         run: |
@@ -69,7 +69,7 @@ jobs:
           (cd baseline && sha256sum -c SHA256SUMS)
           printf '%s  %s\n' 7749f528917df6235079941521213d86098d671f85562e84494e30f6f4a2087f baseline/Triade-Android.apk | sha256sum -c -
           printf '%s\n' "$BASELINE" > baseline-version.txt
-          test "$(cat dist/CORE_SOURCE_SHA)" = 8fbd99d82065f52740d72cf3e9ad03d4f114d526
+          test "$(cat dist/CORE_SOURCE_SHA)" = cde7cc95973e8d5ca70018b581725c991f94c3c3
           sdkmanager 'build-tools;35.0.0'
           BT="$ANDROID_HOME/build-tools/35.0.0"
           for apk in baseline/Triade-Android.apk dist/Triade-Android.apk; do
