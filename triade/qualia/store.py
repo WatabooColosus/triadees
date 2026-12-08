@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -140,8 +141,10 @@ class QualiaStore:
     def ensure_schema(self) -> None:
         self._init_db()
 
-    def store_experience(self, exp: NeuronExperience) -> str:
-        with self._connect() as conn:
+    def store_experience(
+        self, exp: NeuronExperience, *, connection: sqlite3.Connection | None = None
+    ) -> str:
+        with self._connect() if connection is None else nullcontext(connection) as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO qualia_experiences
                 (id, run_id, neuron_id, neuron_type, mission, source, source_type, observation,
@@ -169,8 +172,10 @@ class QualiaStore:
             )
         return exp.id
 
-    def store_signal(self, signal: QualiaSignal) -> str:
-        with self._connect() as conn:
+    def store_signal(
+        self, signal: QualiaSignal, *, connection: sqlite3.Connection | None = None
+    ) -> str:
+        with self._connect() if connection is None else nullcontext(connection) as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO qualia_signals
                 (id, run_id, experience_id, signal_type, intensity, valence, urgency, curiosity, risk,
@@ -194,8 +199,10 @@ class QualiaStore:
             )
         return signal.id
 
-    def store_central_packet(self, packet: CentralKnowledgePacket) -> str:
-        with self._connect() as conn:
+    def store_central_packet(
+        self, packet: CentralKnowledgePacket, *, connection: sqlite3.Connection | None = None
+    ) -> str:
+        with self._connect() if connection is None else nullcontext(connection) as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO qualia_central_packets
                 (id, run_id, experience_id, claim, hypothesis, decision_hint, validation_need,
@@ -218,8 +225,10 @@ class QualiaStore:
             )
         return packet.id
 
-    def store_storage_packet(self, packet: StorageMemoryPacket) -> str:
-        with self._connect() as conn:
+    def store_storage_packet(
+        self, packet: StorageMemoryPacket, *, connection: sqlite3.Connection | None = None
+    ) -> str:
+        with self._connect() if connection is None else nullcontext(connection) as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO qualia_storage_packets
                 (id, run_id, experience_id, memory_type, category, subcategory, content, source,
@@ -337,8 +346,10 @@ class QualiaStore:
             raise ValueError("comparison candidate missing or altered")
         return json.loads(row[0])
 
-    def store_state(self, state: QualiaState) -> int:
-        with self._connect() as conn:
+    def store_state(
+        self, state: QualiaState, *, connection: sqlite3.Connection | None = None
+    ) -> int:
+        with self._connect() if connection is None else nullcontext(connection) as conn:
             cur = conn.execute(
                 """INSERT INTO qualia_states
                 (run_id, curiosity, confidence, risk, urgency, coherence, novelty, usefulness,
@@ -361,11 +372,13 @@ class QualiaStore:
             )
             return int(cur.lastrowid or -1)
 
-    def persist_bundle(self, bundle: Any) -> dict[str, Any]:
-        self.store_experience(bundle.experience)
-        self.store_signal(bundle.signal)
-        self.store_central_packet(bundle.central_packet)
-        self.store_storage_packet(bundle.storage_packet)
+    def persist_bundle(
+        self, bundle: Any, *, connection: sqlite3.Connection | None = None
+    ) -> dict[str, Any]:
+        self.store_experience(bundle.experience, connection=connection)
+        self.store_signal(bundle.signal, connection=connection)
+        self.store_central_packet(bundle.central_packet, connection=connection)
+        self.store_storage_packet(bundle.storage_packet, connection=connection)
         return {
             "experience_id": bundle.experience.id,
             "signal_id": bundle.signal.id,
@@ -374,7 +387,11 @@ class QualiaStore:
         }
 
     def list_experiences(
-        self, run_id: str | None = None, limit: int = 50
+        self,
+        run_id: str | None = None,
+        limit: int = 50,
+        *,
+        connection: sqlite3.Connection | None = None,
     ) -> list[dict[str, Any]]:
         return self._list(
             "qualia_experiences",
@@ -384,12 +401,17 @@ class QualiaStore:
                 "emotional_signal_json": "emotional_signal",
                 "evidence_refs_json": "evidence_refs",
             },
+            connection=connection,
         )
 
     def list_signals(
-        self, run_id: str | None = None, limit: int = 50
+        self,
+        run_id: str | None = None,
+        limit: int = 50,
+        *,
+        connection: sqlite3.Connection | None = None,
     ) -> list[dict[str, Any]]:
-        return self._list("qualia_signals", run_id, limit)
+        return self._list("qualia_signals", run_id, limit, connection=connection)
 
     def list_central_packets(
         self,
@@ -484,8 +506,10 @@ class QualiaStore:
         run_id: str | None,
         limit: int,
         json_fields: dict[str, str] | None = None,
+        *,
+        connection: sqlite3.Connection | None = None,
     ) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with self._connect() if connection is None else nullcontext(connection) as conn:
             if run_id:
                 rows = conn.execute(
                     f"SELECT * FROM {table} WHERE run_id = ? ORDER BY rowid DESC LIMIT ?",
