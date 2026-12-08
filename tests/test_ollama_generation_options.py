@@ -103,6 +103,7 @@ def test_peft_cannot_silently_ignore_format():
 
 
 def test_observability_reports_metadata_without_prompt_or_system(monkeypatch) -> None:
+    monkeypatch.delenv("TRIADE_ADAPTIVE_MODEL_RESIDENCY", raising=False)
     events: list[dict[str, Any]] = []
 
     def fake_urlopen(request, timeout=None):
@@ -147,6 +148,8 @@ def test_observability_reports_metadata_without_prompt_or_system(monkeypatch) ->
             "prompt_eval_count": 3,
             "eval_count": 2,
             "ok": True,
+            "residency_policy": "provider_default",
+            "keep_alive_requested": None,
             "device_reported": "gpu",
             "size_vram": 2048,
         }
