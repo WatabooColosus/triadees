@@ -931,5 +931,51 @@ class SymbolicHypothalamusTests(unittest.TestCase):
         self.assertEqual(client.generate.call_count, 3)
 
 
+class SymbolicRunnerTests(unittest.TestCase):
+    def test_complete_symbolic_run_without_generation_or_vector_search(self):
+        import json
+        from unittest.mock import Mock, patch
+
+        from triade.core.runner import TriadeRunner
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            engine = Mock()
+            runner = TriadeRunner(
+                runs_dir=root / "runs",
+                db_path=root / "triade.db",
+                use_ollama=False,
+                semantic_search_engine=engine,
+            )
+            client = Mock()
+            runner.hypothalamus.model_client = client
+            runner.central.model_client = client
+            with patch.dict("os.environ", {"TRIADE_SYMBOLIC_ONTOLOGY_ROUTE": "1"}):
+                result = runner.run("/ontologia organos qualia", propose_neurons=False)
+            client.generate.assert_not_called()
+            engine.search.assert_not_called()
+            self.assertEqual(result["model"]["provider"], "policy")
+            run_path = Path(result["run_path"])
+            integrity = json.loads((run_path / "integrity.json").read_text())
+            self.assertTrue(integrity["closed"])
+            self.assertEqual(
+                integrity["semantic_recall"]["status"], "vector_skipped"
+            )
+            self.assertEqual(
+                integrity["semantic_recall"]["governance"]["status"], "applied"
+            )
+            for name in (
+                "signals.json",
+                "memory.json",
+                "crystal.json",
+                "safety.json",
+                "report.json",
+                "qualia_state.json",
+                "triadic_cycle_trace.json",
+                "CLOSED",
+            ):
+                self.assertTrue((run_path / name).exists(), name)
+
+
 if __name__ == "__main__":
     unittest.main()
