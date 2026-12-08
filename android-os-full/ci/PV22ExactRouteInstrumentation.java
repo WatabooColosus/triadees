@@ -52,6 +52,49 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
      !"UNAVAILABLE".equals(trend.sample(2,250000,200,92160,2070).getString("status")))
    throw new AssertionError("discontinuous measurement");
  }
+ // Synthetic Java host: verifies the real packaged Python bridge, not production authority.
+ public static final class PV26Fixture {
+  boolean permit;
+  boolean foreground;
+  int age;
+  public boolean allowed(){return permit;}
+  public boolean foregroundPending(){return foreground;}
+  public String metabolicSensors(){return "{\"ram_available_mb\":3072,\"thermal\":0}";}
+  public String readResources() throws Exception {
+   return new JSONObject().put("ramMiB",3072).put("diskGiB",10).put("thermal",0)
+    .put("batteryPercent",80).put("charging",false).put("cpuCount",8)
+    .put("lowMemory",false).put("powerSave",false).put("ageMillis",age).toString();
+  }
+ }
+ private static void verifyPV26Bridge(Context context) throws Exception {
+  String root=java.nio.file.Files.createTempDirectory(context.getCacheDir().toPath(),"pv26-bridge-").toString();
+  PV26Fixture host=new PV26Fixture();
+  Python py=Python.getInstance();
+  JSONObject tick=new JSONObject(py.getModule("metabolic_continuity").callAttr("tick_json",root,host).toString());
+  if(!"PASS".equals(tick.getString("status")))throw new AssertionError("PV26 metabolic fixture");
+  int cycle=tick.getInt("cycle_id");
+  com.chaquo.python.PyObject bridge=py.getModule("pv26_central_maintenance");
+  JSONObject denied=new JSONObject(bridge.callAttr("supervisor_step_json",root,cycle,host).toString());
+  if(!"PAUSED".equals(denied.getString("status")))throw new AssertionError("PV26 permission");
+  host.permit=true;host.foreground=true;
+  denied=new JSONObject(bridge.callAttr("supervisor_step_json",root,cycle,host).toString());
+  if(!"PAUSED".equals(denied.getString("status"))||denied.getBoolean("mission_verified"))throw new AssertionError("PV26 foreground priority");
+  host.foreground=false;host.age=5001;
+  denied=new JSONObject(bridge.callAttr("supervisor_step_json",root,cycle,host).toString());
+  if(!"PAUSED".equals(denied.getString("status"))||denied.getBoolean("mission_verified"))throw new AssertionError("PV26 stale resources");
+  host.age=0;
+  JSONObject first=new JSONObject(bridge.callAttr("supervisor_step_json",root,cycle,host).toString());
+  if(!"PASS".equals(first.getString("status"))||!first.getBoolean("central_reviewed")||
+     !first.getBoolean("mission_verified")||first.getBoolean("reused")||
+     first.getBoolean("runner_connected")||first.getBoolean("personal_memory_connected")||
+     first.getBoolean("full_worker_loop")||first.getString("artifact_sha256").length()!=64)
+   throw new AssertionError("PV26 mission proof");
+  JSONObject repeat=new JSONObject(bridge.callAttr("supervisor_step_json",root,cycle,host).toString());
+  if(!repeat.getBoolean("mission_verified")||!repeat.getBoolean("reused")||
+     !first.getString("task_id").equals(repeat.getString("task_id"))||
+     !first.getString("artifact_sha256").equals(repeat.getString("artifact_sha256")))
+   throw new AssertionError("PV26 durable idempotency");
+ }
  @Override public void onStart(){
   Bundle out=new Bundle();
   try{
@@ -76,7 +119,8 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
      throw new AssertionError("unsupported route");
    verifyProfileAuthority();
    verifyResourceTrend();
-   out.putString("stream","PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false\nPV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false\nPV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false\n");
+   verifyPV26Bridge(context);
+   out.putString("stream","PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false\nPV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false\nPV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false\nPV26_ANDROID_BRIDGE_PASS fixture=true production=false\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable error){
    out.putString("stream","PV22_EXACT_ROUTE_BLOCKED "+error.toString()+"\n");
