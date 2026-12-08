@@ -54,7 +54,9 @@ def test_worker_exit_preserves_lease_wait_reason(monkeypatch, tmp_path):
     assert blocked["status"] == "blocked"
     assert autostart._WORKER_THREAD is None
     monkeypatch.setattr(
-        autostart, "_decide_worker_mode", lambda *a: ("light_background", True, "RAM baja")
+        autostart,
+        "_decide_worker_mode",
+        lambda *a: ("light_background", True, "RAM baja"),
     )
     autostart.ensure_workers_alive(_CONFIG, runs_dir=tmp_path)
     assert autostart._WORKER_THREAD is not None
