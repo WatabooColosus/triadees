@@ -95,7 +95,7 @@ def recover_isolated_cycle(db_path: Path, run_path: Path):
             or episode
             != (
                 trace.run_id,
-                f'Usuario: {packet["user_input"]}\nRespuesta: {output["response"]}',
+                f"Usuario: {packet['user_input']}\nRespuesta: {output['response']}",
             )
             or verified != (trace.run_id, report["status"])
         ):
