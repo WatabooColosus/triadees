@@ -231,6 +231,13 @@ jobs:
           PYTHONPATH=/tmp/pv27-runner-probe python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_worker_recovery.py -v 2>&1 | tee "$GITHUB_WORKSPACE/worker-recovery.log"
           grep -Fx 'PV27_WORKER_RECOVERY_PASS cancelled=true scoped=true full=false' "$GITHUB_WORKSPACE/worker-recovery.log"
           if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/worker-recovery.log"; then exit 1; fi
+      - name: Verify persistent Worker supervisor and atomic pulse
+        run: |
+          set -o pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/pv27-runner-probe python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_worker_supervisor.py -v 2>&1 | tee "$GITHUB_WORKSPACE/worker-supervisor.log"
+          grep -Fx 'PV27_WORKER_SUPERVISOR_PASS restart=true rollback=true full=false' "$GITHUB_WORKSPACE/worker-supervisor.log"
+          if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/worker-supervisor.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -261,4 +268,5 @@ jobs:
             runner-stability.log
             worker-observation.log
             worker-recovery.log
+            worker-supervisor.log
             runner-probe-inventory.json
