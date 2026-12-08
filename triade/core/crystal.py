@@ -111,7 +111,9 @@ class Crystal:
         if len({item.id for item in sequence}) != len(sequence):
             raise ValueError("duplicate experience packet")
         chain_id = packet.continuity.chain_id
-        context = tuple(packet.experience.get(key) for key in ("mission", "source_type"))
+        context = tuple(
+            packet.experience.get(key) for key in ("mission", "source_type")
+        )
         if not all(isinstance(value, str) and value.strip() for value in context):
             raise ValueError("experience context required")
         for index, item in enumerate(sequence):
@@ -132,9 +134,7 @@ class Crystal:
                 or anchor["depth"] != chain.depth
                 or anchor["summary_hash"]
                 != sha256(observation.encode("utf-8")).hexdigest()
-                or tuple(
-                    item.experience.get(key) for key in ("mission", "source_type")
-                )
+                or tuple(item.experience.get(key) for key in ("mission", "source_type"))
                 != context
             ):
                 raise ValueError("experience provenance or context mismatch")

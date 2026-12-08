@@ -235,6 +235,7 @@ def package(source, target):
         ("android-os-cognition/mobile_governor.py", "mobile_governor.py"),
         ("android-os-cognition/pv17_rest_policy.py", "pv17_rest_policy.py"),
         ("android-os-cognition/pv18_resident_gate.py", "pv18_resident_gate.py"),
+        ("android-os-cognition/pv20_missional_probe.py", "pv20_missional_probe.py"),
         (
             "android-os-cognition/pv18_formation_observation.py",
             "pv18_formation_observation.py",

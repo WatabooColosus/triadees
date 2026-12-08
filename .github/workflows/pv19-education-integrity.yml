@@ -4,6 +4,8 @@ on:
     branches: [experiment/pv19-crystal-confidence]
     paths:
       - 'triade/core/crystal.py'
+      - 'android-os-cognition/pv20_missional_probe.py'
+      - 'android-os-profiles/test_pv20_missional_probe.py'
       - 'triade/qualia/store.py'
       - 'tests/test_pv20_bodega_comparison.py'
       - 'tests/test_pv20_crystal_chain.py'
@@ -59,3 +61,4 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/pv19-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv19_mobile_qualia.py -v
 
           PYTHONPATH="$RUNNER_TEMP/pv19-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv20_operational_curriculum.py -v
+          PYTHONPATH="$RUNNER_TEMP/pv19-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_pv20_missional_probe.py -v
