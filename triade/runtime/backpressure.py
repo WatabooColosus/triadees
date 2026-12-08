@@ -59,7 +59,9 @@ class RuntimeBackpressure:
             state, reasons = "degraded", ["disk_low"]
         ledger_mode = self.ledger.policy()["mode"]
         if ledger_mode == "observe_only":
-            state, reasons = "observe_only", [*reasons, "daily_budget_exhausted"]
+            reasons.append("daily_budget_exhausted")
+            if state != "critical":
+                state = "observe_only"
         return PressureSnapshot(state, tuple(reasons), None, free_mb, None)
 
     def allows(self, task_type: str, *, effectful: bool) -> bool:
@@ -67,6 +69,8 @@ class RuntimeBackpressure:
         if pressure.state == "critical":
             return task_type in {"pulse_check", "encrypted_backup"} and not effectful
         if pressure.state == "observe_only":
+            if "disk_low" in pressure.reasons and effectful:
+                return False
             return task_type in self.ESSENTIAL_LOCAL_TASKS
         return not (pressure.state == "degraded" and effectful)
 
