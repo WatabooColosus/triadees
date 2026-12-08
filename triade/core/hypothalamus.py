@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from datetime import UTC
 from typing import Any
 
+from triade.core.cognitive_route import select_cognitive_route
 from triade.hypothalamus.cognitive_load import CognitiveLoad, CognitiveSnapshot
 from triade.hypothalamus.senses import SystemSenses, SystemSnapshot
 from triade.hypothalamus.vice_virtue import ViceVirtueState
@@ -214,6 +216,27 @@ class Hypothalamus:
             fallback.notes.append(
                 "Carga cognitiva crítica: urgencia regulada por Hipotálamo."
             )
+
+        if os.getenv("TRIADE_SYMBOLIC_ONTOLOGY_ROUTE", "0") == "1":
+            route = select_cognitive_route(
+                packet.user_input,
+                risk=fallback.risk,
+                structured=packet.context.get("declared_output_schema") is not None,
+            )
+            if route.mode == "symbolic":
+                fallback.intent = "analyze"
+                fallback.notes.append(
+                    "Consulta simbólica exacta; señales de reglas y PV-7 conservados."
+                )
+                self.last_model_result = {
+                    "provider": "rules",
+                    "name": "symbolic-architecture",
+                    "ok": True,
+                    "error": None,
+                }
+                return self._save_and_return(
+                    packet.run_id, fallback, current_mood, packet.user_input
+                )
 
         if self.model_client is None:
             self.last_model_result = {
