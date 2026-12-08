@@ -287,7 +287,7 @@ class QualiaPacket:
         if not isinstance(payload["experience"], dict) or not isinstance(
             payload["metadata"], dict
         ):
-            raise ValueError("invalid archived Qualia mappings")
+            raise TypeError("invalid archived Qualia mappings")
         packet = cls(**restored)
         if packet.experience.get("run_id") != packet.run_id:
             raise ValueError("archived Qualia experience mismatch")
