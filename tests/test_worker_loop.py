@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pickle
 import sqlite3
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,7 +14,10 @@ from types import SimpleNamespace
 import pytest
 
 from triade.core import orchestrator_coord, worker_autostart
+from triade.core.contracts import SignalPacket
+from triade.core.hypothalamus import Hypothalamus
 from triade.core.orchestrator_coord import OrchestratorCoordinator
+from triade.memory.hypothalamus_store import EmotionalState, mood_from_signals
 from triade.runtime import backpressure, task_leases
 from triade.runtime.process_lock import (
     LockInspection,
@@ -711,3 +715,50 @@ def test_rest_observation_countdown_is_run_scoped(tmp_path: Path) -> None:
     stopped = read_worker_rest(loop.db_path, now=120.0)
     assert stopped["status"] == "inactive"
     assert stopped["remaining_seconds"] is None
+
+
+def test_hypothalamus_rest_observation_preserves_signal(tmp_path: Path) -> None:
+    loop = WorkerLoop(
+        db_path=tmp_path / "triade.db",
+        runs_dir=tmp_path / "runs",
+        lock_file=tmp_path / "lock",
+        stop_file=tmp_path / "stop",
+    )
+    hypothalamus = Hypothalamus(db_path=str(loop.db_path))
+    signals = SignalPacket(
+        run_id="foreground",
+        intent="conversation",
+        tone="constructive",
+        urgency="medium",
+        risk="low",
+        pv7={"paciencia": 0.8},
+    )
+    original = signals.to_dict()
+    previous = EmotionalState(fatigue=0.35)
+    expected = mood_from_signals(signals, previous)
+    loop.store.create_worker_run("rest-test", WorkerRunConfig(), loop.runs_dir)
+    loop.store.set_state(
+        "worker_rest",
+        {
+            "run_ref": "rest-test",
+            "state": "critical",
+            "observed_at_epoch": time.time(),
+            "interval_seconds": 60.0,
+            "remaining_seconds": 60.0,
+            "event_dispatch_allowed": False,
+        },
+    )
+    assert hypothalamus.operational_rest()["state"] == "critical"
+    hypothalamus._annotate_operational_rest(signals)
+    assert "descanso de despacho worker (critical)" in signals.notes[-1]
+    updated = signals.to_dict()
+    updated["notes"] = original["notes"]
+    assert updated == original
+    actual = mood_from_signals(signals, previous)
+    assert actual.fatigue == expected.fatigue
+    assert actual.primary_emotion == expected.primary_emotion
+    assert actual.pv7_baseline == expected.pv7_baseline
+    loop.store.finish_worker_run("rest-test", "completed", {})
+    count = len(signals.notes)
+    hypothalamus._annotate_operational_rest(signals)
+    assert len(signals.notes) == count
