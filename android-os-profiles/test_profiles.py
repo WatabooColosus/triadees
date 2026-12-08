@@ -176,6 +176,55 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(result["last"]["recall"]["state"], "history_overview")
             self.assertEqual(len(result["last"]["recall"]["sources"]), 2)
 
+    def test_physical_combined_identity_and_history_request(self):
+        with tempfile.TemporaryDirectory() as root:
+            transport = Transport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            owner = op(
+                "", "localRegister", username="physical", password="test-only-pass"
+            )["token"]
+            other = op(
+                "", "localRegister", username="other", password="test-only-pass"
+            )["token"]
+            cid = op(other, "localNew")["id"]
+            op(other, "localSend", id=cid, text="Tema ajeno")
+            for prompt, allowed in (
+                ("Aprender bateria", True),
+                ("Tema excluido", False),
+            ):
+                cid = op(owner, "localNew")["id"]
+                op(owner, "localSend", id=cid, text=prompt, use_memory=allowed)
+            cid = op(owner, "localNew")["id"]
+            before = len(transport.prompts)
+            question = "Cuéntame de ti y de todo lo que hemos hablado"
+            result = op(owner, "localSend", id=cid, text=question)
+            self.assertEqual(result["status"], "completed", result)
+            answer = result["turns"][-1]["answer"]
+            self.assertIn("Agencia Digital Wataboo", answer)
+            self.assertIn("Central, Hipotálamo y Bodega", answer)
+            self.assertIn("Aprender bateria", answer)
+            self.assertNotIn("Tema excluido", answer)
+            self.assertNotIn("Tema ajeno", answer)
+            self.assertLessEqual(len(answer.encode("utf-8")), 320)
+            self.assertEqual(result["last"]["recall"]["state"], "history_overview")
+            self.assertEqual(len(result["last"]["recall"]["sources"]), 1)
+            self.assertEqual(result["turns"][-1]["provenance"], "policy")
+            self.assertEqual(len(transport.prompts), before)
+            result = op(
+                owner, "localSend", id=cid, text=question, use_memory=False
+            )
+            self.assertEqual(result["status"], "completed", result)
+            answer = result["turns"][-1]["answer"]
+            self.assertIn("memoria está desactivada", answer)
+            self.assertNotIn("Aprender bateria", answer)
+            self.assertEqual(result["last"]["recall"]["sources"], [])
+            self.assertEqual(len(transport.prompts), before)
+
     def test_device_context_does_not_hallucinate(self):
         from local_profiles import _device_answer
 
