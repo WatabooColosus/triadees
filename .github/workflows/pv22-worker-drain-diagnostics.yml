@@ -1,7 +1,7 @@
 name: PV22 WorkerLoop drain diagnostics
 on:
   push:
-    branches: [experiment/pv22-worker-drain-diagnostics, experiment/pv23-integral-validation]
+    branches: [experiment/pv22-worker-drain-diagnostics, experiment/pv23-integral-validation, experiment/pv23-regression-repair]
 permissions:
   contents: read
 jobs:
