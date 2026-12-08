@@ -25,7 +25,7 @@ import triade.core.worker_autostart as autostart
 _CONFIG = {"workers_always_on": True, "workers_autostart": True}
 
 
-def test_worker_exit_preserves_lease_wait_reason(monkeypatch):
+def test_worker_exit_preserves_lease_wait_reason(monkeypatch, tmp_path):
     class Service:
         def __init__(self, **kwargs):
             pass
@@ -50,8 +50,16 @@ def test_worker_exit_preserves_lease_wait_reason(monkeypatch):
         "build_workers_always_on_status",
         lambda **k: dict(autostart._WORKER_STATE),
     )
-    autostart.ensure_workers_alive(_CONFIG)
+    blocked = autostart.ensure_workers_alive(_CONFIG, runs_dir=tmp_path)
+    assert blocked["status"] == "blocked"
+    assert autostart._WORKER_THREAD is None
+    monkeypatch.setattr(
+        autostart, "_decide_worker_mode", lambda *a: ("light_background", True, "RAM baja")
+    )
+    autostart.ensure_workers_alive(_CONFIG, runs_dir=tmp_path)
+    assert autostart._WORKER_THREAD is not None
     autostart._WORKER_THREAD.join(timeout=2)
+    assert not autostart._WORKER_THREAD.is_alive()
     assert autostart._WORKER_STATE["status"] == "waiting_for_lease"
     assert autostart._WORKER_STATE["waiting_reason"] == "Reserva vigente"
     assert autostart._WORKER_STATE["active"] is False
