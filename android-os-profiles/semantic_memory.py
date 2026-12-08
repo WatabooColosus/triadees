@@ -172,6 +172,37 @@ def lookup_declared_name(con, owner):
     return ("ambiguous" if found else "no_candidate"), None
 
 
+def exact_indexed_recall(con, owner, text, current_conversation):
+    """Bounded fallback over current authorized index; no embedding inference."""
+    rows = con.execute(
+        "SELECT s.turn,s.text_sha,t.question,c.id FROM semantic_turns s "
+        "JOIN turns t ON t.id=s.turn JOIN conversations c ON c.id=t.conversation "
+        "WHERE s.owner=? AND c.owner=? AND c.id<>? AND s.model_sha=? "
+        "AND t.status='completed' AND NOT EXISTS "
+        "(SELECT 1 FROM memory_excluded e WHERE e.turn=t.id) "
+        "ORDER BY t.rowid DESC LIMIT ?",
+        (owner, owner, current_conversation, MODEL_SHA, CAP),
+    )
+    for row in rows:
+        question = row["question"]
+        if (
+            digest(question) == row["text_sha"]
+            and "<|" not in question
+            and "\\x00" not in question
+            and len(json.dumps([question], ensure_ascii=False).encode("utf-8")) <= 320
+            and exact_phrase(text, question)
+        ):
+            return {
+                "turn": row["turn"],
+                "conversation": row["id"],
+                "question": question,
+                "text_sha256": row["text_sha"],
+                "score": None,
+                "exact_phrase": True,
+            }
+    return None
+
+
 def search(con, owner, text, transport):
     query = embed(transport, "query", text)
     rows = con.execute(
