@@ -16,6 +16,7 @@ SCRIPT = dedent(
     import json
     import sys
 
+    from triade.core.crystal import Crystal
     from triade.qualia.bus import QualiaBus
     from triade.qualia.contracts import NeuronExperience
 
@@ -34,8 +35,12 @@ SCRIPT = dedent(
             parent_run_id="run-first" if parent else "",
             ingest_learning=False,
         )
+        crystal = Crystal().regulate_from_packet(packet)
         print(json.dumps({
             "id": packet.id,
+            "phi_memory": crystal.ethics_vector["phi_memory"],
+            "crystal_chain_depth": crystal.ethics_vector["chain_depth"],
+            "meaning": packet.meaning.to_dict(),
             "chain": packet.continuity.to_dict(),
             "experience_id": experience.id,
         }))
@@ -70,6 +75,10 @@ def test_qualia_recovers_across_three_interpreters(tmp_path):
     second = run_process(db, "second", first["id"])
     third = run_process(db, "read", second["id"])
     assert first["chain"]["depth"] == 1
+    assert first["phi_memory"] == second["phi_memory"] == 0.62
+    assert first["crystal_chain_depth"] == 1
+    assert second["crystal_chain_depth"] == 2
+    assert "identity_alignment" in second["meaning"]
     assert second["chain"]["depth"] == 2
     assert second["chain"]["chain_id"] == first["chain"]["chain_id"]
     assert second["chain"]["bridged_sessions"] == 1
@@ -92,4 +101,6 @@ def test_qualia_recovers_across_three_interpreters(tmp_path):
             conn.execute("SELECT COUNT(*) FROM experience_continuity").fetchone()[0]
             == 2
         )
-        assert conn.execute("SELECT COUNT(*) FROM qualia_experiences").fetchone()[0] == 2
+        assert (
+            conn.execute("SELECT COUNT(*) FROM qualia_experiences").fetchone()[0] == 2
+        )
