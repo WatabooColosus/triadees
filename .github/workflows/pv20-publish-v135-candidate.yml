@@ -40,12 +40,28 @@ jobs:
           gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT/zip" > signed.zip
           printf '%s  signed.zip\n' "${ARTIFACT_DIGEST#sha256:}" | sha256sum -c -
           python3 - <<'PY'
-          from pathlib import Path
+          from pathlib import Path, PurePosixPath
           from zipfile import ZipFile
+          import shutil
+          required = {"Triade-Android.apk", "SHA256SUMS", "CORE_SOURCE_SHA"}
           with ZipFile("signed.zip") as archive:
-              assert set(archive.namelist()) == {"Triade-Android.apk", "SHA256SUMS", "CORE_SOURCE_SHA"}
+              entries = archive.infolist()
+              print("Verified archive entries:", archive.namelist())
+              selected = {}
+              for entry in entries:
+                  name = PurePosixPath(entry.filename)
+                  assert not name.is_absolute() and ".." not in name.parts
+                  if entry.is_dir() or name.name not in required:
+                      continue
+                  assert name.name not in selected, "Ambiguous artifact member"
+                  selected[name.name] = entry
+              assert set(selected) == required, "Missing certified artifact member"
+              assert len({PurePosixPath(e.filename).parent for e in selected.values()}) == 1
               Path("dist").mkdir()
-              archive.extractall("dist")
+              for name, entry in selected.items():
+                  with archive.open(entry) as src, (Path("dist") / name).open("xb") as dst:
+                      shutil.copyfileobj(src, dst)
+          print("Required artifact members extracted without rewriting their bytes.")
           PY
           test "$(cat dist/CORE_SOURCE_SHA)" = "$SOURCE"
           grep -Ex '[a-f0-9]{64} [ *]Triade-Android\.apk' dist/SHA256SUMS
