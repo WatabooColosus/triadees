@@ -221,7 +221,9 @@ class TriadeRunner:
                 value is not None and value != shared_model
                 for value in (hypothalamus_model, central_model)
             ):
-                raise ValueError("injected provider requires one shared cognitive model")
+                raise ValueError(
+                    "injected provider requires one shared cognitive model"
+                )
             self.model_provider = str(injected_model_client.provider)
             self.auto_select_models = False
             hypothalamus_model = central_model = shared_model
