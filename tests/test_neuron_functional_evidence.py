@@ -573,6 +573,16 @@ class LessonTransferTests(unittest.TestCase):
             self.assertEqual(prepared["source_refs"], sorted(refs))
             self.assertFalse(prepared["promotion_allowed"])
             self.assertEqual(db.read_bytes(), before)
+            projected = load_prepared_lesson(db, "session", context_budget=128)
+            self.assertLessEqual(len(projected["lesson"]), 128)
+            self.assertEqual(
+                projected["lesson_sha256"],
+                projected["context_projection"]["context_sha256"],
+            )
+            self.assertNotIn(
+                "claim", projected["context_projection"]["selected"][0]
+            )
+            self.assertEqual(db.read_bytes(), before)
             with sqlite3.connect(db) as conn:
                 conn.execute(
                     "UPDATE learning_queue SET content='changed' WHERE candidate_id='a'"
@@ -690,13 +700,50 @@ class OntologyReasoningTests(unittest.TestCase):
         result = dependency_paths(list(range(33)), [])
         self.assertEqual(result, {"status": "budget_exceeded", "paths": []})
         dense = [
-            self.edge(i * 8 + j, i, j)
-            for i in range(8)
-            for j in range(8)
-            if i != j
+            self.edge(i * 8 + j, i, j) for i in range(8) for j in range(8) if i != j
         ]
         result = dependency_paths(list(range(8)), dense)
         self.assertEqual(result, {"status": "budget_exceeded", "paths": []})
+
+
+class OntologyContextTests(unittest.TestCase):
+    def test_projection_retains_sources_and_omits_whole_claims(self):
+        from triade.qualia.ontology_context import compact_context
+
+        claim = "Python lists support indexed access."
+        materials = [
+            {"candidate_id": "a", "claim": claim, "source_ref": "source:a"},
+            {"candidate_id": "b", "claim": claim, "source_ref": "source:b"},
+            {"candidate_id": "c", "claim": "x" * 100, "source_ref": "source:c"},
+        ]
+        result = compact_context(materials, objective="Python lists", max_chars=128)
+        self.assertEqual(result["context"].count(claim), 1)
+        self.assertLessEqual(result["context_chars"], 128)
+        self.assertLess(result["context_chars"], result["original_chars"])
+        self.assertEqual(result["omitted_candidate_ids"], ["c"])
+        self.assertEqual(
+            result["selected"][0]["sources"],
+            [
+                {"candidate_id": "a", "source_ref": "source:a"},
+                {"candidate_id": "b", "source_ref": "source:b"},
+            ],
+        )
+        self.assertFalse(result["truth_verified"])
+        self.assertFalse(result["promotion_allowed"])
+        self.assertEqual(
+            compact_context(materials, objective="Python lists", max_chars=128),
+            result,
+        )
+
+    def test_projection_refuses_impossible_budget(self):
+        from triade.qualia.ontology_context import compact_context
+
+        with self.assertRaisesRegex(ValueError, "no complete claim"):
+            compact_context(
+                [{"candidate_id": "a", "claim": "x" * 280, "source_ref": "s"}],
+                objective="x",
+                max_chars=128,
+            )
 
 
 if __name__ == "__main__":
