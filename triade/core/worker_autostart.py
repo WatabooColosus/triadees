@@ -151,6 +151,7 @@ def ensure_workers_alive(
                 # Local Windows hosts may be memory throttled; allow model and
                 # verification tasks enough time to finish before lease expiry.
                 task_timeout=120.0,
+                clear_stop=False,
             )
             with _WORKER_LOCK:
                 if _WORKER_STATE.get("status") != "stop_requested":
