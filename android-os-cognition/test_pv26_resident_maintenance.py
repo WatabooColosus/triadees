@@ -9,6 +9,7 @@ from pathlib import Path
 from metabolic_continuity import tick
 from pv26_resident_maintenance import ResidentMaintenanceTurn
 from resident_mission import execute
+
 from triade.runtime.task_leases import AutonomousTaskStore
 
 
