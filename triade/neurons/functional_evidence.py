@@ -178,6 +178,7 @@ def register_actual_probe(
     phase: str,
     answer: str,
     session_id: str | None = None,
+    experimental_material_ids: list[str] | None = None,
 ) -> dict:
     """Accept *only* a completed, activated, safe TriadeRunner functional probe.
 
@@ -224,7 +225,52 @@ def register_actual_probe(
             )
         expected_question = CASES_BY_ID[case_id].question
         permitted_prompt = f"{expected_question}\nContexto de dominio: {neuron[1]}."
-        if row[2] not in (expected_question, permitted_prompt):
+        permitted = [expected_question, permitted_prompt]
+        if experimental_material_ids:
+            # Historical prospective runner prefixes the exact experimental
+            # lesson material. Validate it against the session and stored rows;
+            # never accept arbitrary prefixes or material in a pre-probe.
+            from triade.learning.retrieval import BLOCK_FRAMING, BLOCK_MARKER
+
+            lesson_row = conn.execute(
+                "SELECT neuron_id,lesson_json FROM neuron_education_sessions "
+                "WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+            if phase != "post" or not lesson_row or lesson_row[0] != neuron_id:
+                raise ValueError("Material experimental fuera de sesión")
+            lesson_ids = json.loads(lesson_row[1]).get("candidate_ids", [])
+            ids = experimental_material_ids
+            if (
+                not isinstance(ids, list)
+                or len(ids) > 5
+                or any(not isinstance(i, str) or i not in lesson_ids for i in ids)
+                or len(set(ids)) != len(ids)
+            ):
+                raise ValueError("Material experimental ajeno a la lección")
+            parts = []
+            for ident in ids:
+                material = conn.execute(
+                    "SELECT content,domain,status FROM learning_queue WHERE candidate_id=?",
+                    (ident,),
+                ).fetchone()
+                if (
+                    not material
+                    or material[1] != neuron[1]
+                    or material[2] not in (
+                        "internally_checked",
+                        "experimental",
+                        "validated_in_runs",
+                        "evidence_verified",
+                    )
+                    or BLOCK_MARKER in material[0]
+                ):
+                    raise ValueError("Material experimental no elegible")
+                parts.append(f"- [{ident}] {material[0].strip()}")
+            body = "\n".join(parts)
+            block = f"<{BLOCK_MARKER}>\n{BLOCK_FRAMING}\n{body}\n</{BLOCK_MARKER}>"
+            permitted = [block + "\n" + permitted_prompt]
+        if row[2] not in permitted:
             raise ValueError("La pregunta registrada no corresponde al examen")
         exists = conn.execute(
             "SELECT 1 FROM neuron_activity WHERE run_id=? AND neuron_id=? AND activated=1",

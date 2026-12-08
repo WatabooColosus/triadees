@@ -924,6 +924,7 @@ def _probe(r5, state, case, phase):
             phase=phase,
             session_id=state.get("session_id") if phase == "post" else None,
             answer=str(result.get("response") or ""),
+            experimental_material_ids=material_ids or None,
         )
         return {
             "run_id": result["run_id"],

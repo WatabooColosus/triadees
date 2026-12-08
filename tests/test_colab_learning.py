@@ -521,7 +521,7 @@ def test_complete_prospective_fixture_preserves_history_and_does_not_claim_causa
             with sqlite3.connect(db) as conn:
                 conn.execute(
                     "INSERT INTO runs(run_id,source,user_input,status) VALUES(?,?,?,'ok')",
-                    (run_id, kwargs["source"], "explicit test fixture"),
+                    (run_id, kwargs["source"], kwargs["user_input"]),
                 )
                 conn.execute(
                     "INSERT INTO neuron_activity(run_id,neuron_id,activated,created_at) VALUES(?,?,1,?)",

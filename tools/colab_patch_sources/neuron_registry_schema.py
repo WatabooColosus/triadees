@@ -372,6 +372,73 @@ class NeuronRegistry:
             raise KeyError(f"No existe neurona registrada: {name}")
         return self._decode_neuron(dict(row))
 
+    @staticmethod
+    def find_existing_capability(db_path, *, domain, trigger, name) -> dict[str, Any]:
+        """Read existing definitions, never initialize or activate a registry."""
+        unavailable = {"status": "registry_unavailable", "neuron_id": None}
+        if db_path is None:
+            return unavailable
+        path = Path(db_path).absolute()
+        if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
+            return unavailable
+        try:
+            with sqlite3.connect(
+                path.as_uri() + "?mode=ro", uri=True, timeout=0.25
+            ) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute(
+                    "SELECT id,name,domain,status,triggers,inputs_allowed,"
+                    "outputs_allowed,forbidden_actions FROM neurons "
+                    "WHERE domain=? OR name=? ORDER BY id LIMIT 129",
+                    (domain, name),
+                ).fetchall()
+            if len(rows) > 128:
+                return unavailable
+            matches = []
+            for row in rows:
+                data = dict(row)
+                for key in (
+                    "triggers",
+                    "inputs_allowed",
+                    "outputs_allowed",
+                    "forbidden_actions",
+                ):
+                    data[key] = json.loads(data[key] or "[]")
+                    if not isinstance(data[key], list) or not all(
+                        isinstance(value, str) for value in data[key]
+                    ):
+                        return unavailable
+                if data["name"] == name or trigger in data["triggers"]:
+                    matches.append(data)
+            if not matches:
+                return {"status": "no_match", "neuron_id": None}
+            for item in matches:
+                if (
+                    item["domain"] == domain
+                    and trigger in item["triggers"]
+                    and item["status"]
+                    in {
+                        "candidate",
+                        "experimental",
+                        "stable",
+                        "trusted_worker",
+                        "active_assistant",
+                        "candidate_detected",
+                    }
+                    and "operational_metadata" in item["inputs_allowed"]
+                    and "diagnostic_proposal" in item["outputs_allowed"]
+                    and {"bypass_safety", "self_approve", "write_stable_memory"}
+                    <= set(item["forbidden_actions"])
+                ):
+                    return {
+                        "status": "compatible_definition",
+                        "neuron_id": item["id"],
+                        "neuron_status": item["status"],
+                    }
+            return {"status": "existing_requires_review", "neuron_id": None}
+        except (OSError, sqlite3.Error, TypeError, ValueError):
+            return unavailable
+
     def list_neurons(self, limit: int = 20) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(

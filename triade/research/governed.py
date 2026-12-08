@@ -207,12 +207,25 @@ class GovernedResearchWorker:
             content = "\n\n".join(
                 f"Fuente: {source['url']}\n{source['content']}" for source in accepted
             )
+            # Scope is an authorization boundary, not a competence domain.
+            # Only canonical, exact curriculum queries may route goal research
+            # to a specific domain; arbitrary text remains in its own scope.
+            from triade.neurons.curriculum import DOMAIN_QUERIES
+
+            domains = [
+                domain
+                for domain, query in DOMAIN_QUERIES.items()
+                if query == question
+            ]
+            candidate_domain = (
+                domains[0] if scope == "goal_research" and len(domains) == 1 else scope
+            )
             candidate = LearningPipeline(self.db_path).ingest(
                 content=content,
                 source_type="web",
                 source_ref=f"research:{question}",
                 title=f"Research candidate: {question[:80]}",
-                domain=scope,
+                domain=candidate_domain,
                 risk_level="low",
             )
             candidate_id = str(candidate.get("candidate_id") or "") or None
