@@ -49,8 +49,7 @@ class ResidentMaintenanceTurn:
             self._root,
             self._cycle_id,
             reading,
-            permit=lambda: self._permitted() is True
-            and self._foreground() is False,
+            permit=lambda: self._permitted() is True and self._foreground() is False,
         )
 
     def step(self):
