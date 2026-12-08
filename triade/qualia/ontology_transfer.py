@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from triade.db import sqlite3
+from triade.qualia.ontology_logic import check_dependency_conditions
 from triade.qualia.ontology_reasoning import dependency_paths
 
 MAX_MATCHES = 32
@@ -29,6 +30,7 @@ def review_lesson_graph(
         "conflicts": [],
         "dependency_paths": [],
         "reasoning_status": "not_reviewed",
+        "conditional_logic": {"status": "not_reviewed", "checks": []},
         "promotion_allowed": False,
         "truth_verified": False,
     }
@@ -103,6 +105,7 @@ def review_lesson_graph(
         **result,
         "dependency_paths": reasoning["paths"],
         "reasoning_status": reasoning["status"],
+        "conditional_logic": check_dependency_conditions(reasoning, relations),
         "status": "contested" if conflicts else "observed",
         "nodes": [nodes[node_id] for node_id in ids],
         "relations": relations,
