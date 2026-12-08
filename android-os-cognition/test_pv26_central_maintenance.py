@@ -59,7 +59,6 @@ class CentralMaintenanceTests(unittest.TestCase):
                 "IDLE",
             )
 
-
     def test_supervisor_bridge_preserves_verified_mission_contract(self):
         class Host:
             permitted = False
