@@ -4,6 +4,7 @@ import unittest
 from threading import Event, Thread
 
 from pv26_maintenance_dispatch import MaintenanceDispatch
+
 from triade.runtime.event_scheduler import EventDrivenScheduler
 
 
@@ -70,7 +71,7 @@ class MaintenanceDispatchTests(unittest.TestCase):
             ("foreground_pending", (False, True), "foreground"),
         ):
             sequence = iter(values)
-            result = self.step(**{key: lambda: next(sequence)})
+            result = self.step(**{key: lambda sequence=sequence: next(sequence)})
             self.assertEqual(result["reason"], reason)
             self.assertEqual(self.scheduler.next_due_time(), 100.0)
         self.assertEqual(self.seen, [])
