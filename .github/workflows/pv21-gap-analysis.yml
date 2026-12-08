@@ -1,0 +1,36 @@
+name: PV21 gap analysis laboratory
+on:
+  push:
+    branches: [experiment/v136-pv21-gap-analysis]
+permissions:
+  contents: read
+jobs:
+  gap-analysis:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements.txt
+      - run: PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/android-os-cognition" python -m unittest discover -s android-os-cognition -p test_pv21_gap_analysis.py -v
+      - name: Emit diagnostic proposals from the observed baseline
+        run: |
+          PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/android-os-cognition" python - <<'PY'
+          import json
+          from pathlib import Path
+          from pv21_gap_analysis import diagnose
+          report=json.loads(Path("reports/PV21_NATIVE_BASELINE.json").read_text())
+          result=diagnose(report["measurement"]["report"])
+          Path("pv21-gap-report.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv21-gap-report-${{ matrix.python }}
+          path: pv21-gap-report.json
