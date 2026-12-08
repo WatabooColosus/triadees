@@ -638,8 +638,11 @@ class Central:
         memory: Any,
         crystal: Any,
     ) -> list[str]:
-        if self._cognitive_route(input_packet, signals).mode == "symbolic":
-            return ["Consultar el contrato de arquitectura de solo lectura."]
+        route = self._cognitive_route(input_packet, signals)
+        if route.mode == "symbolic":
+            if route.reason == "architecture_contract":
+                return ["Consultar el contrato de arquitectura de solo lectura."]
+            return ["Resolver cálculo exacto mediante reglas acotadas."]
         if self.model_client is None:
             return self._chain_of_thought_rules(input_packet, signals, memory, crystal)
         try:
@@ -882,11 +885,11 @@ class Central:
             return OutputPacket(
                 run_id=input_packet.run_id,
                 response=route.response,
-                actions_taken=["symbolic_architecture_contract"],
+                actions_taken=[f"symbolic_{route.reason}"],
                 memory_diff={"pending_persistence": True},
                 status="ok",
                 model_provider="policy",
-                model_name="architecture-contract",
+                model_name=route.reason.replace("_", "-"),
                 model_ok=True,
             )
         if self.model_client is None:
