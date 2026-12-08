@@ -577,6 +577,9 @@ class InternalRuntimeSupervisor:
             AttributeError,
         ) as exc:
             ollama_health = {"ok": False, "error": str(exc)}
+        residency: dict[str, Any] = {"status": "unavailable"}
+        if ollama_health.get("ok"):
+            residency = OllamaClient().residency_snapshot()
         hardware = HardwareProfiler().detect()
         router = ModelRouter(
             available_models=ollama_health.get("models", [])
@@ -616,6 +619,7 @@ class InternalRuntimeSupervisor:
             "model_router": {
                 "hardware": hardware.to_dict(),
                 "ollama": ollama_health,
+                "residency": residency,
                 "recommendations": model_decisions,
             },
             "errors": {
