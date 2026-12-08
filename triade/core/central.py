@@ -642,6 +642,8 @@ class Central:
         if route.mode == "symbolic":
             if route.reason == "architecture_contract":
                 return ["Consultar el contrato de arquitectura de solo lectura."]
+            if route.reason in {"propositional_logic", "logic_error"}:
+                return ["Comprobar fórmula lógica mediante reglas acotadas."]
             return ["Resolver cálculo exacto mediante reglas acotadas."]
         if self.model_client is None:
             return self._chain_of_thought_rules(input_packet, signals, memory, crystal)
