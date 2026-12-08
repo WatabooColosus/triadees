@@ -119,11 +119,15 @@ def ensure_workers_alive(
             already_running = True
         else:
             already_running = False
-            if _WORKER_STATE.get("last_start_at") and watchdog:
-                _WORKER_STATE["restart_attempts"] = (
-                    int(_WORKER_STATE.get("restart_attempts", 0) or 0) + 1
-                )
-            _WORKER_STATE.update({"status": "starting", "last_error": None})
+            if mode_effective in {"blocked", "cooldown"}:
+                _WORKER_STATE.update({"active": False, "status": "blocked"})
+                return dict(_WORKER_STATE)
+            if (Path(runs_dir) / ".triade_stop").exists():
+                _WORKER_STATE.update({"active": False, "status": "stop_requested"})
+                return dict(_WORKER_STATE)
+            if _WORKER_STATE.get("last_start_at") and not watchdog:
+                _WORKER_STATE.update({"active": False, "status": "inactive"})
+                return dict(_WORKER_STATE)
 
     if already_running:
         # **Fuera** del `with`, y esa es toda la corrección. Llamar aquí dentro a
@@ -186,8 +190,22 @@ def ensure_workers_alive(
         thread = threading.Thread(
             target=_run, name="triade-workers-always-on", daemon=True
         )
-        thread.start()
         with _WORKER_LOCK:
+            # Recheck under the same lock used to publish the new thread.
+            # Concurrent watchdog calls must not launch duplicate workers.
+            if _WORKER_THREAD and _WORKER_THREAD.is_alive():
+                return dict(_WORKER_STATE)
+            if (Path(runs_dir) / ".triade_stop").exists():
+                _WORKER_STATE.update({"active": False, "status": "stop_requested"})
+                return dict(_WORKER_STATE)
+            if _WORKER_STATE.get("last_start_at"):
+                if not watchdog:
+                    return dict(_WORKER_STATE)
+                _WORKER_STATE["restart_attempts"] = (
+                    int(_WORKER_STATE.get("restart_attempts", 0) or 0) + 1
+                )
+            _WORKER_STATE.update({"status": "starting", "last_error": None})
+            thread.start()
             _WORKER_THREAD = thread
             _WORKER_STATE.update(
                 {
