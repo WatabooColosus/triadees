@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -255,10 +256,12 @@ def test_coordination_expired_guard_cannot_release_successor(
 def test_coordination_guard_releases_on_exception(tmp_path: Path) -> None:
     coordinator = OrchestratorCoordinator(tmp_path / "coordination.db")
     key = coordinator.LOCK_LEARNING
-    with pytest.raises(RuntimeError, match="interrupted"):
-        with coordinator.guard(key, "worker") as acquired:
-            assert acquired
-            raise RuntimeError("interrupted")
+    with (
+        pytest.raises(RuntimeError, match="interrupted"),
+        coordinator.guard(key, "worker") as acquired,
+    ):
+        assert acquired
+        raise RuntimeError("interrupted")
     with coordinator.guard(key, "supervisor") as acquired:
         assert acquired
 
@@ -471,8 +474,22 @@ def test_legacy_dispatch_respects_resource_gate(
     legacy_ids = []
 
     def schedule(*args):
-        task = loop.store.enqueue_task("system_debt_scan", {})
-        legacy_ids.append(task.id)
+        # Seed a historical row in this disposable database only. The
+        # production migration continues to prohibit new legacy writes.
+        with sqlite3.connect(loop.db_path) as conn:
+            conn.execute(
+                "UPDATE runtime_queue_compatibility SET legacy_writes_enabled=1 "
+                "WHERE singleton=1"
+            )
+        try:
+            task = loop.store.enqueue_task("system_debt_scan", {})
+            legacy_ids.append(task.id)
+        finally:
+            with sqlite3.connect(loop.db_path) as conn:
+                conn.execute(
+                    "UPDATE runtime_queue_compatibility SET legacy_writes_enabled=0 "
+                    "WHERE singleton=1"
+                )
         return []
 
     def unexpected_dispatch(*args, **kwargs):
@@ -491,6 +508,7 @@ def test_legacy_dispatch_respects_resource_gate(
             stop_file=str(tmp_path / "stop"),
         )
     )
+    assert result["status"] == "completed", result
     assert result["last_drain"]["resource_deferrals"] == 1
     legacy = loop.store.get_task(legacy_ids[0])
     assert legacy is not None
