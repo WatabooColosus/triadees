@@ -100,6 +100,28 @@ class OllamaClient:
         ruta = db_path or os.getenv("TRIADE_DB_PATH") or "triade/memory/triade.db"
         self.db_path = Path(ruta)
 
+    def _adaptive_residency_reason(self) -> str | None:
+        """Observe local rest; never issue a separate model unload request."""
+        if os.getenv("TRIADE_ADAPTIVE_MODEL_RESIDENCY", "0").strip().lower() not in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }:
+            return None
+        from urllib.parse import urlsplit
+
+        from triade.runtime.rest_observation import read_worker_rest
+
+        if urlsplit(self.base_url).hostname not in {"127.0.0.1", "::1", "localhost"}:
+            return None
+        sample = read_worker_rest(self.db_path)
+        if sample.get("status") in {"observed", "review_due"} and sample.get(
+            "state"
+        ) in {"critical", "degraded", "observe_only", "recovering"}:
+            return "metabolic_rest"
+        return None
+
     def _observe(self, payload: dict[str, Any]) -> None:
         """Notifica metadatos seguros; observar nunca puede romper la inferencia."""
         if self.event_callback is None:
@@ -182,6 +204,13 @@ class OllamaClient:
             payload["options"] = low_resource_options
         elif options:
             payload["options"] = dict(options)
+        residency_reason = (
+            "low_resource_profile"
+            if "keep_alive" in payload
+            else self._adaptive_residency_reason()
+        )
+        if residency_reason is not None:
+            payload["keep_alive"] = 0
         if system:
             payload["system"] = system
         if response_format is not None:
@@ -221,6 +250,8 @@ class OllamaClient:
                         "prompt_eval_count": result.prompt_eval_count,
                         "eval_count": result.eval_count,
                         "ok": True,
+                        "residency_policy": residency_reason or "provider_default",
+                        "keep_alive_requested": payload.get("keep_alive"),
                         **self._device_report(result.model),
                     }
                 )
@@ -409,6 +440,13 @@ class OllamaClient:
             "on",
         }:
             payload["keep_alive"] = 0
+        residency_reason = (
+            "low_resource_profile"
+            if "keep_alive" in payload
+            else self._adaptive_residency_reason()
+        )
+        if residency_reason is not None:
+            payload["keep_alive"] = 0
         if dimensions is not None:
             payload["dimensions"] = dimensions
         request = urllib.request.Request(
@@ -456,6 +494,8 @@ class OllamaClient:
                         "embedding_count": len(result.embeddings),
                         "dimensions": result.dimensions,
                         "ok": True,
+                        "residency_policy": residency_reason or "provider_default",
+                        "keep_alive_requested": payload.get("keep_alive"),
                         **self._device_report(result.model),
                     }
                 )
