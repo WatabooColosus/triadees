@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from triade.core.architecture_contract import INTERNAL
 from triade.core.symbolic_arithmetic import exact_arithmetic
+from triade.core.symbolic_logic import evaluate_logic
 
 _LABELS = {
     "central": "Central",
@@ -51,6 +52,19 @@ def select_cognitive_route(
         return CognitiveRoute(
             "symbolic", "exact_arithmetic", f"Resultado exacto: {answer}."
         )
+    logic = re.fullmatch(r"/logica ((?:[A-Z]|\\b(?:no|y|o)\\b|[() =>\\t])+)", text.strip())
+    if logic:
+        try:
+            result = evaluate_logic(logic.group(1))
+        except ValueError as exc:
+            return CognitiveRoute(
+                "symbolic", "logic_error", f"Fórmula rechazada: {exc}."
+            )
+        status = str(result["status"]).replace("_", " ")
+        response = f"Resultado lógico: {status}. No verifica hechos del mundo real."
+        if result["counterexample"] is not None:
+            response += f" Contraejemplo: {result['counterexample']}."
+        return CognitiveRoute("symbolic", "propositional_logic", response)
     match = re.fullmatch(
         r"/ontologia organos (central|hipotalamo|hipotálamo|bodega|qualia)",
         text.strip().casefold(),
