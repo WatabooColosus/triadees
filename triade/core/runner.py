@@ -311,7 +311,9 @@ class TriadeRunner:
             return {"hypothalamus": fallback_hypothalamus, "central": fallback_central}
         hardware = HardwareProfiler().detect()
         router = ModelRouter(
-            available_models=health.get("models", []), hardware=hardware
+            available_models=health.get("models", []),
+            hardware=hardware,
+            provider=self.model_provider,
         )
         hyp = router.route("hypothalamus")
         cen = router.route("central")
