@@ -39,7 +39,7 @@ def dependency_paths(
     # additional evidence. Never return a partial result as complete.
     remaining = 512
     for source in sorted(allowed):
-        pending = [([source], [])]
+        pending: list[tuple[list[int], list[int]]] = [([source], [])]
         while pending:
             chain, proof = pending.pop()
             if len(proof) >= MAX_STEPS:
