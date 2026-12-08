@@ -4,6 +4,9 @@ on:
     branches: [experiment/pv19-crystal-confidence]
     paths:
       - 'triade/core/crystal.py'
+      - 'triade/core/central.py'
+      - 'android-os-cognition/pv18_formation_observation.py'
+      - 'android-os-profiles/test_pv18_formation_observation.py'
       - 'android-os-cognition/package_mobile.py'
       - 'android-os-cognition/qualia_probe.py'
       - 'android-os-cognition/test_pv19_mobile_qualia.py'
@@ -39,5 +42,7 @@ jobs:
       - name: Verify packaged mobile Qualia and Crystal without desktop dependencies
         run: |
           python android-os-cognition/package_mobile.py . "$RUNNER_TEMP/pv19-mobile"
+          cp android-os-profiles/local_profiles.py android-os-profiles/semantic_memory.py "$RUNNER_TEMP/pv19-mobile/"
           cd /tmp
+          PYTHONPATH="$RUNNER_TEMP/pv19-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_pv18_formation_observation.py -v
           PYTHONPATH="$RUNNER_TEMP/pv19-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv19_mobile_qualia.py -v

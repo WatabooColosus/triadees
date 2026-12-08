@@ -48,6 +48,18 @@ class FormationObservationTests(unittest.TestCase):
             self.assertFalse(result["activated"])
             self.assertFalse(result["central_authorized"])
             self.assertFalse(result["candidates"][0]["behavior_certified"])
+            candidate = result["candidates"][0]
+            decision = candidate["central_plan"]
+            self.assertTrue(decision["proposal_allowed"])
+            self.assertFalse(decision["execution_authorized"])
+            self.assertFalse(decision["capability_reuse_checked"])
+            self.assertFalse(candidate["educator_executed"])
+            self.assertEqual(len(set(decision["route"]["evidence_refs"])), 3)
+            self.assertEqual(
+                decision["route"]["steps"][:3], ["hypothalamus", "central", "creator"]
+            )
+            self.assertIn("educator", decision["route"]["steps"])
+            self.assertEqual(decision["safety"]["status"], "approved")
             self.assertNotIn("PRIVATE QUESTION", json.dumps(result))
             qualia = op(a, "localDiagnostic", command="qualia.observe")
             self.assertEqual(qualia["status"], "PASS")

@@ -4,6 +4,13 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from uuid import uuid4
+
+from teaching_receipt_candidate import digest
+
+from triade.core.central import Central
+from triade.core.contracts import InputPacket, MemoryPacket, SignalPacket
+from triade.core.crystal import Crystal
 
 from triade.core.neuron_creator import NeuronCreator
 from triade.core.neuron_trainer import NeuronTrainer
@@ -43,7 +50,7 @@ def observe(con, owner: str) -> dict:
     if setting is not None and setting[0] != 1:
         return {**base, "status": "PAUSED", "candidates": [], "observed": 0}
     rows = con.execute(
-        "SELECT t.status,CASE WHEN length(CAST(t.evidence AS BLOB))<=16384 "
+        "SELECT t.id,t.status,CASE WHEN length(CAST(t.evidence AS BLOB))<=16384 "
         "THEN t.evidence ELSE '{}' END FROM turns t "
         "JOIN conversations c ON c.id=t.conversation "
         "WHERE c.owner=? AND t.status IN ('completed','blocked') "
@@ -52,7 +59,8 @@ def observe(con, owner: str) -> dict:
         (owner, WINDOW),
     ).fetchall()
     counts: Counter[str] = Counter()
-    for status, raw in rows:
+    references: dict[str, list[str]] = {}
+    for turn_id, status, raw in rows:
         try:
             data = json.loads(raw)
         except (TypeError, ValueError):
@@ -65,9 +73,31 @@ def observe(con, owner: str) -> dict:
             reason = retry.get("reason")
         if isinstance(reason, str) and reason in _MISSIONS:
             counts[reason] += 1
+            references.setdefault(reason, []).append(
+                digest({"turn": turn_id, "evidence": data, "status": status})
+            )
     candidates = []
     for reason, occurrences in sorted(counts.items()):
         if occurrences < MIN_OCCURRENCES:
+            continue
+        run_id = uuid4().hex
+        input_packet = InputPacket(
+            user_input=_MISSIONS[reason],
+            source="operational_diagnostic",
+            run_id=run_id,
+        )
+        signals = SignalPacket(run_id, "learning", "neutral", "low", "low")
+        memory = MemoryPacket(run_id, confidence=0.0)
+        crystal = Crystal().regulate(signals, memory)
+        decision = Central(model_client=None).plan_learning_candidate(
+            input_packet,
+            signals,
+            memory,
+            crystal,
+            need=_MISSIONS[reason],
+            evidence_refs=sorted(set(references[reason])),
+        )
+        if not decision["proposal_allowed"]:
             continue
         spec = NeuronCreator().create(
             name="pv18-" + reason.replace("_", "-"),
@@ -88,6 +118,9 @@ def observe(con, owner: str) -> dict:
                 "spec": spec.to_dict(),
                 "structural_assessment": evaluation.to_dict(),
                 "behavior_certified": False,
+                "central_plan": decision,
+                "source_authentication": "not_verified",
+                "educator_executed": False,
             }
         )
     return {
