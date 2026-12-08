@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from triade.db import sqlite3
 from triade.metabolism.contracts import MetabolicNeed, ResourceBudget
 
 logger = logging.getLogger(__name__)
@@ -176,8 +177,6 @@ class NeedsQueue:
         va a atender. Se guardan como `skipped`.
         """
         try:
-            import sqlite3
-
             with sqlite3.connect(self.db_path, timeout=2) as conn:
                 conn.execute(
                     """INSERT OR IGNORE INTO metabolic_needs
@@ -204,8 +203,6 @@ class NeedsQueue:
 
     def pending(self, limit: int = 20) -> list[dict[str, Any]]:
         try:
-            import sqlite3
-
             with sqlite3.connect(self.db_path, timeout=2) as conn:
                 conn.row_factory = sqlite3.Row
                 rows = conn.execute(
