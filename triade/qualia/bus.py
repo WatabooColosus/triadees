@@ -40,12 +40,14 @@ class QualiaBus:
         fragmentation: FragmentationDetector | None = None,
         *,
         allow_learning: bool = True,
+        archive_packets: bool = False,
     ) -> None:
         self.db_path = Path(db_path)
         self.store = store or QualiaStore(db_path=self.db_path)
         self.router = router or QualiaRouter()
         self.learning_pipeline = learning_pipeline
         self._allow_learning = allow_learning
+        self._archive_packets = archive_packets
         self.introspector = introspector or QualiaIntrospector()
         self.continuity = continuity or ContinuityEngine(db_path=db_path)
         self.meaning = meaning or MeaningEngine()
@@ -152,6 +154,7 @@ class QualiaBus:
             chain_id=chain["chain_id"],
             parent_packet_id=parent_packet_id,
             summary_hash=sha256(experience.observation.encode("utf-8")).hexdigest(),
+            **({"packet": packet} if self._archive_packets else {}),
         )
 
         return packet
