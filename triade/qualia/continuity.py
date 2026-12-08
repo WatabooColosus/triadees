@@ -7,7 +7,9 @@ declara explícitamente su padre si existe.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,9 @@ from triade.core.contracts import utc_now
 from triade.db import sqlite3
 
 from .contracts import new_qualia_id
+from .qualia_packet import QualiaPacket
+
+MAX_ARCHIVE_BYTES = 256 * 1024
 
 
 @dataclass(slots=True)
@@ -70,6 +75,12 @@ class ContinuityEngine:
                     "CREATE INDEX IF NOT EXISTS idx_experience_continuity_parent "
                     "ON experience_continuity(parent_packet_id)"
                 )
+                conn.execute("""CREATE TABLE IF NOT EXISTS experience_packet_archive (
+                    packet_id TEXT PRIMARY KEY REFERENCES experience_continuity(packet_id),
+                    schema_version INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    payload_sha256 TEXT NOT NULL
+                )""")
 
     def anchor(
         self,
@@ -79,6 +90,7 @@ class ContinuityEngine:
         chain_id: str,
         parent_packet_id: str = "",
         summary_hash: str = "",
+        packet: QualiaPacket | None = None,
     ) -> ExperienceAnchor:
         """Registra un ancla de continuidad para un paquete."""
         if not packet_id or not run_id or not chain_id:
@@ -102,8 +114,10 @@ class ContinuityEngine:
                 parent.bridged_sessions + int(parent.run_id != run_id) if parent else 0
             ),
         )
+        if packet is not None and not self._db_path:
+            raise ValueError("packet archive requires persistent continuity")
         if self._db_path:
-            self._persist_anchor(anchor)
+            self._persist_anchor(anchor, packet)
         else:
             self._anchors.append(anchor)
 
@@ -240,10 +254,21 @@ class ContinuityEngine:
                 return a
         return None
 
-    def _persist_anchor(self, anchor: ExperienceAnchor) -> None:
+    def _persist_anchor(
+        self, anchor: ExperienceAnchor, packet: QualiaPacket | None = None
+    ) -> None:
         if not self._db_path:
             return
+        payload = None
+        if packet is not None:
+            self._validate_archive_anchor(packet, anchor)
+            payload = json.dumps(
+                asdict(packet), ensure_ascii=False, sort_keys=True, allow_nan=False
+            )
+            if len(payload.encode("utf-8")) > MAX_ARCHIVE_BYTES:
+                raise ValueError("Qualia archive exceeds byte budget")
         with sqlite3.connect(self._db_path) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
             conn.execute(
                 """
                 INSERT INTO experience_continuity
@@ -262,3 +287,57 @@ class ContinuityEngine:
                     anchor.bridged_sessions,
                 ),
             )
+            if payload is not None:
+                conn.execute(
+                    "INSERT INTO experience_packet_archive VALUES (?,1,?,?)",
+                    (
+                        anchor.packet_id,
+                        payload,
+                        sha256(payload.encode("utf-8")).hexdigest(),
+                    ),
+                )
+
+    @staticmethod
+    def _validate_archive_anchor(
+        packet: QualiaPacket, anchor: ExperienceAnchor
+    ) -> None:
+        chain = packet.continuity
+        observation = packet.experience.get("observation")
+        if (
+            packet.id != anchor.packet_id
+            or packet.run_id != anchor.run_id
+            or packet.experience.get("run_id") != anchor.run_id
+            or chain.chain_id != anchor.chain_id
+            or chain.parent_packet_id != anchor.parent_packet_id
+            or chain.depth != anchor.depth
+            or chain.bridged_sessions != anchor.bridged_sessions
+            or not isinstance(observation, str)
+            or sha256(observation.encode("utf-8")).hexdigest() != anchor.summary_hash
+            or packet.signal is None
+            or packet.state is None
+        ):
+            raise ValueError("Qualia archive anchor mismatch")
+
+    def restore_packet(self, packet_id: str) -> QualiaPacket:
+        """Verify persisted bytes and ancestry metadata; not an authenticity proof."""
+        if not self._db_path:
+            raise ValueError("packet archive requires persistent continuity")
+        with sqlite3.connect(self._db_path) as conn:
+            row = conn.execute(
+                "SELECT a.packet_id,a.run_id,a.chain_id,a.parent_packet_id,"
+                "a.created_at,a.depth,a.summary_hash,a.bridged_sessions,"
+                "p.schema_version,p.payload_json,p.payload_sha256 "
+                "FROM experience_continuity a JOIN experience_packet_archive p "
+                "ON a.packet_id=p.packet_id WHERE a.packet_id=? "
+                "AND length(CAST(p.payload_json AS BLOB))<=?",
+                (packet_id, MAX_ARCHIVE_BYTES),
+            ).fetchone()
+        if row is None:
+            raise ValueError("complete Qualia archive unavailable")
+        anchor = ExperienceAnchor(*row[:8])
+        version, payload, digest = row[8:]
+        if version != 1 or sha256(payload.encode("utf-8")).hexdigest() != digest:
+            raise ValueError("Qualia archive integrity mismatch")
+        packet = QualiaPacket.from_archive(json.loads(payload))
+        self._validate_archive_anchor(packet, anchor)
+        return packet
