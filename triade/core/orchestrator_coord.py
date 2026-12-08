@@ -8,11 +8,13 @@ para garantizar que solo un subsistema ejecuta cada tipo de operación.
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from triade.db import sqlite3
 
@@ -77,6 +79,22 @@ class CoordinationLock:
             ):
                 conn.execute("ROLLBACK")
                 return False
+
+    def renew(self, lock_key: str, owner: str, ttl_seconds: float = 120.0) -> bool:
+        """Extend a live lease only; never resurrect an expired owner."""
+        if not math.isfinite(ttl_seconds) or ttl_seconds <= 0:
+            raise ValueError("ttl_seconds must be finite and positive")
+        with sqlite3.connect(str(self.db_path)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            cursor = conn.execute(
+                """UPDATE orchestrator_locks
+                SET expires_at=MAX(expires_at, ?)
+                WHERE lock_key=? AND owner=? AND expires_at>?""",
+                (now + ttl_seconds, lock_key, owner, now),
+            )
+            conn.commit()
+            return cursor.rowcount == 1
 
     def release(self, lock_key: str, owner: str) -> None:
         """Libera un lock solo si el owner coincide."""
@@ -162,7 +180,9 @@ class OrchestratorCoordinator:
         porque `release` sólo suelta si el owner coincide, y dos procesos con el
         mismo nombre no deben poder soltarse el lock el uno al otro.
         """
-        owner = f"{subsystem}:{os.getpid()}"
+        # Each acquisition needs a distinct owner, even within the same PID.
+        # Otherwise an expired guard can release its successor on exit.
+        owner = f"{subsystem}:{os.getpid()}:{uuid4().hex}"
         acquired = self.lock.try_acquire(lock_key, owner, ttl)
         try:
             yield acquired

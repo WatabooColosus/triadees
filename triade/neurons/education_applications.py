@@ -19,8 +19,8 @@ Que una neurona participe en un run no significa que ese run saliera bien *por
 ella*. Es un proxy, no una prueba de causalidad. Por eso:
 
 * sólo cuentan runs donde la neurona **se activó** de verdad;
-* el baseline usa **la misma neurona y la misma métrica**, antes de la lección,
-  y no se recalcula después — moverlo invalidaría la comparación ya hecha;
+* la media histórica de calidad es telemetría de asociación; nunca escribe
+  la línea base funcional reservada al resolutor;
 * un run sin informe de verificación **se ignora**, no cuenta como cero:
   «no medido» no es «malo», y contarlo hundiría la media fabricando una
   degradación que nadie observó;
@@ -39,7 +39,7 @@ from typing import Any
 
 from triade.db import sqlite3
 
-RECORDER_VERSION = "neuron-education-applications-1.0.0"
+RECORDER_VERSION = "neuron-education-applications-1.1.0"
 
 #: Puntuaciones del Verifier que componen la medida de un run.
 SCORE_COLUMNS = (
@@ -124,7 +124,7 @@ class NeuronEducationApplicationRecorder:
 
     # ── entrada ──────────────────────────────────────────────────────
     def record_once(self) -> dict[str, Any]:
-        """Registra aplicaciones y baseline de las sesiones abiertas."""
+        """Registra asociaciones de actividad, sin escribir baseline funcional."""
         try:
             conn = self._connect()
         except sqlite3.Error as exc:
@@ -164,27 +164,16 @@ class NeuronEducationApplicationRecorder:
                     session_id = str(sesion["session_id"])
                     neuron_id = sesion["neuron_id"]
                     leccion = str(sesion["created_at"])
-                    previos: list[float] = []
 
-                    # Baseline: la misma neurona antes de la lección. Sólo una
-                    # vez; recalcularlo invalidaría la comparación ya hecha.
-                    if sesion["baseline_score"] is None:
-                        previos = [
-                            s
-                            for s in (
-                                self._score(f)
-                                for f in self._runs_de_la_neurona(
-                                    conn, neuron_id, desde=None, hasta=leccion
-                                )
-                            )
-                            if s is not None
-                        ]
-                        if previos:
-                            conn.execute(
-                                "UPDATE neuron_education_sessions "
-                                "SET baseline_score = ? WHERE session_id = ?",
-                                (round(statistics.mean(previos), 4), session_id),
-                            )
+                    # Historical run quality is an association, not a functional
+                    # exam. The resolver alone may establish a functional baseline.
+                    previos = [
+                        score
+                        for row in self._runs_de_la_neurona(
+                            conn, neuron_id, desde=None, hasta=leccion
+                        )
+                        if (score := self._score(row)) is not None
+                    ]
 
                     ya = {
                         str(r["run_id"])
@@ -246,6 +235,10 @@ class NeuronEducationApplicationRecorder:
                             "neuron_id": neuron_id,
                             "added": nuevas,
                             "regressions": regresiones,
+                            "association_baseline": (
+                                round(statistics.mean(previos), 4) if previos else None
+                            ),
+                            "functional_baseline_written": False,
                         }
                     )
 

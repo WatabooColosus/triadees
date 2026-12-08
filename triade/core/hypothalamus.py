@@ -10,15 +10,19 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from datetime import UTC
 from typing import Any
 
+from triade.core.cognitive_route import select_cognitive_route
 from triade.hypothalamus.cognitive_load import CognitiveLoad, CognitiveSnapshot
+from triade.hypothalamus.directed_curiosity import observe_curiosity
 from triade.hypothalamus.senses import SystemSenses, SystemSnapshot
 from triade.hypothalamus.vice_virtue import ViceVirtueState
 from triade.memory.hypothalamus_store import EmotionalState, HypothalamusStateStore
 from triade.memory.relational_modulation import RelationalModulationStore
 from triade.models.model_provider import ModelProvider
+from triade.runtime.rest_observation import read_worker_rest
 
 from .contracts import InputPacket, RiskLevel, SignalPacket, Urgency
 
@@ -60,6 +64,9 @@ class Hypothalamus:
         }
         # PV-14: SystemSenses y CognitiveLoad
         resolved_db = db_path or "triade/memory/triade.db"
+        self._rest_db_path = (
+            state_store.db_path if state_store is not None else resolved_db
+        )
         self._relational_store = RelationalModulationStore(resolved_db)
         self._senses = SystemSenses(db_path=resolved_db)
         self._last_snapshot: SystemSnapshot | None = None
@@ -210,6 +217,33 @@ class Hypothalamus:
             fallback.notes.append(
                 "Carga cognitiva crítica: urgencia regulada por Hipotálamo."
             )
+
+        if os.getenv("TRIADE_SYMBOLIC_ONTOLOGY_ROUTE", "0") == "1":
+            route = select_cognitive_route(
+                packet.user_input,
+                risk=fallback.risk,
+                structured=packet.context.get("declared_output_schema") is not None,
+            )
+            if route.mode == "symbolic":
+                fallback.intent = "analyze"
+                fallback.notes.append(
+                    "Consulta simbólica exacta; señales de reglas y PV-7 conservados."
+                )
+                self.last_model_result = {
+                    "provider": "rules",
+                    "name": (
+                        "symbolic-architecture"
+                        if route.reason == "architecture_contract"
+                        else "symbolic-logic"
+                        if route.reason in {"propositional_logic", "logic_error"}
+                        else "symbolic-arithmetic"
+                    ),
+                    "ok": True,
+                    "error": None,
+                }
+                return self._save_and_return(
+                    packet.run_id, fallback, current_mood, packet.user_input
+                )
 
         if self.model_client is None:
             self.last_model_result = {
@@ -422,6 +456,25 @@ class Hypothalamus:
             "learning_admitted": False,
         }
 
+    def operational_rest(self) -> dict[str, Any]:
+        """Observe worker rest separately from mood and user-facing risk."""
+        return read_worker_rest(self._rest_db_path)
+
+    def _annotate_operational_rest(self, signals: SignalPacket) -> None:
+        sample = self.operational_rest()
+        state = sample.get("state")
+        if sample.get("status") not in {"observed", "review_due"}:
+            return
+        if state not in {"critical", "degraded", "observe_only", "recovering"}:
+            return
+        signals.notes.append(
+            f"Metabolismo: descanso de despacho worker ({state}); "
+            "señal operativa, no fatiga emocional ni autorización de ejecución."
+        )
+
+    def directed_curiosity(self) -> dict[str, Any]:
+        return observe_curiosity(self._rest_db_path)
+
     def _save_and_return(
         self,
         run_id: str,
@@ -429,6 +482,14 @@ class Hypothalamus:
         previous_mood: EmotionalState | None,
         user_input: str = "",
     ) -> SignalPacket:
+        self._annotate_operational_rest(signals)
+        if os.getenv("TRIADE_DIRECTED_CURIOSITY") == "1":
+            curiosity = self.directed_curiosity()
+            if curiosity["state"] in {"review_candidate", "deferred_pressure"}:
+                signals.notes.append(
+                    f"Curiosidad cognitiva: {curiosity['state']}; "
+                    "necesidad curricular, no autorización de ejecución."
+                )
         if self.state_store is not None:
             # PV-14: Preparar cognitive snapshot para persistencia
             cognitive_data = {}

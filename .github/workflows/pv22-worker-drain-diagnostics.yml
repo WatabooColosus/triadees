@@ -1,0 +1,62 @@
+name: PV22 WorkerLoop drain diagnostics
+on:
+  push:
+    branches: [experiment/pv22-worker-drain-diagnostics]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements.txt pytest
+      - name: Run original invariant with drain diagnostics
+        run: |
+          python -m pytest -q tests/test_worker_loop.py --basetemp="$RUNNER_TEMP/pv22-worker"
+      - name: Verify educational evidence separation
+        run: |
+          python -m pytest -q tests/test_neuron_education_applications.py tests/test_neural_learning_loop_closure.py tests/test_neuron_functional_evidence.py --basetemp="$RUNNER_TEMP/pv22-education"
+      - name: Collect bounded diagnostics even when the invariant fails
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,os,sqlite3
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"pv22-worker"
+          observations=[]
+          for summary in root.glob("**/summary.json"):
+              try:
+                  value=json.loads(summary.read_text())
+              except (OSError,ValueError):
+                  continue
+              if isinstance(value,dict) and "last_drain" in value:
+                  observations.append({"last_drain":value["last_drain"],"tasks_completed":value.get("tasks_completed"),"tasks_blocked":value.get("tasks_blocked"),"iterations":value.get("iterations")})
+          queues=[]
+          partial_databases=[]
+          for db in root.glob("**/triade.db"):
+              with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
+                  exists=conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='autonomous_tasks'").fetchone()
+                  if exists is None:
+                      partial_databases.append({"database":str(db.relative_to(root)),"status":"table_not_present"})
+                      continue
+                  queues.append(conn.execute("SELECT task_type,status,COUNT(*) FROM autonomous_tasks GROUP BY task_type,status ORDER BY task_type,status").fetchall())
+          report={"observations":observations,"queue_counts":queues,"partial_databases":partial_databases}
+          if not queues:
+              raise RuntimeError("no autonomous task database observed")
+          Path("pv22-worker-diagnostics.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pv22-worker-diagnostics-${{ matrix.python }}
+          path: pv22-worker-diagnostics.json

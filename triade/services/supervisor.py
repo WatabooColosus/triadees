@@ -23,6 +23,7 @@ from triade.models.hardware_profile import HardwareProfiler
 from triade.models.model_router import ModelRouter
 from triade.models.ollama_client import OllamaClient
 from triade.os import get_triadeos
+from triade.runtime.process_lock import inspect_worker_presence
 from triade.workers.background_service import WorkerBackgroundService
 from triade.workers.mission_planner import MissionPlanner
 from triade.workers.state_store import WorkerStateStore
@@ -225,11 +226,11 @@ class InternalRuntimeSupervisor:
             # Coordination: skip missions/learning if Worker is already handling them.
             worker_lock = self.runs_dir / ".triade_workers.lock"
             worker_active = worker_lock.exists()
-            if worker_active:
-                results["coordination"] = {
-                    "worker_active": True,
-                    "skipped": ["missions", "learning"],
-                }
+            results["coordination"] = {
+                "worker_active": worker_active,
+                "skipped": ["missions", "learning"] if worker_active else [],
+                "worker_presence": inspect_worker_presence(worker_lock, self.db_path),
+            }
             if AUTONOMY_RANK[current_mode] >= AUTONOMY_RANK["learn_candidates"]:
                 if worker_active:
                     results["services"]["mission_service"] = {
@@ -576,6 +577,9 @@ class InternalRuntimeSupervisor:
             AttributeError,
         ) as exc:
             ollama_health = {"ok": False, "error": str(exc)}
+        residency: dict[str, Any] = {"status": "unavailable"}
+        if ollama_health.get("ok"):
+            residency = OllamaClient().residency_snapshot()
         hardware = HardwareProfiler().detect()
         router = ModelRouter(
             available_models=ollama_health.get("models", [])
@@ -615,6 +619,7 @@ class InternalRuntimeSupervisor:
             "model_router": {
                 "hardware": hardware.to_dict(),
                 "ollama": ollama_health,
+                "residency": residency,
                 "recommendations": model_decisions,
             },
             "errors": {

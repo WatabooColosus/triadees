@@ -360,6 +360,37 @@ class MissionPlanner:
     def _plan_research_curriculum(self) -> list[PlannedTask]:
         try:
             with closing(self._connect()) as conn, conn:
+                if os.getenv("TRIADE_TEMPORAL_RESEARCH_PRIORITY") == "1":
+                    from triade.qualia.research_needs import next_refresh_need
+
+                    need = next_refresh_need(conn)
+                    if need is not None:
+                        if os.getenv("TRIADE_DIRECTED_CURIOSITY") == "1":
+                            from triade.hypothalamus.directed_curiosity import (
+                                assess_curiosity,
+                            )
+                            from triade.runtime.rest_observation import read_worker_rest
+
+                            curiosity = assess_curiosity(
+                                need, read_worker_rest(self.db_path)
+                            )
+                            if curiosity["state"] == "deferred_pressure":
+                                return []
+                        return [
+                            PlannedTask(
+                                task_type="research_curriculum",
+                                priority=45,
+                                reason="Revisión temporal de material educativo",
+                                source="qualia_temporal_need",
+                                planner_score=0.65,
+                                related_neuron_id=need["related_neuron_id"],
+                                payload={
+                                    "curriculum": True,
+                                    "related_neuron_id": need["related_neuron_id"],
+                                    "refresh_session_id": need["session_id"],
+                                },
+                            )
+                        ]
                 row = conn.execute(
                     "SELECT COUNT(*) AS cnt FROM neurons WHERE status IN ('experimental','candidate','candidate_reviewable')"
                 ).fetchone()
@@ -1404,7 +1435,50 @@ class MissionPlanner:
             # obligatoria y plan_cycle mantiene su límite global de 15 tareas.
             missions = store.list_missions(status="experimental", limit=200)
             missions.extend(store.list_missions(status="stable", limit=200))
+            governed = os.getenv("TRIADE_NEURAL_MISSION_BUDGET", "0") == "1"
+            usage: dict[int, tuple[int, int, str]] = {}
+            selected_neurons: set[int] = set()
+            if governed:
+                with closing(self._connect()) as conn, conn:
+                    rows = conn.execute(
+                        """SELECT neuron_id, COUNT(*) AS cycles,
+                        COALESCE(SUM(duration_ms), 0) AS elapsed_ms,
+                        MAX(created_at) AS latest
+                        FROM neuron_work_cycles
+                        WHERE neuron_id IS NOT NULL
+                        AND datetime(created_at) >= datetime('now', '-1 day')
+                        GROUP BY neuron_id"""
+                    ).fetchall()
+                usage = {
+                    int(row["neuron_id"]): (
+                        int(row["cycles"]),
+                        int(row["elapsed_ms"]),
+                        str(row["latest"]),
+                    )
+                    for row in rows
+                }
+                # Least-served neurons first; mission id breaks ties deterministically.
+                missions.sort(
+                    key=lambda m: (
+                        usage.get(m.neuron_id or 0, (0, 0, "")),
+                        m.id or 0,
+                    )
+                )
             for m in missions:
+                if governed and m.neuron_id is not None:
+                    cycles, elapsed_ms, _ = usage.get(m.neuron_id, (0, 0, ""))
+                    if (
+                        m.neuron_id in selected_neurons
+                        or cycles >= 12
+                        or elapsed_ms >= 120_000
+                    ):
+                        continue
+                if governed and (
+                    "worker" not in m.allowed_sources
+                    or "observe" not in m.allowed_actions
+                    or "diagnose" not in m.allowed_actions
+                ):
+                    continue
                 with closing(self._connect()) as conn, conn:
                     evidence = conn.execute(
                         """SELECT id,source,refs_json FROM neuron_evidence
@@ -1417,6 +1491,8 @@ class MissionPlanner:
                     ).fetchone()
                 if evidence is None:
                     continue
+                if governed and m.neuron_id is not None:
+                    selected_neurons.add(m.neuron_id)
                 tasks.append(
                     PlannedTask(
                         task_type="experimental_neuron_activity",
@@ -1433,6 +1509,11 @@ class MissionPlanner:
                             "allowed_actions": m.allowed_actions,
                             "evidence_refs": json.loads(evidence["refs_json"] or "[]"),
                             "evidence_origin": str(evidence["source"]),
+                            **(
+                                {"mission_budget_policy": "observed_24h_v1"}
+                                if governed
+                                else {}
+                            ),
                         },
                     )
                 )

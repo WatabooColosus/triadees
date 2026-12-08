@@ -311,7 +311,9 @@ class TriadeRunner:
             return {"hypothalamus": fallback_hypothalamus, "central": fallback_central}
         hardware = HardwareProfiler().detect()
         router = ModelRouter(
-            available_models=health.get("models", []), hardware=hardware
+            available_models=health.get("models", []),
+            hardware=hardware,
+            provider=self.model_provider,
         )
         hyp = router.route("hypothalamus")
         cen = router.route("central")
@@ -333,6 +335,7 @@ class TriadeRunner:
             self.model_provider,
             base_url=self.ollama_base_url if self.model_provider == "ollama" else None,
             timeout=self.ollama_timeout,
+            db_path=self.db_path,
         )
         embedding = SemanticEmbeddingEngine(
             store=store, client=client, use_local_fallback=True
@@ -631,7 +634,17 @@ class TriadeRunner:
         hypothalamus_model_result = dict(self.hypothalamus.last_model_result)
         hypothalamus_quality = score_hypothalamus(signals, hypothalamus_model_result)
         signal_id = self.bodega.store_signal(signals)
-        if semantic_recall_enabled and self.bodega.semantic_search_engine is None:
+        symbolic_route = self.central._cognitive_route(input_packet, signals)
+        skip_vector_reason = (
+            symbolic_route.reason
+            if semantic_recall_enabled and symbolic_route.mode == "symbolic"
+            else None
+        )
+        if (
+            semantic_recall_enabled
+            and skip_vector_reason is None
+            and self.bodega.semantic_search_engine is None
+        ):
             self.bodega.semantic_search_engine = self._get_semantic_search_engine()
         memory = self.bodega.recall(
             input_packet,
@@ -641,6 +654,7 @@ class TriadeRunner:
             semantic_min_similarity=semantic_min_similarity,
             semantic_domain=semantic_domain,
             semantic_allow_experimental=semantic_allow_experimental,
+            skip_vector_reason=skip_vector_reason,
         )
         if semantic_recall_enabled:
             memory = self._get_semantic_governance().govern_memory(

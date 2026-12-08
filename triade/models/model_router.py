@@ -54,6 +54,7 @@ class ModelRouter:
         ],
         "creator": ["qwen2.5:3b-instruct", "qwen3:4b", "llama3:latest"],
         "trainer": ["qwen2.5:3b-instruct", "qwen3:4b", "llama3:latest"],
+        "educator": ["qwen2.5:3b-instruct", "qwen3:4b", "llama3:latest"],
         "coder": ["qwen2.5-coder:3b", "qwen2.5-coder:1.5b-base", "qwen2.5:3b-instruct"],
         "embedding": ["nomic-embed-text:latest", "qwen3-embedding:0.6b"],
         "fast": ["qwen2.5:1.5b", "qwen3:1.7b", "qwen2.5:3b-instruct", "qwen3:4b"],
@@ -112,6 +113,9 @@ class ModelRouter:
         prefer_depth: bool = False,
     ) -> ModelRouteDecision:
         normalized_role = self._normalize_role(role, intent, prefer_speed, prefer_depth)
+        shared = self._shared_cognitive_route(normalized_role)
+        if shared is not None:
+            return shared
         measured = self._measured_route(normalized_role)
         if measured is not None:
             return measured
@@ -176,6 +180,70 @@ class ModelRouter:
             rejected_by_hardware=rejected,
         )
 
+    def _shared_cognitive_route(self, role: str) -> ModelRouteDecision | None:
+        """Explicit single-model profile for cognitive roles, not an admission grant."""
+        if (
+            role
+            not in {
+                "central",
+                "hypothalamus",
+                "creator",
+                "trainer",
+                "educator",
+                "planner",
+                "critic",
+                "evaluator",
+                "summarizer",
+                "fast",
+                "deep",
+            }
+            or self.provider != "ollama"
+        ):
+            return None
+        if os.getenv("TRIADE_SHARED_COGNITIVE_MODEL", "0").strip().lower() not in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }:
+            return None
+        preferred = os.getenv("TRIADE_LOW_RESOURCE_MODEL", "qwen2.5:1.5b").strip()
+        candidates = list(
+            dict.fromkeys([preferred, "qwen2.5:1.5b", "qwen3:1.7b", "llama3.2:1b"])
+        )
+        allowed = []
+        rejected = []
+        for model in candidates:
+            if not model or self._is_embedding_model(model) or "coder" in model.lower():
+                continue
+            required = self._estimate_ram(model)
+            if (
+                required <= 2.5
+                and self._model_fits(model)
+                and (
+                    self.hardware is None
+                    or self.hardware.ram_available_gb >= max(2.0, required)
+                )
+            ):
+                allowed.append(model)
+            else:
+                rejected.append(model)
+        selected = self._first_available(allowed)
+        return ModelRouteDecision(
+            role=role,
+            selected_model=selected or "unavailable:no-shared-cognitive-model",
+            provider=self.provider,
+            reason=(
+                "shared_cognitive_profile"
+                if selected
+                else "shared_cognitive_profile_no_compatible_installed_model"
+            ),
+            fallback_used=selected != preferred or selected is None,
+            candidates=allowed,
+            hardware_tier=self.hardware.tier if self.hardware else "unknown",
+            rejected_by_hardware=rejected,
+        )
+
     def _measured_route(self, role: str) -> ModelRouteDecision | None:
         configured = os.getenv(
             "TRIADE_MEASURED_ROUTING_PATH", "triade/models/active_routing.json"
@@ -220,6 +288,7 @@ class ModelRouter:
             "central",
             "creator",
             "trainer",
+            "educator",
             "coder",
             "embedding",
             "fast",
@@ -314,6 +383,7 @@ class ModelRouter:
             "central": "central",
             "creadora": "creator",
             "formadora": "trainer",
+            "educadora": "educator",
             "codigo": "coder",
             "código": "coder",
             "memoria": "embedding",

@@ -1,6 +1,6 @@
 """Optional real functional battery; independent of internal worker scores.
 
-Run only in private Colab. Phase 'pre' must truly happen BEFORE a new lesson.
+Run locally against the selected Bodega. Phase 'pre' must happen BEFORE a new lesson.
 A 'post' battery uses a session ID and refuses runs predating the lesson.
 This runner neither changes stable memory nor certifies causal improvement.
 """
@@ -20,6 +20,9 @@ def main(argv=None):
     p.add_argument("--session", default=None)
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument(
+        "--design", action="store_true", help="Emit read-only examination design"
+    )
     a = p.parse_args(argv)
     if not 1 <= a.limit <= 5:
         p.error("--limit debe estar entre 1 y 5")
@@ -52,6 +55,11 @@ def main(argv=None):
             ).fetchone()
             if ses is None or int(ses[0]) != a.neuron:
                 p.error("Sesión no pertenece a la neurona")
+    if a.design:
+        from triade.neurons.functional_experiment import examination_design
+
+        print(json.dumps(examination_design(dom), ensure_ascii=False, indent=2))
+        return 0
     chosen = [c for c in CASES if c.domain == dom][: a.limit]
     print(
         "TRÍADE Ω R6.3",

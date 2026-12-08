@@ -101,6 +101,7 @@ from triade.observability.audit_history import build_audit_history
 from triade.qualia.bus import QualiaBus
 from triade.qualia.contracts import NeuronExperience
 from triade.qualia.store import QualiaStore
+from triade.runtime.inference_authority import foreground_inference
 from triade.services.event_bus import list_recent_events
 from triade.workers.background_service import WorkerBackgroundService
 from triade.workers.neuron_mission_backfill import (
@@ -3272,17 +3273,18 @@ def _run_triade(
             central_model=clean_model(request.central_model),
             auto_select_models=request.auto_select_models,
         )
-        result = runner.run(
-            request.text,
-            source=request.source,
-            context=ctx,
-            semantic_recall_enabled=request.semantic_recall_enabled,
-            semantic_model=clean_model(request.semantic_model),
-            semantic_limit=request.semantic_limit,
-            semantic_min_similarity=request.semantic_min_similarity,
-            semantic_domain=request.semantic_domain,
-            semantic_allow_experimental=request.semantic_allow_experimental,
-        )
+        with foreground_inference():
+            result = runner.run(
+                request.text,
+                source=request.source,
+                context=ctx,
+                semantic_recall_enabled=request.semantic_recall_enabled,
+                semantic_model=clean_model(request.semantic_model),
+                semantic_limit=request.semantic_limit,
+                semantic_min_similarity=request.semantic_min_similarity,
+                semantic_domain=request.semantic_domain,
+                semantic_allow_experimental=request.semantic_allow_experimental,
+            )
         result = safety_gate(result)
         output_gate = result.get("output_gate") or {}
         expression_meta = output_gate.get("expression_cortex") or {}

@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -40,7 +41,11 @@ from triade.memory.semantic_store import SemanticMemoryStore
 from triade.qualia.bus import QualiaBus
 from triade.qualia.contracts import NeuronExperience
 from triade.runtime.atomic_completion import AtomicCompletionCoordinator
-from triade.runtime.backpressure import QueueDrainBudget, RuntimeBackpressure
+from triade.runtime.backpressure import (
+    AdaptiveRest,
+    QueueDrainBudget,
+    RuntimeBackpressure,
+)
 from triade.runtime.cancellation import CancellationToken
 from triade.runtime.effect_receipt import EffectReceipt
 from triade.runtime.event_scheduler import EventDrivenScheduler
@@ -274,7 +279,9 @@ class WorkerLoop:
         self.adaptive_scheduler = AdaptiveScheduler(db_path=self.db_path)
         self.resource_ledger = ResourceLedger(db_path=self.db_path)
         self.backpressure = RuntimeBackpressure(
-            self.resource_ledger, disk_path=self.runs_dir
+            self.resource_ledger,
+            disk_path=self.runs_dir,
+            use_shared_physical_probe=True,
         )
         self.autonomous_tasks = AutonomousTaskStore(db_path=self.db_path)
         self.task_executor = GovernedTaskExecutor(
@@ -493,6 +500,9 @@ class WorkerLoop:
 
             def drain_queue() -> int:
                 drained = 0
+                self.backpressure.last_snapshot = None
+                resource_deferrals = 0
+                saturation_waits = 0
                 budget = QueueDrainBudget(
                     max_tasks=config.max_tasks_per_drain,
                     max_seconds=config.max_seconds_per_drain,
@@ -525,6 +535,7 @@ class WorkerLoop:
                         pool_wait = pool
                         if pool_wait is None:
                             break
+                        saturation_waits += 1
                         pool_wait.wait_for_slot(0.25)
                         if self._reap_finished(pool_wait, summary) == 0:
                             break
@@ -537,6 +548,7 @@ class WorkerLoop:
                         not in self.READ_ONLY_TASKS_WITHOUT_BLOOD,
                     ):
                         # No llegó a ejecutarse: el intento no se cuenta.
+                        resource_deferrals += 1
                         self.autonomous_tasks.defer_unstarted(
                             str(leased["task_id"]),
                             run_ref,
@@ -589,13 +601,67 @@ class WorkerLoop:
                             payload={"autonomous_task_id": governed.get("task_id")},
                         )
                         continue
+                    # A legacy task must pass the same resource gate as v2.
+                    if not self.backpressure.allows(
+                        task.task_type,
+                        effectful=task.task_type
+                        not in self.READ_ONLY_TASKS_WITHOUT_BLOOD,
+                    ):
+                        resource_deferrals += 1
+                        self.autonomous_tasks.defer_unstarted(
+                            str(leased["task_id"]),
+                            run_ref,
+                            int(leased["lease_generation"]),
+                            "resource_backpressure",
+                        )
+                        continue
                     self._dispatch_autonomous_task(
                         leased, run_ref, artifact_dir, config, summary, pool, deadline
                     )
                 self._reap_finished(pool, summary)
+                summary["last_drain"] = {
+                    "claimed": drained,
+                    "elapsed_seconds": round(time.monotonic() - budget.started, 4),
+                    "max_seconds": budget.max_seconds,
+                    "max_tasks": budget.max_tasks,
+                    "time_budget_reached": time.monotonic() >= deadline,
+                    "task_budget_reached": budget.total >= budget.max_tasks,
+                    "resource_deferrals": resource_deferrals,
+                    "saturation_waits": saturation_waits,
+                    "physical_pressure": (
+                        asdict(self.backpressure.last_snapshot)
+                        if self.backpressure.last_snapshot is not None
+                        else None
+                    ),
+                }
                 return drained
 
+            dispatch_interval = max(0.001, float(config.sleep_seconds))
+            rest = AdaptiveRest(dispatch_interval)
+            adaptive_rest_enabled = config.daemon and not config.once
+
+            def update_rest() -> None:
+                if not adaptive_rest_enabled:
+                    return
+                pressure = (
+                    self.backpressure.last_snapshot or self.backpressure.snapshot()
+                )
+                now = time.monotonic()
+                rest.observe(pressure, now)
+                report = {
+                    **rest.report(now),
+                    "observed_at_epoch": time.time(),
+                    "pressure_reasons": list(pressure.reasons),
+                }
+                summary["adaptive_rest"] = report
+                self.store.set_state("worker_rest", {"run_ref": run_ref, **report})
+                dispatch_job.interval_seconds = rest.interval_seconds
+
             def dispatch_cycle() -> dict[str, Any]:
+                remaining = rest.remaining(time.monotonic())
+                if adaptive_rest_enabled and remaining > 0:
+                    dispatch_job.interval_seconds = remaining
+                    return {"scheduled": 0, "drained": 0, "resting": True}
                 summary["iterations"] += 1
                 publish_event(
                     "worker_phase_started",
@@ -606,6 +672,7 @@ class WorkerLoop:
                 )
                 scheduled = self.scheduler.schedule_cycle(run_ref, config)
                 drained = drain_queue()
+                update_rest()
                 if pool is not None:
                     # Snapshot vivo, no solo al cerrar: si únicamente se
                     # registrara en el shutdown, el observador siempre vería
@@ -636,7 +703,6 @@ class WorkerLoop:
                 )
                 return {"scheduled": len(scheduled), "drained": drained}
 
-            dispatch_interval = max(0.001, float(config.sleep_seconds))
             live_scheduler.add_job(
                 "heartbeat",
                 self.live_heartbeat.pulse,
@@ -645,7 +711,7 @@ class WorkerLoop:
                 jitter_seconds=0.1,
                 run_immediately=True,
             )
-            live_scheduler.add_job(
+            dispatch_job = live_scheduler.add_job(
                 "dispatch",
                 dispatch_cycle,
                 interval_seconds=dispatch_interval,
@@ -671,8 +737,11 @@ class WorkerLoop:
                     wake_reason = live_scheduler.wait(
                         maximum_seconds=5.0 if idle else 0.5
                     )
-                    if wake_reason == "event":
+                    if wake_reason == "event" and (
+                        not adaptive_rest_enabled or rest.state == "normal"
+                    ):
                         drain_queue()
+                        update_rest()
                     elif not idle:
                         self._reap_finished(pool, summary)
             # Parada ordenada. Reportar las tareas vivas NO basta: mientras una
@@ -1850,6 +1919,17 @@ class WorkerLoop:
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             requested_neuron = task.payload.get("related_neuron_id")
+            refresh_session = task.payload.get("refresh_session_id")
+            if refresh_session:
+                from triade.qualia.research_needs import next_refresh_need
+
+                current_need = next_refresh_need(conn)
+                if (
+                    current_need is None
+                    or current_need["session_id"] != refresh_session
+                    or current_need["related_neuron_id"] != requested_neuron
+                ):
+                    return {"status": "no_evidence", "reason": "refresh_need_changed"}
             row = conn.execute(
                 """SELECT n.id, n.name, n.domain, COUNT(na.id) AS evidence_count,
                           COALESCE((SELECT COUNT(*) FROM neuron_education_sessions es
@@ -1866,6 +1946,8 @@ class WorkerLoop:
             ).fetchone()
         if row is None:
             return {"status": "no_evidence", "reason": "no_neuronal_gap"}
+        if refresh_session and int(row["id"]) != requested_neuron:
+            return {"status": "no_evidence", "reason": "refresh_target_changed"}
         domain_value = str(row["domain"] or "general")
         from triade.neurons.curriculum import domain_query
         from triade.research.governed import (
@@ -1936,6 +2018,8 @@ class WorkerLoop:
                 priority=90,
                 run_ref=run_ref,
             )
+        if refresh_session:
+            result["refresh_session_id"] = refresh_session
         result["curriculum_gap"] = dict(row)
         result["prior_failed_attempts"] = fallos_previos
         result["query_narrowed_after_failures"] = (

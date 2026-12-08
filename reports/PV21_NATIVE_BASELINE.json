@@ -1,0 +1,111 @@
+{
+  "source_commit": "a90d4f91868aa0d8a9ec0779a772274530e4b50f",
+  "workflow_run_id": 47979311899,
+  "job_id": 147187584605,
+  "measurement": {
+    "expected_cases": 9,
+    "personal_memory_used": false,
+    "production_learning": false,
+    "report": {
+      "accuracy_all_cases": 0.2222222222222222,
+      "cases": [
+        {
+          "answer_digest": "9d2ed74ffd8c27d9b2a8f14a72508b37a0a84928460afc1135ae1f86f7e598d6",
+          "case_id": "vis2",
+          "domain": "visual_text",
+          "question_sha256": "cf91556c429417611cf5ec37900d33187171a9b7babe0b1beef987311b9782f4",
+          "rubric": "exact_normalized_answer",
+          "score": 0,
+          "status": "fail"
+        },
+        {
+          "answer_digest": "4e38fa3b89ac2ba7fda8b5550e5f24a321d1f560bdea2c76cc7d382a3f529970",
+          "case_id": "vis4",
+          "domain": "visual_text",
+          "question_sha256": "696a6c06e56c63be8541d25bf7b681f04049f14b3d4f2026bd7c16454eee0a1b",
+          "rubric": "exact_normalized_answer",
+          "score": 0,
+          "status": "fail"
+        },
+        {
+          "answer_digest": "f4dc1c96a30fbdeb2a15cb6d4229469fff36c0266dc0c346599093c24d4c0a01",
+          "case_id": "vis5",
+          "domain": "visual_text",
+          "question_sha256": "28575cfd17dca5e23d4565ec5b7c145db506f54289fa8928aab24ce7c898be63",
+          "rubric": "exact_normalized_answer",
+          "score": 0,
+          "status": "fail"
+        },
+        {
+          "answer_digest": "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
+          "case_id": "py2",
+          "domain": "python_text",
+          "question_sha256": "4767cd5e1a15a6ab46b9fc2e799de72c6d9bdbb456be141e67ecca52d83029b5",
+          "rubric": "exact_normalized_answer",
+          "score": 0,
+          "status": "fail"
+        },
+        {
+          "answer_digest": "62d9e539628b195b8df54c6b8fb6242fb0ba8da6aa793f7a482bdf723dd3edb5",
+          "case_id": "py4",
+          "domain": "python_text",
+          "question_sha256": "e3fc896223261751155c4270d4ac67c23823898b889286945b1015e49a09125c",
+          "rubric": "exact_normalized_answer",
+          "score": 0,
+          "status": "fail"
+        },
+        {
+          "answer_digest": "ccdb78c9dc55990f24997edafda94ee6e104f43a8a4a4f4378eabe3fce1b5531",
+          "case_id": "py5",
+          "domain": "python_text",
+          "question_sha256": "b149e7deff035a503ec65cd20037606b97fc6c19d3cbc070724840a707dee0f0",
+          "rubric": "exact_normalized_answer",
+          "score": 0,
+          "status": "fail"
+        },
+        {
+          "answer_digest": "30917edb90a5f37ecf8aaa234bfb4c35c9446bb92985dc5e3b0d59ec2eee4bd5",
+          "case_id": "adb2",
+          "domain": "android_cli_text",
+          "question_sha256": "f60611e4a135b6d2217be05c52efb8a1e44716424915dc0aac1ec9774b150e48",
+          "rubric": "exact_normalized_answer",
+          "score": 1,
+          "status": "pass"
+        },
+        {
+          "answer_digest": "f2278a47a98698981ac5fb60e1964648ac2ff064e64389b0888c18fe22e37b6f",
+          "case_id": "adb4",
+          "domain": "android_cli_text",
+          "question_sha256": "d23c26b80371bb8e21e93a0a2125dad220aa211037cf00bcebf3ee5a28362255",
+          "rubric": "exact_normalized_answer",
+          "score": 0,
+          "status": "fail"
+        },
+        {
+          "answer_digest": "8fe921ae836ef539fc8393a2e3e3f15bd18d4acfe6a3064e6e3cb1f2fff37948",
+          "case_id": "adb5",
+          "domain": "android_cli_text",
+          "question_sha256": "ba886a4c3b1fb2c1fc89b690ceecb3ca8164a105b7802c5b86dcfab67d1cb694",
+          "rubric": "exact_normalized_answer",
+          "score": 1,
+          "status": "pass"
+        }
+      ],
+      "counts": {
+        "fail": 7,
+        "pass": 2,
+        "unavailable": 0
+      },
+      "coverage": 1,
+      "general_knowledge_certified": false,
+      "hardware_execution_attested": false,
+      "learning_certified": false,
+      "promotion_authorized": false,
+      "scope": "fixed_text_functional_cases_only",
+      "sha256": "30190c33714895ed6e6a77f9be3dc231f7aa192603e8c8fceef55667f5f682a3",
+      "version": "pv21-knowledge-probe-v1"
+    },
+    "scope": "isolated_rules_only_mobile_cycle",
+    "transport_calls": 9
+  }
+}

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 import psutil
+
+from triade.db import sqlite3
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,3 +187,41 @@ class RuntimeProcessLock:
             return False
         except PermissionError:
             return True
+
+
+def inspect_worker_presence(
+    lock_file: str | Path, db_path: str | Path
+) -> dict[str, object]:
+    """Observe worker presence without recovery, writes or admission decisions."""
+    path = Path(lock_file)
+    inspection = RuntimeProcessLock.inspect(path)
+    # A missing or unreadable process identity is not itself permission to run.
+    result: dict[str, object] = {
+        "lock_status": inspection.status,
+        "reason": inspection.reason,
+        "pid": inspection.pid,
+        "run_ref": inspection.run_ref,
+        "live_leases": None,
+        "classification": "unknown",
+    }
+    try:
+        uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.2)) as conn:
+            now = datetime.now(UTC).isoformat()
+            row = conn.execute(
+                """SELECT COUNT(*) FROM autonomous_tasks
+                WHERE status IN ('leased','running')
+                  AND (lease_expires_at IS NULL OR lease_expires_at > ?)""",
+                (now,),
+            ).fetchone()
+            result["live_leases"] = int(row[0])
+    except (OSError, sqlite3.Error):
+        return result
+    if inspection.status == "live" or result["live_leases"]:
+        result["classification"] = "authority_present"
+    elif inspection.status == "stale" and inspection.reason in {
+        "process_missing",
+        "process_identity_mismatch",
+    }:
+        result["classification"] = "orphan_candidate"
+    return result

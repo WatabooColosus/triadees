@@ -7,12 +7,14 @@ import os
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from triade.models.model_router import ModelRouter
+from triade.runtime.inference_authority import inference_turn
 
 
 @dataclass(slots=True)
@@ -100,6 +102,28 @@ class OllamaClient:
         ruta = db_path or os.getenv("TRIADE_DB_PATH") or "triade/memory/triade.db"
         self.db_path = Path(ruta)
 
+    def _adaptive_residency_reason(self) -> str | None:
+        """Observe local rest; never issue a separate model unload request."""
+        if os.getenv("TRIADE_ADAPTIVE_MODEL_RESIDENCY", "0").strip().lower() not in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }:
+            return None
+        from urllib.parse import urlsplit
+
+        from triade.runtime.rest_observation import read_worker_rest
+
+        if urlsplit(self.base_url).hostname not in {"127.0.0.1", "::1", "localhost"}:
+            return None
+        sample = read_worker_rest(self.db_path)
+        if sample.get("status") in {"observed", "review_due"} and sample.get(
+            "state"
+        ) in {"critical", "degraded", "observe_only", "recovering"}:
+            return "metabolic_rest"
+        return None
+
     def _observe(self, payload: dict[str, Any]) -> None:
         """Notifica metadatos seguros; observar nunca puede romper la inferencia."""
         if self.event_callback is None:
@@ -108,6 +132,75 @@ class OllamaClient:
             self.event_callback(payload)
         except Exception:  # noqa: BLE001  # callback de observabilidad aislado
             return
+
+    def residency_snapshot(self) -> dict[str, Any]:
+        """Read provider residency without loading or unloading any model."""
+        from urllib.parse import urlsplit
+
+        unknown: dict[str, Any] = {
+            "status": "unavailable",
+            "loaded_models": None,
+            "loaded_count": None,
+            "reported_size_bytes": None,
+            "reported_vram_bytes": None,
+            "active_inference_verified": False,
+            "ram_released_verified": False,
+        }
+        try:
+            if urlsplit(self.base_url).hostname not in {
+                "127.0.0.1",
+                "::1",
+                "localhost",
+            }:
+                return {**unknown, "status": "unsupported_remote"}
+            request = urllib.request.Request(f"{self.base_url}/api/ps", method="GET")
+            with urllib.request.urlopen(request, timeout=2) as response:
+                parsed = json.loads(response.read().decode("utf-8"))
+            rows = parsed.get("models")
+            if not isinstance(rows, list) or len(rows) > 128:
+                return unknown
+            models: list[dict[str, Any]] = []
+            for row in rows:
+                name = row.get("name") or row.get("model")
+                size = row.get("size")
+                vram = row.get("size_vram")
+                if (
+                    not isinstance(name, str)
+                    or not name.strip()
+                    or type(size) is not int
+                    or type(vram) is not int
+                    or not 0 <= vram <= size
+                ):
+                    return unknown
+                models.append(
+                    {
+                        "name": name,
+                        "reported_size_bytes": size,
+                        "reported_vram_bytes": vram,
+                        "expires_at": row.get("expires_at"),
+                    }
+                )
+            return {
+                **unknown,
+                "status": "observed",
+                "observed_at_epoch": time.time(),
+                "loaded_models": models,
+                "loaded_count": len(models),
+                "reported_size_bytes": sum(
+                    model["reported_size_bytes"] for model in models
+                ),
+                "reported_vram_bytes": sum(
+                    model["reported_vram_bytes"] for model in models
+                ),
+            }
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            ImportError,
+        ):
+            return unknown
 
     def _device_report(self, model: str) -> dict[str, Any]:
         """Lee /api/ps después de trabajo real; no carga ni mantiene modelos."""
@@ -136,7 +229,47 @@ class OllamaClient:
             pass
         return {"device_reported": "unknown", "size_vram": None}
 
+    @contextmanager
+    def _inference_turn(self) -> Iterator[bool]:
+        from urllib.parse import urlsplit
+
+        if os.getenv("TRIADE_SERIAL_INFERENCE", "0").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        } and urlsplit(self.base_url).hostname in {"127.0.0.1", "::1", "localhost"}:
+            with inference_turn(self.db_path) as acquired:
+                yield acquired
+        else:
+            yield True
+
     def generate(
+        self,
+        model: str,
+        prompt: str,
+        system: str | None = None,
+        options: dict[str, Any] | None = None,
+        *,
+        use_active_peft: bool = False,
+        response_format: str | dict[str, Any] | None = None,
+    ) -> ModelResult:
+        """Request a cooperative inference turn before generating."""
+        with self._inference_turn() as acquired:
+            if not acquired:
+                return ModelResult(
+                    ok=False, text="", model=model, error="inference_turn_unavailable"
+                )
+            return self._generate_admitted(
+                model,
+                prompt,
+                system=system,
+                options=options,
+                use_active_peft=use_active_peft,
+                response_format=response_format,
+            )
+
+    def _generate_admitted(
         self,
         model: str,
         prompt: str,
@@ -182,6 +315,13 @@ class OllamaClient:
             payload["options"] = low_resource_options
         elif options:
             payload["options"] = dict(options)
+        residency_reason = (
+            "low_resource_profile"
+            if "keep_alive" in payload
+            else self._adaptive_residency_reason()
+        )
+        if residency_reason is not None:
+            payload["keep_alive"] = 0
         if system:
             payload["system"] = system
         if response_format is not None:
@@ -221,6 +361,8 @@ class OllamaClient:
                         "prompt_eval_count": result.prompt_eval_count,
                         "eval_count": result.eval_count,
                         "ok": True,
+                        "residency_policy": residency_reason or "provider_default",
+                        "keep_alive_requested": payload.get("keep_alive"),
                         **self._device_report(result.model),
                     }
                 )
@@ -373,6 +515,21 @@ class OllamaClient:
         truncate: bool = True,
         dimensions: int | None = None,
     ) -> EmbeddingResult:
+        """Request the same cooperative turn as generative inference."""
+        with self._inference_turn() as acquired:
+            if not acquired:
+                return EmbeddingResult(
+                    ok=False, model=model, error="inference_turn_unavailable"
+                )
+            return self._embed_admitted(model, input_text, truncate, dimensions)
+
+    def _embed_admitted(
+        self,
+        model: str,
+        input_text: str | list[str],
+        truncate: bool = True,
+        dimensions: int | None = None,
+    ) -> EmbeddingResult:
         """Genera embeddings mediante el endpoint local POST /api/embed."""
         if not model.strip():
             return EmbeddingResult(
@@ -408,6 +565,13 @@ class OllamaClient:
             "yes",
             "on",
         }:
+            payload["keep_alive"] = 0
+        residency_reason = (
+            "low_resource_profile"
+            if "keep_alive" in payload
+            else self._adaptive_residency_reason()
+        )
+        if residency_reason is not None:
             payload["keep_alive"] = 0
         if dimensions is not None:
             payload["dimensions"] = dimensions
@@ -456,6 +620,8 @@ class OllamaClient:
                         "embedding_count": len(result.embeddings),
                         "dimensions": result.dimensions,
                         "ok": True,
+                        "residency_policy": residency_reason or "provider_default",
+                        "keep_alive_requested": payload.get("keep_alive"),
                         **self._device_report(result.model),
                     }
                 )

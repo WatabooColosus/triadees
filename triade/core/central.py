@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from triade.core.cognitive_route import CognitiveRoute, select_cognitive_route
 from triade.core.contracts import utc_now
 from triade.db import sqlite3
 from triade.models.model_provider import ModelProvider
@@ -618,6 +620,17 @@ class Central:
             "not_ready": readiness.get("not_ready", [])[:3],
         }
 
+    def _cognitive_route(self, input_packet: Any, signals: Any) -> CognitiveRoute:
+        if os.getenv("TRIADE_SYMBOLIC_ONTOLOGY_ROUTE", "0") != "1":
+            return CognitiveRoute("generative", "disabled")
+        context = getattr(input_packet, "context", None)
+        return select_cognitive_route(
+            input_packet.user_input,
+            risk=getattr(signals, "risk", "unknown"),
+            structured=isinstance(context, dict)
+            and context.get("declared_output_schema") is not None,
+        )
+
     def _chain_of_thought(
         self,
         input_packet: Any,
@@ -625,6 +638,13 @@ class Central:
         memory: Any,
         crystal: Any,
     ) -> list[str]:
+        route = self._cognitive_route(input_packet, signals)
+        if route.mode == "symbolic":
+            if route.reason == "architecture_contract":
+                return ["Consultar el contrato de arquitectura de solo lectura."]
+            if route.reason in {"propositional_logic", "logic_error"}:
+                return ["Comprobar fórmula lógica mediante reglas acotadas."]
+            return ["Resolver cálculo exacto mediante reglas acotadas."]
         if self.model_client is None:
             return self._chain_of_thought_rules(input_packet, signals, memory, crystal)
         try:
@@ -860,6 +880,18 @@ class Central:
                 status="ok",
                 model_provider="policy",
                 model_name="capability-truth",
+                model_ok=True,
+            )
+        route = self._cognitive_route(input_packet, signals)
+        if route.mode == "symbolic":
+            return OutputPacket(
+                run_id=input_packet.run_id,
+                response=route.response,
+                actions_taken=[f"symbolic_{route.reason}"],
+                memory_diff={"pending_persistence": True},
+                status="ok",
+                model_provider="policy",
+                model_name=route.reason.replace("_", "-"),
                 model_ok=True,
             )
         if self.model_client is None:

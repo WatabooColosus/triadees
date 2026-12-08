@@ -30,6 +30,8 @@ from triade.memory.auto_identity_store import AutoIdentityStore
 from triade.memory.hypothalamus_store import HypothalamusStateStore, fatigue_decay
 from triade.memory.trust_store import TrustLevelStore
 from triade.observability.cycle_trace import CognitiveCycleTrace
+from triade.runtime.process_lock import inspect_worker_presence
+from triade.runtime.rest_observation import read_worker_rest
 
 from .error_bus import record_internal_error
 from .runner import TriadeRunner
@@ -92,6 +94,7 @@ class LifePulseEngine:
     )
     _continuous_cycle_count: int = 0
     _last_continuous_error: str | None = None
+    _worker_presence: dict[str, object] = field(default_factory=dict, init=False)
     _last_continuous_at: float | None = None
     _continuous_elapsed_ms: list[int] = field(default_factory=list, init=False)
     _continuous_cycle_timestamps: list[float] = field(default_factory=list, init=False)
@@ -384,6 +387,7 @@ class LifePulseEngine:
             last_tick_at = self._last_tick_at
             list(self._continuous_elapsed_ms)
             cycle_count = self._continuous_cycle_count
+            worker_presence = dict(self._worker_presence)
             cycle_timestamps = list(self._continuous_cycle_timestamps)
 
         cycles_per_minute = float(
@@ -405,6 +409,7 @@ class LifePulseEngine:
                 "enabled": self.continuous_run_enabled,
                 "running": continuous_running,
                 "cycles": cycle_count,
+                "worker_presence": worker_presence,
                 "last_cycle_at": self._last_continuous_at,
                 "last_error": self._last_continuous_error,
                 "interval_seconds": self.continuous_interval_seconds,
@@ -420,6 +425,7 @@ class LifePulseEngine:
             "integrity": integrity,
             "reflection": reflection,
             "emotional_state": self._get_emotional_state(),
+            "worker_rest": read_worker_rest(self.db_path),
             "stream_of_consciousness": list(self._stream_of_consciousness),
             "auto_identity": self._get_auto_identity(),
             "trust_levels": self._get_trust_levels(),
@@ -599,6 +605,9 @@ class LifePulseEngine:
                 workers_runs_dir = Path(str(self.runs_dir)) / "background"
                 worker_lock = workers_runs_dir / ".triade_workers.lock"
                 worker_active = worker_lock.exists()
+                presence = inspect_worker_presence(worker_lock, self.db_path)
+                with self._lock:
+                    self._worker_presence = presence
 
                 # 1. Generar candidatos desde deuda del sistema (requiere form_candidates+)
                 if not worker_active and AUTONOMY_LEVELS.index(
@@ -990,6 +999,7 @@ class LifePulseEngine:
             counts = integrity.get("counts", {}) if isinstance(integrity, dict) else {}
             return {
                 "source": "continuous_pulse",
+                "worker_rest": read_worker_rest(self.db_path),
                 "mood": emotion.get("primary_emotion", "neutral"),
                 "fatigue": emotion.get("fatigue", 0.0),
                 "runs_completed": counts.get("runs", 0),
