@@ -150,8 +150,8 @@ class ConstitutionEnforcer:
         # Los tests que necesitan aislamiento pasan su ruta y siguen aislados.
         self._owns_connection = conn is None
         self._closed = False
-        self._conn = conn if conn is not None else sqlite3.connect(
-            db_path or DEFAULT_DB_PATH
+        self._conn = (
+            conn if conn is not None else sqlite3.connect(db_path or DEFAULT_DB_PATH)
         )
         try:
             self._conn.row_factory = sqlite3.Row
