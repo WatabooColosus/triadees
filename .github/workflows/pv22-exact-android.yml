@@ -1,7 +1,7 @@
 name: PV22 Central exact route Android laboratory
 on:
   push:
-    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation]
+    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation]
     # Every candidate commit needs its own exact-source Android evidence.
   workflow_dispatch:
 permissions:
@@ -247,6 +247,7 @@ jobs:
           timeout 180 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee instrumentation.txt
           grep -F 'PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false' instrumentation.txt
           grep -F 'PV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false' instrumentation.txt
+          grep -F 'PV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false' instrumentation.txt
           grep -F 'INSTRUMENTATION_CODE: -1' instrumentation.txt
           adb shell 'run-as co.wataboo.triade test ! -e files/models/qwen.gguf'
           adb shell 'run-as co.wataboo.triade test ! -e files/models/nomic-v2.gguf'
