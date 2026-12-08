@@ -148,9 +148,32 @@ class ConstitutionEnforcer:
         #
         # El repositorio ya tiene esta convención en 161 sitios; aquí faltaba.
         # Los tests que necesitan aislamiento pasan su ruta y siguen aislados.
-        self._conn = conn or sqlite3.connect(db_path or DEFAULT_DB_PATH)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.executescript(SCHEMA_SQL)
+        self._owns_connection = conn is None
+        self._closed = False
+        self._conn = conn if conn is not None else sqlite3.connect(
+            db_path or DEFAULT_DB_PATH
+        )
+        try:
+            self._conn.row_factory = sqlite3.Row
+            self._conn.executescript(SCHEMA_SQL)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        """Release an owned connection; borrowed connections remain caller-owned."""
+        if not self._closed:
+            self._closed = True
+            if self._owns_connection:
+                self._conn.close()
+
+    def __enter__(self):
+        if self._closed:
+            raise RuntimeError("constitution enforcer is closed")
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.close()
 
     def check_article(
         self,
