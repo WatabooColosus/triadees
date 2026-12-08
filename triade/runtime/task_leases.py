@@ -493,7 +493,13 @@ class AutonomousTaskStore:
             return str(row["task_id"])
 
     def mark_observed_live(
-        self, task_id: str, worker_id: str, lease_generation: int, reason: str
+        self,
+        task_id: str,
+        worker_id: str,
+        lease_generation: int,
+        reason: str,
+        *,
+        heartbeat_ram_mib: float | None = None,
     ) -> bool:
         """Record an observation only while the exact running lease is live."""
         with closing(self._connect()) as conn:
@@ -513,6 +519,10 @@ class AutonomousTaskStore:
                     VALUES(?,?,?,'running','observed',?,?)""",
                     (task_id, worker_id, lease_generation, reason, now),
                 )
+                if heartbeat_ram_mib is not None:
+                    from triade.runtime.live_heartbeat import LiveHeartbeat
+
+                    LiveHeartbeat.record_observation(conn, heartbeat_ram_mib)
             conn.commit()
         return changed == 1
 
