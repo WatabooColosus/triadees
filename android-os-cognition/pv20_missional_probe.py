@@ -115,3 +115,85 @@ def rehearse(con, owner, reading, *, registry_path=None):
         "reuse_review_count": len(formation["reuse_reviews"]),
         "deferred_count": len(formation["deferred"]),
     }
+
+
+def certify(cache):
+    """Exercise the installed Python package using isolated synthetic transport."""
+    import json
+    from contextlib import closing
+
+    from local_profiles import _connect, dispatch
+    from triade.models.android_native_provider import MODEL_SHA
+
+    question = "Analiza el cielo azul."
+    reading = {
+        "ramMiB": 3072,
+        "diskGiB": 10,
+        "thermal": 0,
+        "batteryPercent": 80,
+        "charging": False,
+        "cpuCount": 8,
+        "lowMemory": False,
+        "powerSave": False,
+    }
+
+    class EchoTransport:
+        def generate(self, system, prompt, limit):
+            return json.dumps(
+                {
+                    "status": "PASS",
+                    "model_sha256": MODEL_SHA,
+                    "cpu_threads": 2,
+                    "gpu_layers": 0,
+                    "context": 1024,
+                    "generated_tokens": 7,
+                    "prompt_tokens": 100,
+                    "response": question,
+                }
+            )
+
+    with TemporaryDirectory(prefix="pv20-android-", dir=cache) as root:
+
+        def op(token, name, **values):
+            return json.loads(
+                dispatch(root, token, name, json.dumps(values), EchoTransport())
+            )
+
+        token = op(
+            "", "localRegister", username="missionlab", password="test-only-pass"
+        )["token"]
+        for _ in range(3):
+            cid = op(token, "localNew")["id"]
+            result = op(token, "localSend", id=cid, text=question)
+            assert result["status"] == "blocked", result
+            assert result["last"]["reason"] == "response_echo", result
+        with closing(_connect(root)) as con:
+            owner = con.execute(
+                "SELECT id FROM accounts WHERE name='missionlab'"
+            ).fetchone()[0]
+            before = con.total_changes
+            denied = rehearse(con, owner, {**reading, "thermal": 3})
+            report = rehearse(con, owner, reading)
+            assert denied["status"] == "DEFERRED"
+            assert report["status"] == "PASS", report
+            assert report["counts"] == {"response_echo": 3}
+            assert len(report["results"]) == 1
+            assert report["results"][0]["candidate_recovered"]
+            assert report["results"][0]["history_window"] == 1
+            assert report["results"][0]["curriculum_status"] == "curriculum_proposal"
+            assert con.total_changes == before
+        op(token, "localDiagnostic", command="memory.clear")
+        with closing(_connect(root)) as con:
+            paused = rehearse(con, owner, reading)
+            assert paused["status"] == "DEFERRED"
+        return json.dumps(
+            {
+                "status": "PASS",
+                "fixture_transport": True,
+                "candidate_recovered": True,
+                "thermal_denied": True,
+                "privacy_denied": True,
+                "production_memory_written": report["production_memory_written"],
+                "learning_admitted": report["learning_admitted"],
+            }
+        )

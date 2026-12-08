@@ -7,7 +7,6 @@ from contextlib import closing
 
 from local_profiles import _connect, dispatch
 from pv20_missional_probe import rehearse
-
 from triade.models.android_native_provider import MODEL_SHA
 
 QUESTION = "Analiza el cielo azul."

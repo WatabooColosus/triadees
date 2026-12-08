@@ -292,6 +292,10 @@ public final class NomicInstrumentation extends Instrumentation {
     throw new IllegalStateException("Native teaching experiment incomplete: "+teaching.toString());
    result.putString("stream",result.getString("stream")+"NEURON_TEACHING_MEASURED native_calls=8 production=false decision="+teaching.getString("decision")+"\n");
    result.putString("stream",result.getString("stream")+"PV18_ADAPTIVE_NATIVE_SAMPLE_PASS replay=denied production=false\nPV18_ACCOUNT_DIAGNOSTICS_PASS formation=observed qualia=observed promotion=false\n");
+   JSONObject missionRehearsal=new JSONObject(Python.getInstance().getModule("pv20_missional_probe").callAttr("certify",context.getCacheDir().getAbsolutePath()).toString());
+   if(!"PASS".equals(missionRehearsal.getString("status"))||!missionRehearsal.getBoolean("fixture_transport")||!missionRehearsal.getBoolean("candidate_recovered")||!missionRehearsal.getBoolean("thermal_denied")||!missionRehearsal.getBoolean("privacy_denied")||missionRehearsal.getBoolean("production_memory_written")||missionRehearsal.getBoolean("learning_admitted"))
+    throw new IllegalStateException("PV20 mission rehearsal incomplete");
+   result.putString("stream",result.getString("stream")+"PV20_MISSIONAL_ANDROID_PASS fixture_transport=true persisted_candidate=verified production=false\n");
    VerifiedModelStore.certify(context);
    result.putString("stream",result.getString("stream")+"MODEL_STORE_ATOMIC_PASS corruption=denied oversized=denied previous=preserved\n");
    SafeViewportInstrumentation.check(this);

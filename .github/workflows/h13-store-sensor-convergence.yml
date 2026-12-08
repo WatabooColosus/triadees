@@ -1,13 +1,16 @@
-name: PV18 Android convergence certification
+name: PV20 Android convergence certification
 on:
   push:
-    branches: [experiment/pv16-learning-continuity]
+    branches: [experiment/pv19-crystal-confidence]
     paths:
       - 'android-os-bridge/**'
       - 'android-os-profiles/**'
       - 'android-os-cognition/**'
       - 'android-os-google-auth/**'
       - 'triade/metabolism/**'
+      - 'triade/core/**'
+      - 'triade/qualia/**'
+      - 'triade/neurons/**'
       - 'triade/runtime/task_leases.py'
       - '.github/workflows/h13-store-sensor-convergence.yml'
       - 'android-os-profiles/ci/convergence/NomicInstrumentation.java'
@@ -96,6 +99,8 @@ jobs:
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_pv18_formation_observation.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python:$GITHUB_WORKSPACE/android-os-cognition" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv18_resident_gate.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_pv20_missional_probe.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv20_operational_curriculum.py -v)
           (cd ../android-os-cognition && python3.13 -m unittest -v teaching_uncertainty_checks)
           # Host fixture only: native telemetry and execution are certified in android-cpu.
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S - <<'PY'
@@ -155,7 +160,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: pv18-convergence-ci-only
+          name: pv20-convergence-ci-only
           path: |
             android-native/app/build/outputs/apk/debug/*.apk
             android-native/app/build/outputs/apk/androidTest/debug/*.apk
@@ -167,7 +172,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: pv18-convergence-ci-only
+          name: pv20-convergence-ci-only
           path: dist
       - uses: android-actions/setup-android@v4
         with:
@@ -200,6 +205,7 @@ jobs:
           adb shell pm list instrumentation | grep -F 'co.wataboo.triade.standalone.NomicInstrumentation'
           adb logcat -c
           timeout 2100 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee instrumentation.txt
+          grep -Fx 'PV20_MISSIONAL_ANDROID_PASS fixture_transport=true persisted_candidate=verified production=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'PV18_ADAPTIVE_NATIVE_SAMPLE_PASS replay=denied production=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'PV18_ACCOUNT_DIAGNOSTICS_PASS formation=observed qualia=observed promotion=false' <(tr -d '\r' < instrumentation.txt)
           adb logcat -d -s TriadeNomicCI:I | grep -F 'PV18_RESIDENT_REST_PASS'
@@ -238,7 +244,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pv18-android-convergence-evidence
+          name: pv20-android-convergence-evidence
           path: |
             instrumentation.txt
             nomic-log.txt
