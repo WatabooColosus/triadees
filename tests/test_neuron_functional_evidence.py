@@ -1547,7 +1547,9 @@ class CognitiveUtilityTests(unittest.TestCase):
                 need = next_refresh_need(conn)
                 self.assertEqual(need["session_id"], "needed")
                 self.assertEqual(need["utility"]["recent_console_runs_capped"], 1)
-                self.assertEqual(need["utility"]["recent_functional_failures_capped"], 1)
+                self.assertEqual(
+                    need["utility"]["recent_functional_failures_capped"], 1
+                )
                 self.assertFalse(need["utility"]["benefit_verified"])
                 self.assertFalse(need["utility"]["compute_cost_verified"])
                 self.assertFalse(need["research_authorized"])
