@@ -1,0 +1,49 @@
+name: PV27 selective canonical Runner portability
+on:
+  push:
+    branches: [experiment/pv27-runner-portability]
+permissions:
+  contents: read
+jobs:
+  bodega:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Generate actual mobile package
+        run: python android-os-cognition/package_mobile.py . /tmp/pv27-mobile
+      - name: Verify canonical source identity and remaining boundaries
+        run: |
+          python android-os-cognition/pv26_runner_inventory.py . /tmp/pv27-mobile > inventory.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("/tmp/pv27-mobile")
+          manifest = json.loads((root / "mobile_sources.json").read_text())
+          for name in ("triade/core/bodega.py", "triade/core/bodega_storage.py",
+                       "triade/memory/semantic_governance.py"):
+              assert manifest[name]["source_sha256"] == manifest[name]["packaged_sha256"]
+          r = json.loads(Path("inventory.json").read_text())
+          assert "triade.core.bodega" not in r["roots"]["triade.core.runner"]["direct_missing_from_mobile"]
+          assert not r["roots"]["triade.core.runner"]["packaged"]
+          assert not r["roots"]["triade.workers.worker_loop"]["packaged"]
+          PY
+      - name: Exercise Bodega without desktop dependencies
+        run: |
+          set -o pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/pv27-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_canonical_bodega.py -v 2>&1 | tee "$GITHUB_WORKSPACE/bodega.log"
+          grep -Fx 'PV27_BODEGA_PASS synthetic=true runner=false production=false' "$GITHUB_WORKSPACE/bodega.log"
+          if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/bodega.log"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pv27-bodega-evidence
+          path: |
+            inventory.json
+            bodega.log
