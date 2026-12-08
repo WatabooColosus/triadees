@@ -37,6 +37,8 @@ class Bodega(BodegaStorage):
         semantic_min_similarity: float = 0.55,
         semantic_domain: str | None = None,
         semantic_allow_experimental: bool = False,
+        *,
+        skip_vector_reason: str | None = None,
     ) -> MemoryPacket:
         identity = self._fetch_identity()
         keyword_semantic = [
@@ -59,7 +61,15 @@ class Bodega(BodegaStorage):
             "allow_experimental": semantic_allow_experimental,
         }
 
-        if semantic_recall_enabled:
+        if semantic_recall_enabled and skip_vector_reason:
+            semantic_recall.update(
+                {
+                    "mode": "keyword_only",
+                    "status": "vector_skipped",
+                    "vector_skip_reason": skip_vector_reason,
+                }
+            )
+        elif semantic_recall_enabled:
             if self.semantic_search_engine is None:
                 semantic_recall.update(
                     {
