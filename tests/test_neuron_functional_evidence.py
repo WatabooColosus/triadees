@@ -515,5 +515,81 @@ class ExperimentReceiptTests(unittest.TestCase):
                 store.read(receipt)
 
 
+class LessonTransferTests(unittest.TestCase):
+    def test_prepared_lesson_rechecks_provenance_and_preserves_database(self):
+        import json
+
+        from triade.neurons.lesson_transfer import load_prepared_lesson
+
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "memory.db"
+            claims = [
+                "Python lists contain elements.",
+                "Python range excludes the end.",
+            ]
+            refs = ["https://docs.python.org/a", "https://example.org/b"]
+            lesson = {
+                "candidate_ids": ["a", "b"],
+                "claims": claims,
+                "provenance": refs,
+                "truth_status": "candidate",
+            }
+            with sqlite3.connect(db) as conn:
+                conn.executescript(
+                    """CREATE TABLE neurons(id INTEGER, name TEXT, domain TEXT);
+                    CREATE TABLE neuron_education_sessions(
+                    session_id TEXT, neuron_id INTEGER, state TEXT,
+                    lesson_json TEXT, independent_source_count INTEGER,
+                    material_refs_json TEXT, evaluation_json TEXT);
+                    CREATE TABLE learning_queue(candidate_id TEXT, content TEXT,
+                    domain TEXT, status TEXT, source_ref TEXT);"""
+                )
+                conn.execute("INSERT INTO neurons VALUES (1,'Python','python')")
+                conn.execute(
+                    "INSERT INTO neuron_education_sessions VALUES (?,?,?,?,?,?,?)",
+                    (
+                        "session",
+                        1,
+                        "lesson_prepared",
+                        json.dumps(lesson),
+                        2,
+                        json.dumps(refs),
+                        json.dumps({"required_independent_sources": 2}),
+                    ),
+                )
+                conn.executemany(
+                    "INSERT INTO learning_queue VALUES (?,?,?,?,?)",
+                    [
+                        (ident, claim, "python", "internally_checked", ref)
+                        for ident, claim, ref in zip(
+                            ["a", "b"], claims, refs, strict=True
+                        )
+                    ],
+                )
+            before = db.read_bytes()
+            prepared = load_prepared_lesson(db, "session")
+            self.assertEqual(prepared["domain"], "python_text")
+            self.assertEqual(prepared["candidate_ids"], ["a", "b"])
+            self.assertEqual(prepared["source_refs"], sorted(refs))
+            self.assertFalse(prepared["promotion_allowed"])
+            self.assertEqual(db.read_bytes(), before)
+            with sqlite3.connect(db) as conn:
+                conn.execute(
+                    "UPDATE learning_queue SET content='changed' WHERE candidate_id='a'"
+                )
+            with self.assertRaisesRegex(ValueError, "changed"):
+                load_prepared_lesson(db, "session")
+            with sqlite3.connect(db) as conn:
+                conn.execute(
+                    "UPDATE learning_queue SET content=? WHERE candidate_id='a'",
+                    (claims[0],),
+                )
+                conn.execute(
+                    "UPDATE learning_queue SET status='rejected' WHERE candidate_id='b'"
+                )
+            with self.assertRaisesRegex(ValueError, "eligible"):
+                load_prepared_lesson(db, "session")
+
+
 if __name__ == "__main__":
     unittest.main()
