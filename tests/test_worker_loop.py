@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Barrier
+from types import SimpleNamespace
 
 import pytest
 
-from triade.core import orchestrator_coord
+from triade.core import orchestrator_coord, worker_autostart
 from triade.core.orchestrator_coord import OrchestratorCoordinator
 from triade.runtime import task_leases
 from triade.runtime.process_lock import (
@@ -337,3 +340,89 @@ def test_worker_presence_unreadable_identity_is_unknown(
     assert report["classification"] == "unknown"
     assert report["live_leases"] is None
     assert not missing.exists()
+
+
+def test_watchdog_respects_cooldown_and_operator_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(worker_autostart, "_WORKER_THREAD", None)
+    monkeypatch.setattr(worker_autostart, "_WORKER_STATE", {})
+    monkeypatch.setattr(
+        worker_autostart,
+        "_decide_worker_mode",
+        lambda _: ("cooldown", True, "resource_pressure"),
+    )
+
+    def unexpected_thread(**kwargs):
+        pytest.fail("watchdog must not create a worker")
+
+    monkeypatch.setattr(
+        worker_autostart, "threading", SimpleNamespace(Thread=unexpected_thread)
+    )
+    state = worker_autostart.ensure_workers_alive({}, runs_dir=tmp_path)
+    assert state["status"] == "blocked"
+    assert not state["active"]
+
+    monkeypatch.setattr(
+        worker_autostart,
+        "_decide_worker_mode",
+        lambda _: ("full_local_guarded", False, None),
+    )
+    stop = tmp_path / ".triade_stop"
+    stop.touch()
+    state = worker_autostart.ensure_workers_alive({}, runs_dir=tmp_path)
+    assert state["status"] == "stop_requested"
+    assert stop.exists()
+
+    stop.unlink()
+    worker_autostart._WORKER_STATE["last_start_at"] = "previous"
+    state = worker_autostart.ensure_workers_alive(
+        {"workers_watchdog": False}, runs_dir=tmp_path
+    )
+    assert state["status"] == "inactive"
+
+
+def test_watchdog_concurrent_restart_starts_one_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(worker_autostart, "_WORKER_THREAD", None)
+    monkeypatch.setattr(worker_autostart, "_WORKER_STATE", {})
+    monkeypatch.setattr(
+        worker_autostart,
+        "_decide_worker_mode",
+        lambda _: ("full_local_guarded", False, None),
+    )
+    monkeypatch.setattr(worker_autostart, "_event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        worker_autostart,
+        "build_workers_always_on_status",
+        lambda **kwargs: dict(worker_autostart._WORKER_STATE),
+    )
+    barrier = Barrier(2, timeout=5)
+    started = []
+
+    class FakeWorkerThread:
+        def __init__(self, **kwargs):
+            self.alive = False
+            barrier.wait()
+
+        def start(self):
+            self.alive = True
+            started.append(self)
+
+        def is_alive(self):
+            return self.alive
+
+    monkeypatch.setattr(
+        worker_autostart, "threading", SimpleNamespace(Thread=FakeWorkerThread)
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(
+            worker_autostart.ensure_workers_alive, {}, runs_dir=tmp_path
+        )
+        second = executor.submit(
+            worker_autostart.ensure_workers_alive, {}, runs_dir=tmp_path
+        )
+        assert first.result(timeout=10)["active"]
+        assert second.result(timeout=10)["active"]
+    assert len(started) == 1
