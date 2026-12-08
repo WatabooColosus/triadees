@@ -591,5 +591,53 @@ class LessonTransferTests(unittest.TestCase):
                 load_prepared_lesson(db, "session")
 
 
+class OntologyTransferTests(unittest.TestCase):
+    def test_graph_review_is_bounded_and_does_not_promote(self):
+        from triade.qualia.ontology_transfer import review_lesson_graph
+
+        with sqlite3.connect(":memory:") as conn:
+            materials = [("claim", "source:a"), ("related", "source:b")]
+            self.assertEqual(
+                review_lesson_graph(conn, domain="python", materials=materials)[
+                    "status"
+                ],
+                "unavailable",
+            )
+            conn.executescript(
+                """CREATE TABLE kg_nodes(id INTEGER, node_type TEXT, content TEXT,
+                domain TEXT, evidence_level TEXT, source_ref TEXT);
+                CREATE TABLE kg_edges(id INTEGER, source_id INTEGER,
+                target_id INTEGER, relation_type TEXT);
+                CREATE TABLE kg_contradictions(id INTEGER, node_a_id INTEGER,
+                node_b_id INTEGER, resolution_status TEXT);
+                INSERT INTO kg_nodes VALUES
+                (1,'claim','claim','python','candidate','source:a'),
+                (2,'claim','related','python','established','source:b'),
+                (3,'claim','claim','other','contested','source:a'),
+                (4,'claim','claim','python','contested','source:c');
+                INSERT INTO kg_edges VALUES (1,1,2,'supports');"""
+            )
+            result = review_lesson_graph(conn, domain="python", materials=materials)
+            self.assertEqual(result["status"], "observed")
+            self.assertEqual([node["node_id"] for node in result["nodes"]], [1, 2])
+            self.assertEqual(len(result["relations"]), 1)
+            self.assertFalse(result["truth_verified"])
+            self.assertFalse(result["promotion_allowed"])
+            conn.execute("INSERT INTO kg_edges VALUES (2,3,1,'contradicts')")
+            result = review_lesson_graph(conn, domain="python", materials=materials)
+            self.assertEqual(result["status"], "contested")
+            self.assertEqual(result["conflicts"], ["kg_edge:2"])
+            conn.executemany(
+                "INSERT INTO kg_edges VALUES (?,1,2,'supports')",
+                [(i,) for i in range(3, 70)],
+            )
+            self.assertEqual(
+                review_lesson_graph(conn, domain="python", materials=materials)[
+                    "status"
+                ],
+                "review_budget_exceeded",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
