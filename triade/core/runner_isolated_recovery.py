@@ -108,6 +108,16 @@ def recover_isolated_cycle(db_path: Path, run_path: Path):
         "scope": scope,
         "native_execution_attested": False,
         "artifact_consistency": True,
+        "output_status": output["status"],
+        "diagnostic": (
+            "response_echo"
+            if scope == "synthetic_shared_inference"
+            and output["status"] == "blocked"
+            and output.get("model_error") == "response_echo"
+            and output.get("model_ok") is False
+            else None
+        ),
+        "output_reference": refs["output.json"],
         "database_consistency": True,
         "authenticated": False,
         "learning_admitted": False,
