@@ -7,6 +7,7 @@ calcula similitud coseno. 2.0: soporte para embeddings locales con sentence-tran
 from __future__ import annotations
 
 import math
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -41,7 +42,14 @@ class SemanticSearchEngine:
         store: SemanticMemoryStore | None = None,
         client: ModelProvider | None = None,
         embedding_engine: SemanticEmbeddingEngine | None = None,
+        *,
+        batch_size: int | None = None,
     ) -> None:
+        if batch_size is not None and (
+            type(batch_size) is not int or not 1 <= batch_size <= 256
+        ):
+            raise ValueError("embedding batch size must be in 1..256")
+        self.batch_size = batch_size
         self.store = store or SemanticMemoryStore()
         self.client = client or OllamaClient()
         self.embedding_engine = embedding_engine or SemanticEmbeddingEngine(
@@ -123,53 +131,64 @@ class SemanticSearchEngine:
             }
 
         query_dimensions = len(query_vector)
-        all_embeddings = self.store.list_embeddings()
-        candidates = [
-            e for e in all_embeddings if e.get("embedding_model") == selected_model
-        ]
-        skipped_model = len(all_embeddings) - len(candidates)
-        matches: list[SemanticMatch] = []
+        source = (
+            self.store.stream_embeddings(self.batch_size)
+            if self.batch_size is not None
+            else nullcontext(self.store.list_embeddings())
+        )
+        candidate_count = 0
+        matching_count = 0
+        skipped_model = 0
+        ranked: list[SemanticMatch] = []
         skipped_dimensions = 0
         skipped_missing_document = 0
 
-        for embedding in candidates:
-            vector = embedding.get("vector", [])
-            if len(vector) != query_dimensions:
-                skipped_dimensions += 1
-                continue
-            document = self.store.get_document(str(embedding["document_id"]))
-            if not document:
-                skipped_missing_document += 1
-                continue
-            if domain and document.get("domain") != domain:
-                continue
-            similarity = self.cosine_similarity(query_vector, vector)
-            if similarity < min_similarity:
-                continue
-            matches.append(
-                SemanticMatch(
-                    document_id=str(document["document_id"]),
-                    similarity=round(similarity, 6),
-                    embedding_model=str(selected_model),
-                    dimensions=len(vector),
-                    domain=str(document.get("domain") or "general"),
-                    content=str(document.get("content") or ""),
-                    source_type=str(document.get("source_type") or "manual"),
-                    source_ref=document.get("source_ref"),
-                    metadata=dict(document.get("metadata") or {}),
+        with source as embeddings:
+            for embedding in embeddings:
+                if embedding.get("embedding_model") != selected_model:
+                    skipped_model += 1
+                    continue
+                candidate_count += 1
+                vector = embedding.get("vector", [])
+                if len(vector) != query_dimensions:
+                    skipped_dimensions += 1
+                    continue
+                document = self.store.get_document(str(embedding["document_id"]))
+                if not document:
+                    skipped_missing_document += 1
+                    continue
+                if domain and document.get("domain") != domain:
+                    continue
+                similarity = self.cosine_similarity(query_vector, vector)
+                if similarity < min_similarity:
+                    continue
+                matching_count += 1
+                ranked.append(
+                    SemanticMatch(
+                        document_id=str(document["document_id"]),
+                        similarity=round(similarity, 6),
+                        embedding_model=str(selected_model),
+                        dimensions=len(vector),
+                        domain=str(document.get("domain") or "general"),
+                        content=str(document.get("content") or ""),
+                        source_type=str(document.get("source_type") or "manual"),
+                        source_ref=document.get("source_ref"),
+                        metadata=dict(document.get("metadata") or {}),
+                    )
                 )
-            )
+                # Stable sorting preserves the first occurrence on ties.
+                ranked.sort(key=lambda item: item.similarity, reverse=True)
+                if len(ranked) > limit:
+                    ranked.pop()
 
-        matches.sort(key=lambda item: item.similarity, reverse=True)
-        ranked = matches[:limit]
         return {
             "status": "ok",
             "mode": "semantic-similarity-search-2.0",
             "query": normalized_query,
             "model": selected_model,
             "query_dimensions": len(query_vector),
-            "candidate_embeddings": len(candidates),
-            "matching_candidates": len(matches),
+            "candidate_embeddings": candidate_count,
+            "matching_candidates": matching_count,
             "skipped_model": skipped_model,
             "skipped_dimensions": skipped_dimensions,
             "skipped_missing_document": skipped_missing_document,
