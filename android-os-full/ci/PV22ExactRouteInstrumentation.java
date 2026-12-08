@@ -11,6 +11,27 @@ import org.json.JSONObject;
 
 public final class PV22ExactRouteInstrumentation extends Instrumentation {
  @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+ private static void verifyProfileAuthority() throws Exception {
+  java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+  try{
+   Monitor.profileLock.lock();
+   try{
+    if(Monitor.tryResidentProfileTurn())throw new AssertionError("reentrant resident admission");
+    boolean admitted=worker.submit(()->{
+     if(!Monitor.tryResidentProfileTurn())return false;
+     try{return true;}finally{Monitor.profileLock.unlock();}
+    }).get(2,java.util.concurrent.TimeUnit.SECONDS);
+    if(admitted)throw new AssertionError("resident overlapped interactive profile");
+   }finally{Monitor.profileLock.unlock();}
+   boolean admitted=worker.submit(()->{
+    if(!Monitor.tryResidentProfileTurn())return false;
+    try{return Monitor.profileLock.isHeldByCurrentThread();}
+    finally{Monitor.profileLock.unlock();}
+   }).get(2,java.util.concurrent.TimeUnit.SECONDS);
+   if(!admitted)throw new AssertionError("resident admission did not recover");
+   if(Monitor.profileLock.isLocked())throw new AssertionError("profile lock leaked");
+  }finally{worker.shutdownNow();}
+ }
  @Override public void onStart(){
   Bundle out=new Bundle();
   try{
@@ -33,7 +54,8 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
    JSONObject rejected=new JSONObject(module.callAttr("probe",root,"Calcula exactamente: 1+2").toString());
    if(!"deferred".equals(rejected.getString("status"))||rejected.has("response"))
      throw new AssertionError("unsupported route");
-   out.putString("stream","PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false\n");
+   verifyProfileAuthority();
+   out.putString("stream","PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false\nPV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable error){
    out.putString("stream","PV22_EXACT_ROUTE_BLOCKED "+error.toString()+"\n");
