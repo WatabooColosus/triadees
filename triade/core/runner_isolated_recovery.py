@@ -30,8 +30,9 @@ def recover_isolated_cycle(db_path: Path, run_path: Path):
     if not (run_path / "CLOSED").is_file():
         raise ValueError("cycle not closed")
     integrity = _read(run_path / "integrity.json")
+    scope = integrity.get("scope")
     if (
-        integrity.get("scope") != "synthetic_rules_only"
+        scope not in {"synthetic_rules_only", "synthetic_shared_inference"}
         or integrity.get("closed") is not True
         or integrity.get("production") is not False
     ):
@@ -71,6 +72,7 @@ def recover_isolated_cycle(db_path: Path, run_path: Path):
     diff = output["memory_diff"]
     if (
         packet["source"] != "synthetic_lab"
+        or diff.get("scope") != scope
         or diff.get("learning_admitted") is not False
         or report.get("run_id") != trace.run_id
     ):
@@ -103,7 +105,8 @@ def recover_isolated_cycle(db_path: Path, run_path: Path):
     return {
         "run_id": trace.run_id,
         "status": "recovered",
-        "scope": "synthetic_rules_only",
+        "scope": scope,
+        "native_execution_attested": False,
         "artifact_consistency": True,
         "database_consistency": True,
         "authenticated": False,
