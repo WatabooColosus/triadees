@@ -1,0 +1,57 @@
+"""Exact read-only architecture queries, with conservative generative fallback."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from triade.core.architecture_contract import INTERNAL
+
+_LABELS = {
+    "central": "Central",
+    "hypothalamus": "Hipotálamo",
+    "bodega": "Bodega",
+    "qualia": "Qualia",
+    "creator": "Creadora",
+    "trainer": "Formadora",
+    "educator": "Educadora",
+    "pv7": "PV7",
+    "curiosity": "Curiosidad",
+    "prompt_in": "Procesamiento de entrada",
+    "prompt_out": "Procesamiento de salida",
+    "memory": "Memoria",
+    "indexing": "Indexación",
+    "history": "Historial",
+    "ontology": "Ontología",
+}
+
+
+@dataclass(frozen=True)
+class CognitiveRoute:
+    mode: str
+    reason: str
+    response: str = ""
+
+
+def select_cognitive_route(
+    text: str, *, risk: str, structured: bool = False
+) -> CognitiveRoute:
+    """Select only full-match symbolic queries; never execute an action."""
+    if risk != "low" or structured:
+        return CognitiveRoute("generative", "risk_or_output_contract")
+    match = re.fullmatch(
+        r"/ontologia organos (central|hipotalamo|hipotálamo|bodega|qualia)",
+        text.strip().casefold(),
+    )
+    if match is None:
+        return CognitiveRoute("generative", "no_exact_symbolic_rule")
+    owner = match.group(1)
+    if owner in {"hipotalamo", "hipotálamo"}:
+        owner = "hypothalamus"
+    labels = ", ".join(_LABELS[item] for item in INTERNAL[owner])
+    return CognitiveRoute(
+        "symbolic",
+        "architecture_contract",
+        f"Según el contrato de diseño, {_LABELS[owner]} contiene: {labels}. "
+        "Esto describe la arquitectura prevista, no certifica su estado operativo.",
+    )
