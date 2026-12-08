@@ -1051,9 +1051,7 @@ def test_mission_planner_individual_budget(
             mission_id=slow, neuron_id=2, duration_ms=120_000, created_at=past
         )
     )
-    store.record_cycle(
-        NeuronWorkCycle(mission_id=served, neuron_id=5, created_at=past)
-    )
+    store.record_cycle(NeuronWorkCycle(mission_id=served, neuron_id=5, created_at=past))
     tasks = MissionPlanner(db)._plan_active_missions()
     assert [task.payload["mission_id"] for task in tasks] == [eligible, served]
     assert all(
