@@ -1,0 +1,37 @@
+name: PV20 V134 cognitive non-regression
+on:
+  push:
+    branches: [experiment/pv20-v134-nonregression]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  canonical:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements.txt
+      - name: Verify preserved V134 mobile sources
+        run: |
+          set -euo pipefail
+          test "$(git hash-object android-os-google-auth/bootstrap.sh)" = e4eb3669d911fb861e4ffc88fbd7738039e30a9a
+          test "$(git hash-object android-os-profiles/bootstrap.sh)" = 530d292fddf4be1328a7db264c9df4bcc771a552
+          test "$(git hash-object android-os-profiles/profile-ui.jsx)" = 9d3ee8127bda5921693af97b7c8abe1aa84dcb99
+          test "$(git hash-object android-os-profiles/local_profiles.py)" = 8ce8b65fb94048e3e9347516dc4d6a9dc4e96a97
+          test "$(git hash-object android-standalone/inference-bootstrap.sh)" = 88ffc565d1c41df96a134dc27ad12ff6fc439174
+          test "$(git hash-object android-os-full/private_ontology_bridge.c)" = a6457b2f3572faaa92c6a6ce2b16b229bb643a8e
+          test "$(git hash-object android-os-full/ResidentRust.java)" = 650e58b70314976368bcb1f27b346b1198e22b0c
+          echo V134_SOURCE_PRESERVATION_PASS
+      - name: Verify canonical cognitive contracts
+        run: |
+          python -m pytest -q tests/test_pv19_crystal_confidence.py tests/test_neuron_education_cycle.py tests/test_curriculum_prefers_measurable_neurons.py tests/test_architecture_contract.py tests/test_neuron_functional_evidence.py tests/test_pv19_experience_continuity.py tests/test_pv19_process_continuity.py tests/test_pv19_qualia_packet_contract.py tests/test_pv20_neuron_reuse.py tests/test_pv20_hypothalamus_feedback.py tests/test_pv20_crystal_chain.py tests/test_pv20_bodega_comparison.py tests/test_db_connection_lifecycle.py
+          echo CANONICAL_HOST_CONTRACTS_ONLY

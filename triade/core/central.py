@@ -542,6 +542,58 @@ class Central:
             rollback=PlanRollback(plan_id=graph.plan_id),
         )
 
+    def plan_learning_candidate(
+        self,
+        input_packet,
+        signals,
+        memory,
+        crystal,
+        *,
+        need,
+        evidence_refs,
+        registry_path=None,
+        capability_name="",
+        capability_domain="",
+        capability_trigger="",
+    ) -> dict[str, Any]:
+        """Central-led candidate planning, never a lesson or activation."""
+        from triade.core.architecture_contract import learning_route
+        from triade.core.neuron_registry import NeuronRegistry
+        from triade.core.safety import Safety
+
+        run_id = input_packet.run_id
+        if not run_id or {signals.run_id, memory.run_id, crystal.run_id} != {run_id}:
+            raise ValueError("cross-run learning inputs")
+        reuse = NeuronRegistry.find_existing_capability(
+            registry_path,
+            domain=capability_domain,
+            trigger=capability_trigger,
+            name=capability_name,
+        )
+        route = learning_route(
+            run_id=run_id,
+            need=need,
+            evidence_refs=evidence_refs,
+            reuse_capability=reuse["status"] == "compatible_definition",
+        )
+        plan = self.plan(input_packet, signals, memory, crystal)
+        safety = Safety().review(signals, plan, crystal, memory)
+        return {
+            "route": route,
+            "plan": plan.to_dict(),
+            "safety": safety.to_dict(),
+            "proposal_allowed": (
+                route["status"] == "candidate_plan"
+                and safety.status == "approved"
+                and not safety.human_approval_required
+            ),
+            "capability_reuse_checked": reuse["status"] != "registry_unavailable",
+            "capability_lookup": reuse,
+            "creation_permitted": False,
+            "execution_authorized": False,
+            "learning_admitted": False,
+        }
+
     @staticmethod
     def _neuron_readiness_of(input_packet: Any) -> dict[str, Any] | None:
         """El readiness de neuronas del contexto, si lo hay y sirve.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -241,6 +242,100 @@ class QualiaStore:
                 ),
             )
         return packet.id
+
+    def record_crystal_comparison(
+        self, packet: Any, predecessors: list[Any]
+    ) -> dict[str, Any]:
+        """Store a recomputed comparison as an unverified, insert-only candidate."""
+        from triade.core.crystal import Crystal
+
+        from .continuity import ContinuityEngine
+
+        report = Crystal().compare_experience_chain(
+            packet, predecessors, ContinuityEngine(self.db_path)
+        )
+        # Time of recomputation is not part of the immutable comparison.
+        report["crystal"].pop("timestamp", None)
+        content = json.dumps(
+            report,
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        if len(content.encode("utf-8")) > 65536:
+            raise ValueError("comparison exceeds storage budget")
+        digest = sha256(content.encode("utf-8")).hexdigest()
+        key = json.dumps([report["chain_id"], report["packet_ids"]])
+        ident = "crystal-comparison-" + sha256(key.encode("utf-8")).hexdigest()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for item in [packet, *predecessors]:
+                row = conn.execute(
+                    "SELECT run_id,observation,mission,source_type FROM qualia_experiences "
+                    "WHERE id=?",
+                    (item.experience["id"],),
+                ).fetchone()
+                if row is None or tuple(row) != (
+                    item.run_id,
+                    item.experience["observation"],
+                    item.experience["mission"],
+                    item.experience["source_type"],
+                ):
+                    raise ValueError("stored experience mismatch")
+            cursor = conn.execute(
+                """INSERT INTO qualia_storage_packets
+                (id,run_id,experience_id,memory_type,category,subcategory,content,
+                 source,content_hash,confidence,verification_status,promotion_status)
+                VALUES (?,?,?,'candidate','crystal_chain_comparison','ancestry',?,
+                        'crystal',?,0,'unverified','candidate')
+                ON CONFLICT(id) DO NOTHING""",
+                (ident, packet.run_id, packet.experience["id"], content, digest),
+            )
+            inserted = cursor.rowcount == 1
+            stored = conn.execute(
+                "SELECT content,content_hash,verification_status,promotion_status "
+                "FROM qualia_storage_packets WHERE id=?",
+                (ident,),
+            ).fetchone()
+            if stored is None or tuple(stored) != (
+                content,
+                digest,
+                "unverified",
+                "candidate",
+            ):
+                raise ValueError("comparison candidate conflict")
+        return {
+            "candidate_id": ident,
+            "content_sha256": digest,
+            "status": report["status"],
+            "inserted": inserted,
+            "verification_status": "unverified",
+            "promotion_status": "candidate",
+            "identity_updated": False,
+            "learning_admitted": False,
+        }
+
+    def recover_crystal_comparison(
+        self, candidate_id: str, *, expected_digest: str
+    ) -> dict[str, Any]:
+        """Recover an anchored candidate; a digest is not source authentication."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT content,content_hash FROM qualia_storage_packets "
+                "WHERE id=? AND category='crystal_chain_comparison' "
+                "AND memory_type='candidate' AND verification_status='unverified' "
+                "AND promotion_status='candidate' AND confidence=0 "
+                "AND length(CAST(content AS BLOB))<=65536",
+                (candidate_id,),
+            ).fetchone()
+        if (
+            row is None
+            or row[1] != expected_digest
+            or sha256(row[0].encode("utf-8")).hexdigest() != expected_digest
+        ):
+            raise ValueError("comparison candidate missing or altered")
+        return json.loads(row[0])
 
     def store_state(self, state: QualiaState) -> int:
         with self._connect() as conn:

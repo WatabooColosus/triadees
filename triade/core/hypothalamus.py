@@ -9,6 +9,7 @@ incertidumbre, tensiones entre virtudes, y ViceVirtueState wrapper.
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC
 from typing import Any
 
@@ -236,15 +237,18 @@ class Hypothalamus:
             self.model_name, prompt=prompt, system=system
         )
 
+        provider = getattr(result, "provider", None)
+        if not isinstance(provider, str) or not provider:
+            provider = "unknown"
         if not result.ok or not result.text:
             self.last_model_result = {
-                "provider": "ollama",
+                "provider": provider,
                 "name": self.model_name,
                 "ok": False,
                 "error": result.error,
             }
             fallback.notes.append(
-                "Hipotálamo usó fallback por reglas porque Ollama no generó señales."
+                "Hipotálamo usó fallback por reglas porque el modelo no generó señales."
             )
             return self._save_and_return(
                 packet.run_id, fallback, current_mood, packet.user_input
@@ -253,7 +257,7 @@ class Hypothalamus:
         parsed = self._parse_model_json(result.text)
         if parsed is None:
             self.last_model_result = {
-                "provider": "ollama",
+                "provider": provider,
                 "name": self.model_name,
                 "ok": False,
                 "error": "Respuesta del modelo no fue JSON válido para señales.",
@@ -266,28 +270,34 @@ class Hypothalamus:
             )
 
         self.last_model_result = {
-            "provider": "ollama",
+            "provider": provider,
             "name": self.model_name,
             "ok": True,
             "error": None,
         }
 
+        proposed_risk = self._safe_risk(parsed.get("risk"), fallback.risk)
+        risk_order = ("low", "medium", "high", "critical")
+        guarded_risk = max((fallback.risk, proposed_risk), key=risk_order.index)
+        notes = self._safe_notes(parsed.get("notes"))
+        if guarded_risk != proposed_risk:
+            notes.append("Riesgo mínimo de reglas conservado ante propuesta neuronal.")
         signals = SignalPacket(
             run_id=packet.run_id,
             intent=self._safe_intent(parsed.get("intent"), fallback.intent),
             tone=str(parsed.get("tone") or fallback.tone),
             urgency=self._safe_urgency(parsed.get("urgency"), fallback.urgency),
-            risk=self._safe_risk(parsed.get("risk"), fallback.risk),
+            risk=guarded_risk,
             pv7=self._safe_pv7(parsed.get("pv7"), fallback.pv7),
-            notes=self._safe_notes(parsed.get("notes"))
-            + ["Señales generadas por Hipotálamo con modelo local Ollama."],
+            notes=notes
+            + [f"Señales generadas por Hipotálamo con proveedor {provider}."],
         )
         return self._save_and_return(
             packet.run_id, signals, current_mood, packet.user_input
         )
 
+    @staticmethod
     def apply_qualia_signals(
-        self,
         signals: SignalPacket,
         qualia_signals: list[dict[str, Any]],
         threshold: float = 0.65,
@@ -335,6 +345,82 @@ class Hypothalamus:
             notes=notes,
             timestamp=signals.timestamp,
         )
+
+    @staticmethod
+    def preview_operational_need(
+        signals: SignalPacket, *, occurrences: int, evidence_refs: list[str]
+    ) -> tuple[SignalPacket, dict[str, Any]]:
+        """Route bounded operational observations without learning or mood writes."""
+        from triade.qualia.contracts import NeuronExperience
+        from triade.qualia.router import QualiaRouter
+
+        if (
+            type(occurrences) is not int
+            or not 3 <= occurrences <= 128
+            or len(evidence_refs) != occurrences
+            or any(
+                not isinstance(ref, str)
+                or len(ref) != 64
+                or any(ch not in "0123456789abcdef" for ch in ref)
+                for ref in evidence_refs
+            )
+            or len(set(evidence_refs)) != occurrences
+        ):
+            raise ValueError("invalid operational evidence")
+        experience = NeuronExperience(
+            run_id=signals.run_id,
+            neuron_type="operational_diagnostic",
+            source_type="runtime_metadata",
+            observation="Se observó una incidencia recurrente.",
+            extracted_pattern="Requiere evaluación independiente.",
+            evidence_refs=list(evidence_refs),
+            confidence=0.0,
+            usefulness=0.7,
+        )
+        bundle = QualiaRouter().route(experience)
+        signal = bundle.signal.to_dict()
+        # Unauthenticated metadata can prompt investigation, not change the
+        # primary risk, urgency, personality or confidence of the interaction.
+        signal.update(risk=0.0, urgency=0.0, tone_hint=signals.tone)
+        preview = Hypothalamus.apply_qualia_signals(signals, [signal])
+        return preview, {
+            "run_id": signals.run_id,
+            "occurrences": occurrences,
+            "evidence_refs": list(evidence_refs),
+            "signal": signal,
+            "source_authentication": "not_verified",
+            "state_written": False,
+            "learning_admitted": False,
+        }
+
+    @staticmethod
+    def review_learning_proposal(
+        signals: SignalPacket, decision: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Return Central's disposition to Hypothalamus without side effects."""
+        if (
+            decision["route"]["run_id"] != signals.run_id
+            or decision["safety"]["run_id"] != signals.run_id
+        ):
+            raise ValueError("cross-run learning feedback")
+        if decision["proposal_allowed"] is not True:
+            action = "defer"
+        elif decision["capability_lookup"]["status"] == "compatible_definition":
+            action = "review_existing_competence"
+        elif decision["capability_lookup"]["status"] == "existing_requires_review":
+            action = "review_existing_restrictions"
+        elif decision["capability_lookup"]["status"] == "no_match":
+            action = "review_new_design"
+        else:
+            action = "request_registry_evidence"
+        return {
+            "run_id": signals.run_id,
+            "action": action,
+            "safety_status": decision["safety"]["status"],
+            "state_written": False,
+            "execution_authorized": False,
+            "learning_admitted": False,
+        }
 
     def _save_and_return(
         self,
@@ -549,7 +635,14 @@ class Hypothalamus:
         safe: dict[str, float] = {}
         for key in keys:
             try:
-                raw = float(value.get(key, fallback.get(key, 0.7)))
+                candidate = value.get(key, fallback.get(key, 0.7))
+                raw = (
+                    float(candidate)
+                    if not isinstance(candidate, bool)
+                    else fallback.get(key, 0.7)
+                )
+                if not math.isfinite(raw):
+                    raw = fallback.get(key, 0.7)
             except (TypeError, ValueError):
                 raw = fallback.get(key, 0.7)
             safe[key] = max(0.0, min(1.0, raw))

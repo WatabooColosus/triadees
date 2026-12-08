@@ -15,6 +15,8 @@ from typing import Any
 
 from triade.core.contracts import utc_now
 
+from .contracts import QualiaSignal, QualiaState
+
 
 def _new_qualia_id(prefix: str = "qpacket") -> str:
     import hashlib
@@ -48,6 +50,7 @@ class MeaningScore:
     novelty: float = 0.0
     composite: float = 0.0
     rationale: str = ""
+    identity_alignment: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -56,6 +59,7 @@ class MeaningScore:
             "novelty": round(self.novelty, 4),
             "composite": round(self.composite, 4),
             "rationale": self.rationale,
+            "identity_alignment": round(self.identity_alignment, 4),
         }
 
 
@@ -248,6 +252,29 @@ class QualiaPacket:
             "regulation_result": self.regulation_result.to_dict(),
             "metadata": dict(self.metadata),
         }
+
+    @property
+    def signal(self) -> QualiaSignal | None:
+        """Expose the canonical signal without inventing missing observations."""
+        raw = self.metadata.get("signal")
+        if raw is None:
+            return None
+        signal = QualiaSignal(**raw)
+        if signal.run_id != self.run_id or signal.experience_id != self.experience.get(
+            "id"
+        ):
+            raise ValueError("Qualia signal provenance mismatch")
+        return signal
+
+    @property
+    def state(self) -> QualiaState | None:
+        raw = self.metadata.get("state")
+        if raw is None:
+            return None
+        state = QualiaState(**raw)
+        if state.run_id != self.run_id:
+            raise ValueError("Qualia state provenance mismatch")
+        return state
 
     def summary(self) -> str:
         parts = [f"QP {self.id[:20]}"]

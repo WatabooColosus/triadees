@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from statistics import mean
 from typing import Any
 
@@ -23,6 +24,11 @@ class Crystal:
     ) -> CrystalPacket:
         """Regula directamente desde un QualiaPacket (T-002)."""
         signal = packet.signal
+        if signal is None:
+            raise ValueError("Qualia signal required for Crystal regulation")
+        confidence = float(signal.confidence) if signal.confidence is not None else 0.0
+        if not 0.0 <= confidence <= 1.0:
+            raise ValueError("Qualia confidence outside [0, 1]")
         state = packet.state
         meaning = packet.meaning
         continuity = packet.continuity
@@ -39,7 +45,7 @@ class Crystal:
                 "urgency": float(signal.urgency or 0),
                 "curiosity": float(signal.curiosity or 0),
                 "risk": float(signal.risk or 0),
-                "confidence": float(signal.confidence or 0),
+                "confidence": confidence,
             }
         if state:
             pv7_raw.setdefault("curiosity", float(getattr(state, "curiosity", 0) or 0))
@@ -64,7 +70,7 @@ class Crystal:
 
         mem = _MP(
             run_id=packet.run_id,
-            confidence=float(signal.confidence or 0.5) if signal else 0.5,
+            confidence=confidence,
         )
 
         result = self.regulate(
@@ -92,6 +98,88 @@ class Crystal:
             )
 
         return result
+
+    def compare_experience_chain(
+        self, packet: Any, predecessors: list[Any], continuity: Any
+    ) -> dict[str, Any]:
+        """Compare an explicit ancestry window; do not promote its observations."""
+        from triade.qualia.fragmentation import FragmentationDetector
+
+        if not 1 <= len(predecessors) <= 16:
+            raise ValueError("experience window must contain 1 to 16 predecessors")
+        sequence = [packet, *predecessors]
+        if len({item.id for item in sequence}) != len(sequence):
+            raise ValueError("duplicate experience packet")
+        chain_id = packet.continuity.chain_id
+        context = tuple(
+            packet.experience.get(key) for key in ("mission", "source_type")
+        )
+        if not all(isinstance(value, str) and value.strip() for value in context):
+            raise ValueError("experience context required")
+        for index, item in enumerate(sequence):
+            chain = item.continuity
+            observation = item.experience.get("observation")
+            if not isinstance(observation, str):
+                raise TypeError("invalid experience observation")
+            anchors = continuity.get_history(packet_id=item.id, limit=1)
+            if len(anchors) != 1:
+                raise ValueError("experience anchor missing")
+            anchor = anchors[0]
+            if (
+                anchor["run_id"] != item.run_id
+                or item.experience.get("run_id") != item.run_id
+                or anchor["chain_id"] != chain_id
+                or chain.chain_id != chain_id
+                or anchor["parent_packet_id"] != chain.parent_packet_id
+                or anchor["depth"] != chain.depth
+                or anchor["summary_hash"]
+                != sha256(observation.encode("utf-8")).hexdigest()
+                or tuple(item.experience.get(key) for key in ("mission", "source_type"))
+                != context
+            ):
+                raise ValueError("experience provenance or context mismatch")
+            if index + 1 < len(sequence):
+                parent = sequence[index + 1]
+                if (
+                    chain.parent_packet_id != parent.id
+                    or chain.parent_run_id != parent.run_id
+                    or chain.depth != parent.continuity.depth + 1
+                ):
+                    raise ValueError("experience ancestry mismatch")
+        history = [self.regulate_from_packet(item).to_dict() for item in predecessors]
+        result = self.regulate_from_packet(
+            packet,
+            history=history,
+            comparison_basis={
+                "context_scope": "explicit_qualia_ancestry",
+                "context_key": chain_id,
+                "source": context[1],
+                "intent": "experience_comparison",
+            },
+        )
+        fragmentation = FragmentationDetector().detect(
+            experiences=[item.experience for item in reversed(sequence)]
+        )
+        contradiction_count = len(fragmentation["contradictions"]) + sum(
+            len(item.fragmentation.contradictions)
+            + len(item.evidence.contradictions_found)
+            for item in sequence
+        )
+        return {
+            "scope": "experience_chain_comparison_only",
+            "status": "needs_review" if contradiction_count else "candidate_comparison",
+            "packet_ids": [item.id for item in sequence],
+            "chain_id": chain_id,
+            "crystal": result.to_dict(),
+            "contradiction_indications": contradiction_count,
+            "coherence": fragmentation["coherence_score"],
+            "observation_anchors_matched": True,
+            "full_packet_authenticated": False,
+            "independent_verification_completed": False,
+            "stable_memory_written": False,
+            "identity_updated": False,
+            "learning_admitted": False,
+        }
 
     def regulate(
         self,

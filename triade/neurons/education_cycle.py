@@ -42,24 +42,10 @@ class NeuronEducationCycle:
         # encuentra lo que se investigó para su dominio.
         busqueda = f"{objective} {domain_query(domain)}"
         candidates = self._candidate_materials()
-        materials = relevant_material(candidates, busqueda, domain)
-        # Un candidato del mismo dominio es material pertinente aunque su
-        # redacción no comparta todos los términos de la consulta. Si el
-        # ranking léxico deja el currículo con una sola procedencia, completa
-        # el conjunto con otras procedencias del dominio hasta poder evaluar
-        # el contraste A/B; nunca mezcla dominios ni inventa fuentes.
         required_sources = self._required_sources()
-        if len(materials) < required_sources:
-            selected = {str(item.get("candidate_id")) for item in materials}
-            for item in candidates:
-                if str(item.get("domain") or "") != domain:
-                    continue
-                if str(item.get("candidate_id")) in selected:
-                    continue
-                materials.append(item)
-                selected.add(str(item.get("candidate_id")))
-                if len(materials) >= required_sources:
-                    break
+        materials = self._select_materials(
+            candidates, busqueda, domain, required_sources
+        )
         material_sources = {
             source
             for item in materials
@@ -108,8 +94,8 @@ class NeuronEducationCycle:
 
         lesson = {
             "objective": objective,
-            "claims": [str(item["content"])[:280] for item in materials[:3]],
-            "candidate_ids": [str(item["candidate_id"]) for item in materials[:3]],
+            "claims": [str(item["content"])[:280] for item in materials],
+            "candidate_ids": [str(item["candidate_id"]) for item in materials],
             "provenance": refs,
             "truth_status": "candidate",
         }
@@ -259,7 +245,7 @@ class NeuronEducationCycle:
             objective = str(target.get("mission") or target.get("name") or "")
             domain = str(target.get("domain") or "general")
             matched = relevant_material(
-                candidates,
+                [item for item in candidates if item.get("domain") == domain],
                 f"{objective} {domain_query(domain)}",
                 domain,
             )
@@ -296,6 +282,42 @@ class NeuronEducationCycle:
                 ORDER BY updated_at DESC LIMIT 300"""
             ).fetchall()
         return [dict(row) for row in rows]
+
+    @classmethod
+    def _select_materials(
+        cls,
+        candidates: list[dict[str, Any]],
+        objective: str,
+        domain: str,
+        required_sources: int,
+    ) -> list[dict[str, Any]]:
+        """Select a bounded same-domain lesson, prioritizing distinct origins."""
+        scoped = [
+            item
+            for item in candidates
+            if item.get("domain") == domain and item.get("source_ref")
+        ]
+        ranked = relevant_material(scoped, objective, domain, limit=len(scoped))
+        ranked_ids = {item["candidate_id"] for item in ranked}
+        ordered = ranked + [
+            item for item in scoped if item["candidate_id"] not in ranked_ids
+        ]
+        selected: list[dict[str, Any]] = []
+        origins: set[str] = set()
+        seen: set[str] = set()
+        for item in ordered:
+            ident = str(item["candidate_id"])
+            sources = {
+                source_domain(ref) for ref in cls._material_source_refs(item)
+            } - {""}
+            if ident in seen or not sources - origins:
+                continue
+            selected.append(item)
+            seen.add(ident)
+            origins.update(sources)
+            if len(origins) >= required_sources or len(selected) >= 5:
+                break
+        return selected
 
     @staticmethod
     def _material_source_refs(item: dict[str, Any]) -> set[str]:

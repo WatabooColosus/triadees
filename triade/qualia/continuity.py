@@ -39,6 +39,7 @@ class ExperienceAnchor:
             "created_at": self.created_at,
             "depth": self.depth,
             "summary_hash": self.summary_hash,
+            "bridged_sessions": self.bridged_sessions,
         }
 
 
@@ -53,6 +54,22 @@ class ContinuityEngine:
     def __init__(self, db_path: str | Path | None = None) -> None:
         self._db_path = str(db_path) if db_path else None
         self._anchors: list[ExperienceAnchor] = []
+        if self._db_path:
+            with sqlite3.connect(self._db_path) as conn:
+                conn.execute("""CREATE TABLE IF NOT EXISTS experience_continuity (
+                    packet_id TEXT PRIMARY KEY, run_id TEXT NOT NULL,
+                    chain_id TEXT NOT NULL, parent_packet_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL, depth INTEGER NOT NULL,
+                    summary_hash TEXT NOT NULL, bridged_sessions INTEGER NOT NULL
+                )""")
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_experience_continuity_chain "
+                    "ON experience_continuity(chain_id,depth)"
+                )
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_experience_continuity_parent "
+                    "ON experience_continuity(parent_packet_id)"
+                )
 
     def anchor(
         self,
@@ -64,29 +81,31 @@ class ContinuityEngine:
         summary_hash: str = "",
     ) -> ExperienceAnchor:
         """Registra un ancla de continuidad para un paquete."""
-        parent_depth = 0
-        bridged = False
-
-        if parent_packet_id:
-            parent = self._find_anchor(parent_packet_id)
-            if parent:
-                parent_depth = parent.depth
-                bridged = parent.run_id != run_id
-
+        if not packet_id or not run_id or not chain_id:
+            raise ValueError("continuity identity required")
+        if self._find_anchor(packet_id) is not None or packet_id == parent_packet_id:
+            raise ValueError("duplicate or self-referential continuity anchor")
+        parent = self._find_anchor(parent_packet_id) if parent_packet_id else None
+        if parent_packet_id and parent is None:
+            raise ValueError("continuity parent missing")
+        if parent and parent.chain_id != chain_id:
+            raise ValueError("continuity chain mismatch")
         anchor = ExperienceAnchor(
             packet_id=packet_id,
             run_id=run_id,
             chain_id=chain_id,
             parent_packet_id=parent_packet_id,
             created_at=utc_now(),
-            depth=parent_depth + 1,
+            depth=parent.depth + 1 if parent else 1,
             summary_hash=summary_hash,
-            bridged_sessions=1 if bridged else 0,
+            bridged_sessions=(
+                parent.bridged_sessions + int(parent.run_id != run_id) if parent else 0
+            ),
         )
-        self._anchors.append(anchor)
-
         if self._db_path:
             self._persist_anchor(anchor)
+        else:
+            self._anchors.append(anchor)
 
         return anchor
 
@@ -96,24 +115,31 @@ class ContinuityEngine:
         packet_id: str,
         parent_packet_id: str = "",
         parent_run_id: str = "",
+        run_id: str = "",
         hops: list[str] | None = None,
     ) -> dict[str, Any]:
         """Construye un ContinuityChain dict para insertar en QualiaPacket."""
         parent = self._find_anchor(parent_packet_id) if parent_packet_id else None
-        depth = (parent.depth + 1) if parent else 0
+        if parent_packet_id and parent is None:
+            raise ValueError("continuity parent missing")
+        if parent and parent_run_id and parent.run_id != parent_run_id:
+            raise ValueError("continuity parent run mismatch")
+        depth = parent.depth + 1 if parent else 1
         chain_id = parent.chain_id if parent else new_qualia_id("chain")
         hop_list = list(hops or [])
         if parent_packet_id:
             hop_list.append(parent_packet_id)
 
         bridged = 0
-        if parent and parent.run_id != parent_run_id:
-            bridged = parent.bridged_sessions + 1
+        if parent:
+            bridged = parent.bridged_sessions + int(
+                bool(run_id) and parent.run_id != run_id
+            )
 
         return {
             "chain_id": chain_id,
             "parent_packet_id": parent_packet_id,
-            "parent_run_id": parent_run_id,
+            "parent_run_id": parent.run_id if parent else "",
             "depth": depth,
             "hops": hop_list[-20:],
             "bridged_sessions": bridged,
@@ -127,6 +153,17 @@ class ContinuityEngine:
         limit: int = 20,
     ) -> list[dict[str, Any]]:
         """Recupera historial de anclas, filtrado por chain o packet."""
+        limit = max(0, min(200, limit))
+        if self._db_path:
+            with sqlite3.connect(self._db_path) as conn:
+                rows = conn.execute(
+                    "SELECT packet_id,run_id,chain_id,parent_packet_id,created_at,"
+                    "depth,summary_hash,bridged_sessions FROM experience_continuity "
+                    "WHERE (? IS NULL OR chain_id=?) AND (? IS NULL OR packet_id=?) "
+                    "ORDER BY depth DESC, packet_id LIMIT ?",
+                    (chain_id, chain_id, packet_id, packet_id, limit),
+                ).fetchall()
+            return [ExperienceAnchor(*row).to_dict() for row in rows]
         anchors = self._anchors
         if chain_id:
             anchors = [a for a in anchors if a.chain_id == chain_id]
@@ -137,10 +174,42 @@ class ContinuityEngine:
 
     def chain_length(self, chain_id: str) -> int:
         """Devuelve la longitud de una cadena específica."""
+        if self._db_path:
+            with sqlite3.connect(self._db_path) as conn:
+                return int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM experience_continuity WHERE chain_id=?",
+                        (chain_id,),
+                    ).fetchone()[0]
+                )
         return sum(1 for a in self._anchors if a.chain_id == chain_id)
 
     def detect_session_bridges(self, run_id: str) -> list[dict[str, Any]]:
         """Detecta puentes de sesión para un run dado (padres de otros runs)."""
+        if self._db_path:
+            with sqlite3.connect(self._db_path) as conn:
+                rows = conn.execute(
+                    "SELECT c.packet_id,c.run_id,p.packet_id,c.bridged_sessions "
+                    "FROM experience_continuity c JOIN experience_continuity p "
+                    "ON c.parent_packet_id=p.packet_id WHERE p.run_id=? "
+                    "AND c.run_id<>p.run_id ORDER BY c.depth,c.packet_id LIMIT 200",
+                    (run_id,),
+                ).fetchall()
+            return [
+                dict(
+                    zip(
+                        (
+                            "child_packet",
+                            "child_run",
+                            "parent_packet",
+                            "bridged_sessions",
+                        ),
+                        row,
+                        strict=True,
+                    )
+                )
+                for row in rows
+            ]
         bridges = []
         for a in self._anchors:
             if a.run_id != run_id and a.parent_packet_id:
@@ -157,6 +226,15 @@ class ContinuityEngine:
         return bridges
 
     def _find_anchor(self, packet_id: str) -> ExperienceAnchor | None:
+        if self._db_path:
+            with sqlite3.connect(self._db_path) as conn:
+                row = conn.execute(
+                    "SELECT packet_id,run_id,chain_id,parent_packet_id,created_at,"
+                    "depth,summary_hash,bridged_sessions FROM experience_continuity "
+                    "WHERE packet_id=?",
+                    (packet_id,),
+                ).fetchone()
+            return ExperienceAnchor(*row) if row else None
         for a in reversed(self._anchors):
             if a.packet_id == packet_id:
                 return a
@@ -165,11 +243,10 @@ class ContinuityEngine:
     def _persist_anchor(self, anchor: ExperienceAnchor) -> None:
         if not self._db_path:
             return
-        try:
-            conn = sqlite3.connect(self._db_path)
+        with sqlite3.connect(self._db_path) as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO experience_continuity
+                INSERT INTO experience_continuity
                     (packet_id, run_id, chain_id, parent_packet_id,
                      created_at, depth, summary_hash, bridged_sessions)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -185,16 +262,3 @@ class ContinuityEngine:
                     anchor.bridged_sessions,
                 ),
             )
-            conn.commit()
-            conn.close()
-        except (
-            OSError,
-            ImportError,
-            sqlite3.Error,
-            RuntimeError,
-            ValueError,
-            TypeError,
-            KeyError,
-            AttributeError,
-        ):
-            pass
