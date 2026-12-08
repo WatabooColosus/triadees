@@ -449,7 +449,9 @@ class LocalExperimentTests(unittest.TestCase):
         from triade.models.ollama_client import ModelResult
 
         client = Mock()
-        client.generate.return_value = ModelResult(ok=True, model="unexpected", text="4")
+        client.generate.return_value = ModelResult(
+            ok=True, model="unexpected", text="4"
+        )
         return client
 
     def test_model_mismatch_stops_without_scoring(self):
