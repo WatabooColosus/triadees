@@ -1,7 +1,7 @@
 name: H13.83 coordinated cognitive runtime and supervisor recovery
 on:
   push:
-    branches: [triade-h13-v129-integral-convergence]
+    branches: [triade-h13-v129-integral-convergence, experiment/pv23-regression-repair]
   workflow_dispatch:
 permissions:
   contents: read
