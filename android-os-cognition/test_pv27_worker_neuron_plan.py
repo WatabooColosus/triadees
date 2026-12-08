@@ -10,6 +10,7 @@ from triade.models.android_native_provider import (
     MODEL_SHA,
     AndroidNativeProvider,
 )
+from worker_education_lab import WorkerEducationLab
 from worker_neuron_plan_lab import WorkerNeuronPlanLab
 
 from triade.core.runner import TriadeRunner
@@ -105,6 +106,61 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertEqual(
                 len(receipt["proposal"]["curriculum"]["held_out_case_ids"]), 8
             )
+            labels = iter(["NO", "SI", "NO"])
+            education_calls = []
+
+            def education_transport(system, prompt, limit):
+                education_calls.append(system)
+                return json.dumps(
+                    {
+                        "status": "PASS",
+                        "model_sha256": MODEL_SHA,
+                        "cpu_threads": 2,
+                        "gpu_layers": 0,
+                        "context": 1024,
+                        "response": next(labels),
+                        "generated_tokens": 2,
+                        "prompt_tokens": 100,
+                    }
+                )
+
+            educator = WorkerEducationLab(
+                lab, AndroidNativeProvider(education_transport)
+            )
+            with self.assertRaises(ValueError):
+                educator.submit(task["task_id"], "echo-1", "assisted")
+            before = educator.submit(task["task_id"], "echo-1", "baseline")
+            host.foreground = True
+            self.assertEqual(educator.step(before["task_id"])["status"], "deferred")
+            self.assertEqual(education_calls, [])
+            host.foreground = False
+            self.assertEqual(educator.step(before["task_id"])["status"], "observed")
+            self.assertEqual(
+                educator.step(before["task_id"])["status"], "already_observed"
+            )
+            assisted = educator.submit(
+                task["task_id"], "echo-1", "assisted", parent_id=before["task_id"]
+            )
+            self.assertEqual(educator.step(assisted["task_id"])["status"], "observed")
+            final = educator.submit(
+                task["task_id"],
+                "echo-1",
+                "unassisted_repeat",
+                parent_id=assisted["task_id"],
+            )
+            self.assertEqual(educator.step(final["task_id"])["status"], "observed")
+            reopened = WorkerEducationLab(
+                lab, AndroidNativeProvider(education_transport)
+            )
+            review = reopened.review(final["task_id"])
+            self.assertEqual(len(education_calls), 3)
+            self.assertNotIn("Lección:", education_calls[0])
+            self.assertIn("Lección:", education_calls[1])
+            self.assertNotIn("Lección:", education_calls[2])
+            self.assertTrue(review["assistance_improved"])
+            self.assertFalse(review["unassisted_passed"])
+            self.assertFalse(review["learning_demonstrated"])
+            self.assertFalse(review["promotion_allowed"])
             with sqlite3.connect(db) as conn:
                 for table in ("neurons", "learning_queue", "semantic_documents"):
                     count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
@@ -112,3 +168,4 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                 self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
             self.assertEqual(connection_metrics()["open_connections"], baseline)
             print("PV27_WORKER_NEURON_PLAN_PASS evidence=true learning=false full=false")
+            print("PV27_WORKER_EDUCATION_PASS phases=3 assistance=true learned=false")
