@@ -28,7 +28,9 @@ jobs:
           for name in ("triade/core/bodega.py", "triade/core/bodega_storage.py",
                        "triade/memory/semantic_governance.py", "triade/core/planning_graph.py",
                        "triade/consciousness/__init__.py", "triade/consciousness/focus.py",
-                       "triade/consciousness/salience.py", "triade/consciousness/working_memory.py"):
+                       "triade/consciousness/salience.py", "triade/consciousness/working_memory.py",
+                       "triade/constitution/__init__.py", "triade/constitution/enforcer.py",
+                       "triade/constitution/autonomy.py"):
               assert manifest[name]["source_sha256"] == manifest[name]["packaged_sha256"]
           r = json.loads(Path("inventory.json").read_text())
           assert "triade.core.bodega" not in r["roots"]["triade.core.runner"]["direct_missing_from_mobile"]
@@ -49,6 +51,13 @@ jobs:
           PYTHONPATH=/tmp/pv27-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_attention.py -v 2>&1 | tee "$GITHUB_WORKSPACE/attention.log"
           grep -Fx 'PV27_ATTENTION_PASS synthetic=true runner=false production=false' "$GITHUB_WORKSPACE/attention.log"
           if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/attention.log"; then exit 1; fi
+      - name: Exercise canonical constitution and autonomy policy
+        run: |
+          set -o pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/pv27-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_constitution.py -v 2>&1 | tee "$GITHUB_WORKSPACE/constitution.log"
+          grep -Fx 'PV27_CONSTITUTION_PASS synthetic=true runner=false production=false' "$GITHUB_WORKSPACE/constitution.log"
+          if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/constitution.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -57,3 +66,4 @@ jobs:
             inventory.json
             bodega.log
             attention.log
+            constitution.log
