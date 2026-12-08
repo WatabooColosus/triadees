@@ -623,10 +623,12 @@ class Central:
     def _cognitive_route(self, input_packet: Any, signals: Any) -> CognitiveRoute:
         if os.getenv("TRIADE_SYMBOLIC_ONTOLOGY_ROUTE", "0") != "1":
             return CognitiveRoute("generative", "disabled")
+        context = getattr(input_packet, "context", None)
         return select_cognitive_route(
             input_packet.user_input,
             risk=getattr(signals, "risk", "unknown"),
-            structured=self._declared_output_schema(input_packet) is not None,
+            structured=isinstance(context, dict)
+            and context.get("declared_output_schema") is not None,
         )
 
     def _chain_of_thought(
