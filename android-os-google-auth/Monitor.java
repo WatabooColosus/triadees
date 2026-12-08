@@ -334,8 +334,8 @@ public final class Monitor extends Service {
   }finally{profileLock.unlock();}
  }
  // Re-acquire fair profile admission per downstream stage; do not carry a lock
- // across independent observations. Native checks are cooperative; Python
- // persistence must still gain its own revocation fence in a subsequent change.
+ // across independent observations. Python rechecks this cooperative permit
+ // before publishing staged evidence; the check and rename are not atomic.
  private JSONObject observeVerifiedMission(String module,JSONObject reading,JSONObject verifiedMission,long epoch,String token)throws JSONException{
   if(!tryResidentProfileTurn())
    return new JSONObject().put("status","PAUSED").put("reason","interactive_priority");
@@ -344,7 +344,7 @@ public final class Monitor extends Service {
    if(!host.allowed()||host.foregroundPending())
     return new JSONObject().put("status","PAUSED").put("reason","authorization_or_priority");
    String root=new java.io.File(getFilesDir(),"resident-metabolism-v1").getAbsolutePath();
-   String raw=com.chaquo.python.Python.getInstance().getModule(module).callAttr("process_json",root,verifiedMission.toString(),reading.toString()).toString();
+   String raw=com.chaquo.python.Python.getInstance().getModule(module).callAttr("process_json",root,verifiedMission.toString(),reading.toString(),host).toString();
    if(!host.allowed()||host.foregroundPending())
     return new JSONObject().put("status","PAUSED").put("reason","authorization_or_priority_changed");
    return new JSONObject(raw).put("source","foreground_supervisor").put("observed_at_ms",System.currentTimeMillis());
