@@ -15,6 +15,7 @@ from triade.neurons.functional_evidence import supported_domain
 from triade.neurons.local_experiment import MAX_LESSON_CHARS
 from triade.qualia.epistemic_state import project_epistemic_state
 from triade.qualia.epistemic_verifier import verify_claim
+from triade.qualia.evidence_provenance import compare_materials, freeze_materials
 from triade.qualia.ontology_context import compact_context
 from triade.qualia.ontology_transfer import review_lesson_graph
 
@@ -57,9 +58,10 @@ def load_prepared_lesson(
         graph_materials: list[tuple[str, str]] = []
         context_materials: list[dict[str, str]] = []
         claim_verifications: list[dict[str, Any]] = []
+        provenance_materials: list[dict[str, Any]] = []
         for ident, claim in zip(ids, claims, strict=True):
             material = conn.execute(
-                """SELECT content,domain,status,source_ref FROM learning_queue
+                """SELECT content,domain,status,source_ref,source_type FROM learning_queue
                 WHERE candidate_id=?""",
                 (ident,),
             ).fetchone()
@@ -73,6 +75,15 @@ def load_prepared_lesson(
                 or claim != str(material[0])[:280]
             ):
                 raise ValueError("candidate changed or no longer eligible")
+            provenance_materials.append(
+                {
+                    "candidate_id": ident,
+                    "content": material[0],
+                    "domain": material[1],
+                    "source_ref": material[3],
+                    "source_type": material[4],
+                }
+            )
             verification = verify_claim(str(material[0]))
             if verification.get("claim_refuted"):
                 raise ValueError("lesson contains a refuted arithmetic claim")
@@ -97,6 +108,11 @@ def load_prepared_lesson(
             or sources != set(lesson.get("provenance", []))
         ):
             raise ValueError("lesson source contract no longer satisfied")
+        provenance = compare_materials(
+            lesson.get("material_manifest"), freeze_materials(provenance_materials)
+        )
+        if provenance["status"] == "changed":
+            raise ValueError("prepared material provenance changed")
         ontology = review_lesson_graph(conn, domain=row[6], materials=graph_materials)
         if ontology["status"] in {"contested", "review_budget_exceeded"}:
             raise ValueError("ontology review requires independent resolution")
@@ -129,6 +145,7 @@ def load_prepared_lesson(
             "ontology_review": ontology,
             "epistemic_state": project_epistemic_state(ontology),
             "claim_verifications": claim_verifications,
+            "material_provenance": provenance,
             "context_projection": projection,
             "promotion_allowed": False,
         }
