@@ -56,18 +56,14 @@ class WorkerSupervisorTests(unittest.TestCase):
             task = first.submit_pulse("a")
             self.assertEqual(first.poll()["status"], "observed")
             self.assertEqual(first.poll()["status"], "waiting")
-            self.assertEqual(
-                first.snapshot()["last_persisted_observation"]["cycle"], 1
-            )
+            self.assertEqual(first.snapshot()["last_persisted_observation"]["cycle"], 1)
             self.assertEqual(first.submit_pulse("a")["task_id"], task["task_id"])
             host.foreground = True
             pending = first.submit_pulse("b")
             now[0] += 5
             self.assertEqual(first.poll()["status"], "deferred")
             self.assertEqual(store.get(pending["task_id"])["attempt"], 0)
-            self.assertEqual(
-                first.snapshot()["last_persisted_observation"]["cycle"], 1
-            )
+            self.assertEqual(first.snapshot()["last_persisted_observation"]["cycle"], 1)
             first.stop()
             self.assertEqual(first.poll()["status"], "stopped")
             host.foreground = False
