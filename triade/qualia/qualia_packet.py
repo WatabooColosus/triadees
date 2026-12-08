@@ -10,7 +10,7 @@ ContinuEngine (continuity.py) separado de Cristal.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 from triade.core.contracts import utc_now
@@ -252,6 +252,48 @@ class QualiaPacket:
             "regulation_result": self.regulation_result.to_dict(),
             "metadata": dict(self.metadata),
         }
+
+    @classmethod
+    def from_archive(cls, payload: dict[str, Any]) -> QualiaPacket:
+        """Restore the exact archived schema, without generating missing fields."""
+        nested = {
+            "meaning": MeaningScore,
+            "continuity": ContinuityChain,
+            "identity": IdentitySnapshot,
+            "purpose": PurposeVector,
+            "emotion": EmotionVector,
+            "memory": MemoryRetrieval,
+            "fragmentation": FragmentationReport,
+            "evidence": EvidenceVector,
+            "regulation_result": RegulationResult,
+        }
+        if set(payload) != {item.name for item in fields(cls)}:
+            raise ValueError("invalid archived Qualia schema")
+        restored = dict(payload)
+        for key, kind in nested.items():
+            raw = restored[key]
+            if not isinstance(raw, dict) or set(raw) != {
+                item.name for item in fields(kind)
+            }:
+                raise ValueError("invalid archived Qualia section: " + key)
+            restored[key] = kind(**raw)
+        if not all(
+            isinstance(payload[key], str) and payload[key]
+            for key in ("id", "run_id", "created_at")
+        ):
+            raise ValueError("archived Qualia identity required")
+        if not payload["continuity"]["chain_id"]:
+            raise ValueError("archived Qualia chain required")
+        if not isinstance(payload["experience"], dict) or not isinstance(
+            payload["metadata"], dict
+        ):
+            raise ValueError("invalid archived Qualia mappings")
+        packet = cls(**restored)
+        if packet.experience.get("run_id") != packet.run_id:
+            raise ValueError("archived Qualia experience mismatch")
+        if packet.signal is None or packet.state is None:
+            raise ValueError("archived Qualia signal and state required")
+        return packet
 
     @property
     def signal(self) -> QualiaSignal | None:
