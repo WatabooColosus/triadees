@@ -62,7 +62,9 @@ def observation_read_uri(path):
     return path.as_uri() + ("?mode=ro" if pending else "?mode=ro&immutable=1")
 
 
-def process(directory, mission, reading):
+def process(directory, mission, reading, *, permit=lambda: True):
+    if permit() is not True:
+        return {"status": "PAUSED", "reason": "authorization_changed"}
     if admission(reading)["status"] != "PASS":
         return {"status": "BLOCKED", "reason": "governor_denied"}
     root = Path(directory).resolve()
@@ -83,6 +85,8 @@ def process(directory, mission, reading):
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {"status": "BUSY", "reason": "metabolic_ledger_busy"}
+        if permit() is not True:
+            return {"status": "PAUSED", "reason": "authorization_changed"}
         db = root / "metabolic.sqlite3"
         with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2) as con:
             row = con.execute(
@@ -121,6 +125,8 @@ def process(directory, mission, reading):
         if not reused:
             if shutil.disk_usage(root).free < DISK_RESERVE:
                 return {"status": "BLOCKED", "reason": "observation_disk_reserve"}
+            if permit() is not True:
+                return {"status": "PAUSED", "reason": "authorization_changed"}
             folder.mkdir(parents=True, exist_ok=True)
             if len(list(folder.glob("*.sqlite3"))) >= MAX_RECORDS:
                 return {"status": "BLOCKED", "reason": "segment_capacity"}
@@ -144,6 +150,8 @@ def process(directory, mission, reading):
                         return {"status": "BLOCKED", "reason": "observation_journal"}
                 with staged.open("rb") as src:
                     os.fsync(src.fileno())
+                if permit() is not True:
+                    return {"status": "PAUSED", "reason": "authorization_changed"}
                 os.replace(staged, target)
         try:
             uri = observation_read_uri(target)
@@ -188,6 +196,8 @@ def process(directory, mission, reading):
             or promoted != 0
         ):
             return {"status": "BLOCKED", "reason": "observation_evidence_invalid"}
+        if permit() is not True:
+            return {"status": "PAUSED", "reason": "authorization_changed"}
         return {
             "status": "PASS",
             "scope": "resident_qualia_observation_only",
@@ -202,9 +212,20 @@ def process(directory, mission, reading):
         }
 
 
-def process_json(directory, mission, reading):
+def process_json(directory, mission, reading, host=None):
+    def permit():
+        return (
+            host is None
+            or (host.allowed() is True and host.foregroundPending() is False)
+        )
+
     return json.dumps(
-        process(directory, json.loads(str(mission)), json.loads(str(reading)))
+        process(
+            directory,
+            json.loads(str(mission)),
+            json.loads(str(reading)),
+            permit=permit,
+        )
     )
 
 
