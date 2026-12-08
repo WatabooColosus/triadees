@@ -30,7 +30,12 @@ class MaintenanceDispatch:
             if permitted() is not True:
                 return {**base, "status": "DEFERRED", "reason": "permit", "jobs": []}
             if foreground_pending() is not False:
-                return {**base, "status": "DEFERRED", "reason": "foreground", "jobs": []}
+                return {
+                    **base,
+                    "status": "DEFERRED",
+                    "reason": "foreground",
+                    "jobs": [],
+                }
             reading = read_resources()
             age = reading.get("ageMillis") if isinstance(reading, dict) else None
             if type(age) is not int or not 0 <= age <= 5000:
@@ -47,7 +52,12 @@ class MaintenanceDispatch:
             if permitted() is not True:
                 return {**base, "status": "DEFERRED", "reason": "permit", "jobs": []}
             if foreground_pending() is not False:
-                return {**base, "status": "DEFERRED", "reason": "foreground", "jobs": []}
+                return {
+                    **base,
+                    "status": "DEFERRED",
+                    "reason": "foreground",
+                    "jobs": [],
+                }
             jobs = self._scheduler.execute_due(max_jobs=1)
             return {**base, "status": "DISPATCHED" if jobs else "IDLE", "jobs": jobs}
         finally:
