@@ -58,6 +58,13 @@ class FormationObservationTests(unittest.TestCase):
             )
             self.assertFalse(decision["creation_permitted"])
             self.assertFalse(candidate["educator_executed"])
+            modulation = decision["hypothalamus_modulation"]
+            feedback = decision["hypothalamus_feedback"]
+            self.assertEqual(modulation["signal"]["confidence"], 0.0)
+            self.assertGreater(modulation["signal"]["curiosity"], 0.0)
+            self.assertFalse(modulation["state_written"])
+            self.assertEqual(feedback["action"], "request_registry_evidence")
+            self.assertFalse(feedback["learning_admitted"])
             self.assertEqual(len(set(decision["route"]["evidence_refs"])), 3)
             self.assertEqual(
                 decision["route"]["steps"][:3], ["hypothalamus", "central", "creator"]

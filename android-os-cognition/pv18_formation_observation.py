@@ -11,6 +11,7 @@ from teaching_receipt_candidate import digest
 from triade.core.central import Central
 from triade.core.contracts import InputPacket, MemoryPacket, SignalPacket
 from triade.core.crystal import Crystal
+from triade.core.hypothalamus import Hypothalamus
 from triade.core.neuron_creator import NeuronCreator
 from triade.core.neuron_trainer import NeuronTrainer
 
@@ -77,6 +78,7 @@ def observe(con, owner: str, *, registry_path=None) -> dict:
             )
     candidates = []
     reuse_reviews = []
+    deferred = []
     for reason, occurrences in sorted(counts.items()):
         if occurrences < MIN_OCCURRENCES:
             continue
@@ -87,6 +89,11 @@ def observe(con, owner: str, *, registry_path=None) -> dict:
             run_id=run_id,
         )
         signals = SignalPacket(run_id, "learning", "neutral", "low", "low")
+        signals, modulation = Hypothalamus.preview_operational_need(
+            signals,
+            occurrences=occurrences,
+            evidence_refs=sorted(set(references[reason])),
+        )
         memory = MemoryPacket(run_id, confidence=0.0)
         crystal = Crystal().regulate(signals, memory)
         decision = Central(model_client=None).plan_learning_candidate(
@@ -101,7 +108,11 @@ def observe(con, owner: str, *, registry_path=None) -> dict:
             capability_domain="mobile_cognition",
             capability_trigger="repeated:" + reason,
         )
+        feedback = Hypothalamus.review_learning_proposal(signals, decision)
+        decision["hypothalamus_modulation"] = modulation
+        decision["hypothalamus_feedback"] = feedback
         if not decision["proposal_allowed"]:
+            deferred.append({"reason": reason, "central_plan": decision})
             continue
         lookup = decision["capability_lookup"]
         if lookup["status"] in {"compatible_definition", "existing_requires_review"}:
@@ -138,4 +149,5 @@ def observe(con, owner: str, *, registry_path=None) -> dict:
         "counts": dict(counts),
         "candidates": candidates,
         "reuse_reviews": reuse_reviews,
+        "deferred": deferred,
     }

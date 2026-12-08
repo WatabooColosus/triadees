@@ -296,8 +296,8 @@ class Hypothalamus:
             packet.run_id, signals, current_mood, packet.user_input
         )
 
+    @staticmethod
     def apply_qualia_signals(
-        self,
         signals: SignalPacket,
         qualia_signals: list[dict[str, Any]],
         threshold: float = 0.65,
@@ -345,6 +345,82 @@ class Hypothalamus:
             notes=notes,
             timestamp=signals.timestamp,
         )
+
+    @staticmethod
+    def preview_operational_need(
+        signals: SignalPacket, *, occurrences: int, evidence_refs: list[str]
+    ) -> tuple[SignalPacket, dict[str, Any]]:
+        """Route bounded operational observations without learning or mood writes."""
+        from triade.qualia.contracts import NeuronExperience
+        from triade.qualia.router import QualiaRouter
+
+        if (
+            type(occurrences) is not int
+            or not 3 <= occurrences <= 128
+            or len(evidence_refs) != occurrences
+            or any(
+                not isinstance(ref, str)
+                or len(ref) != 64
+                or any(ch not in "0123456789abcdef" for ch in ref)
+                for ref in evidence_refs
+            )
+            or len(set(evidence_refs)) != occurrences
+        ):
+            raise ValueError("invalid operational evidence")
+        experience = NeuronExperience(
+            run_id=signals.run_id,
+            neuron_type="operational_diagnostic",
+            source_type="runtime_metadata",
+            observation="Se observó una incidencia recurrente.",
+            extracted_pattern="Requiere evaluación independiente.",
+            evidence_refs=list(evidence_refs),
+            confidence=0.0,
+            usefulness=0.7,
+        )
+        bundle = QualiaRouter().route(experience)
+        signal = bundle.signal.to_dict()
+        # Unauthenticated metadata can prompt investigation, not change the
+        # primary risk, urgency, personality or confidence of the interaction.
+        signal.update(risk=0.0, urgency=0.0, tone_hint=signals.tone)
+        preview = Hypothalamus.apply_qualia_signals(signals, [signal])
+        return preview, {
+            "run_id": signals.run_id,
+            "occurrences": occurrences,
+            "evidence_refs": list(evidence_refs),
+            "signal": signal,
+            "source_authentication": "not_verified",
+            "state_written": False,
+            "learning_admitted": False,
+        }
+
+    @staticmethod
+    def review_learning_proposal(
+        signals: SignalPacket, decision: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Return Central's disposition to Hypothalamus without side effects."""
+        if (
+            decision["route"]["run_id"] != signals.run_id
+            or decision["safety"]["run_id"] != signals.run_id
+        ):
+            raise ValueError("cross-run learning feedback")
+        if decision["proposal_allowed"] is not True:
+            action = "defer"
+        elif decision["capability_lookup"]["status"] == "compatible_definition":
+            action = "review_existing_competence"
+        elif decision["capability_lookup"]["status"] == "existing_requires_review":
+            action = "review_existing_restrictions"
+        elif decision["capability_lookup"]["status"] == "no_match":
+            action = "review_new_design"
+        else:
+            action = "request_registry_evidence"
+        return {
+            "run_id": signals.run_id,
+            "action": action,
+            "safety_status": decision["safety"]["status"],
+            "state_written": False,
+            "execution_authorized": False,
+            "learning_admitted": False,
+        }
 
     def _save_and_return(
         self,
