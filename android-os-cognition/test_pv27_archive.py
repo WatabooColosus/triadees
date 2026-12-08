@@ -10,7 +10,6 @@ from pathlib import Path
 
 from triade.core.bodega import Bodega
 from triade.core.contracts import InputPacket
-from triade.core.crystal import Crystal
 from triade.db import connection_metrics, sqlite3
 from triade.qualia.bus import QualiaBus
 from triade.qualia.contracts import NeuronExperience
