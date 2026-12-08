@@ -45,7 +45,13 @@ class ResidentMaintenanceTurn:
             or self._foreground() is not False
         ):
             return {"status": "BLOCKED", "reason": "admission_changed"}
-        return governed_execute(self._root, self._cycle_id, reading)
+        return governed_execute(
+            self._root,
+            self._cycle_id,
+            reading,
+            permit=lambda: self._permitted() is True
+            and self._foreground() is False,
+        )
 
     def step(self):
         result = self._dispatch.step(
