@@ -43,7 +43,11 @@ def test_worker_loop_once_runs_all_default_tasks(tmp_path: Path) -> None:
         )
     )
 
-    assert result["status"] == "completed"
+    assert result["status"] == "completed", (
+        result.get("errors"),
+        result.get("last_drain"),
+        loop.queue.list(limit=10),
+    )
     assert result["tasks_completed"] >= 1
     assert result["autonomous_tasks_governed"] is True
     drain = result["last_drain"]
