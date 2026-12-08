@@ -148,6 +148,47 @@ class RuntimeBackpressure:
         return not (pressure.state == "degraded" and effectful)
 
 
+class AdaptiveRest:
+    """Bounded dispatch rest with two healthy cycles before full recovery."""
+
+    def __init__(self, base_interval: float) -> None:
+        self.base_interval = max(0.001, base_interval)
+        self.state = "normal"
+        self.healthy_samples = 0
+        self.interval_seconds = self.base_interval
+        self.next_check_at = 0.0
+
+    def observe(self, pressure: PressureSnapshot, now: float) -> None:
+        if pressure.state != "normal":
+            self.state = pressure.state
+            self.healthy_samples = 0
+        elif self.state != "normal":
+            self.healthy_samples += 1
+            self.state = "normal" if self.healthy_samples >= 2 else "recovering"
+        minimum = {
+            "critical": 60.0,
+            "observe_only": 45.0,
+            "degraded": 30.0,
+            "recovering": 30.0,
+        }.get(self.state, 0.0)
+        self.interval_seconds = max(self.base_interval, minimum)
+        self.next_check_at = now + self.interval_seconds
+
+    def remaining(self, now: float) -> float:
+        if self.state == "normal":
+            return 0.0
+        return max(0.0, self.next_check_at - now)
+
+    def report(self, now: float) -> dict[str, object]:
+        return {
+            "state": self.state,
+            "healthy_samples": self.healthy_samples,
+            "interval_seconds": self.interval_seconds,
+            "remaining_seconds": round(self.remaining(now), 3),
+            "event_dispatch_allowed": self.state == "normal",
+        }
+
+
 class QueueDrainBudget:
     def __init__(self, *, max_tasks: int, max_seconds: float, per_type: int) -> None:
         self.max_tasks = max(1, max_tasks)
