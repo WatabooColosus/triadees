@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pickle
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -580,3 +581,34 @@ def test_physical_pressure_unknown_memory_not_reported_as_zero(
         physical_probe=lambda: {"memory": {"total_gb": 0, "available_gb": 0}},
     )
     assert pressure.snapshot().memory_available_mb is None
+
+
+def test_worker_shared_probe_survives_serialization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A process-local hardware adapter must not leak into spawn state."""
+    from triade.core import resource_probe
+
+    loop = WorkerLoop(
+        db_path=tmp_path / "triade.db",
+        runs_dir=tmp_path / "runs",
+        lock_file=tmp_path / "lock",
+        stop_file=tmp_path / "stop",
+    )
+    loop.runs_dir.mkdir()
+    monkeypatch.setattr(
+        resource_probe,
+        "build_resource_probe",
+        lambda: {
+            "memory": {"available_gb": 0.75, "total_gb": 8},
+            "power": {},
+            "thermal": {},
+        },
+    )
+    assert loop.backpressure.use_shared_physical_probe
+    assert loop.backpressure.physical_probe is None
+    restored = pickle.loads(pickle.dumps(loop))
+    assert restored.backpressure.use_shared_physical_probe
+    assert not restored.backpressure.allows("goal_lora_train", effectful=True)
+    assert restored.backpressure.last_snapshot is not None
+    assert "memory_critical" in restored.backpressure.last_snapshot.reasons
