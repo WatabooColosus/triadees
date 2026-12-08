@@ -815,3 +815,62 @@ def test_ollama_adaptive_residency(
     for _, payload in requests:
         assert payload.get("keep_alive") == expected
         assert ("keep_alive" in payload) is (expected is not None)
+
+
+@pytest.mark.parametrize(
+    ("models", "status", "count", "size"),
+    [
+        ([], "observed", 0, 0),
+        (
+            [{"name": "qwen", "size": 1000, "size_vram": 400}],
+            "observed",
+            1,
+            1000,
+        ),
+        ([{"name": "qwen", "size": 1000}], "unavailable", None, None),
+        (
+            [{"name": "qwen", "size": 1000, "size_vram": 2000}],
+            "unavailable",
+            None,
+            None,
+        ),
+    ],
+)
+def test_ollama_residency_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    models: list,
+    status: str,
+    count: int | None,
+    size: int | None,
+) -> None:
+    requests = []
+
+    def fake_urlopen(request, *, timeout):
+        requests.append((request.get_method(), request.full_url, request.data))
+        return BytesIO(json.dumps({"models": models}).encode())
+
+    monkeypatch.setattr(ollama_client.urllib.request, "urlopen", fake_urlopen)
+    client = ollama_client.OllamaClient(db_path=tmp_path / "db")
+    report = client.residency_snapshot()
+    assert report["status"] == status
+    assert report["loaded_count"] == count
+    assert report["reported_size_bytes"] == size
+    assert not report["ram_released_verified"]
+    assert not report["active_inference_verified"]
+    assert requests == [("GET", "http://127.0.0.1:11434/api/ps", None)]
+
+
+def test_ollama_residency_unreachable_is_not_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unavailable(*args, **kwargs):
+        raise TimeoutError("provider unavailable")
+
+    monkeypatch.setattr(ollama_client.urllib.request, "urlopen", unavailable)
+    report = ollama_client.OllamaClient().residency_snapshot()
+    assert report["status"] == "unavailable"
+    assert report["loaded_count"] is None
+    remote = ollama_client.OllamaClient(base_url="http://example.test").residency_snapshot()
+    assert remote["status"] == "unsupported_remote"
+    assert remote["loaded_models"] is None
