@@ -1002,9 +1002,8 @@ class SymbolicArithmeticTests(unittest.TestCase):
             "1+" * 30 + "1",
             "(" * 128 + "1",
         ):
-            with self.subTest(expression=expression):
-                with self.assertRaises(ValueError):
-                    exact_arithmetic(expression)
+            with self.subTest(expression=expression), self.assertRaises(ValueError):
+                exact_arithmetic(expression)
 
     def test_router_and_central_arithmetic_trace(self):
         from unittest.mock import Mock, patch
@@ -1041,6 +1040,59 @@ class SymbolicArithmeticTests(unittest.TestCase):
         self.assertIn("división por cero", error.response)
         blocked = select_cognitive_route("/calcular 1+2", risk="medium")
         self.assertEqual(blocked.mode, "generative")
+
+
+class SymbolicLogicTests(unittest.TestCase):
+    def test_classification_and_entailment(self):
+        from triade.core.symbolic_logic import evaluate_logic
+
+        for expression, expected in (
+            ("A o no A", "tautologia"),
+            ("A y no A", "contradiccion"),
+            ("A y B", "contingente"),
+            ("A y B => A", "se_deduce"),
+            ("A => B", "no_se_deduce"),
+            ("A y no A => B", "premisas_inconsistentes"),
+            ("A y (no A o B) => B", "se_deduce"),
+        ):
+            with self.subTest(expression=expression):
+                result = evaluate_logic(expression)
+                self.assertEqual(result["status"], expected)
+                self.assertFalse(result["real_world_truth_verified"])
+        self.assertEqual(
+            evaluate_logic("A => B")["counterexample"], {"A": True, "B": False}
+        )
+
+    def test_limits_and_no_arbitrary_python(self):
+        from triade.core.symbolic_logic import evaluate_logic
+
+        for expression in (
+            "A y B y C y D y E y F y G",
+            "A()",
+            "A + B",
+            "A => B => C",
+            "A" * 161,
+            "AB",
+        ):
+            with self.subTest(expression=expression), self.assertRaises(ValueError):
+                evaluate_logic(expression)
+        self.assertEqual(
+            evaluate_logic("A o B o C o D o E o F")["assignments_checked"], 64
+        )
+
+    def test_logic_router_preserves_risk_and_structured_contract(self):
+        from triade.core.cognitive_route import select_cognitive_route
+
+        route = select_cognitive_route("/logica A y B => A", risk="low")
+        self.assertEqual(route.reason, "propositional_logic")
+        self.assertIn("se deduce", route.response)
+        self.assertEqual(
+            select_cognitive_route("/logica A => B", risk="high").mode, "generative"
+        )
+        self.assertEqual(
+            select_cognitive_route("/logica A", risk="low", structured=True).mode,
+            "generative",
+        )
 
 
 if __name__ == "__main__":
