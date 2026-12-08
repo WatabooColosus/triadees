@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -30,6 +31,7 @@ from triade.core.neuron_autopromoter import NeuronAutopromoter
 from triade.core.neuron_formation_pipeline import form_candidates
 from triade.core.ollama_blood import check_ollama_blood, ollama_blood_policy
 from triade.core.orchestrator_coord import OrchestratorCoordinator
+from triade.core.resource_probe import build_resource_probe
 from triade.core.safety import Safety
 from triade.db import sqlite3
 from triade.federation.federation import Federation
@@ -274,7 +276,9 @@ class WorkerLoop:
         self.adaptive_scheduler = AdaptiveScheduler(db_path=self.db_path)
         self.resource_ledger = ResourceLedger(db_path=self.db_path)
         self.backpressure = RuntimeBackpressure(
-            self.resource_ledger, disk_path=self.runs_dir
+            self.resource_ledger,
+            disk_path=self.runs_dir,
+            physical_probe=build_resource_probe,
         )
         self.autonomous_tasks = AutonomousTaskStore(db_path=self.db_path)
         self.task_executor = GovernedTaskExecutor(
@@ -493,6 +497,7 @@ class WorkerLoop:
 
             def drain_queue() -> int:
                 drained = 0
+                self.backpressure.last_snapshot = None
                 resource_deferrals = 0
                 saturation_waits = 0
                 budget = QueueDrainBudget(
@@ -620,6 +625,11 @@ class WorkerLoop:
                     "task_budget_reached": budget.total >= budget.max_tasks,
                     "resource_deferrals": resource_deferrals,
                     "saturation_waits": saturation_waits,
+                    "physical_pressure": (
+                        asdict(self.backpressure.last_snapshot)
+                        if self.backpressure.last_snapshot is not None
+                        else None
+                    ),
                 }
                 return drained
 
