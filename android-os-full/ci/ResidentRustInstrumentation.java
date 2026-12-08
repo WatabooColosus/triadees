@@ -28,6 +28,10 @@ public final class ResidentRustInstrumentation extends Instrumentation {
        r.getBoolean("authorizesMissions")||r.getBoolean("personalMemoryConnected")||
        !"existing_android_monitor".equals(r.optString("scheduler")))
      throw new AssertionError("Unexpected privileges: "+r);
+    JSONObject rest=new JSONObject(Monitor.snapshot).getJSONObject("adaptive_rest");
+    if(rest.optBoolean("execution_authorized",true)||rest.optBoolean("model_generation_allowed",true)||rest.optBoolean("production_activated",true)||
+       !("DEFERRED".equals(rest.optString("status"))||"PREVIEW_ELIGIBLE".equals(rest.optString("status"))))
+     throw new AssertionError("Adaptive rest advisory unavailable or elevated: "+rest);
     JSONObject engine=new JSONObject(Monitor.snapshot).getJSONObject("bloodEngine");
     if(!"shared_native_engine_instantaneous".equals(engine.optString("scope"))||engine.getBoolean("reservation")||engine.getBoolean("authorizesInference")||engine.getBoolean("authorizesDownload")||engine.getBoolean("retainsModelBetweenCalls")||!"empty_at_sample".equals(engine.optString("state")))throw new AssertionError("Unexpected model-free engine state: "+engine);
     JSONObject backlog=r.getJSONObject("formationBacklog");
@@ -110,6 +114,11 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    com.chaquo.python.PyObject profiles=com.chaquo.python.Python.getInstance().getModule("local_profiles");
    JSONObject registered=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,"","localRegister",new JSONObject().put("username","fixture-chat").put("password","fixture-only-passphrase").toString()).toString());
    session=registered.getString("token");
+   JSONObject formationDiagnostic=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,session,"localDiagnostic","{\"command\":\"formation.observe\"}").toString());
+   JSONObject qualiaDiagnostic=new JSONObject(profiles.callAttr("dispatch",fixtureRoot,session,"localDiagnostic","{\"command\":\"qualia.observe\"}").toString());
+   if(!"PASS".equals(formationDiagnostic.getString("status"))||formationDiagnostic.getInt("observed")!=0||formationDiagnostic.getBoolean("learning_admitted")||
+      !"PASS".equals(qualiaDiagnostic.getString("status"))||qualiaDiagnostic.getBoolean("persisted")||qualiaDiagnostic.getBoolean("learning_admitted"))
+    throw new AssertionError("PV20 scoped diagnostics unavailable");
    startMonitor(a,true);
    JSONObject first=awaitObserved(0),second=awaitObserved(first.getLong("cycle"));
    if(!root.isDirectory())throw new AssertionError("No native ledger");
@@ -187,7 +196,7 @@ public final class ResidentRustInstrumentation extends Instrumentation {
    long stopEnd=SystemClock.elapsedRealtime()+15000;
    while(ResidentRust.isOpen()&&SystemClock.elapsedRealtime()<stopEnd)SystemClock.sleep(100);
    if(ResidentRust.isOpen())throw new AssertionError("Native writer retained after stop");
-   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true lesson_retained=1 duplicate_denied=true symbolic_preview=true route_contract=true inference_permit=0 symbolic_chat=true persisted_provenance=true no_transport=true physical_question_variant=true unknown_preserved=true\n");
+   out.putString("stream","V132_INTEGRATED_RUST_PASS cycles="+first.getLong("cycle")+","+second.getLong("cycle")+","+recovered.getLong("cycle")+" synthetic_authorization=true no_models=true lesson_retained=1 duplicate_denied=true symbolic_preview=true route_contract=true inference_permit=0 symbolic_chat=true persisted_provenance=true no_transport=true physical_question_variant=true unknown_preserved=true\nPV20_EMBEDDED_DIAGNOSTICS_PASS scoped=true rest_advisory=true production=false\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable e){
    if(a!=null)try{stop(a);}catch(Exception ignored){}
