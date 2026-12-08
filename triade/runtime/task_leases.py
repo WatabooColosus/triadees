@@ -500,8 +500,14 @@ class AutonomousTaskStore:
         reason: str,
         *,
         heartbeat_ram_mib: float | None = None,
+        observation_record: dict[str, Any] | None = None,
     ) -> bool:
         """Record an observation only while the exact running lease is live."""
+        encoded = None
+        if observation_record is not None:
+            encoded = json.dumps(observation_record, sort_keys=True, allow_nan=False)
+            if len(encoded.encode("utf-8")) > 65536:
+                raise ValueError("observation record exceeds budget")
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             now = _iso()
@@ -519,6 +525,23 @@ class AutonomousTaskStore:
                     VALUES(?,?,?,'running','observed',?,?)""",
                     (task_id, worker_id, lease_generation, reason, now),
                 )
+                if encoded is not None:
+                    conn.execute(
+                        """CREATE TABLE IF NOT EXISTS autonomous_observation_receipts (
+                        task_id TEXT PRIMARY KEY, lease_generation INTEGER NOT NULL,
+                        record_json TEXT NOT NULL, record_sha256 TEXT NOT NULL)"""
+                    )
+                    conn.execute(
+                        """INSERT INTO autonomous_observation_receipts
+                        (task_id,lease_generation,record_json,record_sha256)
+                        VALUES(?,?,?,?)""",
+                        (
+                            task_id,
+                            lease_generation,
+                            encoded,
+                            hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+                        ),
+                    )
                 if heartbeat_ram_mib is not None:
                     from triade.runtime.live_heartbeat import LiveHeartbeat
 
