@@ -249,7 +249,8 @@ def test_ciclo_con_telemetria_mejor_no_certifica_aprendizaje(tmp_path: Path) -> 
     registro = NeuronEducationApplicationRecorder(db_path).record_once()
 
     assert registro["applications_added"] >= MIN_APPLIED_RUNS
-    assert _sesion(db_path, session_id)["baseline_score"] == 0.50
+    assert registro["sessions"][0]["association_baseline"] == 0.50
+    assert _sesion(db_path, session_id)["baseline_score"] is None
 
     veredicto = NeuronEducationResolver(db_path).resolve_once()
 
