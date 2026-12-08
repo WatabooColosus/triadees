@@ -183,7 +183,8 @@ class ModelRouter:
     def _shared_cognitive_route(self, role: str) -> ModelRouteDecision | None:
         """Explicit single-model profile for cognitive roles, not an admission grant."""
         if (
-            role not in {
+            role
+            not in {
                 "central",
                 "hypothalamus",
                 "creator",
