@@ -9,6 +9,7 @@ from triade.core.bodega import Bodega
 from triade.core.contracts import InputPacket
 from triade.db import connection_metrics
 from triade.memory.mobile_semantic import create_mobile_semantic
+from triade.memory.semantic_search import SemanticSearchEngine
 from triade.models.ollama_client import EmbeddingResult
 
 
@@ -73,3 +74,45 @@ class MobileSemanticTests(unittest.TestCase):
             desktop_embed.assert_not_called()
             self.assertEqual(connection_metrics()["open_connections"], baseline)
             print("PV27_SEMANTIC_PASS synthetic=true native=false production=false")
+
+    def test_batched_top_k_matches_unbounded_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ranking.sqlite3"
+            baseline = connection_metrics()["open_connections"]
+            provider = FixtureProvider()
+            search, _ = create_mobile_semantic(db, provider, "fixture-vector")
+            for index in range(96):
+                document = search.store.upsert_document(
+                    f"fixture observation {index}",
+                    domain="odd" if index % 2 else "even",
+                )
+                search.store.store_embedding(
+                    document.document_id,
+                    "fixture-vector",
+                    [float(index + 1), 1.0],
+                )
+                if index % 8 == 0:
+                    search.store.store_embedding(
+                        document.document_id, "other-model", [1.0, 0.0]
+                    )
+            reference = SemanticSearchEngine(
+                store=search.store,
+                client=provider,
+                embedding_engine=search.embedding_engine,
+            )
+            expected = reference.search("fixture", limit=5, domain="even")
+            with patch.object(
+                search.store, "list_embeddings", side_effect=AssertionError("bulk")
+            ):
+                actual = search.search("fixture", limit=5, domain="even")
+            self.assertEqual(actual, expected)
+            self.assertEqual(actual["candidate_embeddings"], 96)
+            self.assertEqual(actual["matching_candidates"], 48)
+            self.assertEqual(actual["skipped_model"], 12)
+            self.assertEqual(len(actual["results"]), 5)
+            with self.assertRaises(RuntimeError):
+                with search.store.stream_embeddings(2) as rows:
+                    next(rows)
+                    raise RuntimeError("interrupted scan")
+            self.assertEqual(connection_metrics()["open_connections"], baseline)
+            print("PV27_SEMANTIC_BATCH_PASS rows=108 batch=32 top_k=5 production=false")
