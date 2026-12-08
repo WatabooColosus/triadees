@@ -452,10 +452,32 @@ def test_el_vocabulario_del_dominio_es_el_mismo_en_los_dos_lados(
     material = ciclo._candidate_materials()
     conversacional = "Me llamo Santiago, soy el CEO de Wataboo, tu creador"
 
-    solo_nombre = relevant_material(material, conversacional, DOMINIO)
-    con_dominio = relevant_material(
-        material, f"{conversacional} {domain_query(DOMINIO)}", DOMINIO
+    # Research now records the exact competence domain, so the old
+    # name-only miss is no longer an invariant. Verify the positive contract
+    # and the domain boundary instead of requiring the historical defect.
+    research = next(
+        m for m in material if m["candidate_id"] == investigacion["candidate_id"]
     )
+    assert research["domain"] == DOMINIO
+    query = f"{conversacional} {domain_query(DOMINIO)}"
+    con_dominio = relevant_material(material, query, DOMINIO)
+    assert research["candidate_id"] in {m["candidate_id"] for m in con_dominio}
+    origins = {
+        source_domain(ref)
+        for m in con_dominio
+        for ref in ciclo._material_source_refs(m)
+        if ref.startswith("https://")
+    }
+    assert {"owasp.org", "www.nist.gov", "es.wikipedia.org"} <= origins
 
-    assert len({source_domain(str(m["source_ref"])) for m in solo_nombre}) < 2
-    assert len({source_domain(str(m["source_ref"])) for m in con_dominio}) >= 2
+    unrelated = {
+        **research,
+        "candidate_id": "wrong-domain",
+        "domain": "code_repair",
+    }
+    selected = ciclo._select_materials(
+        [unrelated, *material], query, DOMINIO, required_sources=2
+    )
+    assert selected
+    assert all(m["domain"] == DOMINIO for m in selected)
+    assert "wrong-domain" not in {m["candidate_id"] for m in selected}

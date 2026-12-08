@@ -49,9 +49,9 @@ jobs:
         run: |
           python -m pytest -q tests/test_pv19_crystal_confidence.py tests/test_neuron_education_cycle.py tests/test_curriculum_prefers_measurable_neurons.py tests/test_architecture_contract.py tests/test_neuron_functional_evidence.py tests/test_pv19_experience_continuity.py tests/test_pv19_process_continuity.py tests/test_pv19_qualia_packet_contract.py tests/test_pv20_neuron_reuse.py tests/test_pv20_hypothalamus_feedback.py tests/test_pv20_crystal_chain.py tests/test_pv20_bodega_comparison.py tests/test_db_connection_lifecycle.py
           echo CANONICAL_HOST_CONTRACTS_ONLY
-      - name: Recheck exact three previously failing regression cases
+      - name: Recheck educational regression modules
         run: |
-          python -m pytest -q tests/test_colab_learning.py::test_complete_prospective_fixture_preserves_history_and_does_not_claim_causality tests/test_colab_learning.py::test_colab_schema_patch_sources_match_runtime_modules tests/test_neural_learning_loop_closure.py::test_de_la_investigacion_a_la_hipotesis_pendiente
+          python -m pytest -q tests/test_colab_learning.py::test_complete_prospective_fixture_preserves_history_and_does_not_claim_causality tests/test_colab_learning.py::test_colab_schema_patch_sources_match_runtime_modules tests/test_neural_learning_loop_closure.py
       - name: Verify combined mobile package and account diagnostics
         run: |
           python android-os-cognition/package_mobile.py . "$RUNNER_TEMP/combined"
