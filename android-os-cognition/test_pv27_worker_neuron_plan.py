@@ -5,12 +5,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from worker_neuron_plan_lab import WorkerNeuronPlanLab
 from triade.models.android_native_provider import (
     MODEL,
     MODEL_SHA,
     AndroidNativeProvider,
 )
+from worker_neuron_plan_lab import WorkerNeuronPlanLab
 
 from triade.core.runner import TriadeRunner
 from triade.db import connection_metrics, sqlite3
