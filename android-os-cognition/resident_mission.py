@@ -38,7 +38,12 @@ def _evidence(path, task_id, cycle_id, receipt):
     return hashlib.sha256(raw).hexdigest()
 
 
-def execute(directory, cycle_id):
+def execute(directory, cycle_id, *, permit=None):
+    def permitted():
+        return permit is None or permit() is True
+
+    if not permitted():
+        return {"status": "BLOCKED", "reason": "authorization_changed"}
     root = Path(directory).resolve()
     db = root / "metabolic.sqlite3"
     if not db.is_file() or type(cycle_id) is not int or cycle_id <= 0:
@@ -62,6 +67,8 @@ def execute(directory, cycle_id):
         if row is None:
             return {"status": "BLOCKED", "reason": "missing_verified_receipt"}
         receipt = row[0]
+        if not permitted():
+            return {"status": "BLOCKED", "reason": "authorization_changed"}
         store = AutonomousTaskStore(db)
         payload = {"scope": SCOPE, "cycle_id": cycle_id, "receipt_id": receipt}
         task = store.enqueue(
@@ -93,6 +100,14 @@ def execute(directory, cycle_id):
         if claimed is None:
             return {"status": "BLOCKED", "reason": "mission_not_claimable"}
         generation = claimed["lease_generation"]
+        if not permitted():
+            deferred = store.defer_unstarted(
+                ident, worker, generation, "authorization_changed", delay_seconds=0
+            )
+            return {
+                "status": "BLOCKED",
+                "reason": "authorization_changed" if deferred else "defer_denied",
+            }
         if not store.start(ident, worker, generation):
             return {"status": "BLOCKED", "reason": "mission_start_denied"}
         partial = artifacts / (ident + "." + str(generation) + ".part")
@@ -119,6 +134,14 @@ def execute(directory, cycle_id):
                 )
                 out.flush()
                 os.fsync(out.fileno())
+            if not permitted():
+                cancelled = store.cancel(
+                    ident, worker, generation, "authorization_changed"
+                )
+                return {
+                    "status": "BLOCKED",
+                    "reason": "authorization_changed" if cancelled else "cancel_denied",
+                }
             os.replace(partial, artifact)
             sha = _evidence(artifact, ident, cycle_id, receipt)
             if not sha or not store.complete(ident, worker, generation, str(artifact)):
@@ -137,7 +160,7 @@ def execute(directory, cycle_id):
             partial.unlink(missing_ok=True)
 
 
-def governed_execute(directory, cycle_id, reading):
+def governed_execute(directory, cycle_id, reading, *, permit=None):
     decision = admission(reading)
     if decision["status"] != "PASS":
         return {
@@ -145,7 +168,7 @@ def governed_execute(directory, cycle_id, reading):
             "reason": "governor:" + decision["reason"],
             "scope": SCOPE,
         }
-    return execute(directory, cycle_id)
+    return execute(directory, cycle_id, permit=permit)
 
 
 def governed_execute_json(directory, cycle_id, reading):
