@@ -99,9 +99,7 @@ def compare_contexts(
         samples = [row for row in rows if row["arm"] == arm]
         values: dict[str, Any] = {
             "accuracy": sum(row["score"] for row in samples) / len(samples),
-            "transfer_accuracy": sum(
-                row["score"] for row in samples if row["transfer"]
-            )
+            "transfer_accuracy": sum(row["score"] for row in samples if row["transfer"])
             / len(design["transfer_cases"]),
         }
         for key in (
