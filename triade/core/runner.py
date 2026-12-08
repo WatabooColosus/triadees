@@ -189,6 +189,8 @@ class TriadeRunner:
         auto_select_models: bool = True,
         semantic_search_engine: Any | None = None,
         semantic_governance: Any | None = None,
+        injected_model_client: Any | None = None,
+        shared_model: str | None = None,
     ) -> None:
         from .runtime_scope import is_test_runtime, isolated_runtime_paths
 
@@ -208,8 +210,24 @@ class TriadeRunner:
             "enabled": False,
             "reason": "manual_or_disabled",
         }
-        self.model_client = None
-        if use_ollama:
+        self._injected_model_client = injected_model_client is not None
+        self.model_client = injected_model_client
+        if self._injected_model_client:
+            if use_ollama or not shared_model or not shared_model.strip():
+                raise ValueError(
+                    "injected provider requires explicit shared model and use_ollama=False"
+                )
+            if any(
+                value is not None and value != shared_model
+                for value in (hypothalamus_model, central_model)
+            ):
+                raise ValueError("injected provider requires one shared cognitive model")
+            self.model_provider = str(injected_model_client.provider)
+            self.auto_select_models = False
+            hypothalamus_model = central_model = shared_model
+        elif shared_model is not None:
+            raise ValueError("shared_model requires an injected provider")
+        elif use_ollama:
             self.model_client = create_model_client(
                 self.model_provider,
                 base_url=self.ollama_base_url
@@ -635,6 +653,12 @@ class TriadeRunner:
             if semantic_recall_enabled and symbolic_route.mode == "symbolic"
             else None
         )
+        if (
+            semantic_recall_enabled
+            and self._injected_model_client
+            and self.bodega.semantic_search_engine is None
+        ):
+            skip_vector_reason = "injected_provider_no_explicit_embedding_engine"
         if (
             semantic_recall_enabled
             and skip_vector_reason is None
