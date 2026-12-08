@@ -112,17 +112,16 @@ class SemanticMemoryTests(unittest.TestCase):
                     dispatch(root, token, name, json.dumps(values), transport)
                 )
 
-            owner = op(
-                "", "localRegister", username="fallback", password="test-only-pass"
-            )["token"]
-            other = op(
-                "", "localRegister", username="foreign", password="test-only-pass"
-            )["token"]
-            for token, ident, question, excluded in (
-                (owner, "authorized", "Proyecto Bateria Azul", False),
-                (owner, "excluded", "Bateria privada", True),
-                (other, "foreign", "Bateria ajena", False),
+            op("", "localRegister", username="fallback", password="test-only-pass")
+            op("", "localRegister", username="foreign", password="test-only-pass")
+            for username, ident, question, excluded in (
+                ("fallback", "authorized", "Proyecto Bateria Azul", False),
+                ("fallback", "excluded", "Bateria privada", True),
+                ("foreign", "foreign", "Bateria ajena", False),
             ):
+                token = op(
+                    "", "localLogin", username=username, password="test-only-pass"
+                )["token"]
                 cid = op(token, "localNew")["id"]
                 with closing(_connect(root)) as con, con:
                     con.execute(
@@ -134,6 +133,9 @@ class SemanticMemoryTests(unittest.TestCase):
                 if excluded:
                     with closing(_connect(root)) as con, con:
                         con.execute("INSERT INTO memory_excluded VALUES (?)", (ident,))
+            owner = op(
+                "", "localLogin", username="fallback", password="test-only-pass"
+            )["token"]
             cid = op(owner, "localNew")["id"]
             result = op(owner, "localSend", id=cid, text="Batería")
             self.assertEqual(result["status"], "completed", result)
