@@ -1,0 +1,213 @@
+name: PV20 V133 direct signed upgrade gate
+on:
+  push:
+    branches: [experiment/pv20-full-light-signing]
+    paths: ['.github/workflows/pv20-v133-direct-upgrade.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  certified-signed-artifact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SIGNING_RUN: '47959443735'
+      SIGNING_SHA: 3b14080fe2988fa30f03986bccef916462da8654
+      SOURCE_SHA: 8fbd99d82065f52740d72cf3e9ad03d4f114d526
+    steps:
+      - name: Require exact signed candidate workflow success
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 330); do
+            gh api "repos/$GH_REPO/actions/runs/$SIGNING_RUN" > run.json
+            jq -e --arg sha "$SIGNING_SHA" '.head_sha==$sha and .name=="PV20 V135 signed Full Light candidate" and .head_branch=="experiment/pv20-full-light-signing"' run.json >/dev/null
+            if jq -e '.status=="completed"' run.json >/dev/null; then
+              jq -e '.conclusion=="success"' run.json >/dev/null
+              break
+            fi
+            test "$attempt" -lt 330
+            sleep 30
+          done
+          gh run download "$SIGNING_RUN" --repo "$GH_REPO" --name pv20-v135-signed-upgrade-tested --dir dist
+          test "$(cat dist/CORE_SOURCE_SHA)" = "$SOURCE_SHA"
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv20-v135-exact-signed-input
+          path: dist/
+          if-no-files-found: error
+  v133-upgrade:
+    needs: certified-signed-artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pv20-v135-exact-signed-input
+          path: dist
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Enable emulator acceleration
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Download and verify exact V133 production baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir baseline
+          BASELINE=133
+          gh release download android-native-v133 --repo "$GH_REPO" --pattern Triade-Android.apk --pattern SHA256SUMS --dir baseline
+          (cd baseline && sha256sum -c SHA256SUMS)
+          printf '%s  %s\n' 7749f528917df6235079941521213d86098d671f85562e84494e30f6f4a2087f baseline/Triade-Android.apk | sha256sum -c -
+          printf '%s\n' "$BASELINE" > baseline-version.txt
+          test "$(cat dist/CORE_SOURCE_SHA)" = 8fbd99d82065f52740d72cf3e9ad03d4f114d526
+          sdkmanager 'build-tools;35.0.0'
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in baseline/Triade-Android.apk dist/Triade-Android.apk; do
+            "$BT/apksigner" verify --print-certs "$apk" | grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb'
+            "$BT/aapt" dump badging "$apk" | head -1
+          done
+          "$BT/aapt" dump badging baseline/Triade-Android.apk > baseline-badging.txt
+          grep -F "package: name='co.wataboo.triade' versionCode='$BASELINE'" baseline-badging.txt
+      - name: Signed upgrade and unauthenticated offline access gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/aapt" dump badging dist/Triade-Android.apk > candidate-badging.txt
+          grep -F "package: name='co.wataboo.triade' versionCode='135'" candidate-badging.txt
+          for attempt in 1 2 3; do
+            if sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 10
+          done
+          echo no | avdmanager create avd --force --name googlecandidate --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd googlecandidate -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'adb logcat -b crash -d > crash.txt || true; adb exec-out screencap -p > final-screen.png || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell input keyevent 224
+          adb shell wm dismiss-keyguard
+          adb shell input keyevent 82
+          adb shell wm size 1200x1600
+          adb shell wm density 160
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell pm list packages > packages.txt
+          ! grep -Fx 'package:com.termux' packages.txt
+          adb install baseline/Triade-Android.apk
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee old-launch.txt
+          grep -q 'Status: ok' old-launch.txt
+          adb shell am force-stop co.wataboo.triade
+          adb shell dumpsys package co.wataboo.triade > before-upgrade.txt
+          adb shell pm list packages -U co.wataboo.triade > before-uid.txt
+          adb install -r dist/Triade-Android.apk
+          adb shell dumpsys package co.wataboo.triade | grep -F 'versionCode=135'
+          adb shell dumpsys package co.wataboo.triade > after-upgrade.txt
+          adb shell pm list packages -U co.wataboo.triade > after-uid.txt
+          cmp before-uid.txt after-uid.txt
+          grep -m1 'firstInstallTime=' before-upgrade.txt > before-install-time.txt
+          grep -m1 'firstInstallTime=' after-upgrade.txt > after-install-time.txt
+          cmp before-install-time.txt after-install-time.txt
+          adb logcat -b crash -c
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee new-launch.txt
+          grep -q 'Status: ok' new-launch.txt
+          cat > gate.py <<'PY'
+          import subprocess,sys,time,xml.etree.ElementTree as ET
+          for _ in range(20):
+              try:
+                  subprocess.run(["adb","shell","rm","-f","/sdcard/gate.xml"],check=True,timeout=10)
+                  subprocess.run(["adb","shell","uiautomator","dump","/sdcard/gate.xml"],check=True,stdout=subprocess.DEVNULL,timeout=15)
+                  subprocess.run(["adb","pull","/sdcard/gate.xml",sys.argv[1]],check=True,stdout=subprocess.DEVNULL,timeout=10)
+                  nodes=list(ET.parse(sys.argv[1]).iter("node"))
+              except (subprocess.SubprocessError, OSError, ET.ParseError):
+                  time.sleep(2)
+                  continue
+              labels=" ".join(n.attrib.get("text","")+" "+n.attrib.get("content-desc","") for n in nodes)
+              if "Continuar con Google" in labels and "Tu instancia comienza aquí" in labels:
+                  assert "Mapa cognitivo" not in labels
+                  assert "Mapa del organismo" not in labels
+                  assert "Consultar Central simbólica" not in labels
+                  assert "Activar vigilancia" not in labels
+                  assert "Sesión local validada" not in labels
+                  assert "Crear cuenta" not in labels
+                  assert "Desbloquear Tríade" not in labels
+                  assert "Minimizar Ω" not in labels
+                  assert "Activar modo residente" not in labels
+                  print("UNREGISTERED_OFFLINE_GATE: PASS")
+                  break
+              time.sleep(2)
+          else:
+              raise SystemExit("Google gate not visible")
+          PY
+          python3 gate.py first-gate.xml
+          adb exec-out screencap -p > first-gate.png
+          if adb shell am start -W -n co.wataboo.triade/.standalone.MainActivity > bypass.txt 2>&1; then
+            grep -Eiq 'Permission Denial|not exported|SecurityException' bypass.txt
+          else
+            grep -Eiq 'Permission Denial|not exported|SecurityException' bypass.txt
+          fi
+          adb shell am force-stop co.wataboo.triade
+          adb shell am start -W -n co.wataboo.triade/.MainActivity
+          python3 gate.py restart-gate.xml
+          # Even if overlay permission was granted in Android, unregistered
+          # production users must never obtain the floating resident service.
+          adb shell appops set co.wataboo.triade SYSTEM_ALERT_WINDOW allow
+          adb shell input keyevent KEYCODE_HOME
+          sleep 5
+          adb shell dumpsys activity services co.wataboo.triade > services-unregistered.txt
+          ! grep -E 'ServiceRecord\{.*co\.wataboo\.triade/\.Monitor' services-unregistered.txt
+          adb shell dumpsys window windows > windows-unregistered.txt
+          ! grep -E 'Window\{.*co\.wataboo\.triade.*(APPLICATION_OVERLAY|TYPE_APPLICATION_OVERLAY)' windows-unregistered.txt
+          adb shell appops set co.wataboo.triade SYSTEM_ALERT_WINDOW default
+          adb logcat -b crash -d > crash.txt
+          ! grep -Fq 'Process: co.wataboo.triade' crash.txt
+          printf 'PERMANENT_SIGNER_MATCH: PASS\nDIRECT_V133_TO_V135_UPGRADE: PASS\nINSTALL_IDENTITY_PRESERVED: PASS\nUNREGISTERED_OFFLINE_GATE: PASS\nEXTERNAL_STANDALONE_BYPASS: DENIED\nUNREGISTERED_RESIDENT_SERVICE: DENIED\nAUTHENTICATED_RESIDENT_OVERLAY: NOT_TESTED\nANDROID_KEYSTORE_RESTORE_PHYSICAL: NOT_TESTED\nGOOGLE_LIVE_SIGN_IN: NOT_TESTED\nAUTHENTICATED_ANDROID_HISTORY: NOT_TESTED\nMODEL_CACHE_REUSE_PHYSICAL: NOT_TESTED\nPRODUCTION_PUBLICATION: NOT_ATTEMPTED\n' | tee STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pv20-v133-direct-upgrade-evidence
+          path: |
+            emulator.log
+            before-uid.txt
+            after-uid.txt
+            before-install-time.txt
+            after-install-time.txt
+            first-gate.xml
+            first-gate.png
+            restart-gate.xml
+            final-screen.png
+            bypass.txt
+            crash.txt
+            services-unregistered.txt
+            windows-unregistered.txt
+            STATUS.txt
+            baseline-version.txt
+            candidate-badging.txt
+
+  direct-upgrade-tested:
+    needs: v133-upgrade
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pv20-v135-exact-signed-input
+          path: dist
+      - name: Verify same artifact after V133 upgrade gate
+        run: (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv20-v135-v133-direct-upgrade-tested
+          path: dist/
+          if-no-files-found: error
