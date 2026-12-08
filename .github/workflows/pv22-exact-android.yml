@@ -1,7 +1,7 @@
 name: PV22 Central exact route Android laboratory
 on:
   push:
-    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair]
+    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv25-physical-identity-recall]
     # Every candidate commit needs its own exact-source Android evidence.
   workflow_dispatch:
 permissions:
