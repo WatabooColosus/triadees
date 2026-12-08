@@ -23,16 +23,14 @@ class EducationABTests(unittest.TestCase):
 
         report = evaluate(generate)
         self.assertEqual(len(calls), 12)
-        self.assertEqual(len(set(system for system, _ in calls)), 1)
+        self.assertEqual(len({system for system, _ in calls}), 1)
         self.assertTrue(all(c["exact"] == 4 for c in report["counts"].values()))
         self.assertFalse(report["learning_certified"])
         self.assertFalse(report["promotion_authorized"])
 
     def test_unavailable_does_not_count_as_success(self):
         report = evaluate(lambda system, prompt: None)
-        self.assertTrue(
-            all(c["unavailable"] == 4 for c in report["counts"].values())
-        )
+        self.assertTrue(all(c["unavailable"] == 4 for c in report["counts"].values()))
 
 
 if __name__ == "__main__":
