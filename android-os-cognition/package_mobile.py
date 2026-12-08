@@ -24,6 +24,7 @@ FILES = (
     "triade/memory/semantic_governance.py",
     "triade/memory/semantic_embedding_engine.py",
     "triade/memory/semantic_search.py",
+    "triade/memory/mobile_semantic.py",
     "triade/models/ollama_client.py",
     "triade/runtime/inference_authority.py",
     "triade/memory/migrations/001_9A_semantic_memory.sql",
