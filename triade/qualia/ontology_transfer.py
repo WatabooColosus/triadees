@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from triade.db import sqlite3
+from triade.qualia.ontology_reasoning import dependency_paths
 
 MAX_MATCHES = 32
 MAX_RELATIONS = 64
@@ -26,6 +27,8 @@ def review_lesson_graph(
         "nodes": [],
         "relations": [],
         "conflicts": [],
+        "dependency_paths": [],
+        "reasoning_status": "not_reviewed",
         "promotion_allowed": False,
         "truth_verified": False,
     }
@@ -80,9 +83,7 @@ def review_lesson_graph(
         if nodes[node_id]["evidence_level"] == "contested"
     ]
     conflicts.extend(f"kg_contradiction:{row[0]}" for row in contradictions)
-    conflicts.extend(
-        f"kg_edge:{edge[0]}" for edge in edges if edge[3] == "contradicts"
-    )
+    conflicts.extend(f"kg_edge:{edge[0]}" for edge in edges if edge[3] == "contradicts")
     relations = [
         {
             "edge_id": edge_id,
@@ -93,8 +94,15 @@ def review_lesson_graph(
         for edge_id, source, target, relation in edges
         if source in nodes and target in nodes
     ]
+    reasoning = (
+        {"status": "blocked_conflict", "paths": []}
+        if conflicts
+        else dependency_paths(ids, relations)
+    )
     return {
         **result,
+        "dependency_paths": reasoning["paths"],
+        "reasoning_status": reasoning["status"],
         "status": "contested" if conflicts else "observed",
         "nodes": [nodes[node_id] for node_id in ids],
         "relations": relations,
