@@ -1,16 +1,25 @@
 """Original Qualia routing and introspection over a verified lab mission."""
 
 import json
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from metabolic_continuity import tick
 from resident_mission import execute
 
+from triade.core.crystal import Crystal
+from triade.qualia.continuity import ContinuityEngine
 from triade.qualia.contracts import NeuronExperience
 from triade.qualia.fragmentation import FragmentationDetector
 from triade.qualia.introspection import QualiaIntrospector
 from triade.qualia.meaning import MeaningEngine
+from triade.qualia.qualia_packet import (
+    ContinuityChain,
+    FragmentationReport,
+    MeaningScore,
+    build_qualia_packet,
+)
 from triade.qualia.router import QualiaRouter
 from triade.qualia.state import compute_qualia_state
 from triade.qualia.store import QualiaStore
@@ -69,6 +78,26 @@ def observe(db, mission):
     assert 0 <= fragmentation["coherence_score"] <= 1
     assert reopened.latest_state(exp.run_id)["run_id"] == exp.run_id
     assert len(refs) == 4
+    continuity = ContinuityEngine(db)
+    chain = continuity.build_chain(packet_id="", run_id=exp.run_id)
+    packet = build_qualia_packet(
+        run_id=exp.run_id,
+        experience=exp.to_dict(),
+        continuity=ContinuityChain(**chain),
+        meaning=MeaningScore(**meaning),
+        fragmentation=FragmentationReport(**fragmentation),
+        confidence=exp.confidence,
+        metadata={"signal": bundle.signal.to_dict(), "state": state.to_dict()},
+    )
+    crystal = Crystal().regulate_from_packet(packet)
+    anchor = continuity.anchor(
+        packet_id=packet.id,
+        run_id=exp.run_id,
+        chain_id=chain["chain_id"],
+        summary_hash=sha256(exp.observation.encode("utf-8")).hexdigest(),
+    )
+    recovered = ContinuityEngine(db).get_history(packet_id=packet.id)
+    assert recovered == [anchor.to_dict()]
     return {
         "status": "PASS",
         "scope": "original_qualia_observation_components",
@@ -78,6 +107,15 @@ def observe(db, mission):
         "meaning": meaning,
         "fragmentation": fragmentation,
         "state": state.to_dict(),
+        "crystal_preview": {
+            "q_crystal": crystal.q_crystal,
+            "phi_memory": crystal.ethics_vector["phi_memory"],
+            "chain_depth": crystal.ethics_vector["chain_depth"],
+            "packet_id": packet.id,
+            "anchor_recovered": True,
+            "identity_updated": False,
+            "cross_task_continuity": False,
+        },
         "full_qualia_bus": False,
         "full_life_pulse": False,
         "learning_ingested": False,
