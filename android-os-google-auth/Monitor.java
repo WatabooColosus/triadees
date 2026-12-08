@@ -284,16 +284,44 @@ public final class Monitor extends Service {
   try{result.put("observed_at_ms",System.currentTimeMillis()).put("source","foreground_supervisor").put("scope","observe_only");}catch(JSONException ignored){}
   return result;
  }
- private JSONObject maintenanceMission(JSONObject reading,int cycle)throws JSONException{
+ // This bridge is used only inside the existing monitor turn. The fair
+ // authenticated profile gate remains the authority, not the Python planner.
+ public static final class MaintenanceHost {
+  private final Monitor service;
+  private final String token;
+  private final long epoch;
+  private final JSONObject reading;
+  MaintenanceHost(Monitor service,String token,long epoch,JSONObject reading){
+   this.service=service;this.token=token;this.epoch=epoch;this.reading=reading;
+  }
+  private long ageMillis(){return SystemClock.elapsedRealtime()-reading.optLong("elapsed",-1);}
+  public boolean allowed(){
+   long age=ageMillis();
+   return instance==service&&running&&authorizedInProcess&&requested(service)&&
+    !token.isEmpty()&&token.equals(bodegaToken)&&epoch==sessionEpoch&&
+    profileLock.isHeldByCurrentThread()&&!Thread.currentThread().isInterrupted()&&
+    reading.optLong("elapsed",-1)>=0&&age>=0&&age<=5000;
+  }
+  public boolean foregroundPending(){return profileLock.hasQueuedThreads();}
+  public String readResources()throws JSONException{
+   return new JSONObject(reading.toString()).put("ageMillis",ageMillis()).toString();
+  }
+ }
+ private JSONObject maintenanceMission(JSONObject reading,int cycle,long epoch)throws JSONException{
+  if(!tryResidentProfileTurn())
+   return new JSONObject().put("status","PAUSED").put("reason","interactive_priority");
   try{
-   if(!authorizedInProcess||!requested(this)||!running||Thread.currentThread().isInterrupted())
-    return new JSONObject().put("status","PAUSED").put("reason","authorization_unavailable");
+   MaintenanceHost host=new MaintenanceHost(this,bodegaToken,epoch,reading);
+   if(!host.allowed()||host.foregroundPending())
+    return new JSONObject().put("status","PAUSED").put("reason","authorization_or_priority");
    String root=new java.io.File(getFilesDir(),"resident-metabolism-v1").getAbsolutePath();
-   String raw=com.chaquo.python.Python.getInstance().getModule("resident_mission").callAttr("governed_execute_json",root,cycle,reading.toString()).toString();
+   String raw=com.chaquo.python.Python.getInstance().getModule("pv26_central_maintenance")
+    .callAttr("supervisor_step_json",root,cycle,host).toString();
+   if(!host.allowed())return new JSONObject().put("status","PAUSED").put("reason","authorization_changed");
    return new JSONObject(raw).put("cycle_id",cycle).put("source","foreground_supervisor").put("observed_at_ms",System.currentTimeMillis());
   }catch(Exception|LinkageError e){
    return new JSONObject().put("status","BLOCKED").put("reason",e.getClass().getSimpleName());
-  }
+  }finally{profileLock.unlock();}
  }
  private JSONObject qualiaObservation(JSONObject reading,JSONObject verifiedMission)throws JSONException{
   try{
@@ -388,10 +416,15 @@ public final class Monitor extends Service {
      qualia=new JSONObject().put("status","BLOCKED").put("reason","governor_denied");
      life=new JSONObject().put("status","BLOCKED").put("reason","governor_denied");
     }else if("PASS".equals(metabolic.optString("status"))&&elapsed-lastMissionAttempt>=300000L){
-     lastMissionAttempt=elapsed;
-     mission=maintenanceMission(j,metabolic.getInt("cycle_id"));
-     qualia=qualiaObservation(j,mission);
-     life="PASS".equals(qualia.optString("status"))?lifeObservation(j,mission):new JSONObject().put("status","BLOCKED").put("reason","qualia_not_verified");
+     mission=maintenanceMission(j,metabolic.getInt("cycle_id"),sampleEpoch);
+     if(!"PAUSED".equals(mission.optString("status")))lastMissionAttempt=elapsed;
+     if("PASS".equals(mission.optString("status"))&&mission.optBoolean("mission_verified",false)){
+      qualia=qualiaObservation(j,mission);
+      life="PASS".equals(qualia.optString("status"))?lifeObservation(j,mission):new JSONObject().put("status","BLOCKED").put("reason","qualia_not_verified");
+     }else{
+      qualia=new JSONObject().put("status","PAUSED").put("reason","mission_not_verified");
+      life=new JSONObject().put("status","PAUSED").put("reason","mission_not_verified");
+     }
     }
    }
    if(!requested(this)||!running||Thread.currentThread().isInterrupted())return;
