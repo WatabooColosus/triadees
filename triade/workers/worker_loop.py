@@ -493,6 +493,8 @@ class WorkerLoop:
 
             def drain_queue() -> int:
                 drained = 0
+                resource_deferrals = 0
+                saturation_waits = 0
                 budget = QueueDrainBudget(
                     max_tasks=config.max_tasks_per_drain,
                     max_seconds=config.max_seconds_per_drain,
@@ -525,6 +527,7 @@ class WorkerLoop:
                         pool_wait = pool
                         if pool_wait is None:
                             break
+                        saturation_waits += 1
                         pool_wait.wait_for_slot(0.25)
                         if self._reap_finished(pool_wait, summary) == 0:
                             break
@@ -537,6 +540,7 @@ class WorkerLoop:
                         not in self.READ_ONLY_TASKS_WITHOUT_BLOOD,
                     ):
                         # No llegó a ejecutarse: el intento no se cuenta.
+                        resource_deferrals += 1
                         self.autonomous_tasks.defer_unstarted(
                             str(leased["task_id"]),
                             run_ref,
@@ -593,6 +597,16 @@ class WorkerLoop:
                         leased, run_ref, artifact_dir, config, summary, pool, deadline
                     )
                 self._reap_finished(pool, summary)
+                summary["last_drain"] = {
+                    "claimed": drained,
+                    "elapsed_seconds": round(time.monotonic() - budget.started, 4),
+                    "max_seconds": budget.max_seconds,
+                    "max_tasks": budget.max_tasks,
+                    "time_budget_reached": time.monotonic() >= deadline,
+                    "task_budget_reached": budget.total >= budget.max_tasks,
+                    "resource_deferrals": resource_deferrals,
+                    "saturation_waits": saturation_waits,
+                }
                 return drained
 
             def dispatch_cycle() -> dict[str, Any]:

@@ -31,6 +31,11 @@ def test_worker_loop_once_runs_all_default_tasks(tmp_path: Path) -> None:
     assert result["status"] == "completed"
     assert result["tasks_completed"] >= 1
     assert result["autonomous_tasks_governed"] is True
+    drain = result["last_drain"]
+    assert drain["max_seconds"] == 2.0
+    assert drain["max_tasks"] == 20
+    assert drain["claimed"] >= 1
+    assert drain["elapsed_seconds"] >= 0
     governed = AutonomousTaskStore(tmp_path / "triade.db").claim("verification-worker")
     assert governed is None
     assert (Path(result["artifact_dir"]) / "summary.json").exists()

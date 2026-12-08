@@ -1,0 +1,52 @@
+name: PV22 WorkerLoop drain diagnostics
+on:
+  push:
+    branches: [experiment/pv22-worker-drain-diagnostics]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements.txt pytest
+      - name: Run original invariant with drain diagnostics
+        run: |
+          python -m pytest -q tests/test_worker_loop.py --basetemp="$RUNNER_TEMP/pv22-worker"
+      - name: Collect bounded diagnostics even when the invariant fails
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,os,sqlite3
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"pv22-worker"
+          observations=[]
+          for summary in root.glob("**/summary.json"):
+              try:
+                  value=json.loads(summary.read_text())
+              except (OSError,ValueError):
+                  continue
+              if isinstance(value,dict) and "last_drain" in value:
+                  observations.append({"last_drain":value["last_drain"],"tasks_completed":value.get("tasks_completed"),"tasks_blocked":value.get("tasks_blocked"),"iterations":value.get("iterations")})
+          queues=[]
+          for db in root.glob("**/triade.db"):
+              with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
+                  queues.append(conn.execute("SELECT task_type,status,COUNT(*) FROM autonomous_tasks GROUP BY task_type,status ORDER BY task_type,status").fetchall())
+          report={"observations":observations,"queue_counts":queues}
+          Path("pv22-worker-diagnostics.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pv22-worker-diagnostics-${{ matrix.python }}
+          path: pv22-worker-diagnostics.json
