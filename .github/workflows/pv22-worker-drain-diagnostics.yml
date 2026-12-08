@@ -24,7 +24,7 @@ jobs:
           python -m pytest -q tests/test_worker_loop.py --basetemp="$RUNNER_TEMP/pv22-worker"
       - name: Verify educational evidence separation
         run: |
-          python -m pytest -q tests/test_neuron_education_applications.py tests/test_neural_learning_loop_closure.py --basetemp="$RUNNER_TEMP/pv22-education"
+          python -m pytest -q tests/test_neuron_education_applications.py tests/test_neural_learning_loop_closure.py tests/test_neuron_functional_evidence.py --basetemp="$RUNNER_TEMP/pv22-education"
       - name: Collect bounded diagnostics even when the invariant fails
         if: always()
         run: |
