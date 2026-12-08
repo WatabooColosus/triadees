@@ -1,0 +1,28 @@
+name: PV22 Central exact route laboratory
+on:
+  push:
+    branches: [experiment/v136-pv22-central-symbolic-route]
+permissions:
+  contents: read
+jobs:
+  exact-route:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Package mobile Python runtime
+        run: |
+          python android-os-cognition/package_mobile.py . /tmp/pv22-python
+      - name: Test packaged cognitive route and existing mobile cycle
+        run: |
+          cd /tmp
+          PYTHONPATH=/tmp/pv22-python python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv22_symbolic_route.py -v
+          PYTHONPATH=/tmp/pv22-python python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v

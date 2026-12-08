@@ -139,6 +139,7 @@ def run_slice(
     symbolic_route=None,
     symbolic_only=False,
     compact_retry=False,
+    experimental_exact_route=False,
 ):
     if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > 512:
         raise ValueError("mobile input byte budget")
@@ -214,6 +215,31 @@ def run_slice(
                 response=memory_reply,
                 native_generation=False,
                 memory_lookup_response=True,
+            )
+        if experimental_exact_route:
+            # Lab-only opt-in; no authenticated chat dispatch enables this.
+            from pv22_symbolic_route import query
+
+            if (
+                history
+                or recall
+                or model_hypothalamus
+                or symbolic_only
+                or symbolic_route is not None
+                or compact_retry
+            ):
+                return dict(base, status="blocked", reason="lab_route_conflict")
+            candidate = query(text)
+            if candidate is None:
+                return dict(base, status="deferred", reason="unsupported_exact_query")
+            return dict(
+                base,
+                status="experimental_symbolic",
+                provider="bounded-python-ast",
+                response=str(candidate["value"]),
+                native_generation=False,
+                experimental_receipt=candidate,
+                production_authorized=False,
             )
         if symbolic_only:
             # A trusted native callback, never a client-supplied receipt. Rules,
