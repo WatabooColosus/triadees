@@ -17,12 +17,12 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SOURCE_SHA: cde7cc95973e8d5ca70018b581725c991f94c3c3
+      SOURCE_SHA: 84c4bbcd5677b77b17edc0edd07fff9a128a3457
     steps:
       - name: Require exact-source Android and general certifications
         run: |
           set -euo pipefail
-          for entry in '47960874930:PV20 V134 Full Light Android certification' '47960874937:PV20 V134 cognitive non-regression' '47960874983:Runtime Truth CI' '47960874950:Tríade Tests'; do
+          for entry in '47962844129:PV20 V134 Full Light Android certification' '47962844040:PV20 V134 cognitive non-regression' '47962844160:Runtime Truth CI' '47962844272:Tríade Tests'; do
             RUN="${entry%%:*}"
             NAME="${entry#*:}"
             for attempt in $(seq 1 230); do
@@ -53,10 +53,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: cde7cc95973e8d5ca70018b581725c991f94c3c3
+          ref: 84c4bbcd5677b77b17edc0edd07fff9a128a3457
           persist-credentials: false
       - name: Verify immutable source identity
-        run: test "$(git rev-parse HEAD)" = "cde7cc95973e8d5ca70018b581725c991f94c3c3"
+        run: test "$(git rev-parse HEAD)" = "84c4bbcd5677b77b17edc0edd07fff9a128a3457"
       - uses: actions/checkout@v4
         with:
           ref: d518b08cee3730eea6d0db73f621ca9d8909b400
@@ -258,7 +258,7 @@ jobs:
               grep -Fx "lib/$abi/lib$lib.so" evidence/contents.txt
             done
           done
-          printf '%s\n' 'cde7cc95973e8d5ca70018b581725c991f94c3c3' > dist/CORE_SOURCE_SHA
+          printf '%s\n' '84c4bbcd5677b77b17edc0edd07fff9a128a3457' > dist/CORE_SOURCE_SHA
           (cd dist && sha256sum Triade-Android.apk > SHA256SUMS)
           printf '%s\n' '{"scope":"PV20 plus V134 symbolic conversation, scoped cognitive diagnostics and adaptive rest advisory; V134 organ UI retained","synthetic_android_authorization_tested":true,"normal_chat_routing_changed":true,"symbolic_provenance_tested":true,"blood_pair_production_connected":false,"autonomous_education":false,"personal_memory_migration":false,"gpu_inference":false,"physical":false,"production_release":false}' > evidence/scope.json
       - uses: actions/upload-artifact@v4
