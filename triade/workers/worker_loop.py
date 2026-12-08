@@ -31,7 +31,6 @@ from triade.core.neuron_autopromoter import NeuronAutopromoter
 from triade.core.neuron_formation_pipeline import form_candidates
 from triade.core.ollama_blood import check_ollama_blood, ollama_blood_policy
 from triade.core.orchestrator_coord import OrchestratorCoordinator
-from triade.core.resource_probe import build_resource_probe
 from triade.core.safety import Safety
 from triade.db import sqlite3
 from triade.federation.federation import Federation
@@ -278,7 +277,7 @@ class WorkerLoop:
         self.backpressure = RuntimeBackpressure(
             self.resource_ledger,
             disk_path=self.runs_dir,
-            physical_probe=build_resource_probe,
+            use_shared_physical_probe=True,
         )
         self.autonomous_tasks = AutonomousTaskStore(db_path=self.db_path)
         self.task_executor = GovernedTaskExecutor(
