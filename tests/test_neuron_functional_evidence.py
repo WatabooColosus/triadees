@@ -1095,5 +1095,50 @@ class SymbolicLogicTests(unittest.TestCase):
         )
 
 
+class OntologyLogicTests(unittest.TestCase):
+    def test_dependency_conditions_preserve_provenance(self):
+        from triade.qualia.ontology_logic import check_dependency_conditions
+        from triade.qualia.ontology_reasoning import dependency_paths
+
+        relations = [
+            {
+                "edge_id": i,
+                "source_id": i,
+                "target_id": i + 1,
+                "relation_type": "depends_on",
+            }
+            for i in range(1, 4)
+        ]
+        reasoning = dependency_paths([1, 2, 3, 4], relations)
+        report = check_dependency_conditions(reasoning, relations)
+        self.assertEqual(report["status"], "observed")
+        self.assertEqual(len(report["checks"]), 3)
+        check = next(c for c in report["checks"] if len(c["edge_ids"]) == 3)
+        self.assertEqual(check["edge_ids"], [1, 2, 3])
+        self.assertEqual(check["variable_nodes"], dict(A=1, B=2, C=3, D=4))
+        self.assertEqual(check["logic_status"], "se_deduce")
+        self.assertEqual(check["assignments_checked"], 16)
+        self.assertFalse(check["truth_verified"])
+        self.assertFalse(report["promotion_allowed"])
+
+        relations[0]["relation_type"] = "supports"
+        rejected = check_dependency_conditions(reasoning, relations)
+        self.assertEqual(rejected["status"], "invalid_path")
+        self.assertEqual(rejected["checks"], [])
+        relations[0]["relation_type"] = "contradicts"
+        rejected = check_dependency_conditions(reasoning, relations)
+        self.assertEqual(rejected["status"], "blocked_conflict")
+        self.assertEqual(rejected["checks"], [])
+
+    def test_no_reasoning_without_review(self):
+        from triade.qualia.ontology_logic import check_dependency_conditions
+
+        report = check_dependency_conditions(
+            {"status": "budget_exceeded", "paths": []}, []
+        )
+        self.assertEqual(report["status"], "budget_exceeded")
+        self.assertEqual(report["checks"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
