@@ -13,6 +13,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from triade.db import sqlite3
 
@@ -162,7 +163,9 @@ class OrchestratorCoordinator:
         porque `release` sólo suelta si el owner coincide, y dos procesos con el
         mismo nombre no deben poder soltarse el lock el uno al otro.
         """
-        owner = f"{subsystem}:{os.getpid()}"
+        # Each acquisition needs a distinct owner, even within the same PID.
+        # Otherwise an expired guard can release its successor on exit.
+        owner = f"{subsystem}:{os.getpid()}:{uuid4().hex}"
         acquired = self.lock.try_acquire(lock_key, owner, ttl)
         try:
             yield acquired
