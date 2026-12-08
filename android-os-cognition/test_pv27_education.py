@@ -4,6 +4,7 @@ import unittest
 
 from echo_evaluation import compare_echo_scores, evaluate_echo_detector
 from mobile_cycle import is_response_echo
+
 from triade.neurons.curriculum import operational_curriculum
 
 
