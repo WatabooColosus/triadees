@@ -37,7 +37,8 @@ jobs:
                        "triade/memory/semantic_embedding_engine.py", "triade/memory/mobile_semantic.py",
                        "triade/core/crystal.py", "triade/qualia/continuity.py",
                        "triade/qualia/qualia_packet.py", "triade/core/runner_preflight.py",
-                       "triade/core/run_artifacts.py", "triade/core/response_governance.py"):
+                       "triade/core/run_artifacts.py", "triade/core/response_governance.py",
+                       "triade/core/mobile_neuron_planning.py", "triade/core/neuron_formation_pipeline.py"):
               assert manifest[name]["source_sha256"] == manifest[name]["packaged_sha256"]
           r = json.loads(Path("inventory.json").read_text())
           assert "triade.core.bodega" not in r["roots"]["triade.core.runner"]["direct_missing_from_mobile"]
@@ -112,6 +113,13 @@ jobs:
           PYTHONPATH=/tmp/pv27-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_preflight.py -v 2>&1 | tee "$GITHUB_WORKSPACE/preflight.log"
           grep -Fx 'PV27_PREFLIGHT_PASS local=true runner=false production=false' "$GITHUB_WORKSPACE/preflight.log"
           if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/preflight.log"; then exit 1; fi
+      - name: Verify Central-led neuron planning and reuse
+        run: |
+          set -o pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/pv27-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_neuron_planning.py -v 2>&1 | tee "$GITHUB_WORKSPACE/neuron-planning.log"
+          grep -Fx 'PV27_NEURON_PLAN_PASS candidate=true reuse=true production=false' "$GITHUB_WORKSPACE/neuron-planning.log"
+          if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/neuron-planning.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -127,3 +135,4 @@ jobs:
             crystal.log
             archive.log
             preflight.log
+            neuron-planning.log
