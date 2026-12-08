@@ -243,6 +243,10 @@ def package(source, target):
         ("android-os-cognition/metabolic_queue_probe.py", "metabolic_queue_probe.py"),
         ("android-os-cognition/resident_mission.py", "resident_mission.py"),
         ("android-os-cognition/mobile_governor.py", "mobile_governor.py"),
+        (
+            "android-os-cognition/pv26_maintenance_dispatch.py",
+            "pv26_maintenance_dispatch.py",
+        ),
         ("android-os-cognition/pv17_rest_policy.py", "pv17_rest_policy.py"),
         ("android-os-cognition/pv18_resident_gate.py", "pv18_resident_gate.py"),
         ("android-os-cognition/qualia_probe.py", "qualia_probe.py"),
