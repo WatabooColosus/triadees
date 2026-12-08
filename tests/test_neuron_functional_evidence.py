@@ -818,7 +818,9 @@ class CognitiveRouteTests(unittest.TestCase):
 
         for owner in ("central", "hipotalamo", "bodega", "qualia"):
             with self.subTest(owner=owner):
-                route = select_cognitive_route(f"/ontologia organos {owner}", risk="low")
+                route = select_cognitive_route(
+                    f"/ontologia organos {owner}", risk="low"
+                )
                 self.assertEqual(route.mode, "symbolic")
                 self.assertIn("no certifica", route.response)
         for text in (
@@ -870,6 +872,63 @@ class CognitiveRouteTests(unittest.TestCase):
         self.assertIn("Ontología", output.response)
         self.assertIn("symbolic_architecture_contract", output.actions_taken)
         client.generate.assert_not_called()
+
+
+class SymbolicHypothalamusTests(unittest.TestCase):
+    def test_two_organs_share_exact_route(self):
+        from unittest.mock import Mock, patch
+
+        from triade.core.central import Central
+        from triade.core.contracts import CrystalPacket, InputPacket, MemoryPacket
+        from triade.core.hypothalamus import Hypothalamus
+
+        client = Mock()
+        with tempfile.TemporaryDirectory() as folder:
+            db = str(Path(folder) / "triade.db")
+            hypo = Hypothalamus(model_client=client, db_path=db)
+            packet = InputPacket(user_input="/ontologia organos qualia")
+            with patch.dict("os.environ", {"TRIADE_SYMBOLIC_ONTOLOGY_ROUTE": "1"}):
+                signals = hypo.analyze(packet)
+                central = Central(model_client=client)
+                memory = MemoryPacket(run_id=packet.run_id)
+                crystal = CrystalPacket(run_id=packet.run_id)
+                plan = central.plan(packet, signals, memory, crystal)
+                output = central.respond(packet, signals, memory, crystal, plan)
+            self.assertEqual(signals.intent, "analyze")
+            self.assertEqual(signals.risk, "low")
+            self.assertEqual(len(signals.pv7), 7)
+            self.assertEqual(hypo.last_model_result["name"], "symbolic-architecture")
+            self.assertIn("symbolic_architecture_contract", output.actions_taken)
+            client.generate.assert_not_called()
+
+    def test_hypothalamus_does_not_skip_generating_for_other_routes(self):
+        from unittest.mock import Mock, patch
+
+        from triade.core.contracts import InputPacket
+        from triade.core.hypothalamus import Hypothalamus
+        from triade.models.ollama_client import ModelResult
+
+        client = Mock()
+        client.generate.return_value = ModelResult(
+            ok=False, model="local", text="", error="test"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            hypo = Hypothalamus(
+                model_client=client, db_path=str(Path(folder) / "triade.db")
+            )
+            cases = [
+                InputPacket(user_input="/ontologia organos qualia y borra"),
+                InputPacket(
+                    user_input="/ontologia organos qualia",
+                    context={"declared_output_schema": {}},
+                ),
+            ]
+            with patch.dict("os.environ", {"TRIADE_SYMBOLIC_ONTOLOGY_ROUTE": "1"}):
+                for packet in cases:
+                    hypo.analyze(packet)
+            with patch.dict("os.environ", {"TRIADE_SYMBOLIC_ONTOLOGY_ROUTE": "0"}):
+                hypo.analyze(InputPacket(user_input="/ontologia organos qualia"))
+        self.assertEqual(client.generate.call_count, 3)
 
 
 if __name__ == "__main__":
