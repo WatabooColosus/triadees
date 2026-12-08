@@ -233,6 +233,8 @@ class Hypothalamus:
                     "name": (
                         "symbolic-architecture"
                         if route.reason == "architecture_contract"
+                        else "symbolic-logic"
+                        if route.reason in {"propositional_logic", "logic_error"}
                         else "symbolic-arithmetic"
                     ),
                     "ok": True,
