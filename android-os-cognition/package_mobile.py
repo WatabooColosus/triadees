@@ -19,6 +19,7 @@ FILES = (
     "triade/consciousness/working_memory.py",
     "triade/constitution/enforcer.py",
     "triade/constitution/autonomy.py",
+    "triade/constitution/safety_composition.py",
     "triade/memory/semantic_governance.py",
     "triade/memory/migrations/001_9A_semantic_memory.sql",
     "triade/core/config.py",
