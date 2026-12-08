@@ -1,0 +1,29 @@
+name: PV25 physical identity and memory recall
+on:
+  push:
+    branches: [experiment/pv25-physical-identity-recall]
+permissions:
+  contents: read
+jobs:
+  packaged-recall:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Package actual mobile runtime
+        run: |
+          python android-os-cognition/package_mobile.py . /tmp/pv25-python
+          cp android-os-profiles/local_profiles.py android-os-profiles/semantic_memory.py /tmp/pv25-python/
+      - name: Verify authorized history, fallback and isolated profiles
+        run: |
+          cd /tmp
+          PYTHONPATH=/tmp/pv25-python python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_profiles.py -v
+          PYTHONPATH=/tmp/pv25-python python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_semantic_memory.py -v
