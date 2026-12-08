@@ -46,6 +46,9 @@ jobs:
             PYTHONPATH=/tmp/pv26-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv26_resource_hygiene.py -v > resource-hygiene.log 2>&1 || { cat resource-hygiene.log; exit 1; }
             cat resource-hygiene.log
             if grep -F 'ResourceWarning: unclosed database' resource-hygiene.log; then exit 1; fi
+            PYTHONPATH=/tmp/pv26-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv26_resident_stability.py -v > resident-stability.log 2>&1 || { cat resident-stability.log; exit 1; }
+            cat resident-stability.log
+            if grep -F 'ResourceWarning: unclosed database' resident-stability.log; then exit 1; fi
           fi
       - uses: actions/upload-artifact@v4
         with:
