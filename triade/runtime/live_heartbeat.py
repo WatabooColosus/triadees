@@ -74,6 +74,29 @@ class LiveHeartbeat:
             "llm_invocations": 0,
         }
 
+    @staticmethod
+    def record_observation(conn, ram_available_mb: float) -> int:
+        """Borrow the task transaction; the caller owns commit and rollback."""
+        import math
+
+        if (
+            type(ram_available_mb) not in (int, float)
+            or not math.isfinite(ram_available_mb)
+            or ram_available_mb < 0
+        ):
+            raise ValueError("invalid observation RAM")
+        row = conn.execute(
+            """INSERT INTO live_runtime_heartbeat
+            (singleton,cycle,wall_timestamp,monotonic_timestamp,duration_ms,pid,ram_available_mb)
+            VALUES(1,1,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
+            cycle=live_runtime_heartbeat.cycle+1,wall_timestamp=excluded.wall_timestamp,
+            monotonic_timestamp=excluded.monotonic_timestamp,duration_ms=excluded.duration_ms,
+            pid=excluded.pid,ram_available_mb=excluded.ram_available_mb,updated_at=CURRENT_TIMESTAMP
+            RETURNING cycle""",
+            (time.time(), time.monotonic(), 0.0, os.getpid(), ram_available_mb),
+        ).fetchone()
+        return int(row[0])
+
     def snapshot(self) -> dict[str, Any]:
         with closing(self._connect()) as conn, conn:
             conn.row_factory = sqlite3.Row
