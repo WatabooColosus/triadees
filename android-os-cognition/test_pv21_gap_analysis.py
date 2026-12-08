@@ -29,7 +29,9 @@ class GapAnalysisTests(unittest.TestCase):
         self.assertEqual(len(domains["android_cli_text"]["cases"]["pass"]), 2)
         self.assertFalse(result["learning_authorized"])
         self.assertFalse(result["neuron_creation_authorized"])
-        self.assertTrue(all(not p["curriculum_authorized"] for p in result["proposals"]))
+        self.assertTrue(
+            all(not p["curriculum_authorized"] for p in result["proposals"])
+        )
 
     def test_transport_numeric_types_preserve_original_digest(self):
         report = load()

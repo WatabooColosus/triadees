@@ -88,8 +88,7 @@ def diagnose(report):
         domain[status].append(ident)
     if (
         report.get("counts") != totals
-        or report.get("coverage")
-        != (totals["pass"] + totals["fail"]) / len(CASE_IDS)
+        or report.get("coverage") != (totals["pass"] + totals["fail"]) / len(CASE_IDS)
         or report.get("accuracy_all_cases") != totals["pass"] / len(CASE_IDS)
     ):
         raise ValueError("inconsistent aggregate")
