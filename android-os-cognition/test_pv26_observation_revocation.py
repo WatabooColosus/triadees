@@ -106,9 +106,7 @@ class ObservationRevocationTests(unittest.TestCase):
                 attempts.append(target)
                 return False
 
-            result = resident_qualia.process(
-                root, mission, resources(), publish=deny
-            )
+            result = resident_qualia.process(root, mission, resources(), publish=deny)
             self.assertEqual(result["reason"], "publication_denied")
             self.assertEqual(len(attempts), 1)
             self.assertFalse(attempts[0].exists())
@@ -130,7 +128,5 @@ class ObservationRevocationTests(unittest.TestCase):
             self.assertEqual(
                 hashlib.sha256(attempts[0].read_bytes()).hexdigest(), digest
             )
-            result = resident_life.process(
-                root, mission, resources(), publish=publish
-            )
+            result = resident_life.process(root, mission, resources(), publish=publish)
             self.assertEqual(result["status"], "PASS")
