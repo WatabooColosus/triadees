@@ -19,6 +19,7 @@ from triade.hypothalamus.vice_virtue import ViceVirtueState
 from triade.memory.hypothalamus_store import EmotionalState, HypothalamusStateStore
 from triade.memory.relational_modulation import RelationalModulationStore
 from triade.models.model_provider import ModelProvider
+from triade.runtime.rest_observation import read_worker_rest
 
 from .contracts import InputPacket, RiskLevel, SignalPacket, Urgency
 
@@ -60,6 +61,9 @@ class Hypothalamus:
         }
         # PV-14: SystemSenses y CognitiveLoad
         resolved_db = db_path or "triade/memory/triade.db"
+        self._rest_db_path = (
+            state_store.db_path if state_store is not None else resolved_db
+        )
         self._relational_store = RelationalModulationStore(resolved_db)
         self._senses = SystemSenses(db_path=resolved_db)
         self._last_snapshot: SystemSnapshot | None = None
@@ -422,6 +426,22 @@ class Hypothalamus:
             "learning_admitted": False,
         }
 
+    def operational_rest(self) -> dict[str, Any]:
+        """Observe worker rest separately from mood and user-facing risk."""
+        return read_worker_rest(self._rest_db_path)
+
+    def _annotate_operational_rest(self, signals: SignalPacket) -> None:
+        sample = self.operational_rest()
+        state = sample.get("state")
+        if sample.get("status") not in {"observed", "review_due"}:
+            return
+        if state not in {"critical", "degraded", "observe_only", "recovering"}:
+            return
+        signals.notes.append(
+            f"Metabolismo: descanso de despacho worker ({state}); "
+            "señal operativa, no fatiga emocional ni autorización de ejecución."
+        )
+
     def _save_and_return(
         self,
         run_id: str,
@@ -429,6 +449,7 @@ class Hypothalamus:
         previous_mood: EmotionalState | None,
         user_input: str = "",
     ) -> SignalPacket:
+        self._annotate_operational_rest(signals)
         if self.state_store is not None:
             # PV-14: Preparar cognitive snapshot para persistencia
             cognitive_data = {}
