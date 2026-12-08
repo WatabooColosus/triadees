@@ -106,7 +106,9 @@ class WorkerNeuronPlanLab:
             or any(
                 plan.get(flag) is not False
                 for flag in (
-                    "execution_authorized", "learning_admitted", "promotion_allowed"
+                    "execution_authorized",
+                    "learning_admitted",
+                    "promotion_allowed",
                 )
             )
         ):
