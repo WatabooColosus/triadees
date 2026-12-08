@@ -11,6 +11,7 @@ from triade.constitution.autonomy import (
     authorize_task,
 )
 from triade.constitution.enforcer import ARTICLES, ConstitutionEnforcer
+from triade.constitution.mobile_authority import review_mobile_task
 from triade.constitution.safety_composition import apply_constitution_veto
 from triade.core.contracts import SafetyPacket
 from triade.db import connection_metrics, sqlite3
@@ -110,3 +111,52 @@ class CanonicalConstitutionTests(unittest.TestCase):
                 self.assertEqual(packet.required_controls, ["existing control"])
                 self.assertEqual(packet.risk_level, "high")
         print("PV27_VETO_PASS cases=11 synthetic=true production=false")
+
+    def test_connection_ownership_and_recovery(self):
+        baseline = connection_metrics()["open_connections"]
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "ownership.sqlite3"
+            for _ in range(16):
+                with ConstitutionEnforcer(db_path=str(db)) as enforcer:
+                    enforcer.check_article("fixture", 1, {"modifies_identity": True})
+                enforcer.close()
+                self.assertEqual(connection_metrics()["open_connections"], baseline)
+            with sqlite3.connect(db) as conn:
+                with ConstitutionEnforcer(conn=conn) as borrowed:
+                    self.assertEqual(borrowed.doctor()["total_checks"], 16)
+                self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
+            self.assertEqual(connection_metrics()["open_connections"], baseline)
+        print("PV27_CONSTITUTION_LIFECYCLE_PASS cycles=16 production=false")
+
+    def test_mobile_policy_has_no_execution_authority(self):
+        class Host:
+            permitted = True
+            pending = False
+
+            def allowed(self):
+                return self.permitted
+
+            def foregroundPending(self):
+                return self.pending
+
+        host = Host()
+        for task in (
+            "goal_install",
+            "goal_safe_command",
+            "neuron_autopromotion",
+            "unknown_fixture",
+        ):
+            result = review_mobile_task(task, host)
+            self.assertFalse(result["admitted"])
+            self.assertFalse(result["execution_authorized"])
+        self.assertFalse(review_mobile_task("pulse_check")["admitted"])
+        result = review_mobile_task("pulse_check", host)
+        self.assertTrue(result["admitted"])
+        self.assertFalse(result["execution_authorized"])
+        host.pending = True
+        self.assertFalse(review_mobile_task("pulse_check", host)["admitted"])
+        host.pending = False
+        host.permitted = False
+        self.assertFalse(review_mobile_task("pulse_check", host)["admitted"])
+        self.assertFalse(review_mobile_task("pulse_check", object())["admitted"])
+        print("PV27_MOBILE_POLICY_PASS fixture=true native=false production=false")
