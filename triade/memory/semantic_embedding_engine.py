@@ -165,6 +165,7 @@ class SemanticEmbeddingEngine:
                     "available_models": available,
                     "reason": "requested_model_available",
                     "error": None,
+                    "provider": getattr(self.client, "provider", "ollama"),
                 }
             return {
                 "ok": False,
@@ -181,6 +182,7 @@ class SemanticEmbeddingEngine:
                     "available_models": available,
                     "reason": "preferred_installed_embedding_model",
                     "error": None,
+                    "provider": getattr(self.client, "provider", "ollama"),
                 }
         if self.use_local_fallback:
             local = self._get_local_provider()
