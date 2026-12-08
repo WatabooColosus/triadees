@@ -1433,5 +1433,60 @@ class TemporalResearchNeedsTests(unittest.TestCase):
             self.assertNotIn("refresh_session_id", tasks[0].payload)
 
 
+class DirectedCuriosityTests(unittest.TestCase):
+    def test_pressure_defers_need_without_changing_authority(self):
+        from triade.hypothalamus.directed_curiosity import assess_curiosity
+
+        need = {"session_id": "old", "related_neuron_id": 1}
+        for state in ("critical", "degraded", "observe_only", "recovering"):
+            report = assess_curiosity(need, {"status": "observed", "state": state})
+            self.assertEqual(report["state"], "deferred_pressure")
+            self.assertFalse(report["research_authorized"])
+            self.assertFalse(report["promotion_allowed"])
+        report = assess_curiosity(need, {"status": "unavailable"})
+        self.assertEqual(report["state"], "review_candidate")
+        self.assertFalse(report["resource_state_observed"])
+        self.assertEqual(assess_curiosity(None, {})["state"], "no_need")
+
+    def test_observation_does_not_create_database(self):
+        from triade.hypothalamus.directed_curiosity import observe_curiosity
+
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "absent.db"
+            self.assertEqual(observe_curiosity(db)["state"], "unavailable")
+            self.assertFalse(db.exists())
+
+    def test_hypothalamus_preserves_risk_and_pv7(self):
+        from unittest.mock import patch
+
+        from triade.core.contracts import SignalPacket
+        from triade.core.hypothalamus import Hypothalamus
+
+        with tempfile.TemporaryDirectory() as folder:
+            hypo = Hypothalamus(db_path=str(Path(folder) / "triade.db"))
+            signals = SignalPacket(
+                run_id="curiosity-test",
+                intent="analyze",
+                tone="neutral",
+                urgency="low",
+                risk="low",
+            )
+            before = dict(signals.pv7)
+            with (
+                patch.dict("os.environ", {"TRIADE_DIRECTED_CURIOSITY": "1"}),
+                patch.object(
+                    hypo,
+                    "directed_curiosity",
+                    return_value={"state": "review_candidate"},
+                ),
+            ):
+                result = hypo._save_and_return(signals.run_id, signals, None)
+            self.assertEqual(result.pv7, before)
+            self.assertEqual(result.risk, "low")
+            self.assertTrue(
+                any("Curiosidad cognitiva" in note for note in result.notes)
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
