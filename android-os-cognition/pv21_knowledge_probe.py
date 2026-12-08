@@ -51,8 +51,7 @@ def evaluate(run_case):
             row["reason"] = type(exc).__name__
         rows.append(row)
     counts = {
-        s: sum(r["status"] == s for r in rows)
-        for s in ("pass", "fail", "unavailable")
+        s: sum(r["status"] == s for r in rows) for s in ("pass", "fail", "unavailable")
     }
     report = {
         "version": VERSION,

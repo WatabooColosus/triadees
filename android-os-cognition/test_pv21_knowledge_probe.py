@@ -39,7 +39,8 @@ class IndependentKnowledgeProbeTests(unittest.TestCase):
         self.assertFalse(report["learning_certified"])
         expected = report.pop("sha256")
         self.assertEqual(
-            expected, hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
+            expected,
+            hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest(),
         )
 
     def test_echo_and_wrong_claims_do_not_pass(self):
@@ -65,6 +66,7 @@ class IndependentKnowledgeProbeTests(unittest.TestCase):
     def test_exception_is_unavailable_not_false_success(self):
         def run(q):
             raise RuntimeError("fixture unavailable")
+
         report = evaluate(run)
         self.assertEqual(report["counts"]["unavailable"], 9)
         self.assertTrue(all(row["score"] is None for row in report["cases"]))
