@@ -8,6 +8,7 @@ from typing import Any
 
 from triade.core.ollama_blood import check_ollama_blood
 from triade.runtime.live_heartbeat import LiveHeartbeat
+from triade.runtime.rest_observation import read_worker_rest
 
 from .contracts import WorkerRunConfig
 from .state_store import WorkerStateStore
@@ -80,6 +81,7 @@ class WorkerBackgroundService:
         sleep_seconds: float = 2.0,
         dry_run: bool = False,
         task_timeout: float = 30.0,
+        clear_stop: bool = True,
     ) -> dict[str, Any]:
         loop = WorkerLoop(
             db_path=self.db_path,
@@ -87,7 +89,8 @@ class WorkerBackgroundService:
             lock_file=self.lock_file,
             stop_file=self.stop_file,
         )
-        loop.clear_stop()
+        if clear_stop:
+            loop.clear_stop()
         config = WorkerRunConfig(
             max_iterations=max_iterations,
             sleep_seconds=sleep_seconds,
@@ -126,6 +129,7 @@ class WorkerBackgroundService:
         payload["degraded_mode"] = bool(blood.get("fallback_mode"))
         payload["cognitive_blood_active"] = bool(blood.get("cognitive_blood_active"))
         payload["live_heartbeat"] = LiveHeartbeat(self.db_path).snapshot()
+        payload["adaptive_rest"] = read_worker_rest(self.db_path)
         return payload
 
     def _lock_owner_alive(self) -> bool:
