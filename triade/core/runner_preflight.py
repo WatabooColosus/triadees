@@ -10,8 +10,22 @@ from .runtime_scope import is_test_runtime
 
 
 def prepare_input(
-    packet: Any, user_input: str, source: str, db_path: Path, runs_dir: Path
+    packet: Any,
+    user_input: str,
+    source: str,
+    db_path: Path,
+    runs_dir: Path,
+    *,
+    local_only: bool = False,
 ) -> None:
+    if local_only:
+        packet.context["preflight_policy"] = {
+            "scope": "local_only",
+            "goal_dispatch": False,
+            "web_research": False,
+            "living_context": False,
+        }
+        return
     if not is_test_runtime() and not str(source).startswith(
         ("system_", "worker", "background", "test", "pytest")
     ):
@@ -81,8 +95,20 @@ def prepare_input(
 
 
 def enrich_research(
-    packet: Any, memory: Any, user_input: str, source: str, db_path: Path
+    packet: Any,
+    memory: Any,
+    user_input: str,
+    source: str,
+    db_path: Path,
+    *,
+    local_only: bool = False,
 ) -> None:
+    if local_only:
+        packet.context["research_policy"] = {
+            "scope": "local_only",
+            "autonomous_research": False,
+        }
+        return
     try:
         from triade.memory.continuity_truth import memory_truth_snapshot
         from triade.research import AutonomousResearchEngine
