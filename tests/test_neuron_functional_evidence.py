@@ -1371,9 +1371,7 @@ class EvidenceTemporalTests(unittest.TestCase):
                     material["source_ref"],
                 ),
             )
-            report = review_material_lifecycle(
-                conn, status="consolidated", **material
-            )
+            report = review_material_lifecycle(conn, status="consolidated", **material)
             self.assertEqual(report["state"], "superseded")
             self.assertEqual(report["semantic_document_id"], "sem-old")
             self.assertFalse(report["promotion_allowed"])
@@ -1381,6 +1379,58 @@ class EvidenceTemporalTests(unittest.TestCase):
                 conn.execute("SELECT status FROM semantic_documents").fetchone()[0],
                 "superseded",
             )
+
+
+class TemporalResearchNeedsTests(unittest.TestCase):
+    def test_latest_expired_lesson_targets_existing_research_worker(self):
+        from datetime import UTC, datetime, timedelta
+        from unittest.mock import patch
+
+        from triade.qualia.research_needs import next_refresh_need
+        from triade.workers.mission_planner import MissionPlanner
+
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "triade.db"
+            now = datetime.now(UTC)
+            expired = (now - timedelta(days=31)).isoformat()
+            with sqlite3.connect(db) as conn:
+                self.assertIsNone(next_refresh_need(conn))
+                conn.executescript(
+                    """CREATE TABLE neurons(id INTEGER, domain TEXT, status TEXT);
+                    CREATE TABLE neuron_education_sessions(
+                    session_id TEXT, neuron_id INTEGER, state TEXT, created_at TEXT);
+                    CREATE TABLE governed_research_runs(scope TEXT, created_at TEXT);
+                    INSERT INTO neurons VALUES (1,'python','experimental');
+                    INSERT INTO neurons VALUES (2,'android','experimental');"""
+                )
+                conn.executemany(
+                    "INSERT INTO neuron_education_sessions VALUES (?,?,?,?)",
+                    [
+                        ("old-python", 1, "lesson_prepared", expired),
+                        ("new-python", 1, "lesson_prepared", now.isoformat()),
+                        ("old-android", 2, "lesson_prepared", expired),
+                    ],
+                )
+                need = next_refresh_need(conn)
+                self.assertEqual(need["session_id"], "old-android")
+                self.assertFalse(need["research_authorized"])
+                self.assertFalse(need["promotion_allowed"])
+            planner = MissionPlanner(db)
+            with patch.dict("os.environ", {"TRIADE_TEMPORAL_RESEARCH_PRIORITY": "1"}):
+                tasks = planner._plan_research_curriculum()
+            self.assertEqual(len(tasks), 1)
+            self.assertEqual(tasks[0].task_type, "research_curriculum")
+            self.assertEqual(tasks[0].payload["related_neuron_id"], 2)
+            self.assertEqual(tasks[0].payload["refresh_session_id"], "old-android")
+            with sqlite3.connect(db) as conn:
+                conn.execute(
+                    "INSERT INTO governed_research_runs VALUES (?,?)",
+                    ("android", now.isoformat()),
+                )
+                self.assertIsNone(next_refresh_need(conn))
+            with patch.dict("os.environ", {"TRIADE_TEMPORAL_RESEARCH_PRIORITY": "0"}):
+                tasks = planner._plan_research_curriculum()
+            self.assertNotIn("refresh_session_id", tasks[0].payload)
 
 
 if __name__ == "__main__":
