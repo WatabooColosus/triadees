@@ -215,9 +215,7 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(len(result["last"]["recall"]["sources"]), 1)
             self.assertEqual(result["turns"][-1]["provenance"], "policy")
             self.assertEqual(len(transport.prompts), before)
-            result = op(
-                owner, "localSend", id=cid, text=question, use_memory=False
-            )
+            result = op(owner, "localSend", id=cid, text=question, use_memory=False)
             self.assertEqual(result["status"], "completed", result)
             answer = result["turns"][-1]["answer"]
             self.assertIn("memoria está desactivada", answer)
