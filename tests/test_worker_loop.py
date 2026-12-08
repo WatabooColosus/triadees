@@ -18,6 +18,12 @@ import pytest
 from triade.core import orchestrator_coord, worker_autostart
 from triade.core.contracts import SignalPacket
 from triade.core.hypothalamus import Hypothalamus
+from triade.core.neuron_missions import (
+    NeuronEvidence,
+    NeuronMission,
+    NeuronMissionStore,
+    NeuronWorkCycle,
+)
 from triade.core.orchestrator_coord import OrchestratorCoordinator
 from triade.memory.hypothalamus_store import EmotionalState, mood_from_signals
 from triade.models import ollama_client
@@ -33,6 +39,7 @@ from triade.runtime.process_lock import (
 from triade.runtime.rest_observation import read_worker_rest
 from triade.runtime.task_leases import AutonomousTaskStore
 from triade.workers.contracts import WorkerRunConfig
+from triade.workers.mission_planner import MissionPlanner
 from triade.workers.worker_loop import WorkerLoop
 
 
@@ -998,3 +1005,55 @@ def test_foreground_inference_waits_without_preemption(
         assert future.result(timeout=3.0)
     with inference_turn(db) as acquired:
         assert acquired
+
+
+def test_mission_planner_individual_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TRIADE_NEURAL_MISSION_BUDGET", "1")
+    db = tmp_path / "triade.db"
+    store = NeuronMissionStore(db)
+    past = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+
+    def seed(neuron_id: int, *, actions: list[str] | None = None) -> int:
+        mission_id = store.create_mission(
+            NeuronMission(
+                neuron_id=neuron_id,
+                title=f"Mission {neuron_id}",
+                mission="Inspect local evidence",
+                status="experimental",
+                allowed_actions=(
+                    actions if actions is not None else ["observe", "diagnose"]
+                ),
+            )
+        )
+        store.record_evidence(
+            NeuronEvidence(mission_id=mission_id, neuron_id=neuron_id, source="run")
+        )
+        return mission_id
+
+    busy = seed(1)
+    slow = seed(2)
+    eligible = seed(3)
+    seed(3)
+    seed(4, actions=["observe"])
+    served = seed(5)
+    for _ in range(12):
+        store.record_cycle(
+            NeuronWorkCycle(mission_id=busy, neuron_id=1, created_at=past)
+        )
+    store.record_cycle(
+        NeuronWorkCycle(
+            mission_id=slow, neuron_id=2, duration_ms=120_000, created_at=past
+        )
+    )
+    store.record_cycle(
+        NeuronWorkCycle(mission_id=served, neuron_id=5, created_at=past)
+    )
+    tasks = MissionPlanner(db)._plan_active_missions()
+    assert [task.payload["mission_id"] for task in tasks] == [eligible, served]
+    assert all(
+        task.payload["mission_budget_policy"] == "observed_24h_v1" for task in tasks
+    )
+    monkeypatch.setenv("TRIADE_NEURAL_MISSION_BUDGET", "0")
+    assert len(MissionPlanner(db)._plan_active_missions()) == 6
