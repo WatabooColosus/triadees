@@ -36,11 +36,10 @@ jobs:
               '            elif command == "memory.auto":',
               '            if command == "memory.auto":', 1
           )
-          original = subprocess.check_output([
-              "git", "show",
-              "149e2ec1e82adbd13c31ae1ed0bc5e1ec5612899:android-os-profiles/local_profiles.py"
-          ], text=True)
-          assert restored == original
+          digest = subprocess.check_output(
+              ["git", "hash-object", "--stdin"], input=restored.encode("utf-8")
+          ).decode().strip()
+          assert digest == "8ce8b65fb94048e3e9347516dc4d6a9dc4e96a97"
           PY
           test "$(git hash-object android-standalone/inference-bootstrap.sh)" = 88ffc565d1c41df96a134dc27ad12ff6fc439174
           test "$(git hash-object android-os-full/private_ontology_bridge.c)" = a6457b2f3572faaa92c6a6ce2b16b229bb643a8e
@@ -60,3 +59,5 @@ jobs:
           python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_pv18_formation_observation.py -v
           python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv20_operational_curriculum.py -v
           python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v
+          python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv17_rest_policy.py -v
+          python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv18_resident_gate.py -v
