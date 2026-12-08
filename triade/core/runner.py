@@ -191,6 +191,7 @@ class TriadeRunner:
         semantic_governance: Any | None = None,
         injected_model_client: Any | None = None,
         shared_model: str | None = None,
+        local_only: bool = False,
     ) -> None:
         from .runtime_scope import is_test_runtime, isolated_runtime_paths
 
@@ -210,6 +211,7 @@ class TriadeRunner:
             "enabled": False,
             "reason": "manual_or_disabled",
         }
+        self.local_only = local_only
         self._injected_model_client = injected_model_client is not None
         self.model_client = injected_model_client
         if self._injected_model_client:
@@ -544,7 +546,14 @@ class TriadeRunner:
             source=source,
             context=context or {},
         )
-        prepare_input(input_packet, user_input, source, self.db_path, self.runs_dir)
+        prepare_input(
+            input_packet,
+            user_input,
+            source,
+            self.db_path,
+            self.runs_dir,
+            local_only=self.local_only,
+        )
         self.bodega.create_run(input_packet)
         run_path = self.runs_dir / input_packet.run_id
         run_path.mkdir(parents=True, exist_ok=True)
@@ -681,7 +690,14 @@ class TriadeRunner:
             memory = self._get_semantic_governance().govern_memory(
                 memory, allow_experimental=semantic_allow_experimental
             )
-        enrich_research(input_packet, memory, user_input, source, self.db_path)
+        enrich_research(
+            input_packet,
+            memory,
+            user_input,
+            source,
+            self.db_path,
+            local_only=self.local_only,
+        )
         attention_state = self._apply_attention(input_packet, signals, memory)
         memory.semantic_recall["qualia_bus"] = qualia_context_for_memory(
             self.db_path, limit=5
