@@ -13,6 +13,7 @@ from triade.neurons.curriculum import source_domain
 from triade.neurons.education_cycle import NeuronEducationCycle
 from triade.neurons.functional_evidence import supported_domain
 from triade.neurons.local_experiment import MAX_LESSON_CHARS
+from triade.qualia.epistemic_state import project_epistemic_state
 from triade.qualia.ontology_context import compact_context
 from triade.qualia.ontology_transfer import review_lesson_graph
 
@@ -120,6 +121,7 @@ def load_prepared_lesson(
             "source_refs": sorted(sources),
             "truth_status": "candidate",
             "ontology_review": ontology,
+            "epistemic_state": project_epistemic_state(ontology),
             "context_projection": projection,
             "promotion_allowed": False,
         }
