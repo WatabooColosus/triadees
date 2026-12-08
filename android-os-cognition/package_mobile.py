@@ -210,6 +210,7 @@ def package(source, target):
         ("android-os-cognition/cycle_probe.py", "cycle_probe.py"),
         ("android-os-cognition/pv21_knowledge_probe.py", "pv21_knowledge_probe.py"),
         ("android-os-cognition/pv21_native_lab.py", "pv21_native_lab.py"),
+        ("android-os-cognition/pv21_education_ab.py", "pv21_education_ab.py"),
         ("android-os-cognition/mobile_router.py", "mobile_router.py"),
         ("android-os-cognition/metabolic_probe.py", "metabolic_probe.py"),
         ("android-os-cognition/metabolic_continuity.py", "metabolic_continuity.py"),
