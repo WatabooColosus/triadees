@@ -83,9 +83,7 @@ def load_prepared_lesson(db_path: str | Path, session_id: str) -> dict[str, Any]
             or sources != set(lesson.get("provenance", []))
         ):
             raise ValueError("lesson source contract no longer satisfied")
-        ontology = review_lesson_graph(
-            conn, domain=row[6], materials=graph_materials
-        )
+        ontology = review_lesson_graph(conn, domain=row[6], materials=graph_materials)
         if ontology["status"] in {"contested", "review_budget_exceeded"}:
             raise ValueError("ontology review requires independent resolution")
         material_text = "\n".join(f"- {claim}" for claim in claims)
