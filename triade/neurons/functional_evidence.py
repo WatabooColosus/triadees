@@ -278,7 +278,10 @@ def register_actual_probe(
             (run_id, neuron_id),
         ).fetchone()
         when = str(date[0]) if date else ""
-        if not when or conn.execute("SELECT datetime(?)", (when,)).fetchone()[0] is None:
+        if (
+            not when
+            or conn.execute("SELECT datetime(?)", (when,)).fetchone()[0] is None
+        ):
             raise ValueError("Run sin fecha acreditada")
         if phase == "post":
             session = conn.execute(
@@ -287,9 +290,12 @@ def register_actual_probe(
             ).fetchone()
             if not session or int(session[0]) != int(neuron_id):
                 raise ValueError("Sesión educativa ajena o inexistente")
-            if conn.execute(
-                "SELECT datetime(?)>datetime(?)", (when, str(session[1]))
-            ).fetchone()[0] != 1:
+            if (
+                conn.execute(
+                    "SELECT datetime(?)>datetime(?)", (when, str(session[1]))
+                ).fetchone()[0]
+                != 1
+            ):
                 raise ValueError("La prueba post precede la lección")
         ensure_schema(conn)
         prior = conn.execute(

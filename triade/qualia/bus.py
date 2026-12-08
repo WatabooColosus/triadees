@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +109,7 @@ class QualiaBus:
             packet_id="",  # placeholder, real ID set after packet creation
             parent_packet_id=parent_packet_id,
             parent_run_id=parent_run_id,
+            run_id=experience.run_id,
         )
 
         meaning_score = self.meaning.score(
@@ -141,7 +143,7 @@ class QualiaBus:
             run_id=experience.run_id,
             chain_id=chain["chain_id"],
             parent_packet_id=parent_packet_id,
-            summary_hash=experience.observation[:60] if experience.observation else "",
+            summary_hash=sha256(experience.observation.encode("utf-8")).hexdigest(),
         )
 
         return packet
