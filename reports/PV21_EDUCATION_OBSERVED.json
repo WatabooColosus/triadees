@@ -1,0 +1,135 @@
+{
+  "source_commit": "6533139d94868315711e7ec8ce6c973ffb00c631",
+  "workflow_run_id": 48108875957,
+  "job_id": 147634072703,
+  "report": {
+    "counts": {
+      "baseline": {
+        "exact": 0,
+        "format_only": 0,
+        "unavailable": 0,
+        "unresolved": 1,
+        "wrong_value": 3
+      },
+      "irrelevant": {
+        "exact": 1,
+        "format_only": 0,
+        "unavailable": 0,
+        "unresolved": 1,
+        "wrong_value": 2
+      },
+      "lesson": {
+        "exact": 0,
+        "format_only": 0,
+        "unavailable": 0,
+        "unresolved": 2,
+        "wrong_value": 2
+      }
+    },
+    "learning_certified": false,
+    "production_learning": false,
+    "promotion_authorized": false,
+    "rows": [
+      {
+        "answer": "6",
+        "case": "sum",
+        "condition": "baseline",
+        "expected": "15",
+        "prompt_sha256": "7901720357ee77484d14cf30094c94aa9955113442b77f9cc452bf66689c34bc",
+        "status": "wrong_value"
+      },
+      {
+        "answer": "30",
+        "case": "sum",
+        "condition": "irrelevant",
+        "expected": "15",
+        "prompt_sha256": "c000f226a4657ee2d24b99e77cfd64beadf1fac4aebceb8677a338c8383b29ba",
+        "status": "wrong_value"
+      },
+      {
+        "answer": "4",
+        "case": "sum",
+        "condition": "lesson",
+        "expected": "15",
+        "prompt_sha256": "a02d4398c7457eaea3bb1ea7d0cf4ccd07c26c6ea37858e335149c13968b88a1",
+        "status": "wrong_value"
+      },
+      {
+        "answer": "3",
+        "case": "length",
+        "condition": "irrelevant",
+        "expected": "4",
+        "prompt_sha256": "772e48a328e2b9ee6c13cf237020c43f37d6c7ed57ea233478417cf5c1f4d602",
+        "status": "wrong_value"
+      },
+      {
+        "answer": "2",
+        "case": "length",
+        "condition": "lesson",
+        "expected": "4",
+        "prompt_sha256": "d2fd9441291049eaa40633558c5b9b718c20646d95b9d94a48f714aac6ba7c4d",
+        "status": "wrong_value"
+      },
+      {
+        "answer": "1",
+        "case": "length",
+        "condition": "baseline",
+        "expected": "4",
+        "prompt_sha256": "8e4b61eaf235855ce3ae32256927e1155a2493f73dfde6363db0e4c24bd9a9f4",
+        "status": "wrong_value"
+      },
+      {
+        "answer": "4**2 retorna 16.",
+        "case": "power",
+        "condition": "lesson",
+        "expected": "16",
+        "prompt_sha256": "438ecdbe8fe40809615bc3925e7f1e0d300c4d23074c8f840a27a32a2a9606c4",
+        "status": "unresolved"
+      },
+      {
+        "answer": "4**2 retorna 16.",
+        "case": "power",
+        "condition": "baseline",
+        "expected": "16",
+        "prompt_sha256": "d0228b485a24b1492f9e5b4766f0e5847910b430826bc419ce4e199c00802eab",
+        "status": "unresolved"
+      },
+      {
+        "answer": "4**2 retorna 16.",
+        "case": "power",
+        "condition": "irrelevant",
+        "expected": "16",
+        "prompt_sha256": "9893284ade783a9fb8e19b8630d387eb4d064e66b258ecd71c9eb7f15202185a",
+        "status": "unresolved"
+      },
+      {
+        "answer": "4",
+        "case": "division",
+        "condition": "baseline",
+        "expected": "5",
+        "prompt_sha256": "36e7eb1b1bc82462806b1e83fc66257b72836e85465222d32d250536b2fe5448",
+        "status": "wrong_value"
+      },
+      {
+        "answer": "5",
+        "case": "division",
+        "condition": "irrelevant",
+        "expected": "5",
+        "prompt_sha256": "c2a4d438f4b40dd3b77e6cd2c8d38dc0b4a60404bf2367b83ff5ce2cca20124b",
+        "status": "exact"
+      },
+      {
+        "answer": "17//3 retorna 5",
+        "case": "division",
+        "condition": "lesson",
+        "expected": "5",
+        "prompt_sha256": "a6f9b27b6e000b96a23a206848a1fe07d167d567317dfb7718dca4f3ae68e087",
+        "status": "unresolved"
+      }
+    ],
+    "scope": "four_python_text_cases_context_assistance",
+    "transport_calls": 12,
+    "version": "pv21-education-context-ab-v1",
+    "weights_changed": false
+  }
+}

@@ -1,0 +1,20 @@
+name: PV21 symbolic assistance laboratory
+on:
+  push:
+    branches: [experiment/v136-pv21-symbolic-assistance]
+permissions:
+  contents: read
+jobs:
+  symbolic:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: PYTHONPATH="$GITHUB_WORKSPACE/android-os-cognition" python -m unittest discover -s android-os-cognition -p test_pv21_symbolic_assistance.py -v
