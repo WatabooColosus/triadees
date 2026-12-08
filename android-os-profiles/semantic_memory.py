@@ -188,7 +188,7 @@ def exact_indexed_recall(con, owner, text, current_conversation):
         if (
             digest(question) == row["text_sha"]
             and "<|" not in question
-            and "\\x00" not in question
+            and "\x00" not in question
             and len(json.dumps([question], ensure_ascii=False).encode("utf-8")) <= 320
             and exact_phrase(text, question)
         ):
