@@ -13,12 +13,15 @@ from triade.neurons.curriculum import source_domain
 from triade.neurons.education_cycle import NeuronEducationCycle
 from triade.neurons.functional_evidence import supported_domain
 from triade.neurons.local_experiment import MAX_LESSON_CHARS
+from triade.qualia.ontology_context import compact_context
 from triade.qualia.ontology_transfer import review_lesson_graph
 
 _ALLOWED_STATUS = {"internally_checked", "validated_in_runs", "consolidated"}
 
 
-def load_prepared_lesson(db_path: str | Path, session_id: str) -> dict[str, Any]:
+def load_prepared_lesson(
+    db_path: str | Path, session_id: str, *, context_budget: int | None = None
+) -> dict[str, Any]:
     """Recheck current eligibility, without altering the session or its claims."""
     uri = Path(db_path).resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=2)) as conn, conn:
@@ -50,6 +53,7 @@ def load_prepared_lesson(db_path: str | Path, session_id: str) -> dict[str, Any]
             raise ValueError("invalid prepared lesson")
         sources: set[str] = set()
         graph_materials: list[tuple[str, str]] = []
+        context_materials: list[dict[str, str]] = []
         for ident, claim in zip(ids, claims, strict=True):
             material = conn.execute(
                 """SELECT content,domain,status,source_ref FROM learning_queue
@@ -67,6 +71,9 @@ def load_prepared_lesson(db_path: str | Path, session_id: str) -> dict[str, Any]
             ):
                 raise ValueError("candidate changed or no longer eligible")
             graph_materials.append((str(material[0]), str(material[3])))
+            context_materials.append(
+                {"candidate_id": ident, "claim": claim, "source_ref": str(material[3])}
+            )
             sources.update(
                 NeuronEducationCycle._material_source_refs(
                     {"content": material[0], "source_ref": material[3]}
@@ -87,6 +94,20 @@ def load_prepared_lesson(db_path: str | Path, session_id: str) -> dict[str, Any]
         if ontology["status"] in {"contested", "review_budget_exceeded"}:
             raise ValueError("ontology review requires independent resolution")
         material_text = "\n".join(f"- {claim}" for claim in claims)
+        projection = None
+        if context_budget is not None:
+            projection = compact_context(
+                context_materials,
+                objective=str(lesson.get("objective") or ""),
+                max_chars=context_budget,
+            )
+            original_sha256 = hashlib.sha256(material_text.encode()).hexdigest()
+            material_text = projection.pop("context")
+            projection["original_lesson_sha256"] = original_sha256
+            for selected in projection["selected"]:
+                selected["claim_sha256"] = hashlib.sha256(
+                    selected.pop("claim").encode()
+                ).hexdigest()
         if len(material_text) > MAX_LESSON_CHARS:
             raise ValueError("lesson exceeds laboratory budget")
         return {
@@ -99,5 +120,6 @@ def load_prepared_lesson(db_path: str | Path, session_id: str) -> dict[str, Any]
             "source_refs": sorted(sources),
             "truth_status": "candidate",
             "ontology_review": ontology,
+            "context_projection": projection,
             "promotion_allowed": False,
         }
