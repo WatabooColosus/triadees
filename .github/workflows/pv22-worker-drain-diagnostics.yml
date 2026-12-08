@@ -38,10 +38,17 @@ jobs:
               if isinstance(value,dict) and "last_drain" in value:
                   observations.append({"last_drain":value["last_drain"],"tasks_completed":value.get("tasks_completed"),"tasks_blocked":value.get("tasks_blocked"),"iterations":value.get("iterations")})
           queues=[]
+          partial_databases=[]
           for db in root.glob("**/triade.db"):
               with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
+                  exists=conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='autonomous_tasks'").fetchone()
+                  if exists is None:
+                      partial_databases.append({"database":str(db.relative_to(root)),"status":"table_not_present"})
+                      continue
                   queues.append(conn.execute("SELECT task_type,status,COUNT(*) FROM autonomous_tasks GROUP BY task_type,status ORDER BY task_type,status").fetchall())
-          report={"observations":observations,"queue_counts":queues}
+          report={"observations":observations,"queue_counts":queues,"partial_databases":partial_databases}
+          if not queues:
+              raise RuntimeError("no autonomous task database observed")
           Path("pv22-worker-diagnostics.json").write_text(json.dumps(report,indent=2))
           print(json.dumps(report,indent=2))
           PY
