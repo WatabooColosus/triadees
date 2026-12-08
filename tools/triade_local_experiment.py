@@ -6,10 +6,26 @@ import argparse
 import json
 from pathlib import Path
 
+from triade.core.resource_probe import build_resource_probe
 from triade.models.ollama_client import OllamaClient
+from triade.neurons.context_efficiency import compare_contexts
 from triade.neurons.experiment_evidence_store import ExperimentEvidenceStore
 from triade.neurons.lesson_transfer import load_prepared_lesson
 from triade.neurons.local_experiment import MAX_LESSON_CHARS, run_prompt_experiment
+
+
+def _admit_comparison() -> bool:
+    sample = build_resource_probe()
+    available = sample.get("memory", {}).get("available_gb")
+    power = sample.get("power", {})
+    battery = power.get("battery_percent")
+    thermal = sample.get("thermal", {}).get("thermal_status")
+    return (
+        isinstance(available, (int, float))
+        and available >= 1.5
+        and thermal not in {"high", "critical"}
+        and (battery is None or power.get("ac_connected") is True or battery >= 25)
+    )
 
 
 def main() -> int:
@@ -24,7 +40,14 @@ def main() -> int:
     parser.add_argument(
         "--context-budget", type=int, help="Experimental character limit"
     )
+    parser.add_argument("--compare-contexts", action="store_true")
     args = parser.parse_args()
+    if args.compare_contexts and (
+        not args.session or args.context_budget is None or args.record
+    ):
+        parser.error(
+            "comparison requires --session and --context-budget, without --record"
+        )
     if not args.db.is_file():
         parser.error("existing local coordination database required")
     prepared = None
@@ -48,6 +71,27 @@ def main() -> int:
     client = OllamaClient(
         base_url="http://127.0.0.1:11434", db_path=args.db, timeout=60
     )
+    if args.compare_contexts:
+        full = load_prepared_lesson(args.db, args.session)
+        if (
+            prepared is None
+            or full["lesson_sha256"]
+            != prepared["context_projection"]["original_lesson_sha256"]
+            or full["candidate_ids"] != prepared["candidate_ids"]
+            or full["source_refs"] != prepared["source_refs"]
+            or full["domain"] != prepared["domain"]
+        ):
+            parser.error("prepared lesson changed during comparison setup")
+        report = compare_contexts(
+            client,
+            domain=args.domain,
+            model=args.model,
+            full=full["lesson"],
+            compact=lesson,
+            admit=_admit_comparison,
+        )
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["status"] == "completed" else 1
     report = run_prompt_experiment(
         client, domain=args.domain, model=args.model, lesson=lesson
     )
