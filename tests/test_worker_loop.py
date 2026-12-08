@@ -513,3 +513,66 @@ def test_legacy_dispatch_respects_resource_gate(
     assert rows[0]["task_type"] == "system_debt_scan"
     assert rows[0]["attempt"] == 0
     assert rows[0]["payload"]["_legacy_task_id"] == legacy.id
+
+
+@pytest.mark.parametrize(
+    ("ram", "battery", "ac", "thermal", "state", "reason"),
+    [
+        (0.9, 90, True, "ok", "critical", "memory_critical"),
+        (1.2, 90, True, "ok", "degraded", "memory_low"),
+        (3.0, 10, False, "ok", "critical", "battery_critical"),
+        (3.0, 20, False, "ok", "degraded", "battery_low"),
+        (3.0, 90, True, "critical", "critical", "thermal_critical"),
+        (3.0, 90, True, "high", "degraded", "thermal_high"),
+    ],
+)
+def test_physical_pressure_admission(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ram: float,
+    battery: int,
+    ac: bool,
+    thermal: str,
+    state: str,
+    reason: str,
+) -> None:
+    sample = {
+        "memory": {"available_gb": ram, "total_gb": 8},
+        "power": {"battery_percent": battery, "ac_connected": ac},
+        "thermal": {"thermal_status": thermal},
+    }
+    ledger = SimpleNamespace(policy=lambda: {"mode": "normal"})
+    monkeypatch.setattr(
+        backpressure.shutil,
+        "disk_usage",
+        lambda _: SimpleNamespace(free=5000 * 1024**2),
+    )
+    pressure = backpressure.RuntimeBackpressure(
+        ledger, disk_path=tmp_path, physical_probe=lambda: sample
+    )
+    assert not pressure.allows("goal_lora_train", effectful=True)
+    assert pressure.last_snapshot is not None
+    assert pressure.last_snapshot.state == state
+    assert reason in pressure.last_snapshot.reasons
+    assert pressure.allows("pulse_check", effectful=False)
+    sample["memory"]["available_gb"] = 3.0
+    sample["power"]["ac_connected"] = True
+    sample["thermal"]["thermal_status"] = "ok"
+    assert pressure.allows("goal_lora_train", effectful=True)
+
+
+def test_physical_pressure_unknown_memory_not_reported_as_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = SimpleNamespace(policy=lambda: {"mode": "normal"})
+    monkeypatch.setattr(
+        backpressure.shutil,
+        "disk_usage",
+        lambda _: SimpleNamespace(free=5000 * 1024**2),
+    )
+    pressure = backpressure.RuntimeBackpressure(
+        ledger,
+        disk_path=tmp_path,
+        physical_probe=lambda: {"memory": {"total_gb": 0, "available_gb": 0}},
+    )
+    assert pressure.snapshot().memory_available_mb is None
