@@ -579,9 +579,7 @@ class LessonTransferTests(unittest.TestCase):
                 projected["lesson_sha256"],
                 projected["context_projection"]["context_sha256"],
             )
-            self.assertNotIn(
-                "claim", projected["context_projection"]["selected"][0]
-            )
+            self.assertNotIn("claim", projected["context_projection"]["selected"][0])
             self.assertEqual(db.read_bytes(), before)
             with sqlite3.connect(db) as conn:
                 conn.execute(
@@ -744,6 +742,74 @@ class OntologyContextTests(unittest.TestCase):
                 objective="x",
                 max_chars=128,
             )
+
+
+class ContextEfficiencyTests(unittest.TestCase):
+    def test_matched_arms_and_missing_telemetry(self):
+        from unittest.mock import Mock
+
+        from triade.models.ollama_client import ModelResult
+        from triade.neurons.context_efficiency import compare_contexts
+
+        client = Mock()
+
+        def generate(model, prompt, **kwargs):
+            tokens = 20 if "completo" in prompt else 10
+            return ModelResult(
+                ok=True,
+                model=model,
+                text="incorrecto",
+                prompt_eval_count=tokens,
+                total_duration=100,
+            )
+
+        client.generate.side_effect = generate
+        result = compare_contexts(
+            client,
+            domain="python_text",
+            model="local",
+            full="contexto completo de prueba",
+            compact="breve",
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(client.generate.call_count, 15)
+        self.assertEqual(result["metrics"]["full"]["prompt_tokens_mean"], 20)
+        self.assertEqual(result["metrics"]["compact"]["prompt_tokens_mean"], 10)
+        self.assertIsNone(result["metrics"]["none"]["output_tokens_mean"])
+        self.assertEqual(result["metrics"]["none"]["output_tokens_samples"], 0)
+        self.assertFalse(result["peak_ram_verified"])
+        self.assertFalse(result["promotion_allowed"])
+        for index in range(0, 15, 3):
+            group = result["observations"][index : index + 3]
+            self.assertEqual(len({row["case_id"] for row in group}), 1)
+            self.assertEqual({row["arm"] for row in group}, {"none", "full", "compact"})
+            seeds = {
+                call.kwargs["options"]["seed"]
+                for call in client.generate.call_args_list[index : index + 3]
+            }
+            self.assertEqual(len(seeds), 1)
+
+    def test_resource_denial_does_not_publish_partial_metrics(self):
+        from unittest.mock import Mock
+
+        from triade.models.ollama_client import ModelResult
+        from triade.neurons.context_efficiency import compare_contexts
+
+        client = Mock()
+        client.generate.return_value = ModelResult(ok=True, model="local", text="4")
+        admit = Mock(side_effect=[True, False])
+        result = compare_contexts(
+            client,
+            domain="python_text",
+            model="local",
+            full="contexto completo",
+            compact="breve",
+            admit=admit,
+        )
+        self.assertEqual(client.generate.call_count, 1)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["stop_reason"], "resource_admission_denied")
+        self.assertNotIn("metrics", result)
 
 
 if __name__ == "__main__":
