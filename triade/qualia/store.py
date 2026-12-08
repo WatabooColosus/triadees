@@ -200,7 +200,10 @@ class QualiaStore:
         return signal.id
 
     def store_central_packet(
-        self, packet: CentralKnowledgePacket, *, connection: sqlite3.Connection | None = None
+        self,
+        packet: CentralKnowledgePacket,
+        *,
+        connection: sqlite3.Connection | None = None,
     ) -> str:
         with self._connect() if connection is None else nullcontext(connection) as conn:
             conn.execute(
@@ -226,7 +229,10 @@ class QualiaStore:
         return packet.id
 
     def store_storage_packet(
-        self, packet: StorageMemoryPacket, *, connection: sqlite3.Connection | None = None
+        self,
+        packet: StorageMemoryPacket,
+        *,
+        connection: sqlite3.Connection | None = None,
     ) -> str:
         with self._connect() if connection is None else nullcontext(connection) as conn:
             conn.execute(
