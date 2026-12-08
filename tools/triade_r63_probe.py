@@ -20,7 +20,9 @@ def main(argv=None):
     p.add_argument("--session", default=None)
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--dry-run", action="store_true")
-    p.add_argument("--design", action="store_true", help="Emit read-only examination design")
+    p.add_argument(
+        "--design", action="store_true", help="Emit read-only examination design"
+    )
     a = p.parse_args(argv)
     if not 1 <= a.limit <= 5:
         p.error("--limit debe estar entre 1 y 5")
