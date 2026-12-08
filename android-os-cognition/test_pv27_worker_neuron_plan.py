@@ -10,6 +10,7 @@ from triade.models.android_native_provider import (
     MODEL_SHA,
     AndroidNativeProvider,
 )
+from worker_education_experience import archive_education_review
 from worker_education_lab import WorkerEducationLab
 from worker_neuron_plan_lab import WorkerNeuronPlanLab
 
@@ -161,6 +162,30 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertFalse(review["unassisted_passed"])
             self.assertFalse(review["learning_demonstrated"])
             self.assertFalse(review["promotion_allowed"])
+            host.foreground = True
+            self.assertEqual(
+                archive_education_review(reopened, final["task_id"])["status"],
+                "deferred",
+            )
+            host.foreground = False
+            archived = archive_education_review(reopened, final["task_id"])
+            self.assertEqual(archived["status"], "candidate_review")
+            self.assertEqual(len(set(archived["packet_ids"])), 3)
+            self.assertTrue(archived["crystal"]["observation_anchors_matched"])
+            self.assertFalse(archived["learning_admitted"])
+            self.assertFalse(archived["central_review"]["execution_authorized"])
+            self.assertEqual(
+                archived["bodega_candidate"]["promotion_status"], "candidate"
+            )
+            self.assertFalse(archived["promotion_allowed"])
+            replay = archive_education_review(reopened, final["task_id"])
+            self.assertEqual(replay["packet_ids"], archived["packet_ids"])
+            self.assertEqual(len(education_calls), 3)
+            with sqlite3.connect(db) as conn:
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM experience_packet_archive"
+                ).fetchone()[0]
+                self.assertEqual(count, 3)
             with sqlite3.connect(db) as conn:
                 for table in ("neurons", "learning_queue", "semantic_documents"):
                     count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
@@ -171,3 +196,4 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                 "PV27_WORKER_NEURON_PLAN_PASS evidence=true learning=false full=false"
             )
             print("PV27_WORKER_EDUCATION_PASS phases=3 assistance=true learned=false")
+            print("PV27_WORKER_EXPERIENCE_PASS packets=3 replay=true learned=false")
