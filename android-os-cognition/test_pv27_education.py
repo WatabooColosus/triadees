@@ -28,9 +28,7 @@ class EchoEducationTests(unittest.TestCase):
         degraded = compare_echo_scores(baseline, weak)
         self.assertEqual(degraded["regressions"], 4)
         self.assertFalse(degraded["rubric_passed"])
-        repeat = compare_echo_scores(
-            baseline, evaluate_echo_detector(is_response_echo)
-        )
+        repeat = compare_echo_scores(baseline, evaluate_echo_detector(is_response_echo))
         self.assertTrue(repeat["rubric_passed"])
         self.assertEqual(repeat["delta"], 0.0)
         self.assertFalse(repeat["learning_demonstrated"])
