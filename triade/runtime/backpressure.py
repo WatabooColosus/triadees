@@ -47,11 +47,13 @@ class RuntimeBackpressure:
         disk_path: str | Path = ".",
         probe: Callable[[], PressureSnapshot] | None = None,
         physical_probe: Callable[[], dict[str, Any]] | None = None,
+        use_shared_physical_probe: bool = False,
     ) -> None:
         self.ledger = ledger
         self.disk_path = Path(disk_path)
         self.probe = probe
         self.physical_probe = physical_probe
+        self.use_shared_physical_probe = use_shared_physical_probe
         self.last_snapshot: PressureSnapshot | None = None
 
     def snapshot(self) -> PressureSnapshot:
@@ -73,9 +75,15 @@ class RuntimeBackpressure:
         temperature = None
         battery = None
         ac = None
-        if self.physical_probe is not None:
+        if self.physical_probe is not None or self.use_shared_physical_probe:
             try:
-                sample = self.physical_probe()
+                if self.physical_probe is not None:
+                    sample = self.physical_probe()
+                else:
+                    # Resolve in the calling process, not in serialized worker state.
+                    from triade.core.resource_probe import build_resource_probe
+
+                    sample = build_resource_probe()
                 ram_gb = sample.get("memory", {}).get("available_gb")
                 total_gb = sample.get("memory", {}).get("total_gb")
                 power = sample.get("power", {})
