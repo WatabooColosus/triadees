@@ -4,7 +4,7 @@ on:
     branches: [android-native-v0.1]
     paths: ['.github/workflows/pv20-publish-v135-candidate.yml']
 permissions:
-  contents: write
+  contents: read
   actions: read
 concurrency:
   group: triade-android-release
@@ -77,8 +77,14 @@ jobs:
           echo VERIFIED_EXACT_SIGNED_ARTIFACT
       - name: Publish preliminary release only after verifying both assets
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TRIADE_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::Owner authorization required: configure TRIADE_RELEASE_TOKEN with Contents and Workflows write for this repository only."
+            exit 1
+          fi
           gh release list --repo "$GH_REPO" --limit 100 --json tagName,isDraft > releases.json
           python3 - <<'PY'
           import json,re
