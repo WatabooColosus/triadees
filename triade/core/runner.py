@@ -335,6 +335,7 @@ class TriadeRunner:
             self.model_provider,
             base_url=self.ollama_base_url if self.model_provider == "ollama" else None,
             timeout=self.ollama_timeout,
+            db_path=self.db_path,
         )
         embedding = SemanticEmbeddingEngine(
             store=store, client=client, use_local_fallback=True
