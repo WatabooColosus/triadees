@@ -360,6 +360,26 @@ class MissionPlanner:
     def _plan_research_curriculum(self) -> list[PlannedTask]:
         try:
             with closing(self._connect()) as conn, conn:
+                if os.getenv("TRIADE_TEMPORAL_RESEARCH_PRIORITY") == "1":
+                    from triade.qualia.research_needs import next_refresh_need
+
+                    need = next_refresh_need(conn)
+                    if need is not None:
+                        return [
+                            PlannedTask(
+                                task_type="research_curriculum",
+                                priority=45,
+                                reason="Revisión temporal de material educativo",
+                                source="qualia_temporal_need",
+                                planner_score=0.65,
+                                related_neuron_id=need["related_neuron_id"],
+                                payload={
+                                    "curriculum": True,
+                                    "related_neuron_id": need["related_neuron_id"],
+                                    "refresh_session_id": need["session_id"],
+                                },
+                            )
+                        ]
                 row = conn.execute(
                     "SELECT COUNT(*) AS cnt FROM neurons WHERE status IN ('experimental','candidate','candidate_reviewable')"
                 ).fetchone()
