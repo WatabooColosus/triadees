@@ -164,6 +164,7 @@ class AutonomousTaskStore:
         lease_seconds: int = 60,
         excluded_task_types: set[str] | None = None,
         allowed_task_types: set[str] | None = None,
+        required_payload_hash: str | None = None,
     ) -> dict[str, Any] | None:
         if not worker_id.strip():
             raise ValueError("worker_id_required")
@@ -185,6 +186,9 @@ class AutonomousTaskStore:
                 placeholders = ",".join("?" for _ in allowed)
                 exclusion_sql += f" AND task_type IN ({placeholders})"
                 params.extend(allowed)
+            if required_payload_hash is not None:
+                exclusion_sql += " AND payload_hash=?"
+                params.append(required_payload_hash)
             params.append(_iso(now))
             row = conn.execute(
                 f"""SELECT task_id FROM autonomous_tasks
