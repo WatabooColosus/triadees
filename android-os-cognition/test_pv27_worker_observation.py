@@ -18,7 +18,7 @@ class Host:
     def allowed(self):
         return self.permitted
 
-    def foregroundPending(self):  # noqa: N802 - Android host contract
+    def foregroundPending(self):
         return self.foreground
 
 
