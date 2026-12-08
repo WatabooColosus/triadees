@@ -51,7 +51,9 @@ def main() -> int:
     if args.record and report["status"] == "completed":
         receipt = ExperimentEvidenceStore(args.db).record(report)
         print(
-            json.dumps({"receipt": receipt, "report": report}, ensure_ascii=False, indent=2)
+            json.dumps(
+                {"receipt": receipt, "report": report}, ensure_ascii=False, indent=2
+            )
         )
     else:
         print(json.dumps(report, ensure_ascii=False, indent=2))
