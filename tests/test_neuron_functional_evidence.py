@@ -812,5 +812,65 @@ class ContextEfficiencyTests(unittest.TestCase):
         self.assertNotIn("metrics", result)
 
 
+class CognitiveRouteTests(unittest.TestCase):
+    def test_exact_route_and_fallback(self):
+        from triade.core.cognitive_route import select_cognitive_route
+
+        for owner in ("central", "hipotalamo", "bodega", "qualia"):
+            with self.subTest(owner=owner):
+                route = select_cognitive_route(f"/ontologia organos {owner}", risk="low")
+                self.assertEqual(route.mode, "symbolic")
+                self.assertIn("no certifica", route.response)
+        for text in (
+            "/ontologia organos central y ejecuta",
+            "explica /ontologia organos qualia",
+            "/ontologia organos desconocido",
+        ):
+            self.assertEqual(
+                select_cognitive_route(text, risk="low").mode, "generative"
+            )
+        self.assertEqual(
+            select_cognitive_route("/ontologia organos qualia", risk="high").mode,
+            "generative",
+        )
+        self.assertEqual(
+            select_cognitive_route(
+                "/ontologia organos qualia", risk="low", structured=True
+            ).mode,
+            "generative",
+        )
+
+    def test_central_uses_exact_route_without_model_call(self):
+        from unittest.mock import Mock, patch
+
+        from triade.core.central import Central
+        from triade.core.contracts import (
+            CrystalPacket,
+            InputPacket,
+            MemoryPacket,
+            SignalPacket,
+        )
+
+        client = Mock()
+        central = Central(model_client=client)
+        packet = InputPacket(user_input="/ontologia organos qualia")
+        signals = SignalPacket(
+            run_id=packet.run_id,
+            intent="query",
+            tone="neutral",
+            urgency="low",
+            risk="low",
+        )
+        memory = MemoryPacket(run_id=packet.run_id)
+        crystal = CrystalPacket(run_id=packet.run_id)
+        with patch.dict("os.environ", {"TRIADE_SYMBOLIC_ONTOLOGY_ROUTE": "1"}):
+            plan = central.plan(packet, signals, memory, crystal)
+            output = central.respond(packet, signals, memory, crystal, plan)
+        self.assertEqual(output.model_provider, "policy")
+        self.assertIn("Ontología", output.response)
+        self.assertIn("symbolic_architecture_contract", output.actions_taken)
+        client.generate.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
