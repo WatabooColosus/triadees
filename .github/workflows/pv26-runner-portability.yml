@@ -1,7 +1,7 @@
 name: PV26 canonical Runner portability inventory
 on:
   push:
-    branches: [experiment/pv26-runner-portability]
+    branches: [experiment/pv26-runner-portability, experiment/pv26-resource-hygiene]
 permissions:
   contents: read
 jobs:
@@ -42,6 +42,11 @@ jobs:
           PYTHONPATH=/tmp/pv26-mobile python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv26_maintenance_dispatch.py -v
           PYTHONPATH=/tmp/pv26-mobile python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv26_resident_maintenance.py -v
           PYTHONPATH=/tmp/pv26-mobile python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv26_central_maintenance.py -v
+          if [ "$GITHUB_REF_NAME" = experiment/pv26-resource-hygiene ]; then
+            PYTHONPATH=/tmp/pv26-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv26_resource_hygiene.py -v > resource-hygiene.log 2>&1 || { cat resource-hygiene.log; exit 1; }
+            cat resource-hygiene.log
+            if grep -F 'ResourceWarning: unclosed database' resource-hygiene.log; then exit 1; fi
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: pv26-runner-inventory
