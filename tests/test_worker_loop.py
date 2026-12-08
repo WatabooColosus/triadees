@@ -12,7 +12,7 @@ import pytest
 
 from triade.core import orchestrator_coord, worker_autostart
 from triade.core.orchestrator_coord import OrchestratorCoordinator
-from triade.runtime import task_leases
+from triade.runtime import backpressure, task_leases
 from triade.runtime.process_lock import (
     LockInspection,
     RuntimeProcessLock,
@@ -426,3 +426,76 @@ def test_watchdog_concurrent_restart_starts_one_thread(
         assert first.result(timeout=10)["active"]
         assert second.result(timeout=10)["active"]
     assert len(started) == 1
+
+
+@pytest.mark.parametrize(
+    ("free_mb", "expected_state", "allowed"),
+    [
+        (100, "critical", False),
+        (1000, "observe_only", False),
+        (5000, "observe_only", True),
+    ],
+)
+def test_combined_disk_and_budget_pressure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    free_mb: int,
+    expected_state: str,
+    allowed: bool,
+) -> None:
+    ledger = SimpleNamespace(policy=lambda: {"mode": "observe_only"})
+    monkeypatch.setattr(
+        backpressure.shutil,
+        "disk_usage",
+        lambda _: SimpleNamespace(free=free_mb * 1024**2),
+    )
+    pressure = backpressure.RuntimeBackpressure(ledger, disk_path=tmp_path)
+    snapshot = pressure.snapshot()
+    assert snapshot.state == expected_state
+    assert "daily_budget_exhausted" in snapshot.reasons
+    assert pressure.allows("pulse_check", effectful=False)
+    assert (
+        pressure.allows("neural_learning_distribution", effectful=True) is allowed
+    )
+
+
+def test_legacy_dispatch_respects_resource_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = WorkerLoop(
+        db_path=tmp_path / "triade.db",
+        runs_dir=tmp_path / "runs",
+        lock_file=tmp_path / "lock",
+        stop_file=tmp_path / "stop",
+    )
+    legacy_ids = []
+
+    def schedule(*args):
+        task = loop.store.enqueue_task("system_debt_scan", {})
+        legacy_ids.append(task.id)
+        return []
+
+    def unexpected_dispatch(*args, **kwargs):
+        pytest.fail("legacy dispatch bypassed resource admission")
+
+    monkeypatch.setattr(loop.scheduler, "schedule_cycle", schedule)
+    monkeypatch.setattr(loop.backpressure, "allows", lambda *_, **__: False)
+    monkeypatch.setattr(loop, "_dispatch_autonomous_task", unexpected_dispatch)
+    result = loop.run(
+        WorkerRunConfig(
+            once=True,
+            max_iterations=1,
+            concurrency_enabled=False,
+            runs_dir=str(tmp_path / "runs"),
+            lock_file=str(tmp_path / "lock"),
+            stop_file=str(tmp_path / "stop"),
+        )
+    )
+    assert result["last_drain"]["resource_deferrals"] == 1
+    legacy = loop.store.get_task(legacy_ids[0])
+    assert legacy is not None
+    rows = loop.queue.list(status="deferred")
+    assert len(rows) == 1
+    assert rows[0]["task_type"] == "system_debt_scan"
+    assert rows[0]["attempt"] == 0
+    assert rows[0]["payload"]["_legacy_task_id"] == legacy.id
