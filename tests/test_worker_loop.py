@@ -20,6 +20,7 @@ from triade.runtime.process_lock import (
     RuntimeProcessLock,
     inspect_worker_presence,
 )
+from triade.runtime.rest_observation import read_worker_rest
 from triade.runtime.task_leases import AutonomousTaskStore
 from triade.workers.contracts import WorkerRunConfig
 from triade.workers.worker_loop import WorkerLoop
@@ -674,3 +675,39 @@ def test_daemon_adaptive_rest_persists_observation(
     assert report is not None
     assert report["run_ref"] == result["run_ref"]
     assert not report["event_dispatch_allowed"]
+
+
+def test_rest_observation_countdown_is_run_scoped(tmp_path: Path) -> None:
+    loop = WorkerLoop(
+        db_path=tmp_path / "triade.db",
+        runs_dir=tmp_path / "runs",
+        lock_file=tmp_path / "lock",
+        stop_file=tmp_path / "stop",
+    )
+    assert read_worker_rest(loop.db_path)["status"] == "unavailable"
+    loop.store.create_worker_run("rest-test", WorkerRunConfig(), loop.runs_dir)
+    loop.store.set_state(
+        "worker_rest",
+        {
+            "run_ref": "rest-test",
+            "state": "critical",
+            "observed_at_epoch": 100.0,
+            "interval_seconds": 60.0,
+            "remaining_seconds": 60.0,
+            "event_dispatch_allowed": False,
+            "pressure_reasons": ["memory_critical"],
+        },
+    )
+    first = read_worker_rest(loop.db_path, now=120.0)
+    assert first["remaining_seconds"] == 40.0
+    assert first["status"] == "observed"
+    assert not first["model_sleep_verified"]
+    due = read_worker_rest(loop.db_path, now=160.0)
+    assert due["status"] == "review_due"
+    assert not due["event_dispatch_allowed"]
+    assert read_worker_rest(loop.db_path, now=171.0)["status"] == "stale"
+    assert read_worker_rest(loop.db_path, now=99.0)["status"] == "stale"
+    loop.store.finish_worker_run("rest-test", "completed", {})
+    stopped = read_worker_rest(loop.db_path, now=120.0)
+    assert stopped["status"] == "inactive"
+    assert stopped["remaining_seconds"] is None
