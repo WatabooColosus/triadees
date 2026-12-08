@@ -153,6 +153,7 @@ def package(source, target, *, runner_probe=False):
             "triade/core/runner.py",
             "triade/core/runner_isolated_cycle.py",
             "triade/core/runner_isolated_inference.py",
+            "triade/runtime/cancellation.py",
             "triade/core/runner_isolated_recovery.py",
             "triade/core/run_neuron_orchestrator.py",
             "triade/core/run_result.py",
