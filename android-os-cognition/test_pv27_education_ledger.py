@@ -54,4 +54,6 @@ class EducationLedgerTests(unittest.TestCase):
                 )
                 self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
             self.assertEqual(connection_metrics()["open_connections"], baseline)
-            print("PV27_EDUCATION_LEDGER_PASS sessions=2 learned=false production=false")
+            print(
+                "PV27_EDUCATION_LEDGER_PASS sessions=2 learned=false production=false"
+            )
