@@ -1,7 +1,7 @@
 name: PV22 Central exact route Android laboratory
 on:
   push:
-    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing]
+    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene]
     # Every candidate commit needs its own exact-source Android evidence.
   workflow_dispatch:
 permissions:
@@ -177,7 +177,12 @@ jobs:
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv18_resident_gate.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv21_knowledge_probe.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv22_symbolic_route.py -v)
-          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p 'test_pv26_*.py' -v)
+          if [ "$GITHUB_REF_NAME" = experiment/pv26-resource-hygiene ]; then
+            (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p 'test_pv26_*.py' -v) 2>&1 | tee "$GITHUB_WORKSPACE/pv26-converged-python.log"
+            ! grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/pv26-converged-python.log"
+          else
+            (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p 'test_pv26_*.py' -v)
+          fi
           node --test ../android-os-profiles/health-policy.test.mjs
           for f in semantic_memory.py mobile_governor.py metabolic_continuity.py resident_mission.py resident_qualia.py resident_life.py; do
             test -s "app/src/main/python/$f"
@@ -216,7 +221,9 @@ jobs:
         if: always()
         with:
           name: pv22-exact-build-log
-          path: full-light-gradle.log
+          path: |
+            full-light-gradle.log
+            pv26-converged-python.log
           if-no-files-found: warn
   emulator:
     needs: compile
