@@ -203,6 +203,7 @@ class TriadeRunner:
         local_only: bool = False,
         constructor_only: bool = False,
         isolated_cycle: bool = False,
+        isolated_inference: bool = False,
     ) -> None:
         from .runtime_scope import is_test_runtime, isolated_runtime_paths
 
@@ -225,11 +226,26 @@ class TriadeRunner:
         self.local_only = local_only
         self.constructor_only = constructor_only
         self.isolated_cycle = isolated_cycle
+        self.isolated_inference = isolated_inference
+        if isolated_inference:
+            from triade.models.android_native_provider import (
+                MODEL,
+                AndroidNativeProvider,
+            )
+
+            if (
+                not isolated_cycle
+                or not isinstance(injected_model_client, AndroidNativeProvider)
+                or shared_model != MODEL
+            ):
+                raise ValueError(
+                    "isolated inference requires explicit Android provider"
+                )
         if isolated_cycle and (
             not local_only
             or constructor_only
             or use_ollama
-            or injected_model_client is not None
+            or (injected_model_client is not None and not isolated_inference)
             or semantic_search_engine is not None
             or semantic_governance is not None
             or str(db_path) == "triade/memory/triade.db"
@@ -292,6 +308,12 @@ class TriadeRunner:
         self.central = Central(
             model_client=self.model_client, central_model=self.central_model
         )
+        if self.isolated_inference:
+            from mobile_cycle import MobileCentral
+
+            self.central = MobileCentral(
+                model_client=self.model_client, central_model=self.central_model
+            )
         # Atención viva: el Hipotálamo aporta tono/riesgo, Salience decide qué
         # pesa ahora, Focus ajusta el umbral con mood/fatiga y WorkingMemory
         # entrega a Central un contexto pequeño. Antes estos tres módulos sólo
@@ -587,6 +609,14 @@ class TriadeRunner:
             or propose_neurons
         ):
             raise ValueError("isolated cycle accepts only explicit synthetic runs")
+        if self.isolated_inference and (
+            not isinstance(user_input, str)
+            or not user_input.strip()
+            or len(user_input.encode("utf-8")) > 512
+            or "<|" in user_input
+            or "\x00" in user_input
+        ):
+            raise ValueError("isolated inference input outside budget")
         input_packet = InputPacket(
             user_input=user_input,
             source=source,
@@ -716,7 +746,9 @@ class TriadeRunner:
             }
         hypothalamus_model_result = dict(self.hypothalamus.last_model_result)
         hypothalamus_quality = score_hypothalamus(signals, hypothalamus_model_result)
-        signal_id = self.bodega.store_signal(signals)
+        signal_id = (
+            None if self.isolated_inference else self.bodega.store_signal(signals)
+        )
         symbolic_route = self.central._cognitive_route(input_packet, signals)
         skip_vector_reason = (
             symbolic_route.reason
@@ -768,8 +800,22 @@ class TriadeRunner:
         crystal = self.crystal.regulate(
             signals, memory, history=crystal_history, comparison_basis=comparison_basis
         )
+        if self.isolated_inference:
+            from .runner_isolated_inference import advise_after_review
+
+            signals, crystal, plan, hypothalamus_model_result = advise_after_review(
+                self,
+                input_packet,
+                signals,
+                memory,
+                crystal,
+                crystal_history,
+                comparison_basis,
+            )
+            signal_id = self.bodega.store_signal(signals)
+        else:
+            plan = self.central.plan(input_packet, signals, memory, crystal)
         crystal_id = self.bodega.store_crystal(crystal)
-        plan = self.central.plan(input_packet, signals, memory, crystal)
         plan_dict = plan.to_dict()
         plan_dict["attention"] = attention_state
         plan_dict["edge_context"] = {
