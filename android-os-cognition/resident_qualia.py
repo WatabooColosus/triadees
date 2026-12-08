@@ -62,7 +62,7 @@ def observation_read_uri(path):
     return path.as_uri() + ("?mode=ro" if pending else "?mode=ro&immutable=1")
 
 
-def process(directory, mission, reading, *, permit=lambda: True):
+def process(directory, mission, reading, *, permit=lambda: True, publish=None):
     if permit() is not True:
         return {"status": "PAUSED", "reason": "authorization_changed"}
     if admission(reading)["status"] != "PASS":
@@ -152,7 +152,10 @@ def process(directory, mission, reading, *, permit=lambda: True):
                     os.fsync(src.fileno())
                 if permit() is not True:
                     return {"status": "PAUSED", "reason": "authorization_changed"}
-                os.replace(staged, target)
+                if publish is None:
+                    os.replace(staged, target)
+                elif publish(staged, target) is not True:
+                    return {"status": "PAUSED", "reason": "publication_denied"}
         try:
             uri = observation_read_uri(target)
         except ValueError:
@@ -219,12 +222,16 @@ def process_json(directory, mission, reading, host=None):
             or (host.allowed() is True and host.foregroundPending() is False)
         )
 
+    def publish(staged, target):
+        return host.publishObservation(str(staged), str(target)) is True
+
     return json.dumps(
         process(
             directory,
             json.loads(str(mission)),
             json.loads(str(reading)),
             permit=permit,
+            publish=publish if host is not None else None,
         )
     )
 
