@@ -11,12 +11,37 @@ from pv21_knowledge_probe import CASE_IDS, VERSION
 from triade.neurons.functional_evidence import CASES_BY_ID
 
 
+def report_digest(report):
+    """Restore v1 Python numeric schema after JSON transport."""
+    body = {key: value for key, value in report.items() if key != "sha256"}
+    for key in ("coverage", "accuracy_all_cases"):
+        value = body.get(key)
+        if type(value) not in (float, int) or not 0 <= value <= 1:
+            raise ValueError("invalid ratio")
+        body[key] = float(value)
+    rows = body.get("cases")
+    if not isinstance(rows, list):
+        raise ValueError("invalid cases")
+    normalized = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("invalid case")
+        row = dict(row)
+        score = row.get("score")
+        if score is not None:
+            if type(score) not in (int, float) or score not in (0, 1):
+                raise ValueError("invalid numeric score")
+            row["score"] = float(score)
+        normalized.append(row)
+    body["cases"] = normalized
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
 def diagnose(report):
     """Validate internal consistency; a digest is not independent attestation."""
     if not isinstance(report, dict):
-        raise ValueError("invalid report")
-    body = {key: value for key, value in report.items() if key != "sha256"}
-    digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+        raise TypeError("invalid report")
+    digest = report_digest(report)
     if report.get("sha256") != digest or report.get("version") != VERSION:
         raise ValueError("invalid report identity")
     if report.get("scope") != "fixed_text_functional_cases_only" or any(

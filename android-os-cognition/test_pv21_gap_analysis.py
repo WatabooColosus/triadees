@@ -1,15 +1,12 @@
 """Regression against the actual public Android CI measurement."""
 
-import hashlib
 import json
 import unittest
 from pathlib import Path
 
-from pv21_gap_analysis import diagnose
+from pv21_gap_analysis import diagnose, report_digest
 
-BASELINE = (
-    Path(__file__).resolve().parents[1] / "reports" / "PV21_NATIVE_BASELINE.json"
-)
+BASELINE = Path(__file__).resolve().parents[1] / "reports" / "PV21_NATIVE_BASELINE.json"
 
 
 def load():
@@ -18,9 +15,7 @@ def load():
 
 def reseal(report):
     report.pop("sha256")
-    report["sha256"] = hashlib.sha256(
-        json.dumps(report, sort_keys=True).encode()
-    ).hexdigest()
+    report["sha256"] = report_digest(report)
     return report
 
 
@@ -37,6 +32,17 @@ class GapAnalysisTests(unittest.TestCase):
         self.assertTrue(
             all(not p["curriculum_authorized"] for p in result["proposals"])
         )
+
+    def test_transport_numeric_types_preserve_original_digest(self):
+        report = load()
+        self.assertEqual(report_digest(report), report["sha256"])
+        report["coverage"] = float(report["coverage"])
+        for row in report["cases"]:
+            row["score"] = float(row["score"])
+        self.assertEqual(report_digest(report), report["sha256"])
+        report["cases"][0]["score"] = False
+        with self.assertRaises(ValueError):
+            diagnose(report)
 
     def test_wrong_digest(self):
         report = load()

@@ -20,8 +20,9 @@ public final class PV21NativeProbeInstrumentation extends Instrumentation {
    File root=new File(context.getCacheDir(),"pv21-native-lab");
    if(root.exists())throw new AssertionError("unexpected prior laboratory state");
    ProviderTransport transport=new ProviderTransport(context);
-   JSONObject result=new JSONObject(Python.getInstance().getModule("pv21_native_lab")
-     .callAttr("probe",root.getAbsolutePath(),transport).toString());
+   String original=Python.getInstance().getModule("pv21_native_lab")
+     .callAttr("probe",root.getAbsolutePath(),transport).toString();
+   JSONObject result=new JSONObject(original);
    JSONObject report=result.getJSONObject("report"),counts=report.getJSONObject("counts");
    int total=counts.getInt("pass")+counts.getInt("fail")+counts.getInt("unavailable");
    if(total!=9||result.getInt("transport_calls")!=9||transport.getCalls()!=9||
@@ -31,7 +32,7 @@ public final class PV21NativeProbeInstrumentation extends Instrumentation {
        throw new AssertionError("laboratory scope violation");
    if(counts.getInt("pass")+counts.getInt("fail")==0)
        throw new AssertionError("no accepted native generation measured");
-   out.putString("stream","PV21_NATIVE_REPORT "+result.toString()+"\nPV21_NATIVE_MEASUREMENT_COMPLETE cases=9\n");
+   out.putString("stream","PV21_NATIVE_REPORT "+original+"\nPV21_NATIVE_MEASUREMENT_COMPLETE cases=9\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable error){
    out.putString("stream","PV21_NATIVE_MEASUREMENT_BLOCKED "+error.toString()+"\n");
