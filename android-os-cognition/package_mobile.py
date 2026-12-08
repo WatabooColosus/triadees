@@ -37,6 +37,9 @@ FILES = (
     "triade/qualia/continuity.py",
     "triade/qualia/qualia_packet.py",
     "triade/core/architecture_contract.py",
+    "triade/core/guarded_web.py",
+    "triade/neurons/__init__.py",
+    "triade/neurons/curriculum.py",
     "triade/memory/migrations/004_qualia_bus.sql",
     "triade/metabolism/__init__.py",
     "triade/metabolism/contracts.py",
@@ -130,6 +133,13 @@ def package(source, target):
         "packaged_sha256": sha(target / "triade/runtime/__init__.py"),
         "profile": "metabolism_queue_scheduler",
     }
+    # The curriculum is available, not the desktop education worker.
+    p = target / "triade/neurons/__init__.py"
+    p.write_text(
+        '"""Mobile curriculum only; education worker not packaged."""\n',
+        encoding="utf-8",
+    )
+    manifest["triade/neurons/__init__.py"]["packaged_sha256"] = sha(p)
     # Import the original pure Qualia components without the desktop learning bus.
     p = target / "triade/qualia/__init__.py"
     p.write_text(

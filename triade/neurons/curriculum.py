@@ -55,6 +55,43 @@ def admission_curriculum(
     return manifest
 
 
+def operational_curriculum(reason: str) -> dict[str, Any]:
+    """Prepare a bounded teaching proposal, not a session or learned skill."""
+    if reason != "response_echo":
+        return {
+            "status": "evaluator_unavailable",
+            "lesson_prepared": False,
+            "learned": False,
+            "execution_authorized": False,
+        }
+    manifest = {
+        "version": "mobile-response-echo-v1",
+        "objective": "Distinguir repetición literal normalizada de una respuesta distinta.",
+        "lesson": (
+            "Compara las secuencias de palabras sin distinguir mayúsculas, "
+            "acentos ni signos de puntuación. Una secuencia idéntica es "
+            "una repetición según el detector actual, no una prueba de intención."
+        ),
+        "training": [
+            {"question": "¿Qué es una célula?", "answer": "que es una celula"},
+            {"question": "Explica la lluvia", "answer": "Agua que cae de las nubes"},
+        ],
+        "evaluator": "mobile_cycle.is_response_echo",
+        "held_out_case_ids": [f"echo-{i}" for i in range(1, 9)],
+        "baseline_required": True,
+        "minimum_held_out_accuracy": 1.0,
+        "regressions_max": 0,
+        "status": "curriculum_proposal",
+        "lesson_prepared": False,
+        "learned": False,
+        "execution_authorized": False,
+    }
+    manifest["sha256"] = hashlib.sha256(
+        json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return manifest
+
+
 #: Qué se busca para cada dominio. **Fuente única**: la usa quien investiga
 #: (`worker_loop._research_curriculum`) y quien selecciona material para la
 #: lección (`NeuronEducationCycle`). Dos vocabularios distintos para la misma

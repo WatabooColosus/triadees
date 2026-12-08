@@ -6,6 +6,9 @@ on:
       - 'triade/core/crystal.py'
       - 'triade/core/central.py'
       - 'triade/core/hypothalamus.py'
+      - 'triade/neurons/curriculum.py'
+      - 'android-os-cognition/mobile_cycle.py'
+      - 'android-os-cognition/test_pv20_operational_curriculum.py'
       - 'tests/test_pv20_hypothalamus_feedback.py'
       - 'triade/core/neuron_registry.py'
       - 'tests/test_pv20_neuron_reuse.py'
@@ -51,3 +54,5 @@ jobs:
           cd /tmp
           PYTHONPATH="$RUNNER_TEMP/pv19-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_pv18_formation_observation.py -v
           PYTHONPATH="$RUNNER_TEMP/pv19-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv19_mobile_qualia.py -v
+
+          PYTHONPATH="$RUNNER_TEMP/pv19-mobile" python -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv20_operational_curriculum.py -v

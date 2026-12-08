@@ -14,6 +14,7 @@ from triade.core.crystal import Crystal
 from triade.core.hypothalamus import Hypothalamus
 from triade.core.neuron_creator import NeuronCreator
 from triade.core.neuron_trainer import NeuronTrainer
+from triade.neurons.curriculum import operational_curriculum
 
 WINDOW = 128
 MIN_OCCURRENCES = 3
@@ -140,6 +141,7 @@ def observe(con, owner: str, *, registry_path=None) -> dict:
                 "central_plan": decision,
                 "source_authentication": "not_verified",
                 "educator_executed": False,
+                "education_curriculum": operational_curriculum(reason),
             }
         )
     return {

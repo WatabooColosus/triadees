@@ -58,6 +58,11 @@ class FormationObservationTests(unittest.TestCase):
             )
             self.assertFalse(decision["creation_permitted"])
             self.assertFalse(candidate["educator_executed"])
+            curriculum = candidate["education_curriculum"]
+            self.assertEqual(curriculum["status"], "curriculum_proposal")
+            self.assertEqual(len(curriculum["held_out_case_ids"]), 8)
+            self.assertFalse(curriculum["learned"])
+            self.assertFalse(curriculum["lesson_prepared"])
             modulation = decision["hypothalamus_modulation"]
             feedback = decision["hypothalamus_feedback"]
             self.assertEqual(modulation["signal"]["confidence"], 0.0)
