@@ -77,13 +77,17 @@ class RunnerMetabolicLab:
         reason = self._reason or self._check()
         if reason is not None or self._calls >= 2:
             self._reason = reason or "call_budget"
+            self._discarded = self._calls > 0
             return json.dumps({"status": "FAIL"})
         self._calls += 1
-        raw = self._transport(system, prompt, limit)
-        reason = self._check()
-        if reason is not None:
-            self._reason = reason
-            self._discarded = True
+        try:
+            raw = self._transport(system, prompt, limit)
+        finally:
+            reason = self._check()
+            if reason is not None:
+                self._reason = reason
+                self._discarded = True
+        if self._discarded:
             return json.dumps({"status": "FAIL"})
         return raw
 
