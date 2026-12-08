@@ -50,6 +50,7 @@ FILES = (
     "triade/core/experimental_neuron_runtime.py",
     "triade/core/neuron_activity_store.py",
     "triade/core/neuron_formation_pipeline.py",
+    "triade/core/mobile_neuron_planning.py",
     "triade/core/neuron_mission_selector.py",
     "triade/core/neuron_missions.py",
     "triade/core/run_system_events.py",
