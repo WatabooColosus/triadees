@@ -10,6 +10,11 @@ import pytest
 from triade.core import orchestrator_coord
 from triade.core.orchestrator_coord import OrchestratorCoordinator
 from triade.runtime import task_leases
+from triade.runtime.process_lock import (
+    LockInspection,
+    RuntimeProcessLock,
+    inspect_worker_presence,
+)
 from triade.runtime.task_leases import AutonomousTaskStore
 from triade.workers.contracts import WorkerRunConfig
 from triade.workers.worker_loop import WorkerLoop
@@ -285,3 +290,50 @@ def test_coordination_renewal_rejects_invalid_ttl(tmp_path: Path, ttl: float) ->
     assert lock.try_acquire("exec:missions", "worker")
     with pytest.raises(ValueError, match="finite and positive"):
         lock.renew("exec:missions", "worker", ttl_seconds=ttl)
+
+
+def test_worker_presence_does_not_recover_orphan_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "triade.db"
+    store = AutonomousTaskStore(db_path)
+    lock = tmp_path / "worker.lock"
+    lock.write_text("old-lock", encoding="utf-8")
+    monkeypatch.setattr(
+        RuntimeProcessLock,
+        "inspect",
+        lambda _: LockInspection("stale", 1234, "process_missing"),
+    )
+    report = inspect_worker_presence(lock, db_path)
+    assert report["classification"] == "orphan_candidate"
+    assert report["live_leases"] == 0
+    assert lock.read_text(encoding="utf-8") == "old-lock"
+
+    task = store.enqueue("pulse_check", {}, idempotency_key="pv226-presence")
+    assert store.claim("live-owner") is not None
+    before = store.get(task["task_id"])
+    report = inspect_worker_presence(lock, db_path)
+    assert report["classification"] == "authority_present"
+    assert report["live_leases"] == 1
+    assert store.get(task["task_id"]) == before
+    assert lock.exists()
+
+
+def test_worker_presence_unreadable_identity_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "triade.db"
+    AutonomousTaskStore(db_path)
+    monkeypatch.setattr(
+        RuntimeProcessLock,
+        "inspect",
+        lambda _: LockInspection("stale", 1234, "empty_cmdline"),
+    )
+    report = inspect_worker_presence(tmp_path / "lock", db_path)
+    assert report["classification"] == "unknown"
+    assert report["live_leases"] == 0
+    missing = tmp_path / "missing.db"
+    report = inspect_worker_presence(tmp_path / "lock", missing)
+    assert report["classification"] == "unknown"
+    assert report["live_leases"] is None
+    assert not missing.exists()
