@@ -54,6 +54,15 @@ FILES = (
     "triade/memory/migrations/032_metabolic_core.sql",
     "triade/runtime/live_heartbeat.py",
     "triade/core/central.py",
+    "triade/core/cognitive_route.py",
+    "triade/core/symbolic_arithmetic.py",
+    "triade/core/symbolic_logic.py",
+    "triade/hypothalamus/directed_curiosity.py",
+    "triade/qualia/research_needs.py",
+    "triade/qualia/evidence_temporal.py",
+    "triade/memory/semantic_store.py",
+    "triade/runtime/rest_observation.py",
+    "triade/runtime/process_lock.py",
     "triade/core/hypothalamus.py",
     "triade/core/crystal.py",
     "triade/core/safety.py",
@@ -166,6 +175,17 @@ def package(source, target):
     )
     p.write_text(text, encoding="utf-8")
     manifest["triade/core/life_pulse.py"]["packaged_sha256"] = sha(p)
+    # The Linux/Android process identity path uses procfs, not psutil.
+    # Keep the Windows-only dependency lazy in this packaged copy.
+    p = target / "triade/runtime/process_lock.py"
+    text = replace_once(p.read_text(), "\nimport psutil\n", "\n")
+    text = text.replace(
+        '        if os.name == "nt":\n            try:\n',
+        '        if os.name == "nt":\n            try:\n                import psutil\n',
+        2,
+    )
+    p.write_text(text, encoding="utf-8")
+    manifest["triade/runtime/process_lock.py"]["packaged_sha256"] = sha(p)
     # The original heartbeat writer consumes an actual Android RAM reading.
     p = target / "triade/runtime/live_heartbeat.py"
     text = replace_once(
