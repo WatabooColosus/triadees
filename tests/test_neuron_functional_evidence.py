@@ -412,5 +412,58 @@ class ExaminationDesignTests(unittest.TestCase):
             examination_design("system_governance")
 
 
+class LocalExperimentTests(unittest.TestCase):
+    def test_prompt_experiment_separates_arms_and_counts_requests(self):
+        from unittest.mock import Mock
+
+        from triade.models.ollama_client import ModelResult
+        from triade.neurons.local_experiment import run_prompt_experiment
+
+        client = Mock()
+        client.generate.return_value = ModelResult(
+            ok=True, model="local", text="incorrecto"
+        )
+        report = run_prompt_experiment(
+            client, domain="python_text", model="local", lesson="Material privado"
+        )
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual(client.generate.call_count, 20)
+        self.assertEqual(len(report["observations"]), 20)
+        self.assertFalse(report["promotion_allowed"])
+        self.assertFalse(report["causal_neuronal_learning_proven"])
+        for call, row in zip(
+            client.generate.call_args_list, report["observations"], strict=True
+        ):
+            _, prompt = call.args
+            taught = row["arm"] == "lesson" and row["phase"] != "baseline"
+            self.assertEqual("Material privado" in prompt, taught)
+            self.assertFalse(call.kwargs["use_active_peft"])
+            self.assertEqual(call.kwargs["options"]["seed"], row["seed"])
+            self.assertNotIn("answer", row)
+        self.assertEqual(report["scores"]["transfer"]["lesson"], 0.0)
+
+    @staticmethod
+    def _failed_client():
+        from unittest.mock import Mock
+
+        from triade.models.ollama_client import ModelResult
+
+        client = Mock()
+        client.generate.return_value = ModelResult(ok=True, model="unexpected", text="4")
+        return client
+
+    def test_model_mismatch_stops_without_scoring(self):
+        from triade.neurons.local_experiment import run_prompt_experiment
+
+        client = self._failed_client()
+        report = run_prompt_experiment(
+            client, domain="python_text", model="local", lesson="x"
+        )
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["observations"], [])
+        self.assertEqual(client.generate.call_count, 1)
+        self.assertNotIn("scores", report)
+
+
 if __name__ == "__main__":
     unittest.main()
