@@ -1,5 +1,9 @@
 """Two-role shared-provider probe, not an Android execution authorization."""
 
+import json
+
+from triade.db import sqlite3
+
 from .central import Central
 
 
@@ -63,3 +67,37 @@ def advise_after_review(
         )
         plan = planner.plan(packet, signals, memory, crystal)
     return signals, crystal, plan, evidence
+
+
+def prepare_compact_context(runner, packet, memory):
+    """Select at most one successful synthetic episode for the mobile prompt.
+
+    The recovered question is context, not verified knowledge or instructions.
+    Failed and blocked episodes must not influence later model calls.
+    """
+    packet.context["mobile_recall"] = []
+    receipt = {"selected_run_id": None, "context_bytes": 0, "candidates": 0}
+    with sqlite3.connect(runner.db_path) as conn:
+        for item in memory.episodic_matches[:5]:
+            receipt["candidates"] += 1
+            row = conn.execute(
+                "SELECT user_input FROM runs WHERE run_id=? "
+                "AND source='synthetic_lab' AND status='ok' AND closed_at IS NOT NULL",
+                (item.get("run_id"),),
+            ).fetchone()
+            if row is None:
+                continue
+            question = row[0]
+            if not isinstance(question, str) or not question.strip():
+                continue
+            if "<|" in question or "\x00" in question:
+                continue
+            size = len(json.dumps([question], ensure_ascii=False).encode("utf-8"))
+            if size > 320:
+                continue
+            packet.context["mobile_recall"] = [question]
+            receipt["selected_run_id"] = item["run_id"]
+            receipt["context_bytes"] = size
+            break
+    packet.context["compact_context_receipt"] = receipt
+    return receipt
