@@ -17,7 +17,6 @@ FILES = (
     "triade/consciousness/focus.py",
     "triade/consciousness/salience.py",
     "triade/consciousness/working_memory.py",
-    "triade/constitution/__init__.py",
     "triade/constitution/enforcer.py",
     "triade/constitution/autonomy.py",
     "triade/memory/semantic_governance.py",
