@@ -210,6 +210,13 @@ jobs:
           PYTHONPATH=/tmp/pv27-runner-probe python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_runner_metabolic.py -v 2>&1 | tee "$GITHUB_WORKSPACE/runner-metabolic.log"
           grep -Fx 'PV27_RUNNER_METABOLIC_PASS rest=true discard=true native=false' "$GITHUB_WORKSPACE/runner-metabolic.log"
           if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/runner-metabolic.log"; then exit 1; fi
+      - name: Measure repeated canonical Runner turns
+        run: |
+          set -o pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/pv27-runner-probe python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_runner_stability.py -v 2>&1 | tee "$GITHUB_WORKSPACE/runner-stability.log"
+          grep -Fx 'PV27_RUNNER_STABILITY_PASS cycles=12 revoked=2 native=false' "$GITHUB_WORKSPACE/runner-stability.log"
+          if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/runner-stability.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -237,4 +244,5 @@ jobs:
             runner-inference.log
             runner-context.log
             runner-metabolic.log
+            runner-stability.log
             runner-probe-inventory.json
