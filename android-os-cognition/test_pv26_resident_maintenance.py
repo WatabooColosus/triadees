@@ -73,9 +73,7 @@ class ResidentMaintenanceTests(unittest.TestCase):
             Path(task["result_ref"]).unlink()
             missing = create().step()
             self.assertFalse(missing["mission_verified"])
-            self.assertEqual(
-                missing["mission"]["reason"], "completed_evidence_missing"
-            )
+            self.assertEqual(missing["mission"]["reason"], "completed_evidence_missing")
 
     def test_callback_return_is_not_mission_success(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -109,7 +107,6 @@ class ResidentMaintenanceTests(unittest.TestCase):
             self.assertFalse(result["mission_verified"])
             self.assertEqual(result["mission"]["reason"], "admission_changed")
             self.assertFalse((root / "mission-artifacts").exists())
-
 
     def test_revocation_after_claim_does_not_consume_attempt(self):
         with tempfile.TemporaryDirectory() as tmp:
