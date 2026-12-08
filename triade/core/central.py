@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from triade.core.cognitive_route import CognitiveRoute, select_cognitive_route
 from triade.core.contracts import utc_now
 from triade.db import sqlite3
 from triade.models.model_provider import ModelProvider
@@ -618,6 +620,15 @@ class Central:
             "not_ready": readiness.get("not_ready", [])[:3],
         }
 
+    def _cognitive_route(self, input_packet: Any, signals: Any) -> CognitiveRoute:
+        if os.getenv("TRIADE_SYMBOLIC_ONTOLOGY_ROUTE", "0") != "1":
+            return CognitiveRoute("generative", "disabled")
+        return select_cognitive_route(
+            input_packet.user_input,
+            risk=getattr(signals, "risk", "unknown"),
+            structured=self._declared_output_schema(input_packet) is not None,
+        )
+
     def _chain_of_thought(
         self,
         input_packet: Any,
@@ -625,6 +636,8 @@ class Central:
         memory: Any,
         crystal: Any,
     ) -> list[str]:
+        if self._cognitive_route(input_packet, signals).mode == "symbolic":
+            return ["Consultar el contrato de arquitectura de solo lectura."]
         if self.model_client is None:
             return self._chain_of_thought_rules(input_packet, signals, memory, crystal)
         try:
@@ -860,6 +873,18 @@ class Central:
                 status="ok",
                 model_provider="policy",
                 model_name="capability-truth",
+                model_ok=True,
+            )
+        route = self._cognitive_route(input_packet, signals)
+        if route.mode == "symbolic":
+            return OutputPacket(
+                run_id=input_packet.run_id,
+                response=route.response,
+                actions_taken=["symbolic_architecture_contract"],
+                memory_diff={"pending_persistence": True},
+                status="ok",
+                model_provider="policy",
+                model_name="architecture-contract",
                 model_ok=True,
             )
         if self.model_client is None:
