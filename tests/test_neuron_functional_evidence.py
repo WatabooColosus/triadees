@@ -505,9 +505,9 @@ class ExperimentReceiptTests(unittest.TestCase):
                 store.record(report)
             with sqlite3.connect(store.path) as conn:
                 self.assertEqual(
-                    conn.execute(
-                        "SELECT COUNT(*) FROM experiment_receipts"
-                    ).fetchone()[0],
+                    conn.execute("SELECT COUNT(*) FROM experiment_receipts").fetchone()[
+                        0
+                    ],
                     1,
                 )
                 conn.execute("UPDATE experiment_receipts SET payload='{}'")
