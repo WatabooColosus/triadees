@@ -51,10 +51,15 @@ def finish_isolated_cycle(
         if inference:
             from mobile_cycle import is_response_echo
 
+            echo = (
+                output.model_ok
+                and output.model_provider == runner.model_provider
+                and is_response_echo(packet.user_input, output.response)
+            )
             if (
                 not output.model_ok
                 or output.model_provider != runner.model_provider
-                or is_response_echo(packet.user_input, output.response)
+                or echo
                 or "<|" in output.response
                 or "\x00" in output.response
                 or len(output.response.encode("utf-8")) > 2048
@@ -64,6 +69,7 @@ def finish_isolated_cycle(
                     "Respuesta del modelo no admitida en el laboratorio.",
                     status="blocked",
                     actions_taken=["isolated_inference_failed"],
+                    model_error="response_echo" if echo else "invalid_model_output",
                 )
     gate = sanitize_user_response(output.response, packet.user_input, signals.intent)
     if inference and output.model_ok and gate["modified"]:
