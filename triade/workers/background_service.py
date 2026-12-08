@@ -80,6 +80,7 @@ class WorkerBackgroundService:
         sleep_seconds: float = 2.0,
         dry_run: bool = False,
         task_timeout: float = 30.0,
+        clear_stop: bool = True,
     ) -> dict[str, Any]:
         loop = WorkerLoop(
             db_path=self.db_path,
@@ -87,7 +88,8 @@ class WorkerBackgroundService:
             lock_file=self.lock_file,
             stop_file=self.stop_file,
         )
-        loop.clear_stop()
+        if clear_stop:
+            loop.clear_stop()
         config = WorkerRunConfig(
             max_iterations=max_iterations,
             sleep_seconds=sleep_seconds,
