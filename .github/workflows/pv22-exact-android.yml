@@ -240,12 +240,15 @@ jobs:
           adb install "$(find dist -name app-debug-androidTest.apk -print -quit)"
           adb shell dumpsys battery set level 90
           adb shell dumpsys battery set ac 1
-          adb shell run-as co.wataboo.triade sh -c 'test ! -e files/models/qwen.gguf && test ! -e files/models/nomic-v2.gguf'
-          adb shell pm list instrumentation | grep -F 'co.wataboo.triade.PV22ExactRouteInstrumentation'
+          adb shell 'run-as co.wataboo.triade test ! -e files/models/qwen.gguf'
+          adb shell 'run-as co.wataboo.triade test ! -e files/models/nomic-v2.gguf'
+          adb shell pm list instrumentation | tee instrumentation-registry.txt
+          grep -E 'instrumentation:co[.]wataboo[.]triade[.]test/(co[.]wataboo[.]triade[.]PV22ExactRouteInstrumentation|[.]PV22ExactRouteInstrumentation) [(]target=co[.]wataboo[.]triade[)]' instrumentation-registry.txt
           timeout 180 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee instrumentation.txt
           grep -F 'PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false' instrumentation.txt
           grep -F 'INSTRUMENTATION_CODE: -1' instrumentation.txt
-          adb shell run-as co.wataboo.triade sh -c 'test ! -e files/models/qwen.gguf && test ! -e files/models/nomic-v2.gguf'
+          adb shell 'run-as co.wataboo.triade test ! -e files/models/qwen.gguf'
+          adb shell 'run-as co.wataboo.triade test ! -e files/models/nomic-v2.gguf'
           adb shell dumpsys battery reset
           adb logcat -b crash -d > crash.txt
           ! grep -F 'Process: co.wataboo.triade' crash.txt
@@ -255,5 +258,6 @@ jobs:
           name: pv22-exact-android-evidence
           path: |
             instrumentation.txt
+            instrumentation-registry.txt
             emulator.log
             crash.txt
