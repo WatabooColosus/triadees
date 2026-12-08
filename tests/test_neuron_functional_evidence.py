@@ -1148,7 +1148,11 @@ class EpistemicStateTests(unittest.TestCase):
             "status": "observed",
             "nodes": [
                 {"node_id": 1, "node_type": "fact", "evidence_level": "canonical"},
-                {"node_id": 2, "node_type": "hypothesis", "evidence_level": "candidate"},
+                {
+                    "node_id": 2,
+                    "node_type": "hypothesis",
+                    "evidence_level": "candidate",
+                },
             ],
             "conflicts": [],
         }
@@ -1198,6 +1202,42 @@ class EpistemicStateTests(unittest.TestCase):
         self.assertEqual(report["state"], "contested")
         self.assertEqual(report["deductions"], [])
         self.assertTrue(all(n["state"] == "contested" for n in report["nodes"]))
+
+
+class EpistemicVerifierTests(unittest.TestCase):
+    def test_two_independent_engines_verify_or_refute(self):
+        from triade.qualia.epistemic_verifier import verify_claim
+
+        for claim in ("2+3*4=14", "(2+3)*4=20", "-3*2=-6", "2+2=4"):
+            with self.subTest(claim=claim):
+                report = verify_claim(claim)
+                self.assertEqual(report["state"], "verified")
+                self.assertTrue(report["truth_verified"])
+                self.assertFalse(report["promotion_allowed"])
+                self.assertEqual(len(report["engines"]), 2)
+        report = verify_claim("2+2=5")
+        self.assertEqual(report["state"], "contested")
+        self.assertTrue(report["claim_refuted"])
+        self.assertFalse(report["truth_verified"])
+
+    def test_no_verification_of_unsupported_or_unsafe_claims(self):
+        from triade.qualia.epistemic_verifier import verify_claim
+
+        for claim in (
+            "Python es el mejor lenguaje",
+            "2+2=4 porque lo dijo alguien",
+            "2**3=8",
+            "4/2=2",
+            "1--1=2",
+            "0x10=16",
+            "10000000000000=10000000000000",
+            "1=1; DROP TABLE kg_nodes",
+        ):
+            with self.subTest(claim=claim):
+                report = verify_claim(claim)
+                self.assertEqual(report["state"], "unknown")
+                self.assertFalse(report["truth_verified"])
+                self.assertFalse(report["promotion_allowed"])
 
 
 if __name__ == "__main__":
