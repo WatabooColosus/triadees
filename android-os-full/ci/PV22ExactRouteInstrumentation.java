@@ -32,6 +32,26 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
    if(Monitor.profileLock.isLocked())throw new AssertionError("profile lock leaked");
   }finally{worker.shutdownNow();}
  }
+ private static void verifyResourceTrend() throws Exception {
+  Monitor.ResourceTrend trend=new Monitor.ResourceTrend();
+  if(!"UNAVAILABLE".equals(trend.sample(1,1000,100,102400,2048).getString("status")))
+   throw new AssertionError("baseline must not fabricate a delta");
+  JSONObject measured=trend.sample(1,31000,15100,92160,2070);
+  if(!"OBSERVED".equals(measured.getString("status"))||
+     measured.getLong("cpuTimeDeltaMs")!=15000||
+     measured.getDouble("cpuCoreEquivalent")!=0.5||
+     measured.getDouble("processPssDeltaMiB")!=-10.0||
+     measured.getLong("availableRamDeltaMiB")!=22||
+     measured.getBoolean("modelMemoryAttributed")||
+     measured.getBoolean("gpuInferenceMeasured")||
+     measured.getBoolean("energyMeasured")||measured.getBoolean("authorizesExecution"))
+   throw new AssertionError("resource trend contract");
+  if(!"UNAVAILABLE".equals(trend.sample(2,61000,15200,92160,2070).getString("status"))||
+     !"UNAVAILABLE".equals(trend.sample(2,61000,15200,92160,2070).getString("status"))||
+     !"UNAVAILABLE".equals(trend.sample(2,91000,100,92160,2070).getString("status"))||
+     !"UNAVAILABLE".equals(trend.sample(2,250000,200,92160,2070).getString("status")))
+   throw new AssertionError("discontinuous measurement");
+ }
  @Override public void onStart(){
   Bundle out=new Bundle();
   try{
@@ -55,7 +75,8 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
    if(!"deferred".equals(rejected.getString("status"))||rejected.has("response"))
      throw new AssertionError("unsupported route");
    verifyProfileAuthority();
-   out.putString("stream","PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false\nPV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false\n");
+   verifyResourceTrend();
+   out.putString("stream","PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false\nPV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false\nPV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false\n");
    finish(Activity.RESULT_OK,out);
   }catch(Throwable error){
    out.putString("stream","PV22_EXACT_ROUTE_BLOCKED "+error.toString()+"\n");
