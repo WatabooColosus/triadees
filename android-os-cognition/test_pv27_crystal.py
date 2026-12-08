@@ -85,9 +85,9 @@ class MobileCrystalTests(unittest.TestCase):
             self.assertEqual(bus.store.counts(), before)
             with sqlite3.connect(db) as conn:
                 self.assertEqual(
-                    conn.execute(
-                        "SELECT COUNT(*) FROM semantic_documents"
-                    ).fetchone()[0],
+                    conn.execute("SELECT COUNT(*) FROM semantic_documents").fetchone()[
+                        0
+                    ],
                     0,
                 )
                 self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
