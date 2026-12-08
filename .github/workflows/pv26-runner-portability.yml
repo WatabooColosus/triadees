@@ -1,0 +1,42 @@
+name: PV26 canonical Runner portability inventory
+on:
+  push:
+    branches: [experiment/pv26-runner-portability]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Generate actual mobile package
+        run: python android-os-cognition/package_mobile.py . /tmp/pv26-mobile
+      - name: Audit static imports and prove baseline boundary
+        run: |
+          python android-os-cognition/pv26_runner_inventory.py . /tmp/pv26-mobile > inventory.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          r = json.loads(Path("inventory.json").read_text())
+          assert not r["roots"]["triade.core.runner"]["packaged"]
+          assert not r["roots"]["triade.workers.worker_loop"]["packaged"]
+          assert r["roots"]["triade.runtime.event_scheduler"]["packaged"]
+          assert r["roots"]["triade.runtime.task_leases"]["packaged"]
+          assert "triade.core.bodega" in r["roots"]["triade.core.runner"]["direct_missing_from_mobile"]
+          assert not r["runner_connected"] and not r["execution_authorized"]
+          for name, detail in r["roots"].items():
+              print(name, "packaged=", detail["packaged"], "direct_missing=", len(detail["direct_missing_from_mobile"]))
+          print("SOURCE_MODULES", r["reachable_source_modules"])
+          print("MISSING_MOBILE_MODULES", len(r["missing_from_mobile"]))
+          print("PV26_STATIC_INVENTORY_PASS production=false")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv26-runner-inventory
+          path: inventory.json
+          if-no-files-found: error
