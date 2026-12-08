@@ -319,7 +319,7 @@ def _device_answer(question, transport):
     return " ".join(parts), source
 
 
-def _history_overview(con, owner, current_turn):
+def _history_overview(con, owner, current_turn, byte_budget=320):
     # All eligible conversations are counted; the bounded response shows examples,
     # never claims to be a complete semantic summary of all answers.
     where = (
@@ -352,7 +352,7 @@ def _history_overview(con, owner, current_turn):
             continue
         excerpt = text[:42].replace("\n", " ").strip()
         addition = " • " + excerpt + ("…" if len(text) > 42 else "")
-        if len((answer + addition).encode("utf-8")) > 320:
+        if len((answer + addition).encode("utf-8")) > byte_budget:
             continue
         answer += addition
         sources.append(
@@ -431,7 +431,20 @@ def _send(
     memory_reply = None
     symbolic_result = None
     name_query = semantic_memory.is_name_query(question)
-    overview_query = " ".join(semantic_memory._tokens(question)) in {
+    normalized = " ".join(semantic_memory._tokens(question))
+    identity_overview = normalized in {
+        "cuentame de ti y de todo lo que hemos hablado",
+        "cuentame sobre ti y sobre todo lo que hemos hablado",
+        "quien eres y que hemos hablado",
+        "quien eres y que recuerdas de nuestras conversaciones",
+    }
+    identity_prefix = (
+        "Soy Tríade Ω, prototipo cognitivo local de Agencia Digital Wataboo. "
+        "Central, Hipotálamo y Bodega son mi arquitectura. "
+        if identity_overview
+        else ""
+    )
+    overview_query = identity_overview or normalized in {
         "dame un resumen completo de todo lo que hemos hablado",
         "resume todo lo que hemos hablado",
         "dame un resumen de todo lo que hemos hablado",
@@ -448,13 +461,16 @@ def _send(
             try:
                 with closing(_connect(root)) as con:
                     if semantic_memory.auto_status(con, owner)["enabled"]:
-                        memory_reply, recall = _history_overview(con, owner, turn)
+                        memory_reply, recall = _history_overview(
+                            con, owner, turn, 320 - len(identity_prefix.encode("utf-8"))
+                        )
                         recall_state = "history_overview"
                     else:
                         recall_state = "index_paused"
             except Exception:  # noqa: BLE001 - no unverified history
                 memory_reply = "No pude consultar el historial autorizado."
                 recall_state = "unavailable"
+        memory_reply = identity_prefix + memory_reply
     elif name_query:
         memory_reply = "No puedo confirmar tu nombre con la información disponible."
         if use_memory is not True:
