@@ -13,6 +13,7 @@ from triade.neurons.curriculum import source_domain
 from triade.neurons.education_cycle import NeuronEducationCycle
 from triade.neurons.functional_evidence import supported_domain
 from triade.neurons.local_experiment import MAX_LESSON_CHARS
+from triade.qualia.ontology_transfer import review_lesson_graph
 
 _ALLOWED_STATUS = {"internally_checked", "validated_in_runs", "consolidated"}
 
@@ -48,6 +49,7 @@ def load_prepared_lesson(db_path: str | Path, session_id: str) -> dict[str, Any]
         ):
             raise ValueError("invalid prepared lesson")
         sources: set[str] = set()
+        graph_materials: list[tuple[str, str]] = []
         for ident, claim in zip(ids, claims, strict=True):
             material = conn.execute(
                 """SELECT content,domain,status,source_ref FROM learning_queue
@@ -64,6 +66,7 @@ def load_prepared_lesson(db_path: str | Path, session_id: str) -> dict[str, Any]
                 or claim != str(material[0])[:280]
             ):
                 raise ValueError("candidate changed or no longer eligible")
+            graph_materials.append((str(material[0]), str(material[3])))
             sources.update(
                 NeuronEducationCycle._material_source_refs(
                     {"content": material[0], "source_ref": material[3]}
@@ -80,6 +83,11 @@ def load_prepared_lesson(db_path: str | Path, session_id: str) -> dict[str, Any]
             or sources != set(lesson.get("provenance", []))
         ):
             raise ValueError("lesson source contract no longer satisfied")
+        ontology = review_lesson_graph(
+            conn, domain=row[6], materials=graph_materials
+        )
+        if ontology["status"] in {"contested", "review_budget_exceeded"}:
+            raise ValueError("ontology review requires independent resolution")
         material_text = "\n".join(f"- {claim}" for claim in claims)
         if len(material_text) > MAX_LESSON_CHARS:
             raise ValueError("lesson exceeds laboratory budget")
@@ -92,5 +100,6 @@ def load_prepared_lesson(db_path: str | Path, session_id: str) -> dict[str, Any]
             "lesson_sha256": hashlib.sha256(material_text.encode()).hexdigest(),
             "source_refs": sorted(sources),
             "truth_status": "candidate",
+            "ontology_review": ontology,
             "promotion_allowed": False,
         }
