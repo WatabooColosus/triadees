@@ -14,6 +14,7 @@ from triade.neurons.education_cycle import NeuronEducationCycle
 from triade.neurons.functional_evidence import supported_domain
 from triade.neurons.local_experiment import MAX_LESSON_CHARS
 from triade.qualia.epistemic_state import project_epistemic_state
+from triade.qualia.epistemic_verifier import verify_claim
 from triade.qualia.ontology_context import compact_context
 from triade.qualia.ontology_transfer import review_lesson_graph
 
@@ -55,6 +56,7 @@ def load_prepared_lesson(
         sources: set[str] = set()
         graph_materials: list[tuple[str, str]] = []
         context_materials: list[dict[str, str]] = []
+        claim_verifications: list[dict[str, Any]] = []
         for ident, claim in zip(ids, claims, strict=True):
             material = conn.execute(
                 """SELECT content,domain,status,source_ref FROM learning_queue
@@ -71,6 +73,10 @@ def load_prepared_lesson(
                 or claim != str(material[0])[:280]
             ):
                 raise ValueError("candidate changed or no longer eligible")
+            verification = verify_claim(str(material[0]))
+            if verification.get("claim_refuted"):
+                raise ValueError("lesson contains a refuted arithmetic claim")
+            claim_verifications.append({"candidate_id": ident, **verification})
             graph_materials.append((str(material[0]), str(material[3])))
             context_materials.append(
                 {"candidate_id": ident, "claim": claim, "source_ref": str(material[3])}
@@ -122,6 +128,7 @@ def load_prepared_lesson(
             "truth_status": "candidate",
             "ontology_review": ontology,
             "epistemic_state": project_epistemic_state(ontology),
+            "claim_verifications": claim_verifications,
             "context_projection": projection,
             "promotion_allowed": False,
         }
