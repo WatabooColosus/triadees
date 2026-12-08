@@ -1488,5 +1488,73 @@ class DirectedCuriosityTests(unittest.TestCase):
             )
 
 
+class CognitiveUtilityTests(unittest.TestCase):
+    def test_observed_demand_prioritizes_need_without_claiming_benefit(self):
+        from datetime import UTC, datetime, timedelta
+        from unittest.mock import patch
+
+        from triade.qualia.research_needs import next_refresh_need
+
+        now = datetime.now(UTC)
+        with sqlite3.connect(":memory:") as conn:
+            conn.executescript(
+                """CREATE TABLE neurons(id INTEGER, domain TEXT, status TEXT);
+                CREATE TABLE neuron_education_sessions(
+                session_id TEXT, neuron_id INTEGER, state TEXT, created_at TEXT);
+                CREATE TABLE governed_research_runs(scope TEXT, created_at TEXT);
+                CREATE TABLE runs(run_id TEXT, source TEXT, status TEXT);
+                CREATE TABLE neuron_activity(
+                run_id TEXT, neuron_id INTEGER, activated INTEGER, created_at TEXT);
+                CREATE TABLE neuron_functional_assessments(
+                id INTEGER, neuron_id INTEGER, score REAL, created_at TEXT);
+                INSERT INTO neurons VALUES (1,'python','experimental');
+                INSERT INTO neurons VALUES (2,'android','experimental');
+                INSERT INTO runs VALUES ('user','console','ok');
+                INSERT INTO runs VALUES ('synthetic','neuron_activity','ok');"""
+            )
+            conn.executemany(
+                "INSERT INTO neuron_education_sessions VALUES (?,?,?,?)",
+                [
+                    (
+                        "older",
+                        1,
+                        "lesson_prepared",
+                        (now - timedelta(days=40)).isoformat(),
+                    ),
+                    (
+                        "needed",
+                        2,
+                        "lesson_prepared",
+                        (now - timedelta(days=31)).isoformat(),
+                    ),
+                ],
+            )
+            conn.executemany(
+                "INSERT INTO neuron_activity VALUES (?,?,?,?)",
+                [
+                    ("user", 2, 1, now.isoformat()),
+                    ("user", 2, 1, now.isoformat()),
+                    ("synthetic", 1, 1, now.isoformat()),
+                ],
+            )
+            conn.execute(
+                "INSERT INTO neuron_functional_assessments VALUES (1,2,0,?)",
+                (now.isoformat(),),
+            )
+            with patch.dict("os.environ", {"TRIADE_COGNITIVE_UTILITY": "0"}):
+                self.assertEqual(next_refresh_need(conn)["session_id"], "older")
+            with patch.dict("os.environ", {"TRIADE_COGNITIVE_UTILITY": "1"}):
+                need = next_refresh_need(conn)
+                self.assertEqual(need["session_id"], "needed")
+                self.assertEqual(need["utility"]["recent_console_runs_capped"], 1)
+                self.assertEqual(need["utility"]["recent_functional_failures_capped"], 1)
+                self.assertFalse(need["utility"]["benefit_verified"])
+                self.assertFalse(need["utility"]["compute_cost_verified"])
+                self.assertFalse(need["research_authorized"])
+                conn.execute("DELETE FROM neuron_activity")
+                conn.execute("DELETE FROM neuron_functional_assessments")
+                self.assertEqual(next_refresh_need(conn)["session_id"], "older")
+
+
 if __name__ == "__main__":
     unittest.main()
