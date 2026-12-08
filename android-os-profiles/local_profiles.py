@@ -542,11 +542,12 @@ def _send(
                         ):
                             recall = [hit]
                             break
-                    recall_state = (
-                        "selected"
-                        if recall
-                        else ("unavailable" if recall_method != "hybrid" else "no_candidate")
-                    )
+                    if recall:
+                        recall_state = "selected"
+                    elif recall_method != "hybrid":
+                        recall_state = "unavailable"
+                    else:
+                        recall_state = "no_candidate"
         except Exception:  # noqa: BLE001 - optional retrieval never invents a memory
             recall_state = "unavailable"
             recall = []
