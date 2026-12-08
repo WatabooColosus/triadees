@@ -80,9 +80,7 @@ class CoordinationLock:
                 conn.execute("ROLLBACK")
                 return False
 
-    def renew(
-        self, lock_key: str, owner: str, ttl_seconds: float = 120.0
-    ) -> bool:
+    def renew(self, lock_key: str, owner: str, ttl_seconds: float = 120.0) -> bool:
         """Extend a live lease only; never resurrect an expired owner."""
         if not math.isfinite(ttl_seconds) or ttl_seconds <= 0:
             raise ValueError("ttl_seconds must be finite and positive")
