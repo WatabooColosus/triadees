@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
-
-from triade.learning.pipeline import LearningPipeline
+from typing import TYPE_CHECKING, Any
 
 from .continuity import ContinuityEngine
 from .contracts import NeuronExperience, QualiaState
@@ -25,6 +23,9 @@ from .router import QualiaBundle, QualiaRouter
 from .state import compute_qualia_state
 from .store import QualiaStore
 
+if TYPE_CHECKING:
+    from triade.learning.pipeline import LearningPipeline
+
 
 class QualiaBus:
     def __init__(
@@ -37,11 +38,14 @@ class QualiaBus:
         continuity: ContinuityEngine | None = None,
         meaning: MeaningEngine | None = None,
         fragmentation: FragmentationDetector | None = None,
+        *,
+        allow_learning: bool = True,
     ) -> None:
         self.db_path = Path(db_path)
         self.store = store or QualiaStore(db_path=self.db_path)
         self.router = router or QualiaRouter()
         self.learning_pipeline = learning_pipeline
+        self._allow_learning = allow_learning
         self.introspector = introspector or QualiaIntrospector()
         self.continuity = continuity or ContinuityEngine(db_path=db_path)
         self.meaning = meaning or MeaningEngine()
@@ -50,6 +54,8 @@ class QualiaBus:
     def publish_experience(
         self, experience: NeuronExperience, *, ingest_learning: bool = True
     ) -> dict[str, Any]:
+        if ingest_learning and not self._allow_learning:
+            raise PermissionError("Qualia learning is disabled")
         bundle = self.router.route(experience)
         persisted = self.persist_bundle(bundle)
         learning_result = (
@@ -97,6 +103,8 @@ class QualiaBus:
         5. Anchor continuity with QualiaPacket's own ID
         6. Return
         """
+        if ingest_learning and not self._allow_learning:
+            raise PermissionError("Qualia learning is disabled")
         bundle = self.router.route(experience)
         self.persist_bundle(bundle)
 
@@ -168,11 +176,17 @@ class QualiaBus:
         return self.router.to_storage_packet(experience).to_dict()
 
     def route_to_learning(self, experience: NeuronExperience) -> dict[str, Any] | None:
+        if not self._allow_learning:
+            raise PermissionError("Qualia learning is disabled")
         candidate = self.router.to_learning_candidate(experience)
         if not candidate:
             return None
         source_ref = candidate.get("source_ref", "")
-        pipe = self.learning_pipeline or LearningPipeline(db_path=self.db_path)
+        pipe = self.learning_pipeline
+        if pipe is None:
+            from triade.learning.pipeline import LearningPipeline
+
+            pipe = LearningPipeline(db_path=self.db_path)
         if source_ref:
             existing = pipe.list_candidates(status="candidate", limit=200)
             for row in existing:
