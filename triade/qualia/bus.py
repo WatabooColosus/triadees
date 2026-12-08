@@ -105,6 +105,13 @@ class QualiaBus:
         """
         if ingest_learning and not self._allow_learning:
             raise PermissionError("Qualia learning is disabled")
+        chain = self.continuity.build_chain(
+            packet_id="",  # placeholder, real ID set after packet creation
+            parent_packet_id=parent_packet_id,
+            parent_run_id=parent_run_id,
+            run_id=experience.run_id,
+        )
+
         bundle = self.router.route(experience)
         self.persist_bundle(bundle)
 
@@ -112,13 +119,6 @@ class QualiaBus:
             self.route_to_learning(experience)
 
         state = self.compute_state(experience.run_id)
-
-        chain = self.continuity.build_chain(
-            packet_id="",  # placeholder, real ID set after packet creation
-            parent_packet_id=parent_packet_id,
-            parent_run_id=parent_run_id,
-            run_id=experience.run_id,
-        )
 
         meaning_score = self.meaning.score(
             experience=experience,
