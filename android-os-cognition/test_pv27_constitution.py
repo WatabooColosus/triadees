@@ -11,6 +11,8 @@ from triade.constitution.autonomy import (
     authorize_task,
 )
 from triade.constitution.enforcer import ARTICLES, ConstitutionEnforcer
+from triade.constitution.safety_composition import apply_constitution_veto
+from triade.core.contracts import SafetyPacket
 from triade.db import connection_metrics, sqlite3
 
 
@@ -75,3 +77,36 @@ class CanonicalConstitutionTests(unittest.TestCase):
             ).allowed
         )
         print("PV27_CONSTITUTION_PASS synthetic=true runner=false production=false")
+
+    def test_veto_never_weakens_safety(self):
+        cases = (
+            ("blocked", (2,), "blocked"),
+            ("sandbox_only", (2,), "blocked"),
+            ("approved", (2,), "requires_human_approval"),
+            ("approved_with_warning", (2,), "requires_human_approval"),
+            ("requires_human_approval", (2,), "requires_human_approval"),
+            ("approved", (1, 2), "blocked"),
+            ("approved", (3,), "blocked"),
+            ("approved", (6,), "blocked"),
+            ("approved", (99,), "blocked"),
+            ("sandbox_only", (), "sandbox_only"),
+            ("blocked", (), "blocked"),
+        )
+        for initial, articles, expected in cases:
+            with self.subTest(initial=initial, articles=articles):
+                packet = SafetyPacket(
+                    "fixture",
+                    initial,
+                    "high",
+                    required_controls=["existing control"],
+                    human_approval_required=initial == "requires_human_approval",
+                )
+                apply_constitution_veto(packet, articles)
+                self.assertEqual(packet.status, expected)
+                self.assertEqual(
+                    packet.human_approval_required,
+                    expected == "requires_human_approval",
+                )
+                self.assertEqual(packet.required_controls, ["existing control"])
+                self.assertEqual(packet.risk_level, "high")
+        print("PV27_VETO_PASS cases=11 synthetic=true production=false")
