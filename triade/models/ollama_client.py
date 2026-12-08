@@ -153,9 +153,7 @@ class OllamaClient:
                 "localhost",
             }:
                 return {**unknown, "status": "unsupported_remote"}
-            request = urllib.request.Request(
-                f"{self.base_url}/api/ps", method="GET"
-            )
+            request = urllib.request.Request(f"{self.base_url}/api/ps", method="GET")
             with urllib.request.urlopen(request, timeout=2) as response:
                 parsed = json.loads(response.read().decode("utf-8"))
             rows = parsed.get("models")
@@ -235,11 +233,12 @@ class OllamaClient:
     def _inference_turn(self) -> Iterator[bool]:
         from urllib.parse import urlsplit
 
-        if (
-            os.getenv("TRIADE_SERIAL_INFERENCE", "0").strip().lower()
-            in {"1", "true", "yes", "on"}
-            and urlsplit(self.base_url).hostname in {"127.0.0.1", "::1", "localhost"}
-        ):
+        if os.getenv("TRIADE_SERIAL_INFERENCE", "0").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        } and urlsplit(self.base_url).hostname in {"127.0.0.1", "::1", "localhost"}:
             with inference_turn(self.db_path) as acquired:
                 yield acquired
         else:
