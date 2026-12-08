@@ -166,6 +166,7 @@ jobs:
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv18_resident_gate.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv21_knowledge_probe.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv22_symbolic_route.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p 'test_pv26_*.py' -v)
           node --test ../android-os-profiles/health-policy.test.mjs
           for f in semantic_memory.py mobile_governor.py metabolic_continuity.py resident_mission.py resident_qualia.py resident_life.py; do
             test -s "app/src/main/python/$f"
@@ -248,6 +249,7 @@ jobs:
           grep -F 'PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false' instrumentation.txt
           grep -F 'PV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false' instrumentation.txt
           grep -F 'PV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false' instrumentation.txt
+          grep -F 'PV26_ANDROID_BRIDGE_PASS fixture=true production=false' instrumentation.txt
           grep -F 'INSTRUMENTATION_CODE: -1' instrumentation.txt
           adb shell 'run-as co.wataboo.triade test ! -e files/models/qwen.gguf'
           adb shell 'run-as co.wataboo.triade test ! -e files/models/nomic-v2.gguf'
