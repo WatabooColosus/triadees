@@ -27,7 +27,15 @@ def plan_mobile_neuron(
         "Verificar repetición de respuesta.",
         source="synthetic_lab",
     )
-    signals = Hypothalamus(model_client=None, db_path=str(db_path)).analyze(packet)
+    # Match the existing mobile cognitive slice: no desktop hardware probes
+    # or mood/pattern persistence during a proposal.
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory(prefix="neuron-plan-") as directory:
+        hypo = Hypothalamus(
+            model_client=None, db_path=str(Path(directory) / "hypo.sqlite3")
+        )
+        signals = hypo._analyze_rules(packet, mood=None)
     memory = Bodega(db_path=db_path).recall(packet)
     crystal = Crystal().regulate(signals, memory)
     central = Central(model_client=None)
