@@ -235,9 +235,13 @@ class TriadeRunner:
             or str(db_path) == "triade/memory/triade.db"
             or str(runs_dir) == "runs"
         ):
-            raise ValueError("isolated cycle requires explicit lab paths and rules only")
+            raise ValueError(
+                "isolated cycle requires explicit lab paths and rules only"
+            )
         if constructor_only and (not local_only or use_ollama):
-            raise ValueError("constructor probe requires local-only explicit model policy")
+            raise ValueError(
+                "constructor probe requires local-only explicit model policy"
+            )
         self._injected_model_client = injected_model_client is not None
         self.model_client = injected_model_client
         if self._injected_model_client:
@@ -518,7 +522,8 @@ class TriadeRunner:
         context = {
             "modifies_identity": identity_mutation,
             "critical": str(signals.risk) == "critical",
-            "human_approved": not self.local_only and bool(
+            "human_approved": not self.local_only
+            and bool(
                 input_packet.context.get("human_approved_by")
                 or input_packet.context.get("approved_by")
             ),
