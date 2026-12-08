@@ -38,6 +38,7 @@ from triade.models.ollama_client import OllamaClient, check_ollama_cognitive_hea
 from triade.qualia.bus import QualiaBus
 from triade.qualia.contracts import NeuronExperience
 from triade.qualia.store import QualiaStore
+from triade.runtime.inference_authority import foreground_inference
 from triade.services.event_bus import list_recent_events
 from triade.workers.background_service import WorkerBackgroundService
 
@@ -1595,7 +1596,8 @@ def main() -> None:
 
     if args.command == "run":
         runner = make_runner(args)
-        result = runner.run(args.text)
+        with foreground_inference():
+            result = runner.run(args.text)
         print_json(result)
         return
 
@@ -1623,7 +1625,8 @@ def main() -> None:
                 print_json(runner.doctor())
                 continue
 
-            result = runner.run(text)
+            with foreground_inference():
+                result = runner.run(text)
             print(f"Tríade Ω > {result['response']}")
             print(f"run: {result['run_id']} | path: {result['run_path']}")
             hyp = result["models"]["hypothalamus"]
