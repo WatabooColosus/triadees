@@ -21,6 +21,8 @@ from triade.core.hypothalamus import Hypothalamus
 from triade.core.orchestrator_coord import OrchestratorCoordinator
 from triade.memory.hypothalamus_store import EmotionalState, mood_from_signals
 from triade.models import ollama_client
+from triade.models.hardware_profile import HardwareProfile
+from triade.models.model_router import ModelRouter
 from triade.runtime import backpressure, task_leases
 from triade.runtime.process_lock import (
     LockInspection,
@@ -874,3 +876,49 @@ def test_ollama_residency_unreachable_is_not_empty(
     remote = ollama_client.OllamaClient(base_url="http://example.test").residency_snapshot()
     assert remote["status"] == "unsupported_remote"
     assert remote["loaded_models"] is None
+
+
+@pytest.mark.parametrize(
+    ("ram", "expected"),
+    [(2.6, "qwen2.5:1.5b"), (1.4, "unavailable:no-shared-cognitive-model")],
+)
+def test_shared_cognitive_router(
+    monkeypatch: pytest.MonkeyPatch, ram: float, expected: str
+) -> None:
+    monkeypatch.setenv("TRIADE_SHARED_COGNITIVE_MODEL", "1")
+    monkeypatch.setenv("TRIADE_LOW_RESOURCE_MODEL", "qwen2.5:1.5b")
+    router = ModelRouter(
+        available_models=[
+            "qwen2.5:1.5b",
+            "qwen2.5:3b-instruct",
+            "nomic-embed-text:latest",
+        ],
+        hardware=HardwareProfile(8, 8, ram, "low", []),
+        provider="ollama",
+    )
+    for role in ("central", "hipotálamo", "creadora", "formadora", "educadora"):
+        assert router.route(role).selected_model == expected
+    assert router.route("central", prefer_depth=True).selected_model == expected
+    assert router.route("embedding").selected_model == "nomic-embed-text:latest"
+
+
+def test_shared_cognitive_router_excludes_specialized_models(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TRIADE_SHARED_COGNITIVE_MODEL", "1")
+    monkeypatch.setenv("TRIADE_LOW_RESOURCE_MODEL", "nomic-embed-text:latest")
+    monkeypatch.setenv("TRIADE_MEASURED_ROUTING_PATH", str(tmp_path / "missing.json"))
+    router = ModelRouter(
+        available_models=["nomic-embed-text:latest", "qwen2.5-coder:1.5b-base"],
+        provider="ollama",
+    )
+    assert router.route("educator").selected_model == (
+        "unavailable:no-shared-cognitive-model"
+    )
+    assert router.route("coder").selected_model == "qwen2.5-coder:1.5b-base"
+    monkeypatch.setenv("TRIADE_SHARED_COGNITIVE_MODEL", "0")
+    router = ModelRouter(
+        available_models=["qwen2.5:1.5b", "qwen2.5:3b-instruct"],
+        provider="ollama",
+    )
+    assert router.route("creator").selected_model == "qwen2.5:3b-instruct"
