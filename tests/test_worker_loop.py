@@ -612,3 +612,65 @@ def test_worker_shared_probe_survives_serialization(
     assert not restored.backpressure.allows("goal_lora_train", effectful=True)
     assert restored.backpressure.last_snapshot is not None
     assert "memory_critical" in restored.backpressure.last_snapshot.reasons
+
+
+def test_adaptive_rest_requires_two_healthy_samples() -> None:
+    rest = backpressure.AdaptiveRest(20)
+    critical = backpressure.PressureSnapshot("critical", (), 500, 5000, None)
+    normal = backpressure.PressureSnapshot("normal", (), 3000, 5000, None)
+    rest.observe(critical, 100)
+    assert rest.interval_seconds == 60
+    assert rest.remaining(120) == 40
+    assert not rest.report(120)["event_dispatch_allowed"]
+    rest.observe(normal, 160)
+    assert rest.state == "recovering"
+    assert rest.interval_seconds == 30
+    assert not rest.report(160)["event_dispatch_allowed"]
+    rest.observe(critical, 190)
+    assert rest.healthy_samples == 0
+    rest.observe(normal, 250)
+    assert rest.state == "recovering"
+    rest.observe(normal, 280)
+    assert rest.state == "normal"
+    assert rest.interval_seconds == 20
+    assert rest.report(280)["event_dispatch_allowed"]
+    assert rest.remaining(280) == 0
+
+
+def test_daemon_adaptive_rest_persists_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = WorkerLoop(
+        db_path=tmp_path / "triade.db",
+        runs_dir=tmp_path / "runs",
+        lock_file=tmp_path / "lock",
+        stop_file=tmp_path / "stop",
+    )
+    monkeypatch.setattr(loop.scheduler, "schedule_cycle", lambda *_: [])
+    monkeypatch.setattr(
+        loop.backpressure,
+        "snapshot",
+        lambda: backpressure.PressureSnapshot(
+            "critical", ("memory_critical",), 500, 5000, None
+        ),
+    )
+    result = loop.run(
+        WorkerRunConfig(
+            once=False,
+            daemon=True,
+            max_iterations=1,
+            sleep_seconds=20,
+            concurrency_enabled=False,
+            runs_dir=str(tmp_path / "runs"),
+            lock_file=str(tmp_path / "lock"),
+            stop_file=str(tmp_path / "stop"),
+        )
+    )
+    assert result["status"] == "completed", result
+    assert result["adaptive_rest"]["state"] == "critical"
+    assert result["adaptive_rest"]["interval_seconds"] == 60
+    assert result["live_scheduler"]["jobs"]["heartbeat"]["run_count"] >= 1
+    report = loop.store.get_state("worker_rest")
+    assert report is not None
+    assert report["run_ref"] == result["run_ref"]
+    assert not report["event_dispatch_allowed"]
