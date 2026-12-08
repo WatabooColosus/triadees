@@ -32,7 +32,9 @@ jobs:
                        "triade/constitution/enforcer.py",
                        "triade/constitution/autonomy.py", "triade/constitution/safety_composition.py",
                        "triade/constitution/mobile_authority.py", "triade/qualia/bus.py",
-                       "triade/qualia/adapters.py", "triade/qualia/reports.py"):
+                       "triade/qualia/adapters.py", "triade/qualia/reports.py",
+                       "triade/memory/semantic_store.py", "triade/memory/semantic_search.py",
+                       "triade/memory/semantic_embedding_engine.py", "triade/memory/mobile_semantic.py"):
               assert manifest[name]["source_sha256"] == manifest[name]["packaged_sha256"]
           r = json.loads(Path("inventory.json").read_text())
           assert "triade.core.bodega" not in r["roots"]["triade.core.runner"]["direct_missing_from_mobile"]
@@ -77,6 +79,13 @@ jobs:
           PYTHONPATH=/tmp/pv27-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_qualia_bus.py -v 2>&1 | tee "$GITHUB_WORKSPACE/qualia.log"
           grep -Fx 'PV27_QUALIA_PASS continuity=true learning=false production=false' "$GITHUB_WORKSPACE/qualia.log"
           if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/qualia.log"; then exit 1; fi
+      - name: Verify explicit semantic provider and governed vector recall
+        run: |
+          set -o pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/pv27-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_semantic.py -v 2>&1 | tee "$GITHUB_WORKSPACE/semantic.log"
+          grep -Fx 'PV27_SEMANTIC_PASS synthetic=true native=false production=false' "$GITHUB_WORKSPACE/semantic.log"
+          if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/semantic.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -88,3 +97,4 @@ jobs:
             constitution.log
             model-route.log
             qualia.log
+            semantic.log
