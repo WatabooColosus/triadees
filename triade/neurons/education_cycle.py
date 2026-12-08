@@ -8,6 +8,7 @@ from typing import Any
 
 from triade.db import sqlite3
 from triade.learning.evidence_bridge import LearningEvidenceBridge
+from triade.qualia.evidence_provenance import freeze_materials
 
 from .competency_store import CompetencyStore, utc_now
 from .curriculum import domain_query, relevant_material, source_domain
@@ -98,6 +99,7 @@ class NeuronEducationCycle:
             "candidate_ids": [str(item["candidate_id"]) for item in materials],
             "provenance": refs,
             "truth_status": "candidate",
+            "material_manifest": freeze_materials(materials),
         }
         exercise = {
             "type": "retrieval_and_application",
