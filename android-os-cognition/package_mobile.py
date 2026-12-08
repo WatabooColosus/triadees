@@ -143,12 +143,23 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
-def package(source, target):
+def package(source, target, *, runner_probe=False):
     source, target = Path(source).resolve(), Path(target).resolve()
     if source == target or target in source.parents:
         raise ValueError("separate package destination required")
     manifest = {}
-    for relative in FILES:
+    probe_files = (
+        (
+            "triade/core/runner.py",
+            "triade/core/run_neuron_orchestrator.py",
+            "triade/core/run_result.py",
+            "triade/models/model_client_factory.py",
+            "triade/models/llamacpp_client.py",
+        )
+        if runner_probe
+        else ()
+    )
+    for relative in (*FILES, *probe_files):
         src, dst = source / relative, target / relative
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
@@ -314,4 +325,4 @@ def package(source, target):
 
 
 if __name__ == "__main__":
-    package(sys.argv[1], sys.argv[2])
+    package(sys.argv[1], sys.argv[2], runner_probe="--runner-probe" in sys.argv[3:])
