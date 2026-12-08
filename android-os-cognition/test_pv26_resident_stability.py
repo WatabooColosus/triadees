@@ -111,7 +111,9 @@ class ResidentStabilityTests(unittest.TestCase):
                         ),
                         "fd_delta": fd_count() - initial_fd,
                         "max_cycle_ms": round(max(durations) * 1000, 2),
-                        "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                        "peak_rss_kib": resource.getrusage(
+                            resource.RUSAGE_SELF
+                        ).ru_maxrss,
                         "production": False,
                         "native_authority_tested": False,
                     },
