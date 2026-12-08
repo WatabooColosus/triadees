@@ -21,15 +21,43 @@ def finish_isolated_cycle(
     safety_id,
     model_result,
 ):
-    if safety.status != "approved" or safety.human_approval_required or plan.tools:
+    inference = runner.isolated_inference
+    scope = "synthetic_shared_inference" if inference else "synthetic_rules_only"
+    if (
+        safety.status != "approved"
+        or safety.human_approval_required
+        or plan.tools
+        or (inference and model_result.get("error") == "pre_inference_veto")
+    ):
         output = OutputPacket(
             packet.run_id,
             "Ejecución no admitida por la política del laboratorio.",
             status="blocked",
             actions_taken=["isolated_cycle_veto"],
         )
+    elif inference and not model_result.get("ok"):
+        output = OutputPacket(
+            packet.run_id,
+            "Evaluación del Hipotálamo no disponible.",
+            status="blocked",
+            actions_taken=["isolated_inference_failed"],
+        )
     else:
         output = runner.central.respond(packet, signals, memory, crystal, plan)
+        if inference:
+            from mobile_cycle import is_response_echo
+
+            if (
+                not output.model_ok
+                or output.model_provider != runner.model_provider
+                or is_response_echo(packet.user_input, output.response)
+            ):
+                output = OutputPacket(
+                    packet.run_id,
+                    "Respuesta del modelo no admitida en el laboratorio.",
+                    status="blocked",
+                    actions_taken=["isolated_inference_failed"],
+                )
     gate = sanitize_user_response(output.response, packet.user_input, signals.intent)
     output.response = gate["response"]
     output.memory_diff = {
@@ -37,10 +65,10 @@ def finish_isolated_cycle(
         "signal_id": signal_id,
         "crystal_id": crystal_id,
         "safety_id": safety_id,
-        "hypothalamus_model_ok": False,
+        "hypothalamus_model_ok": bool(model_result.get("ok")),
         "central_model_ok": output.model_ok,
         "learning_admitted": False,
-        "scope": "synthetic_rules_only",
+        "scope": scope,
     }
     report = runner.verifier.verify(output, safety, crystal=crystal, memory=memory)
     verification_id = runner.bodega.store_verification_report(report)
@@ -76,7 +104,7 @@ def finish_isolated_cycle(
         integrity={
             "run_id": packet.run_id,
             "artifacts": names,
-            "scope": "synthetic_rules_only",
+            "scope": scope,
             "trace": verification,
             "closed": True,
             "production": False,
@@ -89,8 +117,11 @@ def finish_isolated_cycle(
         "report": report.to_dict(),
         "trace": verification,
         "degraded_components": trace.degraded_components,
+        "hypothalamus_model": model_result,
+        "central_model": {"provider": output.model_provider, "ok": output.model_ok},
+        "native_execution_attested": False,
         "run_path": str(run_path),
-        "scope": "synthetic_rules_only",
+        "scope": scope,
         "full_runner": False,
         "learning_admitted": False,
         "production": False,
