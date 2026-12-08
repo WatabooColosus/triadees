@@ -8,7 +8,6 @@ import hashlib
 import json
 
 from echo_evaluation import HELD_OUT
-
 from triade.models.android_native_provider import MODEL, AndroidNativeProvider
 from triade.neurons.curriculum import operational_curriculum
 
