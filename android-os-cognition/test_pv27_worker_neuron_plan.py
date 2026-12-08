@@ -167,5 +167,7 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                     self.assertEqual(count, 0, table)
                 self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
             self.assertEqual(connection_metrics()["open_connections"], baseline)
-            print("PV27_WORKER_NEURON_PLAN_PASS evidence=true learning=false full=false")
+            print(
+                "PV27_WORKER_NEURON_PLAN_PASS evidence=true learning=false full=false"
+            )
             print("PV27_WORKER_EDUCATION_PASS phases=3 assistance=true learned=false")
