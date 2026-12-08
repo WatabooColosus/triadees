@@ -8,7 +8,9 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+from triade.core.resource_governor import RAM_CRITICAL_GB, RAM_DEGRADED_GB
 from triade.runtime.resource_ledger import ResourceLedger
 
 
@@ -19,6 +21,8 @@ class PressureSnapshot:
     memory_available_mb: float | None
     disk_free_mb: float
     temperature_c: float | None
+    battery_percent: float | None = None
+    ac_connected: bool | None = None
 
 
 class RuntimeBackpressure:
@@ -42,10 +46,13 @@ class RuntimeBackpressure:
         *,
         disk_path: str | Path = ".",
         probe: Callable[[], PressureSnapshot] | None = None,
+        physical_probe: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self.ledger = ledger
         self.disk_path = Path(disk_path)
         self.probe = probe
+        self.physical_probe = physical_probe
+        self.last_snapshot: PressureSnapshot | None = None
 
     def snapshot(self) -> PressureSnapshot:
         if self.probe:
@@ -62,14 +69,68 @@ class RuntimeBackpressure:
             reasons.append("daily_budget_exhausted")
             if state != "critical":
                 state = "observe_only"
-        return PressureSnapshot(state, tuple(reasons), None, free_mb, None)
+        ram_mb = None
+        temperature = None
+        battery = None
+        ac = None
+        if self.physical_probe is not None:
+            try:
+                sample = self.physical_probe()
+                ram_gb = sample.get("memory", {}).get("available_gb")
+                total_gb = sample.get("memory", {}).get("total_gb")
+                power = sample.get("power", {})
+                thermal = sample.get("thermal", {})
+                battery = power.get("battery_percent")
+                ac = power.get("ac_connected")
+                temperature = thermal.get("temperature_celsius")
+                thermal_status = thermal.get("thermal_status")
+                critical = []
+                degraded = []
+                if (
+                    isinstance(ram_gb, (int, float))
+                    and isinstance(total_gb, (int, float))
+                    and total_gb > 0
+                ):
+                    ram_mb = ram_gb * 1024
+                    if ram_gb <= RAM_CRITICAL_GB:
+                        critical.append("memory_critical")
+                    elif ram_gb < RAM_DEGRADED_GB:
+                        degraded.append("memory_low")
+                if isinstance(battery, (int, float)) and ac is not True:
+                    if battery < 15:
+                        critical.append("battery_critical")
+                    elif battery < 25:
+                        degraded.append("battery_low")
+                if thermal_status == "critical":
+                    critical.append("thermal_critical")
+                elif thermal_status == "high":
+                    degraded.append("thermal_high")
+                reasons.extend(critical + degraded)
+                if critical:
+                    state = "critical"
+                elif degraded and state == "normal":
+                    state = "degraded"
+            except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+                reasons.append("physical_probe_unavailable")
+        return PressureSnapshot(
+            state, tuple(reasons), ram_mb, free_mb, temperature, battery, ac
+        )
 
     def allows(self, task_type: str, *, effectful: bool) -> bool:
         pressure = self.snapshot()
+        self.last_snapshot = pressure
         if pressure.state == "critical":
+            if any(
+                reason in pressure.reasons
+                for reason in ("memory_critical", "battery_critical", "thermal_critical")
+            ):
+                return task_type == "pulse_check" and not effectful
             return task_type in {"pulse_check", "encrypted_backup"} and not effectful
         if pressure.state == "observe_only":
-            if "disk_low" in pressure.reasons and effectful:
+            if effectful and any(
+                reason in pressure.reasons
+                for reason in ("disk_low", "memory_low", "battery_low", "thermal_high")
+            ):
                 return False
             return task_type in self.ESSENTIAL_LOCAL_TASKS
         return not (pressure.state == "degraded" and effectful)
