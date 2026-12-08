@@ -1,6 +1,7 @@
 """Revocation during staging must not publish a new observation."""
 
 import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -92,3 +93,44 @@ class ObservationRevocationTests(unittest.TestCase):
             self.assertEqual(result["status"], "PASS")
             self.assertFalse(result["reused"])
             self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), digest)
+
+    def test_publication_denial_is_not_overridden_by_cooperative_permit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mission = self.fixture(root)
+            attempts = []
+
+            def deny(staged, target):
+                self.assertTrue(staged.is_file())
+                self.assertFalse(target.exists())
+                attempts.append(target)
+                return False
+
+            result = resident_qualia.process(
+                root, mission, resources(), publish=deny
+            )
+            self.assertEqual(result["reason"], "publication_denied")
+            self.assertEqual(len(attempts), 1)
+            self.assertFalse(attempts[0].exists())
+            self.assertFalse(list(attempts[0].parent.glob("staging-*")))
+
+            def publish(staged, target):
+                os.replace(staged, target)
+                return True
+
+            result = resident_qualia.process(
+                root, mission, resources(), publish=publish
+            )
+            self.assertEqual(result["status"], "PASS")
+            digest = hashlib.sha256(attempts[0].read_bytes()).hexdigest()
+            result = resident_life.process(root, mission, resources(), publish=deny)
+            self.assertEqual(result["reason"], "publication_denied")
+            self.assertEqual(len(attempts), 2)
+            self.assertFalse(attempts[1].exists())
+            self.assertEqual(
+                hashlib.sha256(attempts[0].read_bytes()).hexdigest(), digest
+            )
+            result = resident_life.process(
+                root, mission, resources(), publish=publish
+            )
+            self.assertEqual(result["status"], "PASS")
