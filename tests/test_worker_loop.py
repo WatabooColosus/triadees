@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import pickle
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
@@ -18,6 +20,7 @@ from triade.core.contracts import SignalPacket
 from triade.core.hypothalamus import Hypothalamus
 from triade.core.orchestrator_coord import OrchestratorCoordinator
 from triade.memory.hypothalamus_store import EmotionalState, mood_from_signals
+from triade.models import ollama_client
 from triade.runtime import backpressure, task_leases
 from triade.runtime.process_lock import (
     LockInspection,
@@ -762,3 +765,53 @@ def test_hypothalamus_rest_observation_preserves_signal(tmp_path: Path) -> None:
     count = len(signals.notes)
     hypothalamus._annotate_operational_rest(signals)
     assert len(signals.notes) == count
+
+
+@pytest.mark.parametrize(
+    ("enabled", "status", "state", "low_resource", "base_url", "expected"),
+    [
+        (True, "observed", "critical", False, "http://localhost:11434", 0),
+        (True, "review_due", "recovering", False, "http://localhost:11434", 0),
+        (True, "stale", "critical", False, "http://localhost:11434", None),
+        (True, "observed", "normal", False, "http://localhost:11434", None),
+        (False, "observed", "critical", False, "http://localhost:11434", None),
+        (False, "unavailable", "normal", True, "http://localhost:11434", 0),
+        (True, "observed", "critical", False, "http://example.test", None),
+    ],
+)
+def test_ollama_adaptive_residency(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    status: str,
+    state: str,
+    low_resource: bool,
+    base_url: str,
+    expected: int | None,
+) -> None:
+    from triade.runtime import rest_observation
+
+    monkeypatch.setenv("TRIADE_ADAPTIVE_MODEL_RESIDENCY", str(int(enabled)))
+    monkeypatch.setenv("TRIADE_LOW_RESOURCE_MODE", str(int(low_resource)))
+    monkeypatch.setattr(
+        rest_observation,
+        "read_worker_rest",
+        lambda _: {"status": status, "state": state},
+    )
+    requests = []
+
+    def fake_urlopen(request, *, timeout):
+        requests.append((request.full_url, json.loads(request.data)))
+        return BytesIO(b'{"response":"ok","model":"local","embeddings":[[0.1,0.2]]}')
+
+    monkeypatch.setattr(ollama_client.urllib.request, "urlopen", fake_urlopen)
+    client = ollama_client.OllamaClient(base_url=base_url, db_path=tmp_path / "db")
+    assert client.generate("local", "hello").ok
+    assert client.embed("local", "hello").ok
+    assert [url for url, _ in requests] == [
+        f"{base_url}/api/generate",
+        f"{base_url}/api/embed",
+    ]
+    for _, payload in requests:
+        assert payload.get("keep_alive") == expected
+        assert ("keep_alive" in payload) is (expected is not None)
