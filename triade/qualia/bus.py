@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from triade.db import sqlite3
 
 from .continuity import ContinuityEngine
 from .contracts import NeuronExperience, QualiaState
@@ -107,6 +110,37 @@ class QualiaBus:
         """
         if ingest_learning and not self._allow_learning:
             raise PermissionError("Qualia learning is disabled")
+        atomic = self._archive_packets and not ingest_learning
+        if atomic:
+            continuity_path = self.continuity._db_path
+            if (
+                not continuity_path
+                or Path(continuity_path).resolve() != self.db_path.resolve()
+                or self.store.db_path.resolve() != self.db_path.resolve()
+            ):
+                raise ValueError("atomic Qualia observation requires one database")
+        with self.store._connect() if atomic else nullcontext(None) as connection:
+            if connection is not None:
+                connection.execute("BEGIN IMMEDIATE")
+            return self._publish_packet(
+                experience,
+                parent_packet_id=parent_packet_id,
+                parent_run_id=parent_run_id,
+                mission_context=mission_context,
+                ingest_learning=ingest_learning,
+                connection=connection,
+            )
+
+    def _publish_packet(
+        self,
+        experience: NeuronExperience,
+        *,
+        parent_packet_id: str,
+        parent_run_id: str,
+        mission_context: str,
+        ingest_learning: bool,
+        connection: sqlite3.Connection | None,
+    ) -> QualiaPacket:
         chain = self.continuity.build_chain(
             packet_id="",  # placeholder, real ID set after packet creation
             parent_packet_id=parent_packet_id,
@@ -115,12 +149,27 @@ class QualiaBus:
         )
 
         bundle = self.router.route(experience)
-        self.persist_bundle(bundle)
+        if connection is None:
+            self.persist_bundle(bundle)
+        else:
+            self.store.persist_bundle(bundle, connection=connection)
 
         if ingest_learning:
             self.route_to_learning(experience)
 
-        state = self.compute_state(experience.run_id)
+        if connection is None:
+            state = self.compute_state(experience.run_id)
+        else:
+            state = compute_qualia_state(
+                experience.run_id,
+                signals=self.store.list_signals(
+                    run_id=experience.run_id, limit=200, connection=connection
+                ),
+                experiences=self.store.list_experiences(
+                    run_id=experience.run_id, limit=200, connection=connection
+                ),
+            )
+            self.store.store_state(state, connection=connection)
 
         meaning_score = self.meaning.score(
             experience=experience,
@@ -129,7 +178,9 @@ class QualiaBus:
         )
 
         recent: list[NeuronExperience | dict[str, Any]] = list(
-            self.store.list_experiences(run_id=experience.run_id, limit=50)
+            self.store.list_experiences(
+                run_id=experience.run_id, limit=50, connection=connection
+            )
         )
         frag = self.fragmentation.detect(experiences=recent, state=state)
 
@@ -155,6 +206,7 @@ class QualiaBus:
             parent_packet_id=parent_packet_id,
             summary_hash=sha256(experience.observation.encode("utf-8")).hexdigest(),
             **({"packet": packet} if self._archive_packets else {}),
+            **({"connection": connection} if connection is not None else {}),
         )
 
         return packet
