@@ -122,7 +122,11 @@ class RuntimeBackpressure:
         if pressure.state == "critical":
             if any(
                 reason in pressure.reasons
-                for reason in ("memory_critical", "battery_critical", "thermal_critical")
+                for reason in (
+                    "memory_critical",
+                    "battery_critical",
+                    "thermal_critical",
+                )
             ):
                 return task_type == "pulse_check" and not effectful
             return task_type in {"pulse_check", "encrypted_backup"} and not effectful
