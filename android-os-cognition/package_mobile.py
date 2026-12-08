@@ -251,6 +251,10 @@ def package(source, target):
             "android-os-cognition/pv26_resident_maintenance.py",
             "pv26_resident_maintenance.py",
         ),
+        (
+            "android-os-cognition/pv26_central_maintenance.py",
+            "pv26_central_maintenance.py",
+        ),
         ("android-os-cognition/pv17_rest_policy.py", "pv17_rest_policy.py"),
         ("android-os-cognition/pv18_resident_gate.py", "pv18_resident_gate.py"),
         ("android-os-cognition/qualia_probe.py", "qualia_probe.py"),
