@@ -131,6 +131,77 @@ class OllamaClient:
         except Exception:  # noqa: BLE001  # callback de observabilidad aislado
             return
 
+    def residency_snapshot(self) -> dict[str, Any]:
+        """Read provider residency without loading or unloading any model."""
+        from urllib.parse import urlsplit
+
+        unknown: dict[str, Any] = {
+            "status": "unavailable",
+            "loaded_models": None,
+            "loaded_count": None,
+            "reported_size_bytes": None,
+            "reported_vram_bytes": None,
+            "active_inference_verified": False,
+            "ram_released_verified": False,
+        }
+        try:
+            if urlsplit(self.base_url).hostname not in {
+                "127.0.0.1",
+                "::1",
+                "localhost",
+            }:
+                return {**unknown, "status": "unsupported_remote"}
+            request = urllib.request.Request(
+                f"{self.base_url}/api/ps", method="GET"
+            )
+            with urllib.request.urlopen(request, timeout=2) as response:
+                parsed = json.loads(response.read().decode("utf-8"))
+            rows = parsed.get("models")
+            if not isinstance(rows, list) or len(rows) > 128:
+                return unknown
+            models: list[dict[str, Any]] = []
+            for row in rows:
+                name = row.get("name") or row.get("model")
+                size = row.get("size")
+                vram = row.get("size_vram")
+                if (
+                    not isinstance(name, str)
+                    or not name.strip()
+                    or type(size) is not int
+                    or type(vram) is not int
+                    or not 0 <= vram <= size
+                ):
+                    return unknown
+                models.append(
+                    {
+                        "name": name,
+                        "reported_size_bytes": size,
+                        "reported_vram_bytes": vram,
+                        "expires_at": row.get("expires_at"),
+                    }
+                )
+            return {
+                **unknown,
+                "status": "observed",
+                "observed_at_epoch": time.time(),
+                "loaded_models": models,
+                "loaded_count": len(models),
+                "reported_size_bytes": sum(
+                    model["reported_size_bytes"] for model in models
+                ),
+                "reported_vram_bytes": sum(
+                    model["reported_vram_bytes"] for model in models
+                ),
+            }
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            ImportError,
+        ):
+            return unknown
+
     def _device_report(self, model: str) -> dict[str, Any]:
         """Lee /api/ps después de trabajo real; no carga ni mantiene modelos."""
         if self.event_callback is None:
