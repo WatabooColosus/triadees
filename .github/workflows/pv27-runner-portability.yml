@@ -120,6 +120,13 @@ jobs:
           PYTHONPATH=/tmp/pv27-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_neuron_planning.py -v 2>&1 | tee "$GITHUB_WORKSPACE/neuron-planning.log"
           grep -Fx 'PV27_NEURON_PLAN_PASS candidate=true reuse=true production=false' "$GITHUB_WORKSPACE/neuron-planning.log"
           if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/neuron-planning.log"; then exit 1; fi
+      - name: Verify independent echo rubric and negative control
+        run: |
+          set -o pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/pv27-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_education.py -v 2>&1 | tee "$GITHUB_WORKSPACE/education.log"
+          grep -Fx 'PV27_ECHO_RUBRIC_PASS cases=8 negative_control=4 learned=false' "$GITHUB_WORKSPACE/education.log"
+          if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/education.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -136,3 +143,4 @@ jobs:
             archive.log
             preflight.log
             neuron-planning.log
+            education.log
