@@ -41,7 +41,11 @@ from triade.memory.semantic_store import SemanticMemoryStore
 from triade.qualia.bus import QualiaBus
 from triade.qualia.contracts import NeuronExperience
 from triade.runtime.atomic_completion import AtomicCompletionCoordinator
-from triade.runtime.backpressure import QueueDrainBudget, RuntimeBackpressure
+from triade.runtime.backpressure import (
+    AdaptiveRest,
+    QueueDrainBudget,
+    RuntimeBackpressure,
+)
 from triade.runtime.cancellation import CancellationToken
 from triade.runtime.effect_receipt import EffectReceipt
 from triade.runtime.event_scheduler import EventDrivenScheduler
@@ -632,7 +636,28 @@ class WorkerLoop:
                 }
                 return drained
 
+            dispatch_interval = max(0.001, float(config.sleep_seconds))
+            rest = AdaptiveRest(dispatch_interval)
+            adaptive_rest_enabled = config.daemon and not config.once
+
+            def update_rest() -> None:
+                if not adaptive_rest_enabled:
+                    return
+                pressure = (
+                    self.backpressure.last_snapshot or self.backpressure.snapshot()
+                )
+                now = time.monotonic()
+                rest.observe(pressure, now)
+                report = rest.report(now)
+                summary["adaptive_rest"] = report
+                self.store.set_state("worker_rest", {"run_ref": run_ref, **report})
+                dispatch_job.interval_seconds = rest.interval_seconds
+
             def dispatch_cycle() -> dict[str, Any]:
+                remaining = rest.remaining(time.monotonic())
+                if adaptive_rest_enabled and remaining > 0:
+                    dispatch_job.interval_seconds = remaining
+                    return {"scheduled": 0, "drained": 0, "resting": True}
                 summary["iterations"] += 1
                 publish_event(
                     "worker_phase_started",
@@ -643,6 +668,7 @@ class WorkerLoop:
                 )
                 scheduled = self.scheduler.schedule_cycle(run_ref, config)
                 drained = drain_queue()
+                update_rest()
                 if pool is not None:
                     # Snapshot vivo, no solo al cerrar: si únicamente se
                     # registrara en el shutdown, el observador siempre vería
@@ -673,7 +699,6 @@ class WorkerLoop:
                 )
                 return {"scheduled": len(scheduled), "drained": drained}
 
-            dispatch_interval = max(0.001, float(config.sleep_seconds))
             live_scheduler.add_job(
                 "heartbeat",
                 self.live_heartbeat.pulse,
@@ -682,7 +707,7 @@ class WorkerLoop:
                 jitter_seconds=0.1,
                 run_immediately=True,
             )
-            live_scheduler.add_job(
+            dispatch_job = live_scheduler.add_job(
                 "dispatch",
                 dispatch_cycle,
                 interval_seconds=dispatch_interval,
@@ -708,8 +733,11 @@ class WorkerLoop:
                     wake_reason = live_scheduler.wait(
                         maximum_seconds=5.0 if idle else 0.5
                     )
-                    if wake_reason == "event":
+                    if wake_reason == "event" and (
+                        not adaptive_rest_enabled or rest.state == "normal"
+                    ):
                         drain_queue()
+                        update_rest()
                     elif not idle:
                         self._reap_finished(pool, summary)
             # Parada ordenada. Reportar las tareas vivas NO basta: mientras una
