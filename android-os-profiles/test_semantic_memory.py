@@ -97,6 +97,55 @@ class SemanticMemoryTests(unittest.TestCase):
             )
             self.assertEqual(unrelated["last"]["recall"]["state"], "no_candidate")
 
+    def test_exact_indexed_recall_when_nomic_unavailable(self):
+        class FailingQueryTransport(Transport):
+            def nomicVector(self, role, text):
+                if role == "query":
+                    raise RuntimeError("embedding unavailable")
+                return super().nomicVector(role, text)
+
+        with tempfile.TemporaryDirectory() as root:
+            transport = FailingQueryTransport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            owner = op(
+                "", "localRegister", username="fallback", password="test-only-pass"
+            )["token"]
+            other = op(
+                "", "localRegister", username="foreign", password="test-only-pass"
+            )["token"]
+            for token, ident, question, excluded in (
+                (owner, "authorized", "Proyecto Bateria Azul", False),
+                (owner, "excluded", "Bateria privada", True),
+                (other, "foreign", "Bateria ajena", False),
+            ):
+                cid = op(token, "localNew")["id"]
+                with closing(_connect(root)) as con, con:
+                    con.execute(
+                        "INSERT INTO turns(id,conversation,question,status) "
+                        "VALUES (?,?,?,'completed')",
+                        (ident, cid, question),
+                    )
+                op(token, "localDiagnostic", command="memory.index", id=cid)
+                if excluded:
+                    with closing(_connect(root)) as con, con:
+                        con.execute("INSERT INTO memory_excluded VALUES (?)", (ident,))
+            cid = op(owner, "localNew")["id"]
+            result = op(owner, "localSend", id=cid, text="Batería")
+            self.assertEqual(result["status"], "completed", result)
+            recall = result["last"]["recall"]
+            self.assertEqual(recall["state"], "included")
+            self.assertEqual(recall["method"], "exact_indexed_fallback")
+            self.assertEqual(recall["sources"][0]["turn"], "authorized")
+            self.assertIsNone(recall["sources"][0]["score"])
+            self.assertIn("Proyecto Bateria Azul", transport.prompt)
+            self.assertNotIn("Bateria privada", transport.prompt)
+            self.assertNotIn("Bateria ajena", transport.prompt)
+
     def test_name_recall_without_model_or_false_claim(self):
         with tempfile.TemporaryDirectory() as root:
             transport = Transport()
