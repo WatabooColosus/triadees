@@ -1,0 +1,119 @@
+"""Opt-in patch of generated Android sources. Public build remains unchanged."""
+
+from pathlib import Path
+
+
+def edit(path, old, new):
+    p = Path(path)
+    source = p.read_text()
+    if source.count(old) != 1:
+        raise ValueError("unexpected generated source: " + old[:100])
+    p.write_text(source.replace(old, new, 1))
+
+
+JAVA = "app/src/main/java/co/wataboo/triade/"
+edit(
+    JAVA + "Monitor.java",
+    " static long[] routeForChat(",
+    """ static long metabolicChatEpoch(String token){
+  synchronized(SESSION_LOCK){
+   return instance!=null&&running&&authorizedInProcess&&requested(instance)&&
+    token!=null&&!token.isEmpty()&&token.equals(bodegaToken)&&profileLock.isHeldByCurrentThread()
+    ?sessionEpoch:-1;
+  }
+ }
+ static long[] routeForChat(""",
+)
+edit(
+    JAVA + "ResidentChatRoute.java",
+    " ResidentChatRoute(String token,BooleanSupplier permit){this.token=token;this.permit=permit;}",
+    """ private final android.content.Context context;
+ private final long epoch;
+ private co.wataboo.triade.standalone.ResidentModelScope scope;
+ ResidentChatRoute(String token,BooleanSupplier permit,android.content.Context context){
+  this.token=token;this.permit=permit;this.context=context.getApplicationContext();
+  this.epoch=Monitor.metabolicChatEpoch(token);
+ }
+ public boolean metabolicPermit(){
+  return epoch>=0&&epoch==Monitor.metabolicChatEpoch(token)&&permit.getAsBoolean()
+   &&!Thread.currentThread().isInterrupted();
+ }
+ public long elapsedMillis(){return android.os.SystemClock.elapsedRealtime();}
+ public String restLedgerPath()throws Exception{
+  if(!metabolicPermit())throw new SecurityException("metabolic authority");
+  java.io.File root=new java.io.File(context.getFilesDir(),"resident-metabolism-v1");
+  if(!root.isDirectory()&&!root.mkdir())throw new java.io.IOException("metabolic directory");
+  if(!root.equals(root.getCanonicalFile()))throw new java.io.IOException("metabolic path");
+  return new java.io.File(root,"runner-rest.json").getAbsolutePath();
+ }
+ public void beginModelScope(){
+  if(!metabolicPermit()||scope!=null)throw new SecurityException("model scope");
+  scope=co.wataboo.triade.standalone.ResidentModelScope.open();
+ }
+ public void endModelScope(){
+  if(scope==null)throw new IllegalStateException("model scope absent");
+  scope.close();scope=null;
+ }
+ public String readResources()throws Exception{
+  long start=elapsedMillis();
+  android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();
+  context.getSystemService(android.app.ActivityManager.class).getMemoryInfo(mem);
+  android.os.PowerManager power=context.getSystemService(android.os.PowerManager.class);
+  android.content.Intent battery=context.registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+  int level=battery==null?-1:battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL,-1);
+  int scale=battery==null?-1:battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE,-1);
+  int plugged=battery==null?-1:battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED,-1);
+  if(level<0||scale<=0||plugged<0)throw new IllegalStateException("battery unavailable");
+  return new JSONObject().put("ramMiB",mem.availMem/1048576.0)
+   .put("diskGiB",context.getFilesDir().getUsableSpace()/1073741824.0)
+   .put("thermal",android.os.Build.VERSION.SDK_INT>=29?power.getCurrentThermalStatus():-1)
+   .put("batteryPercent",100.0*level/scale).put("charging",plugged!=0)
+   .put("cpuCount",Runtime.getRuntime().availableProcessors())
+   .put("lowMemory",mem.lowMemory).put("powerSave",power.isPowerSaveMode())
+   .put("ageMillis",elapsedMillis()-start).toString();
+ }""",
+)
+edit(
+    JAVA + "MainActivity.java",
+    "&&!modelBusy.get()&&!ontologyBusy.get()):null;",
+    "&&!modelBusy.get()&&!ontologyBusy.get(),MainActivity.this):null;",
+)
+PYTHON = "app/src/main/python/local_profiles.py"
+edit(
+    PYTHON,
+    "    recall_in_prompt = False\n    hypo_observed = []",
+    """    from pv29_chat_metabolism import ChatMetabolicTurn
+
+    metabolic_turn = (
+        ChatMetabolicTurn(symbolic_route, transport)
+        if symbolic_route is not None and hasattr(symbolic_route, "metabolicPermit")
+        else None
+    )
+    recall_in_prompt = False
+    hypo_observed = []""",
+)
+edit(
+    PYTHON,
+    "        raw = str(transport.generate(system, prompt, limit))\n        (hypo_observed",
+    """        raw = (
+            metabolic_turn.generate(system, prompt, limit)
+            if metabolic_turn is not None
+            else str(transport.generate(system, prompt, limit))
+        )
+        (hypo_observed""",
+)
+edit(
+    PYTHON,
+    '    with closing(_connect(root)) as con, con:\n        _conversation(con, _owner(root, token), ident)',
+    """    if metabolic_turn is not None:
+        try:
+            accepted = metabolic_turn.finish(status == "completed")
+            if not accepted:
+                answer, provenance, status = None, "", "blocked"
+                evidence = {"reason": "metabolic_turn_not_accepted"}
+        except Exception:  # noqa: BLE001 - fail closed before conversation commit
+            answer, provenance, status = None, "", "blocked"
+            evidence = {"reason": "metabolic_recovery_unavailable"}
+    with closing(_connect(root)) as con, con:
+        _conversation(con, _owner(root, token), ident)""",
+)
