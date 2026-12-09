@@ -37,7 +37,9 @@ def process(directory, mission, reading, host):
     source = observation_path(root, task_id, cycle)
     if not source.is_file():
         return paused("qualia_required")
-    verified = verify_qualia(root, mission, reading, permit=permitted)
+    verified = verify_qualia(
+        root, mission, reading, permit=permitted, publish=lambda *_: False
+    )
     if verified["status"] != "PASS" or not verified["reused"]:
         return paused("qualia_unverified")
     folder = root / "worker-observations" / "segments-v2" / str((cycle - 1) // 128)
