@@ -318,6 +318,7 @@ public final class Monitor extends Service {
     reading.optLong("elapsed",-1)>=0&&age>=0&&age<=5000;
   }
   public boolean foregroundPending(){return profileLock.hasQueuedThreads();}
+  public long elapsedMillis(){return SystemClock.elapsedRealtime();}
   // Only publish fixed technical observation formats from sibling staging
   // directories. No arbitrary file operations and no Python callback under lock.
   public boolean publishObservation(String staged,String target)throws java.io.IOException{
