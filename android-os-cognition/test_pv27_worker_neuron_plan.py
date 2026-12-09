@@ -10,6 +10,7 @@ from triade.models.android_native_provider import (
     MODEL_SHA,
     AndroidNativeProvider,
 )
+from worker_education_cohort import review_cohort
 from worker_education_experience import archive_education_review
 from worker_education_lab import WorkerEducationLab
 from worker_neuron_plan_lab import WorkerNeuronPlanLab
@@ -186,6 +187,79 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                     "SELECT COUNT(*) FROM experience_packet_archive"
                 ).fetchone()[0]
                 self.assertEqual(count, 3)
+            partial = review_cohort(reopened, task["task_id"])
+            self.assertEqual(partial["status"], "incomplete")
+            self.assertEqual(len(partial["missing_case_ids"]), 7)
+            self.assertIsNone(partial["scores"]["baseline"]["accuracy"])
+            self.assertFalse(partial["rubric_passed"])
+
+            # Seven additional cases: one regression and one unscorable phase.
+            # The fixture labels are fixed, not supplied by the evaluator.
+            cohort_labels = iter(
+                [
+                    "SI",
+                    "SI",
+                    "NO",
+                    "NO",
+                    "NO",
+                    "NO",
+                    "NO",
+                    "NO",
+                    "NO",
+                    "SI",
+                    "SI",
+                    "SI",
+                    "NO",
+                    "NO",
+                    "NO",
+                    "SI",
+                    "SI",
+                    "SI",
+                    "invalid",
+                    "NO",
+                    "NO",
+                ]
+            )
+            cohort_calls = []
+
+            def cohort_transport(system, prompt, limit):
+                cohort_calls.append(limit)
+                return json.dumps(
+                    {
+                        "status": "PASS",
+                        "model_sha256": MODEL_SHA,
+                        "cpu_threads": 2,
+                        "gpu_layers": 0,
+                        "context": 1024,
+                        "response": next(cohort_labels),
+                        "generated_tokens": 2,
+                        "prompt_tokens": 100,
+                    }
+                )
+
+            cohort = WorkerEducationLab(lab, AndroidNativeProvider(cohort_transport))
+            for index in range(2, 9):
+                parent = ""
+                for phase in ("baseline", "assisted", "unassisted_repeat"):
+                    item = cohort.submit(
+                        task["task_id"], f"echo-{index}", phase, parent_id=parent
+                    )
+                    self.assertEqual(
+                        cohort.step(item["task_id"])["status"], "observed"
+                    )
+                    parent = item["task_id"]
+            aggregate = review_cohort(cohort, task["task_id"])
+            self.assertEqual(aggregate["status"], "complete")
+            self.assertEqual(aggregate["scores"]["baseline"]["correct"], 6)
+            self.assertEqual(aggregate["scores"]["assisted"]["correct"], 8)
+            self.assertEqual(aggregate["scores"]["unassisted_repeat"]["correct"], 6)
+            self.assertEqual(aggregate["scores"]["baseline"]["unscorable"], 1)
+            self.assertEqual(aggregate["regression_ids"], ["echo-2"])
+            self.assertEqual(aggregate["transient_assistance_ids"], ["echo-1"])
+            self.assertFalse(aggregate["rubric_passed"])
+            self.assertFalse(aggregate["learning_demonstrated"])
+            self.assertEqual(review_cohort(cohort, task["task_id"]), aggregate)
+            self.assertEqual(len(cohort_calls), 21)
             with sqlite3.connect(db) as conn:
                 for table in ("neurons", "learning_queue", "semantic_documents"):
                     count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
@@ -197,3 +271,4 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             )
             print("PV27_WORKER_EDUCATION_PASS phases=3 assistance=true learned=false")
             print("PV27_WORKER_EXPERIENCE_PASS packets=3 replay=true learned=false")
+            print("PV27_EDUCATION_COHORT_PASS cases=8 phases=24 learned=false")
