@@ -18,6 +18,7 @@ class SemanticTurn:
         self.reserved = False
         self.failed = False
         self.calls = 0
+        self.closed = False
 
     def metabolicSensors(self):
         return self.transport.metabolicSensors()
@@ -29,7 +30,7 @@ class SemanticTurn:
     def _invoke(self, method, *args):
         try:
             self._check()
-            if self.failed or self.calls >= 8:
+            if self.closed or self.failed or self.calls >= 8:
                 raise RuntimeError("semantic_budget")
             if not self.reserved:
                 self.owner = open_owner(
@@ -65,6 +66,9 @@ class SemanticTurn:
         return self._invoke(self.transport.nomicProbe)
 
     def finish(self, successful):
+        if self.closed:
+            return False
+        self.closed = True
         accepted = False
         try:
             accepted = (
@@ -104,4 +108,22 @@ def dispatch(root, token, op, raw, transport, host):
         accepted = turn.finish(accepted)
     if not accepted:
         return json.dumps({"status": "BLOCKED", "reason": "metabolic_diagnostic"})
+    return json.dumps(result)
+
+
+def resident_step(root, token, transport, host):
+    """One automatic embedding, sharing the durable owner with chat inference."""
+    from semantic_memory import resident_step_json
+
+    if host.metabolicPermit() is not True:
+        return json.dumps({"status": "PAUSED", "reason": "metabolic_authority"})
+    turn = SemanticTurn(host, transport)
+    accepted = False
+    try:
+        result = json.loads(resident_step_json(root, token, turn, host))
+        accepted = result.get("status") == "PASS"
+    finally:
+        accepted = turn.finish(accepted)
+    if not accepted and turn.calls:
+        return json.dumps({"status": "BLOCKED", "reason": "metabolic_resident_step"})
     return json.dumps(result)
