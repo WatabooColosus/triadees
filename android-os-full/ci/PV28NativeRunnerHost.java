@@ -22,6 +22,7 @@ public final class PV28NativeRunnerHost {
  private final ProviderTransport transport;
  private boolean permit=true;
  private int completed;
+ private final org.json.JSONArray measuredCalls=new org.json.JSONArray();
  private PV28NativeRunnerHost(Context c){
   context=c.getApplicationContext();owner=Thread.currentThread();
   transport=new ProviderTransport(context);
@@ -66,7 +67,18 @@ public final class PV28NativeRunnerHost {
   if(!allowed()||foregroundPending()||!modelPresent()||!resourcesAllowed()
     ||completed>=2||limit!=(completed==0?32:64))
    throw new IllegalStateException("native Runner admission denied");
+  JSONObject before=PV29Telemetry.sample(context);
   String raw=transport.generate(system,prompt,limit);
+  JSONObject after=PV29Telemetry.sample(context);
+  JSONObject nativeResult=new JSONObject(raw);
+  JSONObject measured=new JSONObject().put("role",completed==0?"hypothalamus":"central")
+   .put("before",before).put("after",after).put("interval",PV29Telemetry.interval(before,after));
+  for(String field:new String[]{"status","model_sha256","generated_tokens","prompt_tokens",
+    "elapsed_ms","asset_prepare_ms","model_load_ms","context_setup_ms","first_token_ms","generation_ms",
+    "decode_tokens_per_second","cpu_threads","gpu_layers","context"}){
+   if(nativeResult.has(field))measured.put(field,nativeResult.get(field));
+  }
+  measuredCalls.put(measured);
   if(!allowed()||foregroundPending()||!resourcesAllowed())
    throw new IllegalStateException("native Runner admission changed");
   completed++;
@@ -76,7 +88,10 @@ public final class PV28NativeRunnerHost {
   if(!Monitor.tryResidentProfileTurn())throw new IllegalStateException("profile busy");
   PV28NativeRunnerHost host=new PV28NativeRunnerHost(context);
   File root=null;
-  try(ResidentModelScope scope=ResidentModelScope.open()){
+  try{
+   JSONObject before=PV29Telemetry.sample(context);
+   JSONObject result;
+   try(ResidentModelScope scope=ResidentModelScope.open()){
    root=Files.createTempDirectory(context.getCacheDir().toPath(),"pv28-native-").toFile();
    com.chaquo.python.PyObject module=Python.getInstance().getModule("pv28_runner_device_probe");
    host.permit=false;
@@ -85,7 +100,7 @@ public final class PV28NativeRunnerHost {
     throw new AssertionError("revoked authority reached transport");
    host.permit=true;
    if(expectMissing&&host.modelPresent())throw new AssertionError("model-free test contaminated");
-   JSONObject result=new JSONObject(module.callAttr("native_probe",root.getPath(),host).toString());
+   result=new JSONObject(module.callAttr("native_probe",root.getPath(),host).toString());
    if(expectMissing&&(!"model_missing".equals(result.optString("reason"))||host.getCalls()!=0))
     throw new AssertionError("missing model reached transport");
    if(result.getBoolean("production")||result.getBoolean("native_execution_attested"))
@@ -98,7 +113,12 @@ public final class PV28NativeRunnerHost {
    if(!expectMissing&&"MEASURED".equals(result.optString("status"))
       &&(state[1]!=1||state[2]!=1||state[3]!=1))
     throw new AssertionError("resident weights not reused");
-   return result.put("resident_loads",state[2]).put("resident_reuses",state[3]);
+   result.put("resident_loads",state[2]).put("resident_reuses",state[3]);
+   }
+   int[] released=ResidentModelScope.snapshot();
+   if(released[0]!=0||released[1]!=0)throw new AssertionError("native scope retained");
+   return result.put("calibration",PV29Telemetry.report(before,PV29Telemetry.sample(context),
+    new JSONObject(result.toString()),host.measuredCalls));
   }finally{
    host.permit=false;
    try{if(root!=null)Files.deleteIfExists(root.toPath());}
