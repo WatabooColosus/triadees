@@ -205,8 +205,8 @@ class QualiaBus:
             chain_id=chain["chain_id"],
             parent_packet_id=parent_packet_id,
             summary_hash=sha256(experience.observation.encode("utf-8")).hexdigest(),
-            **({"packet": packet} if self._archive_packets else {}),
-            **({"connection": connection} if connection is not None else {}),
+            packet=packet if self._archive_packets else None,
+            connection=connection,
         )
 
         return packet
