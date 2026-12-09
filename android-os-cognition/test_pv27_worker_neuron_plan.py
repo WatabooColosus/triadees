@@ -244,9 +244,7 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                     item = cohort.submit(
                         task["task_id"], f"echo-{index}", phase, parent_id=parent
                     )
-                    self.assertEqual(
-                        cohort.step(item["task_id"])["status"], "observed"
-                    )
+                    self.assertEqual(cohort.step(item["task_id"])["status"], "observed")
                     parent = item["task_id"]
             aggregate = review_cohort(cohort, task["task_id"])
             self.assertEqual(aggregate["status"], "complete")
