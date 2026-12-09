@@ -120,3 +120,30 @@ edit(
     with closing(_connect(root)) as con, con:
         _conversation(con, _owner(root, token), ident)""",
 )
+
+
+# Keep explicit semantic queries and resident indexing behind the same
+# recovery record. Do not mutate existing personal memory on denial.
+edit(
+    JAVA + "Monitor.java",
+    '   String root=new java.io.File(getFilesDir(),"local-profiles-v1").getAbsolutePath();\n   Object transport=new co.wataboo.triade.standalone.ProviderTransport(getApplicationContext());',
+    """   String recovery=new java.io.File(getFilesDir(),"resident-metabolism-v1/runner-rest.json").getAbsolutePath();
+   if(!com.chaquo.python.Python.getInstance().getModule("pv29_metabolic_owner")
+     .callAttr("semantic_admission",recovery).toBoolean())
+    return new JSONObject().put("status","PAUSED").put("reason","shared_metabolic_recovery");
+   String root=new java.io.File(getFilesDir(),"local-profiles-v1").getAbsolutePath();
+   Object transport=new co.wataboo.triade.standalone.ProviderTransport(getApplicationContext());""",
+)
+edit(
+    PYTHON,
+    '                else:\n                    candidates = semantic_memory.search(',
+    """                else:
+                    if symbolic_route is not None and hasattr(symbolic_route, "metabolicPermit"):
+                        from pv29_metabolic_owner import semantic_admission
+
+                        if not symbolic_route.metabolicPermit() or not semantic_admission(
+                            str(symbolic_route.restLedgerPath())
+                        ):
+                            raise RuntimeError("shared_metabolic_recovery")
+                    candidates = semantic_memory.search(""",
+)
