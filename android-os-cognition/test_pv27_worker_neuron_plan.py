@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pv30_creator_lab import create_candidate
 from pv30_creator_lab import read_candidate as read_creator_candidate
+from pv30_educator_lab import advance_education
 from pv30_mission_lab import direct_next
 from pv30_trainer_lab import prepare_formation, read_formation
 from triade.models.android_native_provider import (
@@ -160,26 +161,6 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertEqual(
                 prepare_formation(reopened_lab)["status"], "formation_reused"
             )
-            with sqlite3.connect(db) as conn:
-                conn.execute("UPDATE pv30_formation_contracts SET record_json='{}'")
-            with self.assertRaises(ValueError):
-                read_formation(reopened_lab)
-            with self.assertRaises(ValueError):
-                prepare_formation(reopened_lab)
-            print("PV30_FORMATION_PASS persistent=true curriculum=true learned=false")
-            with sqlite3.connect(db) as conn:
-                self.assertEqual(
-                    conn.execute(
-                        "SELECT COUNT(*) FROM pv30_creator_candidates"
-                    ).fetchone()[0],
-                    1,
-                )
-                conn.execute("UPDATE pv30_creator_candidates SET record_json='{}'")
-            with self.assertRaises(ValueError):
-                read_creator_candidate(reopened_lab)
-            with self.assertRaises(ValueError):
-                create_candidate(reopened_lab, [run_id])
-            print("PV30_CREATOR_PASS persistent=true reuse=true activation=false")
             self.assertEqual(receipt["proposal"]["status"], "candidate_plan")
             self.assertFalse(receipt["learning_admitted"])
             self.assertFalse(receipt["promotion_allowed"])
@@ -320,14 +301,24 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                 )
 
             cohort = WorkerEducationLab(lab, AndroidNativeProvider(cohort_transport))
+            host.foreground = True
+            self.assertEqual(advance_education(cohort)["status"], "deferred")
+            self.assertEqual(cohort_calls, [])
+            host.foreground = False
             for index in range(2, 9):
-                parent = ""
                 for phase in ("baseline", "assisted", "unassisted_repeat"):
-                    item = cohort.submit(
-                        task["task_id"], f"echo-{index}", phase, parent_id=parent
-                    )
-                    self.assertEqual(cohort.step(item["task_id"])["status"], "observed")
-                    parent = item["task_id"]
+                    item = advance_education(cohort)
+                    self.assertEqual(item["status"], "observed")
+                    self.assertEqual(item["case_id"], f"echo-{index}")
+                    self.assertEqual(item["phase"], phase)
+                    self.assertEqual(item["candidate_id"], contract["candidate_id"])
+            completed = advance_education(cohort)
+            self.assertEqual(completed["status"], "awaiting_independent_verification")
+            self.assertFalse(completed["learning_demonstrated"])
+            self.assertEqual(len(cohort_calls), 21)
+            self.assertEqual(advance_education(cohort), completed)
+            self.assertEqual(len(cohort_calls), 21)
+            print("PV30_EDUCATOR_PASS phases=24 resume=true learned=false")
             aggregate = review_cohort(cohort, task["task_id"])
             self.assertEqual(aggregate["status"], "complete")
             self.assertEqual(aggregate["scores"]["baseline"]["correct"], 6)
@@ -375,6 +366,28 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                     count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
                     self.assertEqual(count, 0, table)
                 self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
+            with sqlite3.connect(db) as conn:
+                conn.execute("UPDATE pv30_formation_contracts SET record_json='{}'")
+            with self.assertRaises(ValueError):
+                read_formation(reopened_lab)
+            with self.assertRaises(ValueError):
+                prepare_formation(reopened_lab)
+            print("PV30_FORMATION_PASS persistent=true curriculum=true learned=false")
+            with sqlite3.connect(db) as conn:
+                self.assertEqual(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM pv30_creator_candidates"
+                    ).fetchone()[0],
+                    1,
+                )
+                conn.execute("UPDATE pv30_creator_candidates SET record_json='{}'")
+            with self.assertRaises(ValueError):
+                read_creator_candidate(reopened_lab)
+            with self.assertRaises(ValueError):
+                create_candidate(reopened_lab, [run_id])
+            print("PV30_CREATOR_PASS persistent=true reuse=true activation=false")
+            with self.assertRaises(ValueError):
+                advance_education(cohort)
             self.assertEqual(connection_metrics()["open_connections"], baseline)
             print(
                 "PV27_WORKER_NEURON_PLAN_PASS evidence=true learning=false full=false"
