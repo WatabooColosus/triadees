@@ -81,9 +81,13 @@ class MetabolicOwner:
     def observe(self, now_ms, reading, *, permitted):
         with self._gate:
             now = self._time(now_ms)
-            if not self._closed and not self._ledger.failed and self._active is None:
-                if self._rest.pending:
-                    self._rest.review(now, reading if permitted is True else {})
+            if (
+                not self._closed
+                and not self._ledger.failed
+                and self._active is None
+                and self._rest.pending
+            ):
+                self._rest.review(now, reading if permitted is True else {})
 
     def snapshot(self, now_ms):
         with self._gate:
