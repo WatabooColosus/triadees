@@ -1,7 +1,7 @@
 name: PV22 Central exact route Android laboratory
 on:
   push:
-    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene, experiment/pv28-native-convergence, experiment/pv28-native-authority]
+    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene, experiment/pv28-native-convergence, experiment/pv28-native-authority, experiment/pv28-model-residency]
     # Every candidate commit needs its own exact-source Android evidence.
   workflow_dispatch:
 permissions:
@@ -153,6 +153,12 @@ jobs:
           p.write_text(s.replace(old,"LIMIT=1024L*1024*1024;",1))
           PY
           bash ../android-os-profiles/bootstrap.sh
+          if [ "$GITHUB_REF_NAME" = experiment/pv28-model-residency ]; then
+            python3 ../android-os-full/pv28_residency_patch.py
+            cp ../android-os-full/ci/ResidentModelScope.java app/src/main/java/co/wataboo/triade/standalone/
+          else
+            echo 'This candidate source requires the residency profile' >&2; exit 1
+          fi
           curl --fail --location --retry 3 --max-time 60 https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/NOMIC-LICENSE.txt
           printf '%s\n' 'Nomic AI: nomic-embed-text-v2-moe, Q4_K_M GGUF distribution by nomic-ai; Apache-2.0. Source: https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe-GGUF. Model is separately acquired in Light builds.' > app/src/main/assets/NOMIC-NOTICE.txt
           printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
@@ -282,6 +288,7 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == experiment/pv28-* ]]; then
             grep -F 'PV28_RUNNER_ANDROID_PASS fixture=true native=false production=false' instrumentation.txt
             grep -F 'PV28_NATIVE_AUTHORITY_PASS missing_model=true calls=0 production=false' instrumentation.txt
+            grep -F 'PV28_RESIDENT_SCOPE_PASS exclusive=true release=true weights=false production=false' instrumentation.txt
           fi
           grep -F 'INSTRUMENTATION_CODE: -1' instrumentation.txt
           adb shell 'run-as co.wataboo.triade test ! -e files/models/qwen.gguf'
