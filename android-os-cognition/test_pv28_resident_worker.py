@@ -7,10 +7,10 @@ import unittest
 from pathlib import Path
 
 from metabolic_continuity import tick
+from pv29_rest_ledger import RestLedger
 from resident_mission import execute
 from resident_qualia import process as observe_qualia
 from resident_worker import process
-from pv29_rest_ledger import RestLedger
 
 
 class Host:
