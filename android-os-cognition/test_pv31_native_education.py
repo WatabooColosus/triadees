@@ -15,6 +15,7 @@ from pv31_native_transfer import step_json
 from pv32_adaptive_formation import prepare
 from pv32_central_mission import direct
 from pv32_qualia_needs import interpret
+from pv32_specialized_creator import evaluate_case, propose
 from triade.models.android_native_provider import MODEL_SHA
 
 
@@ -258,6 +259,40 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertFalse(formation["learning_admitted"])
                     self.assertEqual(host.calls, 36)
                     print("PV32_FORMATION_PASS methods=3 execution=false")
+                    candidate = propose(evidence, transfer, "a" * 40)
+                    self.assertEqual(candidate["status"], "candidate_ready")
+                    self.assertEqual(
+                        candidate["creator"], "reuse_existing_implementation"
+                    )
+                    for question, answer, expected in (
+                        ("¿Pulso activo?", "PULSO ACTIVO!", True),
+                        ("Pulso activo", "Pulso no activo", False),
+                        ("Código 18", "codigo 81", False),
+                        ("Señal recibida", "senal recibida", True),
+                    ):
+                        result = evaluate_case(
+                            evidence, transfer, "a" * 40, candidate, question, answer
+                        )
+                        self.assertIs(result["observed"], expected)
+                        self.assertEqual(result["model_calls"], 0)
+                        self.assertFalse(result["learning_admitted"])
+                    with self.assertRaises(ValueError):
+                        evaluate_case(
+                            evidence,
+                            transfer,
+                            "a" * 40,
+                            {**candidate, "production": True},
+                            "a",
+                            "a",
+                        )
+                    with self.assertRaises(ValueError):
+                        evaluate_case(
+                            evidence, transfer, "a" * 40, candidate, "x" * 4097, "x"
+                        )
+                    self.assertEqual(host.calls, 36)
+                    print(
+                        "PV32_CREATOR_PASS reuse=true model_calls=0 candidate=true"
+                    )
                     transfer["records"][0]["native_call"]["synthetic_answer"] = "SI"
                     with self.assertRaises(ValueError):
                         integral_review(evidence, transfer, "a" * 40)

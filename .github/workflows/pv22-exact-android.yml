@@ -375,6 +375,7 @@ jobs:
             PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv32_qualia_needs.py pv31-real-curriculum.json pv31-real-transfer.json "$GITHUB_SHA" | tee pv32-qualia-needs.json
             PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv32_central_mission.py pv31-real-curriculum.json pv31-real-transfer.json "$GITHUB_SHA" | tee pv32-central-mission.json
             PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv32_adaptive_formation.py pv31-real-curriculum.json pv31-real-transfer.json "$GITHUB_SHA" | tee pv32-adaptive-formation.json
+            PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv32_specialized_creator.py pv31-real-curriculum.json pv31-real-transfer.json "$GITHUB_SHA" | tee pv32-specialized-candidate.json
             adb shell 'run-as co.wataboo.triade rm files/models/qwen.gguf'
             adb shell rm /data/local/tmp/pv31-qwen.gguf
             rm qwen.gguf
@@ -403,5 +404,6 @@ jobs:
             pv32-qualia-needs.json
             pv32-central-mission.json
             pv32-adaptive-formation.json
+            pv32-specialized-candidate.json
             emulator.log
             crash.txt
