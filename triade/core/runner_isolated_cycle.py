@@ -1,5 +1,7 @@
 """Finish the canonical Runner's restricted synthetic rules-only cycle."""
 
+from importlib import import_module
+
 from .contracts import OutputPacket
 from .output_gate import sanitize_user_response
 from .run_artifacts import write_run_artifacts, write_run_integrity
@@ -49,12 +51,12 @@ def finish_isolated_cycle(
             prepare_compact_context(runner, packet, memory)
         output = runner.central.respond(packet, signals, memory, crystal, plan)
         if inference:
-            from mobile_cycle import is_response_echo
+            mobile = import_module("mobile_cycle")
 
             echo = (
                 output.model_ok
                 and output.model_provider == runner.model_provider
-                and is_response_echo(packet.user_input, output.response)
+                and mobile.is_response_echo(packet.user_input, output.response)
             )
             if (
                 not output.model_ok
