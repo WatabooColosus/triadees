@@ -27,6 +27,7 @@ from pv33_capability_route import route
 from pv33_resident_education_turn import ResidentEducationTurn
 from pv34_curriculum_recovery import ACKNOWLEDGMENT, resolve
 from pv34_education_readiness import observe as observe_readiness
+from pv35_resident_qualia import observe as observe_qualia
 from triade.models.android_native_provider import MODEL_SHA
 
 
@@ -575,6 +576,32 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             self.assertEqual(observe_readiness(target, host)["status"], "PAUSED")
             self.assertEqual(host.calls, 0)
         print("PV34_READINESS_PASS read_only=true model_calls=0")
+
+    def test_resident_qualia_observes_without_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            host = Host(root / "rest.json")
+            self.assertEqual(observe_qualia(root, host)["status"], "BLOCKED")
+            host.permit = host.present = True
+            self.assertEqual(observe_qualia(root, host)["status"], "DEFERRED")
+            owner = MetabolicOwner(host.path, host.now)
+            try:
+                with patch("pv31_native_education.open_owner", return_value=owner):
+                    self.assertEqual(step(root, host)["completed"], 1)
+                    first = observe_qualia(root, host)
+                    self.assertEqual(first["status"], "hypothesis_ready")
+                    self.assertEqual(first["observation"]["completed"], 1)
+                    self.assertEqual(
+                        first["observation"]["needs"], ["complete_curriculum"]
+                    )
+                    self.assertFalse(first["learning_admitted"])
+                    self.assertEqual(observe_qualia(root, host), first)
+                    self.assertEqual(host.calls, 1)
+                    host.foreground = True
+                    self.assertEqual(observe_qualia(root, host)["status"], "BLOCKED")
+            finally:
+                owner.close()
+        print("PV35_QUALIA_RESIDENT_PASS partial=true deterministic=true model_calls=0")
 
     def test_external_resident_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
