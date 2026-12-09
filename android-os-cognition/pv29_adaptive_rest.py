@@ -8,7 +8,10 @@ from mobile_governor import admission
 class AdaptiveRest:
     """Never shorten the existing 15-second floor or lower inference RAM limits."""
 
-    def __init__(self):
+    def __init__(self, max_gap_seconds=5.0):
+        if type(max_gap_seconds) not in (int, float) or not 5 <= max_gap_seconds <= 35:
+            raise ValueError("invalid recovery sample cadence")
+        self.max_gap_seconds = max_gap_seconds
         self.deadline = 0.0
         self.last = None
         self.healthy_since = None
@@ -54,7 +57,7 @@ class AdaptiveRest:
             self.healthy_since = None
             self.samples = 0
             return False
-        if gap > 5.0 or self.healthy_since is None:
+        if gap > self.max_gap_seconds or self.healthy_since is None:
             self.healthy_since = now
             self.samples = 1
         else:
