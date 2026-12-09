@@ -9,6 +9,7 @@ from pv30_creator_lab import create_candidate
 from pv30_creator_lab import read_candidate as read_creator_candidate
 from pv30_educator_lab import advance_education
 from pv30_mission_lab import direct_next
+from pv30_qualia_lab import interpret_education
 from pv30_trainer_lab import prepare_formation, read_formation
 from triade.models.android_native_provider import (
     MODEL,
@@ -252,6 +253,9 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertEqual(len(partial["missing_case_ids"]), 7)
             self.assertIsNone(partial["scores"]["baseline"]["accuracy"])
             self.assertFalse(partial["rubric_passed"])
+            preview = interpret_education(reopened)
+            self.assertEqual(preview["status"], "incomplete")
+            self.assertEqual(len(preview["missing_case_ids"]), 7)
             self.assertEqual(
                 consolidate_cohort(reopened, task["task_id"])["status"], "incomplete"
             )
@@ -330,6 +334,27 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertFalse(aggregate["rubric_passed"])
             self.assertFalse(aggregate["learning_demonstrated"])
             self.assertEqual(review_cohort(cohort, task["task_id"]), aggregate)
+            host.foreground = True
+            self.assertEqual(interpret_education(cohort)["status"], "deferred")
+            host.foreground = False
+            qualia = interpret_education(cohort)
+            self.assertEqual(qualia["status"], "hypothesis_ready")
+            self.assertEqual(
+                qualia["observation"]["needs"],
+                [
+                    "investigate_unscorable_measurements",
+                    "investigate_regressions",
+                    "investigate_assistance_dependency",
+                    "refine_curriculum",
+                ],
+            )
+            self.assertEqual(qualia["central_review"]["status"], "hypothesis")
+            self.assertEqual(qualia["storage_status"], "candidate")
+            self.assertFalse(qualia["learning_admitted"])
+            self.assertFalse(qualia["state_written"])
+            self.assertEqual(interpret_education(cohort), qualia)
+            self.assertEqual(len(cohort_calls), 21)
+            print("PV30_QUALIA_PASS needs=true evidence=true learned=false")
             self.assertEqual(len(cohort_calls), 21)
             host.foreground = True
             self.assertEqual(
@@ -388,6 +413,8 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             print("PV30_CREATOR_PASS persistent=true reuse=true activation=false")
             with self.assertRaises(ValueError):
                 advance_education(cohort)
+            with self.assertRaises(ValueError):
+                interpret_education(cohort)
             self.assertEqual(connection_metrics()["open_connections"], baseline)
             print(
                 "PV27_WORKER_NEURON_PLAN_PASS evidence=true learning=false full=false"
