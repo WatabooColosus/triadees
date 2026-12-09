@@ -31,9 +31,7 @@ def consolidate_cohort(educator, proposal_id):
             or result["promotion_allowed"] is not False
         ):
             raise ValueError("invalid candidate chain")
-        chains.append(
-            {"case_id": case["case_id"], "packet_ids": result["packet_ids"]}
-        )
+        chains.append({"case_id": case["case_id"], "packet_ids": result["packet_ids"]})
     if educator.probe._check() is not None:
         return {"status": "deferred"}
     if review_cohort(educator, proposal_id) != review:
