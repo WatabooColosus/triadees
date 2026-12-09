@@ -13,20 +13,21 @@ from resident_worker import process
 
 
 class Host:
-    permitted = True
-    publish_allowed = False
-    foreground = False
-    reading = {
-        "ramMiB": 4096,
-        "diskGiB": 10,
-        "thermal": 0,
-        "batteryPercent": 80,
-        "charging": False,
-        "cpuCount": 8,
-        "lowMemory": False,
-        "powerSave": False,
-        "ageMillis": 0,
-    }
+    def __init__(self):
+        self.permitted = True
+        self.publish_allowed = False
+        self.foreground = False
+        self.reading = {
+            "ramMiB": 4096,
+            "diskGiB": 10,
+            "thermal": 0,
+            "batteryPercent": 80,
+            "charging": False,
+            "cpuCount": 8,
+            "lowMemory": False,
+            "powerSave": False,
+            "ageMillis": 0,
+        }
 
     def allowed(self):
         return self.permitted
