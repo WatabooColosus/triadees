@@ -428,7 +428,18 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     print("PV36_FEEDBACK_PASS reuse=true execution=false")
                     print("PV36_SPECIALISTS_PASS candidate=true native_calls=0")
                     linked = consolidate(root, root, host, stored["candidate_id"])
-                    self.assertEqual(linked["status"], "candidate_linked")
+                    self.assertEqual(linked["status"], "candidate_reused")
+                    self.assertEqual(
+                        feedback["crystal_sha256"], linked["crystal_sha256"]
+                    )
+                    # No prior in-memory feedback: recheck durable evidence.
+                    resumed = dispatch(root, host)
+                    self.assertEqual(resumed["status"], "OBSERVED")
+                    self.assertEqual(
+                        resumed["feedback"]["crystal_sha256"], linked["crystal_sha256"]
+                    )
+                    self.assertEqual(host.calls, 36)
+                    print("PV36_CRYSTAL_RESIDENT_PASS durable=true model_calls=0")
                     repeated = consolidate(root, root, host, stored["candidate_id"])
                     self.assertEqual(repeated["status"], "candidate_reused")
                     restored = restore(root, root, host, stored["candidate_id"])

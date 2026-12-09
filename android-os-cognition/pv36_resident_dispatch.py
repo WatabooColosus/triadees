@@ -5,6 +5,7 @@ import json
 from pv33_activity_gate import assess
 from pv33_resident_education_turn import ResidentEducationTurn
 from pv35_resident_central import direct
+from pv35_resident_crystal import consolidate, restore
 from pv36_resident_feedback import evidence_key, interpret, reusable
 from pv36_resident_specialists import specialize
 
@@ -60,7 +61,20 @@ def dispatch(directory, host, previous_feedback=None):
                     and direct(directory, host) == decision
                     and assess(host, "symbolic")["status"] == "REVIEW_READY"
                 ):
-                    feedback = interpret(specialist, key)
+                    candidate_id = specialist["candidate_id"]
+                    crystal = consolidate(directory, directory, host, candidate_id)
+                    restored = restore(directory, directory, host, candidate_id)
+                    if (
+                        restored["formation_sha256"] != specialist["formation_sha256"]
+                        or restored["crystal_sha256"] != crystal["crystal_sha256"]
+                        or direct(directory, host) != decision
+                        or assess(host, "symbolic")["status"] != "REVIEW_READY"
+                    ):
+                        return paused("crystal_or_authority_changed", mission)
+                    # Consolidation changes the DB identity. Cache only the new key.
+                    feedback = interpret(
+                        specialist, evidence_key(directory, decision), crystal
+                    )
                 return {
                     **base,
                     "status": specialist["status"],

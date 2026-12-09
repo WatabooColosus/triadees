@@ -22,7 +22,7 @@ def evidence_key(directory, decision):
     return digest([decision["mission_sha256"], identity])
 
 
-def interpret(specialist, key):
+def interpret(specialist, key, crystal):
     if (
         specialist["status"] != "OBSERVED"
         or specialist["specialist_dispatched"] is not True
@@ -30,6 +30,11 @@ def interpret(specialist, key):
         or specialist["learning_admitted"] is not False
         or specialist["production"] is not False
         or key is None
+        or crystal["candidate_id"] != specialist["candidate_id"]
+        or crystal["status"] not in ("candidate_linked", "candidate_reused")
+        or crystal["stable_memory_written"] is not False
+        or crystal["learning_admitted"] is not False
+        or crystal["promotion_allowed"] is not False
     ):
         raise ValueError("unverified specialist observation")
     need = "prospective_comparison_and_retention"
@@ -61,6 +66,8 @@ def interpret(specialist, key):
         "scope": "pv36_session_feedback",
         "evidence_key": key,
         "specialist_sha256": evidence,
+        "candidate_id": crystal["candidate_id"],
+        "crystal_sha256": crystal["crystal_sha256"],
         "need": need,
         "next_owner": "independent_verification",
         "execution_authorized": False,
@@ -81,6 +88,8 @@ def reusable(previous, key):
         and body.get("execution_authorized") is False
         and body.get("learning_admitted") is False
         and body.get("production") is False
+        and isinstance(body.get("crystal_sha256"), str)
+        and len(body["crystal_sha256"]) == 64
         and body.get("need")
         in ("prospective_comparison_and_retention", "review_symbolic_errors")
         and previous.get("feedback_sha256") == digest(body)

@@ -80,6 +80,7 @@ edit(
     """ <p>Último estado: {labels[current]||'Sin observación reciente'}</p>
  {fresh&&turn?.centralMission&&<p>Central · {turn.centralMission.owner} · {turn.centralMission.objective}</p>}
  {fresh&&turn?.specialist?.status==='OBSERVED'&&<p>Formadora · diagnóstico retrospectivo: {turn.specialist.symbolic_correct}/{turn.specialist.total}. Pendiente evaluación prospectiva.</p>}
- {fresh&&turn?.feedback&&<p>Qualia · {turn.feedback.need}{turn.diagnosticReused?' · diagnóstico reutilizado':''}</p>}""",
+ {fresh&&turn?.feedback&&<p>Qualia · {turn.feedback.need}{turn.diagnosticReused?' · diagnóstico reutilizado':''}</p>}
+ {fresh&&turn?.feedback?.crystal_sha256&&<p>Cristal · experiencia candidata consolidada o recuperada. Memoria estable no modificada.</p>}""",
 )
 ui.write_text(source)
