@@ -1,7 +1,7 @@
 name: PV22 Central exact route Android laboratory
 on:
   push:
-    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene]
+    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene, experiment/pv28-native-convergence]
     # Every candidate commit needs its own exact-source Android evidence.
   workflow_dispatch:
 permissions:
@@ -139,6 +139,9 @@ jobs:
           cd android-native
           export TRIADE_VERSION_CODE=20
           export TRIADE_MODEL_BUNDLE=0
+          if [ "$GITHUB_REF_NAME" = experiment/pv28-native-convergence ]; then
+            export TRIADE_RUNNER_PROBE=1
+          fi
           bash ../android-os-cognition/bootstrap.sh
           bash "$GITHUB_WORKSPACE/updater-source/android-os-updater/progress.sh"
           python3 - <<'PY'
@@ -182,6 +185,11 @@ jobs:
             ! grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/pv26-converged-python.log"
           else
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p 'test_pv26_*.py' -v)
+          fi
+          if [ "$GITHUB_REF_NAME" = experiment/pv28-native-convergence ]; then
+            (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_runner_constructor.py -v)
+            (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_runner_metabolic.py -v)
+            test -s app/src/main/python/pv28_runner_device_probe.py
           fi
           node --test ../android-os-profiles/health-policy.test.mjs
           for f in semantic_memory.py mobile_governor.py metabolic_continuity.py resident_mission.py resident_qualia.py resident_life.py; do
@@ -263,18 +271,23 @@ jobs:
           adb shell 'run-as co.wataboo.triade test ! -e files/models/nomic-v2.gguf'
           adb shell pm list instrumentation | tee instrumentation-registry.txt
           grep -E 'instrumentation:co[.]wataboo[.]triade[.]test/(co[.]wataboo[.]triade[.]PV22ExactRouteInstrumentation|[.]PV22ExactRouteInstrumentation) [(]target=co[.]wataboo[.]triade[)]' instrumentation-registry.txt
-          timeout 180 adb shell am instrument -w -r co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee instrumentation.txt
+          EXTRA=()
+          if [ "$GITHUB_REF_NAME" = experiment/pv28-native-convergence ]; then EXTRA=(-e pv28 1); fi
+          timeout 180 adb shell am instrument -w -r "${EXTRA[@]}" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee instrumentation.txt
           grep -F 'PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false' instrumentation.txt
           grep -F 'PV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false' instrumentation.txt
           grep -F 'PV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false' instrumentation.txt
           grep -F 'PV26_ANDROID_BRIDGE_PASS fixture=true production=false' instrumentation.txt
           grep -F 'PV26_EPOCH_CACHE_PASS detached=true production=false' instrumentation.txt
+          if [ "$GITHUB_REF_NAME" = experiment/pv28-native-convergence ]; then
+            grep -F 'PV28_RUNNER_ANDROID_PASS fixture=true native=false production=false' instrumentation.txt
+          fi
           grep -F 'INSTRUMENTATION_CODE: -1' instrumentation.txt
           adb shell 'run-as co.wataboo.triade test ! -e files/models/qwen.gguf'
           adb shell 'run-as co.wataboo.triade test ! -e files/models/nomic-v2.gguf'
           adb shell dumpsys battery reset
           adb logcat -b crash -d > crash.txt
-          ! grep -F 'Process: co.wataboo.triade' crash.txt
+          if grep -F 'Process: co.wataboo.triade' crash.txt; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
