@@ -2,7 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/../android-native"
 bash ../android-os-bridge/bootstrap.sh
-python3 ../android-os-cognition/package_mobile.py .. app/src/main/python
+case "${TRIADE_RUNNER_PROBE:-0}" in
+  0) python3 ../android-os-cognition/package_mobile.py .. app/src/main/python ;;
+  1)
+    test "${TRIADE_MODEL_BUNDLE:-}" = 0
+    python3 ../android-os-cognition/package_mobile.py .. app/src/main/python --runner-probe
+    cp ../android-os-cognition/{runner_metabolic_lab,pv28_runner_device_probe}.py app/src/main/python/
+    ;;
+  *) echo "Invalid experimental Runner profile" >&2; exit 1 ;;
+esac
 python3 - <<'PY'
 from pathlib import Path
 def edit(path,pairs):
