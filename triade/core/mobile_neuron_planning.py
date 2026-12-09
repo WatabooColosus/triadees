@@ -54,7 +54,9 @@ def plan_mobile_neuron(
     result = {
         "status": "blocked",
         "central": decision,
-        "hypothalamus_feedback": Hypothalamus.review_learning_proposal(signals, decision),
+        "hypothalamus_feedback": Hypothalamus.review_learning_proposal(
+            signals, decision
+        ),
         "execution_authorized": False,
         "learning_admitted": False,
         "promotion_allowed": False,
