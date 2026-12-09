@@ -12,6 +12,7 @@ from pv31_integral_review import review as integral_review
 from pv31_native_curriculum import STEPS, step
 from pv31_native_education import probe
 from pv31_native_transfer import step_json
+from pv32_qualia_needs import interpret
 from triade.models.android_native_provider import MODEL_SHA
 
 
@@ -212,6 +213,19 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         "investigate_transfer_errors", closure["proposed_needs"]
                     )
                     self.assertEqual(closure["model_calls"], 0)
+                    needs = interpret(evidence, transfer, "a" * 40)
+                    self.assertEqual(needs, interpret(evidence, transfer, "a" * 40))
+                    self.assertEqual(needs["status"], "hypothesis_ready")
+                    self.assertEqual(needs["observation"]["unassisted_delta"], 0)
+                    self.assertIn(
+                        "investigate_absent_unassisted_gain",
+                        needs["observation"]["needs"],
+                    )
+                    self.assertFalse(needs["state_written"])
+                    self.assertFalse(needs["learning_admitted"])
+                    self.assertEqual(needs["model_calls"], 0)
+                    self.assertEqual(host.calls, 36)
+                    print("PV32_QUALIA_NEEDS_PASS deterministic=true candidate_only=true")
                     transfer["records"][0]["native_call"]["synthetic_answer"] = "SI"
                     with self.assertRaises(ValueError):
                         integral_review(evidence, transfer, "a" * 40)
