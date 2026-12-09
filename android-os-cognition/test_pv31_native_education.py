@@ -34,6 +34,7 @@ from pv35_resident_crystal import consolidate, restore
 from pv35_resident_formation import compare
 from pv35_resident_qualia import observe as observe_qualia
 from pv36_resident_dispatch import dispatch
+from pv37_candidate_admission import admit
 from pv37_resident_review import reconstruct
 from pv37_resident_transfer import acquire
 from triade.models.android_native_provider import MODEL_SHA
@@ -260,9 +261,13 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                             )
                             self.assertEqual(transfer_host.calls, 1)
                             for index in range(1, 12):
-                                transfer_host.now += 20000
+                                for _ in range(3):
+                                    transfer_host.now += 5000
+                                    deferred = acquire(root, transfer_host)
+                                    self.assertEqual(deferred["status"], "DEFERRED")
+                                transfer_host.now += 5000
                                 item = acquire(root, transfer_host)
-                                self.assertEqual(item["status"], "MEASURED")
+                                self.assertEqual(item["status"], "MEASURED", item)
                                 self.assertEqual(item["completed"], index + 1)
                             rebuilt = reconstruct(root, transfer_host, "a" * 40)
                             self.assertEqual(rebuilt["curriculum"], evidence)
@@ -274,6 +279,40 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                             with self.assertRaises(ValueError):
                                 reconstruct(interrupted, transfer_host, "a" * 40)
                             print("PV37_RECONSTRUCTION_PASS records=36 model_calls=0")
+                            admission_root = root / "resident-admission"
+                            admission_root.mkdir()
+                            shutil.copyfile(
+                                root / "native-curriculum.sqlite3",
+                                admission_root / "native-curriculum.sqlite3",
+                            )
+                            self.assertEqual(
+                                admit(interrupted, transfer_host, "a" * 40)["status"],
+                                "DEFERRED",
+                            )
+                            admitted = admit(admission_root, transfer_host, "a" * 40)
+                            self.assertEqual(
+                                admitted["status"], "candidate_stored", admitted
+                            )
+                            reused_admission = admit(
+                                admission_root, transfer_host, "a" * 40
+                            )
+                            self.assertEqual(
+                                reused_admission["status"], "candidate_reused"
+                            )
+                            self.assertEqual(
+                                admitted["candidate_id"],
+                                reused_admission["candidate_id"],
+                            )
+                            self.assertFalse(admitted["learning_admitted"])
+                            self.assertFalse(admitted["execution_authorized"])
+                            transfer_host.foreground = True
+                            self.assertEqual(
+                                admit(admission_root, transfer_host, "a" * 40)["status"],
+                                "DEFERRED",
+                            )
+                            transfer_host.foreground = False
+                            self.assertEqual(transfer_host.calls, 12)
+                            print("PV37_ADMISSION_PASS candidate=true execution=false")
                     finally:
                         transfer_owner.close()
                     print("PV37_TRANSFER_PASS durable=true replay_denied=true")

@@ -22,14 +22,15 @@ def _records(conn, table, count):
     if table not in ("pv37_curriculum_native", "pv37_transfer_receipts"):
         raise ValueError("invalid evidence table")
     rows = conn.execute(
-        f"SELECT idx,record,digest FROM {table} ORDER BY idx LIMIT ?",  # noqa: S608
-        (count + 1,),
+        "SELECT idx,CASE WHEN length(CAST(record AS BLOB))<=? THEN record END,"
+        f"digest FROM {table} ORDER BY idx LIMIT ?",
+        (MAX_RECEIPT_BYTES, count + 1),
     ).fetchall()
     if len(rows) != count:
         raise ValueError("missing or excess captured evidence")
     result = []
     for index, (idx, raw, checksum) in enumerate(rows):
-        if idx != index or len(raw.encode("utf-8")) > MAX_RECEIPT_BYTES:
+        if idx != index or raw is None:
             raise ValueError("capture index or budget")
         record = json.loads(raw)
         if digest(record) != checksum:

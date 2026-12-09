@@ -106,7 +106,9 @@ def _read(conn, key):
     return record, curriculum, transfer
 
 
-def store(directory, curriculum, transfer, source_commit):
+def store(directory, curriculum, transfer, source_commit, *, permitted=None):
+    if permitted is not None and permitted() is not True:
+        raise ValueError("candidate authority")
     evidence = [_encode(item) for item in (curriculum, transfer)]
     if any(len(raw.encode("utf-8")) > MAX_EVIDENCE_BYTES for raw in evidence):
         raise ValueError("candidate evidence exceeds budget")
@@ -163,6 +165,8 @@ def store(directory, curriculum, transfer, source_commit):
             )
         if _read(conn, key)[0] != record:
             raise ValueError("candidate storage conflict")
+        if permitted is not None and permitted() is not True:
+            raise ValueError("candidate authority changed")
     return {
         "status": "candidate_stored" if created else "candidate_reused",
         "candidate_id": key,
