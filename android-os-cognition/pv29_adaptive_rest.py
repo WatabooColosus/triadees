@@ -17,8 +17,7 @@ class AdaptiveRest:
 
     def complete(self, now, duration, *, discarded):
         if not all(
-            type(v) in (int, float) and isfinite(v) and v >= 0
-            for v in (now, duration)
+            type(v) in (int, float) and isfinite(v) and v >= 0 for v in (now, duration)
         ):
             raise ValueError("invalid recovery clock")
         # Conservative provisional rule; not a fit to physical measurements.
@@ -34,11 +33,7 @@ class AdaptiveRest:
     def review(self, now, reading):
         if not self.pending:
             return True
-        if (
-            type(now) not in (int, float)
-            or not isfinite(now)
-            or now < self.last
-        ):
+        if type(now) not in (int, float) or not isfinite(now) or now < self.last:
             self.healthy_since = None
             self.samples = 0
             return False
