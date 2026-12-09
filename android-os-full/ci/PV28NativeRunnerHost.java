@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import co.wataboo.triade.standalone.ProviderTransport;
+import co.wataboo.triade.standalone.ResidentModelScope;
 import com.chaquo.python.Python;
 import java.io.File;
 import java.nio.file.Files;
@@ -75,7 +76,7 @@ public final class PV28NativeRunnerHost {
   if(!Monitor.tryResidentProfileTurn())throw new IllegalStateException("profile busy");
   PV28NativeRunnerHost host=new PV28NativeRunnerHost(context);
   File root=null;
-  try{
+  try(ResidentModelScope scope=ResidentModelScope.open()){
    root=Files.createTempDirectory(context.getCacheDir().toPath(),"pv28-native-").toFile();
    com.chaquo.python.PyObject module=Python.getInstance().getModule("pv28_runner_device_probe");
    host.permit=false;
@@ -91,7 +92,13 @@ public final class PV28NativeRunnerHost {
     throw new AssertionError("unexpected production or attestation");
    if(!expectMissing&&"MEASURED".equals(result.optString("status"))&&host.completed!=2)
     throw new AssertionError("native transport completion mismatch");
-   return result;
+   int[] state=ResidentModelScope.snapshot();
+   if(expectMissing&&(state[1]!=0||state[2]!=0||state[3]!=0))
+    throw new AssertionError("model-free scope loaded weights");
+   if(!expectMissing&&"MEASURED".equals(result.optString("status"))
+      &&(state[1]!=1||state[2]!=1||state[3]!=1))
+    throw new AssertionError("resident weights not reused");
+   return result.put("resident_loads",state[2]).put("resident_reuses",state[3]);
   }finally{
    host.permit=false;
    try{if(root!=null)Files.deleteIfExists(root.toPath());}
