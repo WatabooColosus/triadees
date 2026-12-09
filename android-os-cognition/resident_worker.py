@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 from mobile_governor import admission
 from pv28_worker_device_probe import step
+from pv29_metabolic_coordination import review
 from resident_qualia import DISK_RESERVE, observation_path
 from resident_qualia import process as verify_qualia
 
@@ -45,6 +46,15 @@ def process(directory, mission, reading, host):
     if admission(reading)["status"] != "PASS" or not fresh():
         return paused("resources")
     root = Path(directory).resolve()
+    shared = review(
+        root / "runner-rest.json",
+        json.loads(str(host.readResources())),
+        permitted=permitted(),
+        foreground_pending=host.foregroundPending(),
+    )
+    if shared["status"] in ("PAUSED", "BLOCKED"):
+        return paused("shared_metabolism:" + shared["reason"])
+    # Missing ledger preserves existing model-free maintenance, never inference.
     # Revalidate the maintenance evidence and its existing Qualia observation.
     task_id, cycle = mission.get("task_id"), mission.get("cycle_id")
     try:
@@ -100,6 +110,14 @@ def process(directory, mission, reading, host):
             json.dump(expected, out, sort_keys=True)
             out.flush()
             os.fsync(out.fileno())
+        shared = review(
+            root / "runner-rest.json",
+            json.loads(str(host.readResources())),
+            permitted=permitted(),
+            foreground_pending=host.foregroundPending(),
+        )
+        if shared["status"] in ("PAUSED", "BLOCKED"):
+            return paused("shared_metabolism:" + shared["reason"])
         if not fresh() or host.publishObservation(str(staged), str(target)) is not True:
             return paused("publication_denied")
     return {**expected, "reused": False} if fresh() else paused("authority")
