@@ -476,6 +476,38 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                 owner.close()
         print("PV33_ACTIVITY_PASS shared=true reservation_required=true")
 
+    def test_uncertain_curriculum_turn_is_not_replayed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            host = Host(root / "rest.json")
+            host.permit = host.present = True
+            owner = MetabolicOwner(host.path, host.now)
+            try:
+                with patch("pv31_native_education.open_owner", return_value=owner):
+                    first = step(root, host)
+                    self.assertEqual(first["completed"], 1)
+                    for _ in range(3):
+                        host.now += 5000
+                        step(root, host)
+                    before = host.calls
+                    with patch(
+                        "pv31_native_curriculum.probe",
+                        side_effect=RuntimeError("interrupted"),
+                    ):
+                        with self.assertRaises(RuntimeError):
+                            step(root, host)
+                    resumed = Host(host.path)
+                    resumed.permit = resumed.present = True
+                    result = step(root, resumed)
+                    self.assertEqual(result["status"], "BLOCKED")
+                    self.assertEqual(result["reason"], "unresolved_turn_intent")
+                    self.assertGreaterEqual(result["completed"], 1)
+                    self.assertEqual(resumed.calls, 0)
+                    self.assertEqual(host.calls, before)
+            finally:
+                owner.close()
+        print("PV33_RESTART_PASS durable_intent=true replay_denied=true")
+
     def test_external_resident_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

@@ -89,35 +89,73 @@ def _read(conn):
     return records
 
 
-def step(directory, host):
-    base = _contract()
-    if host.allowed() is not True or host.foregroundPending() is not False:
-        return {**base, "status": "DEFERRED", "reason": "authority"}
+def _path(directory):
     root = Path(directory).absolute()
     if not root.is_dir() or root != root.resolve():
         raise ValueError("isolated curriculum directory required")
     path = root / "native-curriculum.sqlite3"
-    if path.is_symlink():
-        raise ValueError("invalid curriculum path")
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        target = path.with_name(path.name + suffix)
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise ValueError("invalid curriculum path")
+    return path
+
+
+def _prepare(conn, base):
+    conn.execute("BEGIN IMMEDIATE")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS curriculum_contract "
+        "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), record TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS curriculum_receipts "
+        "(idx INTEGER PRIMARY KEY, receipt TEXT NOT NULL, digest TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS curriculum_intent "
+        "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+        "idx INTEGER NOT NULL, digest TEXT NOT NULL)"
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO curriculum_contract VALUES(1,?)", (_encode(base),)
+    )
+    if conn.execute("SELECT record FROM curriculum_contract").fetchone() != (
+        _encode(base),
+    ):
+        raise ValueError("curriculum contract changed")
+    return _read(conn)
+
+
+def _intent(index, base):
+    return _digest({"contract": base, "index": index, "step": list(STEPS[index])})
+
+
+def step(directory, host):
+    base = _contract()
+    if host.allowed() is not True or host.foregroundPending() is not False:
+        return {**base, "status": "DEFERRED", "reason": "authority"}
+    path = _path(directory)
+    before = int(host.getCalls())
+    if before < 0:
+        raise ValueError("invalid transport counter")
+    # Commit intent before entering the native boundary. A crashed or uncertain
+    # turn cannot be silently retried, even by a different process.
     with sqlite3.connect(path, timeout=0.25) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS curriculum_contract "
-            "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), record TEXT NOT NULL)"
-        )
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS curriculum_receipts "
-            "(idx INTEGER PRIMARY KEY, receipt TEXT NOT NULL, digest TEXT NOT NULL)"
-        )
-        conn.execute(
-            "INSERT OR IGNORE INTO curriculum_contract VALUES(1,?)", (_encode(base),)
-        )
-        if conn.execute("SELECT record FROM curriculum_contract").fetchone() != (
-            _encode(base),
-        ):
-            raise ValueError("curriculum contract changed")
-        records = _read(conn)
+        records = _prepare(conn, base)
         index = len(records)
+        pending = conn.execute(
+            "SELECT idx,digest FROM curriculum_intent WHERE singleton=1"
+        ).fetchone()
+        if pending is not None:
+            if index >= len(STEPS) or pending != (index, _intent(index, base)):
+                raise ValueError("curriculum intent integrity mismatch")
+            return {
+                **base,
+                "status": "BLOCKED",
+                "reason": "unresolved_turn_intent",
+                "completed": index,
+                "model_calls": 0,
+            }
         if index == len(STEPS):
             return {
                 **base,
@@ -126,17 +164,41 @@ def step(directory, host):
                 "receipts": records,
                 "receipts_sha256": _digest(records),
             }
-        case_id, phase = STEPS[index]
-        outcome = json.loads(probe(host, case_id, phase))
-        if outcome["status"] != "MEASURED":
-            return {**base, "completed": index, **outcome}
         if host.allowed() is not True or host.foregroundPending() is not False:
-            return {**base, "status": "NOT_VERIFIED", "completed": index}
+            return {**base, "status": "DEFERRED", "reason": "authority"}
+        token = _intent(index, base)
+        conn.execute("INSERT INTO curriculum_intent VALUES(1,?,?)", (index, token))
+
+    case_id, phase = STEPS[index]
+    outcome = json.loads(probe(host, case_id, phase))
+    calls = int(host.getCalls()) - before
+    with sqlite3.connect(path, timeout=0.25) as conn:
+        if len(_prepare(conn, base)) != index or conn.execute(
+            "SELECT idx,digest FROM curriculum_intent WHERE singleton=1"
+        ).fetchone() != (index, token):
+            raise ValueError("curriculum intent changed")
+        if outcome["status"] == "DEFERRED" and calls == 0:
+            conn.execute("DELETE FROM curriculum_intent WHERE singleton=1")
+            return {**base, "completed": index, **outcome}
+        if (
+            outcome["status"] != "MEASURED"
+            or calls != 1
+            or host.allowed() is not True
+            or host.foregroundPending() is not False
+        ):
+            return {
+                **base,
+                "status": "NOT_VERIFIED",
+                "reason": "unresolved_turn_intent",
+                "completed": index,
+                "transport_calls": calls,
+            }
         _validate(outcome, index)
         conn.execute(
             "INSERT INTO curriculum_receipts VALUES(?,?,?)",
             (index, _encode(outcome), _digest(outcome)),
         )
+        conn.execute("DELETE FROM curriculum_intent WHERE singleton=1")
         return {
             **base,
             "status": "MEASURED",
