@@ -98,7 +98,7 @@ def probe(host, case_id="echo-1", phase="baseline"):
             try:
                 calls = int(host.getCalls()) - before
             except Exception:  # noqa: BLE001 - telemetry may also be unavailable
-                pass
+                calls = None
         return json.dumps(
             {
                 **base,
