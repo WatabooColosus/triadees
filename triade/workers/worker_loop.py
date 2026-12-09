@@ -321,7 +321,12 @@ class WorkerLoop:
         except OSError:
             return
 
-    def run(self, config: WorkerRunConfig | None = None) -> dict[str, Any]:
+    def run(
+        self,
+        config: WorkerRunConfig | None = None,
+        *,
+        experimental_neuron_turn: Callable[[], dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         config = config or WorkerRunConfig(
             runs_dir=str(self.runs_dir),
             lock_file=str(self.lock_file),
@@ -721,6 +726,36 @@ class WorkerLoop:
                 jitter_seconds=min(1.0, dispatch_interval * 0.05),
                 run_immediately=True,
             )
+
+            # Trusted, explicit host injection only. No task payload or
+            # environment variable can register this experimental callback.
+            if experimental_neuron_turn is not None and not config.dry_run:
+
+                def neuronal_turn() -> dict[str, Any]:
+                    if self.stop_file.exists() or rest.state != "normal":
+                        outcome = {"status": "deferred", "reason": "worker_rest"}
+                    elif pool is not None and pool.pending_count() > 0:
+                        outcome = {"status": "deferred", "reason": "pool_busy"}
+                    elif not self.backpressure.allows(
+                        "neuron_education_cycle", effectful=True
+                    ):
+                        outcome = {"status": "deferred", "reason": "backpressure"}
+                    else:
+                        outcome = experimental_neuron_turn()
+                    summary["experimental_neuron_turn"] = {
+                        "status": str(outcome.get("status", "unknown")),
+                        "production_activated": False,
+                        "native_execution_attested": False,
+                    }
+                    return outcome
+
+                live_scheduler.add_job(
+                    "experimental_neuronal_turn",
+                    neuronal_turn,
+                    interval_seconds=60.0,
+                    priority=30,
+                    run_immediately=True,
+                )
 
             target_iterations: int | float = int(config.max_iterations)
             if target_iterations <= 0:

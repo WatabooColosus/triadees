@@ -1059,3 +1059,52 @@ def test_mission_planner_individual_budget(
     )
     monkeypatch.setenv("TRIADE_NEURAL_MISSION_BUDGET", "0")
     assert len(MissionPlanner(db)._plan_active_missions()) == 6
+
+
+def test_experimental_neuronal_turn_is_explicit_and_governed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = WorkerLoop(
+        db_path=tmp_path / "triade.db",
+        runs_dir=tmp_path / "runs",
+        lock_file=tmp_path / "lock",
+        stop_file=tmp_path / "stop",
+    )
+    monkeypatch.setattr(loop.scheduler, "schedule_cycle", lambda *_: [])
+    calls = []
+
+    def turn():
+        calls.append("tick")
+        return {"status": "observed"}
+
+    config = WorkerRunConfig(
+        once=True,
+        max_iterations=1,
+        concurrency_enabled=False,
+        runs_dir=str(tmp_path / "runs"),
+        lock_file=str(tmp_path / "lock"),
+        stop_file=str(tmp_path / "stop"),
+    )
+    monkeypatch.setattr(loop.backpressure, "allows", lambda *_, **__: True)
+    normal = loop.run(config)
+    assert "experimental_neuronal_turn" not in normal["live_scheduler"]["jobs"]
+    assert calls == []
+
+    config.dry_run = True
+    dry = loop.run(config, experimental_neuron_turn=turn)
+    assert "experimental_neuronal_turn" not in dry["live_scheduler"]["jobs"]
+    assert calls == []
+
+    config.dry_run = False
+    monkeypatch.setattr(loop.backpressure, "allows", lambda *_, **__: False)
+    blocked = loop.run(config, experimental_neuron_turn=turn)
+    assert blocked["experimental_neuron_turn"]["status"] == "deferred"
+    assert calls == []
+
+    monkeypatch.setattr(loop.backpressure, "allows", lambda *_, **__: True)
+    allowed = loop.run(config, experimental_neuron_turn=turn)
+    assert allowed["experimental_neuron_turn"]["status"] == "observed"
+    assert allowed["live_scheduler"]["jobs"]["experimental_neuronal_turn"][
+        "run_count"
+    ] == 1
+    assert calls == ["tick"]

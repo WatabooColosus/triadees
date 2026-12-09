@@ -585,8 +585,8 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             reading["thermal"] = 0
             self.assertEqual(turn.step()["status"], "candidate_created")
             self.assertEqual(turn.step()["status"], "idle")
+            self.assertEqual(turn.worker_turn()["status"], "formation_created")
             now[0] += 60
-            self.assertEqual(turn.step()["status"], "formation_created")
             for index in range(24):
                 now[0] += 60
                 if index == 9:

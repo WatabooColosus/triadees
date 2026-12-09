@@ -25,6 +25,15 @@ class ResidentCycleTurn:
     def _advance(self):
         return advance_cycle(self._educator, self._run_id)
 
+    def worker_turn(self):
+        """Single tick for the canonical scheduler, without a nested schedule."""
+        if not self._gate.acquire(blocking=False):
+            return {"status": "deferred", "reason": "turn_busy"}
+        try:
+            return self._advance()
+        finally:
+            self._gate.release()
+
     def step(self):
         base = {
             "scope": "pv31_synthetic_resident_turn",
