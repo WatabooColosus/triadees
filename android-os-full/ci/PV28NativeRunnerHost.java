@@ -42,12 +42,7 @@ public final class PV28NativeRunnerHost {
  public String restLedgerPath()throws Exception{
   // Android may expose its own private files through /data/user/0 aliases.
   // Canonicalize the trusted Context directory, never a caller-supplied path.
-  File files=context.getFilesDir().getCanonicalFile();
-  File root=new File(files,"resident-metabolism-v1");
-  if(Files.isSymbolicLink(root.toPath()))throw new java.io.IOException("metabolic symlink");
-  if(!root.isDirectory()&&!root.mkdir())throw new java.io.IOException("metabolic directory");
-  if(!root.equals(root.getCanonicalFile()))throw new java.io.IOException("metabolic path");
-  return new File(root,"runner-rest.json").getAbsolutePath();
+  return ResidentChatRoute.metabolicLedgerPath(context.getFilesDir());
  }
  public String readResources() throws Exception {
   long start=SystemClock.elapsedRealtime();

@@ -56,6 +56,38 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
     result.getBoolean("production")||result.getBoolean("full_worker_loop"))
    throw new AssertionError("PV28 Runner bridge contract");
  }
+ private static void verifyMetabolicPaths(Context context) throws Exception {
+  java.nio.file.Path tmp=java.nio.file.Files.createTempDirectory(context.getCacheDir().toPath(),"pv33-path-");
+  java.nio.file.Path files=java.nio.file.Files.createDirectory(tmp.resolve("files"));
+  java.nio.file.Path alias=tmp.resolve("alias");
+  java.nio.file.Path root=files.resolve("resident-metabolism-v1");
+  java.nio.file.Path ledger=root.resolve("runner-rest.json");
+  try{
+   java.nio.file.Files.createSymbolicLink(alias,files);
+   String direct=ResidentChatRoute.metabolicLedgerPath(files.toFile());
+   String alternate=ResidentChatRoute.metabolicLedgerPath(alias.toFile());
+   if(!direct.equals(alternate)||!direct.equals(ledger.toFile().getCanonicalPath()))
+    throw new AssertionError("metabolic alias mismatch");
+   java.nio.file.Files.createSymbolicLink(ledger,tmp.resolve("outside.json"));
+   try{
+    ResidentChatRoute.metabolicLedgerPath(files.toFile());
+    throw new AssertionError("ledger symlink accepted");
+   }catch(java.io.IOException expected){}
+   java.nio.file.Files.delete(ledger);
+   java.nio.file.Files.delete(root);
+   java.nio.file.Files.createSymbolicLink(root,tmp);
+   try{
+    ResidentChatRoute.metabolicLedgerPath(files.toFile());
+    throw new AssertionError("root symlink accepted");
+   }catch(java.io.IOException expected){}
+  }finally{
+   if(!java.nio.file.Files.isSymbolicLink(root))java.nio.file.Files.deleteIfExists(ledger);
+   java.nio.file.Files.deleteIfExists(root);
+   java.nio.file.Files.deleteIfExists(alias);
+   java.nio.file.Files.deleteIfExists(files);
+   java.nio.file.Files.deleteIfExists(tmp);
+  }
+ }
  private static void verifyProfileAuthority() throws Exception {
   java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
   try{
@@ -225,6 +257,8 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
     out.putString("stream",out.getString("stream")+"PV28_RUNNER_ANDROID_PASS fixture=true native=false production=false\n");
    }
    if(authorityProbe){
+    verifyMetabolicPaths(context);
+    out.putString("stream",out.getString("stream")+"PV33_METABOLIC_PATH_PASS alias=true symlinks_denied=true production=false\n");
     PV28WorkerHost.verify(context);
     out.putString("stream",out.getString("stream")+"PV28_WORKER_ANDROID_PASS pulse=true exclusive=true models=0 production=false\n");
     co.wataboo.triade.standalone.ResidentModelScope.verifyEmptyLifecycle();

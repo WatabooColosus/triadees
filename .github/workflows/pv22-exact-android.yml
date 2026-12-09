@@ -337,6 +337,7 @@ jobs:
             grep -F 'PV28_RESIDENT_SCOPE_PASS exclusive=true release=true weights=false production=false' instrumentation.txt
             grep -F 'PV28_WORKER_ANDROID_PASS pulse=true exclusive=true models=0 production=false' instrumentation.txt
             grep -F 'PV29_TELEMETRY_PASS process=true attribution=false physical=false production=false' instrumentation.txt
+            grep -F 'PV33_METABOLIC_PATH_PASS alias=true symlinks_denied=true production=false' instrumentation.txt
             grep -F 'PV29_CALIBRATION {' instrumentation.txt | sed 's/^.*PV29_CALIBRATION //' > pv29-calibration.json
             python3 -m json.tool pv29-calibration.json >/dev/null
           fi

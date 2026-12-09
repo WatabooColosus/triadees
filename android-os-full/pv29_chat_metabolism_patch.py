@@ -41,10 +41,19 @@ edit(
  public long elapsedMillis(){return android.os.SystemClock.elapsedRealtime();}
  public String restLedgerPath()throws Exception{
   if(!metabolicPermit())throw new SecurityException("metabolic authority");
-  java.io.File root=new java.io.File(context.getFilesDir(),"resident-metabolism-v1");
-  if(!root.isDirectory()&&!root.mkdir())throw new java.io.IOException("metabolic directory");
+  return metabolicLedgerPath(context.getFilesDir());
+ }
+ static String metabolicLedgerPath(java.io.File trustedFiles)throws java.io.IOException{
+  java.io.File files=trustedFiles.getCanonicalFile();
+  if(!files.isDirectory())throw new java.io.IOException("private files directory");
+  java.io.File root=new java.io.File(files,"resident-metabolism-v1");
+  if(java.nio.file.Files.isSymbolicLink(root.toPath()))throw new java.io.IOException("metabolic symlink");
+  if(!root.isDirectory()&&!root.mkdir()&&!root.isDirectory())throw new java.io.IOException("metabolic directory");
   if(!root.equals(root.getCanonicalFile()))throw new java.io.IOException("metabolic path");
-  return new java.io.File(root,"runner-rest.json").getAbsolutePath();
+  java.io.File ledger=new java.io.File(root,"runner-rest.json");
+  if(java.nio.file.Files.isSymbolicLink(ledger.toPath())||!ledger.equals(ledger.getCanonicalFile()))
+   throw new java.io.IOException("metabolic ledger path");
+  return ledger.getAbsolutePath();
  }
  public void beginModelScope(){
   if(!metabolicPermit()||scope!=null)throw new SecurityException("model scope");
@@ -128,7 +137,7 @@ edit(
 edit(
     JAVA + "Monitor.java",
     '   String root=new java.io.File(getFilesDir(),"local-profiles-v1").getAbsolutePath();\n   Object transport=new co.wataboo.triade.standalone.ProviderTransport(getApplicationContext());',
-    """   String recovery=new java.io.File(getFilesDir(),"resident-metabolism-v1/runner-rest.json").getAbsolutePath();
+    """   String recovery=ResidentChatRoute.metabolicLedgerPath(getFilesDir());
    if(!com.chaquo.python.Python.getInstance().getModule("pv29_metabolic_owner")
      .callAttr("semantic_admission",recovery).toBoolean())
     return new JSONObject().put("status","PAUSED").put("reason","shared_metabolic_recovery");
@@ -176,10 +185,7 @@ edit(
   public String readResources()throws Exception{return ResidentChatRoute.sampleResources(service);}
   public String restLedgerPath()throws Exception{
    if(!metabolicPermit())throw new SecurityException("metabolic authority");
-   java.io.File root=new java.io.File(service.getFilesDir(),"resident-metabolism-v1");
-   if(!root.isDirectory()&&!root.mkdir())throw new java.io.IOException("metabolic directory");
-   if(!root.equals(root.getCanonicalFile()))throw new java.io.IOException("metabolic path");
-   return new java.io.File(root,"runner-rest.json").getAbsolutePath();
+   return ResidentChatRoute.metabolicLedgerPath(service.getFilesDir());
   }""",
 )
 edit(
