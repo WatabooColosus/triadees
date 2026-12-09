@@ -411,6 +411,21 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertEqual(specialist["model_calls"], 0)
                     self.assertEqual(host.calls, 36)
                     host.present = True
+                    feedback = specialist["feedback"]
+                    self.assertEqual(
+                        feedback["need"], "prospective_comparison_and_retention"
+                    )
+                    with patch(
+                        "pv36_resident_dispatch.specialize",
+                        side_effect=AssertionError("duplicate diagnostic"),
+                    ):
+                        cached = dispatch(root, host, feedback)
+                        self.assertTrue(cached["diagnostic_reused"])
+                        self.assertEqual(cached["reason"], "feedback_waiting_review")
+                        self.assertEqual(cached["feedback"], feedback)
+                    self.assertFalse(feedback["execution_authorized"])
+                    self.assertEqual(host.calls, 36)
+                    print("PV36_FEEDBACK_PASS reuse=true execution=false")
                     print("PV36_SPECIALISTS_PASS candidate=true native_calls=0")
                     linked = consolidate(root, root, host, stored["candidate_id"])
                     self.assertEqual(linked["status"], "candidate_linked")

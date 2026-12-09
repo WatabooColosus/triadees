@@ -5,10 +5,11 @@ import json
 from pv33_activity_gate import assess
 from pv33_resident_education_turn import ResidentEducationTurn
 from pv35_resident_central import direct
+from pv36_resident_feedback import evidence_key, interpret, reusable
 from pv36_resident_specialists import specialize
 
 
-def dispatch(directory, host):
+def dispatch(directory, host, previous_feedback=None):
     base = {
         "scope": "pv36_resident_dispatch",
         "director": "central",
@@ -44,7 +45,22 @@ def dispatch(directory, host):
             if decision["recovery_required"]:
                 return paused("central_review_required", mission)
             if selected["owner"] in ("trainer", "independent_verification"):
+                key = evidence_key(directory, decision)
+                if reusable(previous_feedback, key):
+                    return {
+                        **paused("feedback_waiting_review", mission),
+                        "feedback": previous_feedback,
+                        "diagnostic_reused": True,
+                    }
                 specialist = specialize(directory, host, decision)
+                feedback = None
+                if (
+                    specialist["status"] == "OBSERVED"
+                    and key == evidence_key(directory, decision)
+                    and direct(directory, host) == decision
+                    and assess(host, "symbolic")["status"] == "REVIEW_READY"
+                ):
+                    feedback = interpret(specialist, key)
                 return {
                     **base,
                     "status": specialist["status"],
@@ -53,6 +69,8 @@ def dispatch(directory, host):
                     "central_mission": mission,
                     "education_dispatched": False,
                     "specialist": specialist,
+                    "feedback": feedback,
+                    "diagnostic_reused": False,
                 }
             if (
                 selected["owner"] != "educator"
@@ -91,5 +109,8 @@ def dispatch(directory, host):
         }
 
 
-def dispatch_json(directory, host):
-    return json.dumps(dispatch(str(directory), host), sort_keys=True, allow_nan=False)
+def dispatch_json(directory, host, previous_feedback="null"):
+    previous = json.loads(str(previous_feedback))
+    return json.dumps(
+        dispatch(str(directory), host, previous), sort_keys=True, allow_nan=False
+    )

@@ -32,7 +32,8 @@ edit(
      .getModule("pv33_resident_education_turn").callAttr("ResidentEducationTurn",root.getPath());
     JSONObject result=new JSONObject(turn.callAttr("worker_turn_json",host).toString());""",
     """    JSONObject result=new JSONObject(com.chaquo.python.Python.getInstance()
-     .getModule("pv36_resident_dispatch").callAttr("dispatch_json",root.getPath(),host).toString());""",
+     .getModule("pv36_resident_dispatch").callAttr("dispatch_json",root.getPath(),host,
+      educationFeedback==null?"null":educationFeedback.toString()).toString());""",
 )
 edit(
     """     .put("completed",progress==null||!progress.has("completed")?JSONObject.NULL:progress.getInt("completed"));""",
@@ -49,6 +50,27 @@ edit(
     """     .put("educationDispatched",result.optBoolean("education_dispatched",false))
      .put("specialist",result.optJSONObject("specialist"));""",
 )
+edit(
+    " private JSONObject educationTurn=new JSONObject();",
+    """ private JSONObject educationTurn=new JSONObject();
+ private JSONObject educationFeedback=null;""",
+)
+edit(
+    "  educationTurn=new JSONObject(paused.toString());",
+    """  educationTurn=new JSONObject(paused.toString());
+  educationFeedback=null;""",
+)
+edit(
+    '    JSONObject progress=result.optJSONObject("curriculum");',
+    """    educationFeedback=result.optJSONObject("feedback");
+    JSONObject progress=result.optJSONObject("curriculum");""",
+)
+edit(
+    '     .put("specialist",result.optJSONObject("specialist"));',
+    """     .put("specialist",result.optJSONObject("specialist"))
+     .put("feedback",educationFeedback)
+     .put("diagnosticReused",result.optBoolean("diagnostic_reused",false));""",
+)
 path.write_text(source)
 
 ui = Path("ui.jsx")
@@ -57,6 +79,7 @@ edit(
     """ <p>Último estado: {labels[current]||'Sin observación reciente'}</p>""",
     """ <p>Último estado: {labels[current]||'Sin observación reciente'}</p>
  {fresh&&turn?.centralMission&&<p>Central · {turn.centralMission.owner} · {turn.centralMission.objective}</p>}
- {fresh&&turn?.specialist?.status==='OBSERVED'&&<p>Formadora · diagnóstico retrospectivo: {turn.specialist.symbolic_correct}/{turn.specialist.total}. Pendiente evaluación prospectiva.</p>}""",
+ {fresh&&turn?.specialist?.status==='OBSERVED'&&<p>Formadora · diagnóstico retrospectivo: {turn.specialist.symbolic_correct}/{turn.specialist.total}. Pendiente evaluación prospectiva.</p>}
+ {fresh&&turn?.feedback&&<p>Qualia · {turn.feedback.need}{turn.diagnosticReused?' · diagnóstico reutilizado':''}</p>}""",
 )
 ui.write_text(source)
