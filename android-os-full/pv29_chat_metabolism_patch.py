@@ -136,7 +136,7 @@ edit(
 )
 edit(
     PYTHON,
-    '                else:\n                    candidates = semantic_memory.search(',
+    "                else:\n                    candidates = semantic_memory.search(",
     """                else:
                     if symbolic_route is not None and hasattr(symbolic_route, "metabolicPermit"):
                         from pv29_metabolic_owner import semantic_admission
