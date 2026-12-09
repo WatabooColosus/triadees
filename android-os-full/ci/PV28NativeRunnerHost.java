@@ -1,0 +1,101 @@
+package co.wataboo.triade;
+
+import android.app.ActivityManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import co.wataboo.triade.standalone.ProviderTransport;
+import com.chaquo.python.Python;
+import java.io.File;
+import java.nio.file.Files;
+import org.json.JSONObject;
+
+/** Test APK only: explicit instrumentation permit, never authenticated service authority. */
+public final class PV28NativeRunnerHost {
+ private final Context context;
+ private final Thread owner;
+ private final ProviderTransport transport;
+ private boolean permit=true;
+ private int completed;
+ private PV28NativeRunnerHost(Context c){
+  context=c.getApplicationContext();owner=Thread.currentThread();
+  transport=new ProviderTransport(context);
+ }
+ public boolean allowed(){
+  return permit&&Thread.currentThread()==owner&&!owner.isInterrupted()
+   &&Monitor.profileLock.isHeldByCurrentThread();
+ }
+ public boolean foregroundPending(){return Monitor.profileLock.hasQueuedThreads();}
+ public boolean modelPresent(){
+  File f=new File(context.getFilesDir(),"models/qwen.gguf");
+  return !Files.isSymbolicLink(f.toPath())&&f.isFile()&&f.length()==491400032L;
+ }
+ public int getCalls(){return transport.getCalls();}
+ public String readResources() throws Exception {
+  long start=SystemClock.elapsedRealtime();
+  ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();
+  context.getSystemService(ActivityManager.class).getMemoryInfo(mem);
+  PowerManager pm=context.getSystemService(PowerManager.class);
+  Intent battery=context.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+  if(battery==null)throw new IllegalStateException("battery unavailable");
+  int level=battery.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);
+  int scale=battery.getIntExtra(BatteryManager.EXTRA_SCALE,-1);
+  int plugged=battery.getIntExtra(BatteryManager.EXTRA_PLUGGED,-1);
+  if(level<0||scale<=0||plugged<0)throw new IllegalStateException("battery unavailable");
+  return new JSONObject().put("ramMiB",mem.availMem/1048576.0)
+   .put("diskGiB",context.getFilesDir().getUsableSpace()/1073741824.0)
+   .put("thermal",Build.VERSION.SDK_INT>=29?pm.getCurrentThermalStatus():-1)
+   .put("batteryPercent",100.0*level/scale).put("charging",plugged!=0)
+   .put("cpuCount",Runtime.getRuntime().availableProcessors())
+   .put("lowMemory",mem.lowMemory).put("powerSave",pm.isPowerSaveMode())
+   .put("ageMillis",SystemClock.elapsedRealtime()-start).toString();
+ }
+ private boolean resourcesAllowed()throws Exception{
+  JSONObject r=new JSONObject(readResources());
+  return r.getLong("ageMillis")<=5000&&r.getDouble("ramMiB")>=3072
+   &&r.getDouble("diskGiB")>=2&&r.getInt("thermal")==0
+   &&!r.getBoolean("lowMemory")&&!r.getBoolean("powerSave")
+   &&(r.getBoolean("charging")||r.getDouble("batteryPercent")>=25);
+ }
+ public String generate(String system,String prompt,int limit)throws Exception{
+  if(!allowed()||foregroundPending()||!modelPresent()||!resourcesAllowed()
+    ||completed>=2||limit!=(completed==0?32:64))
+   throw new IllegalStateException("native Runner admission denied");
+  String raw=transport.generate(system,prompt,limit);
+  if(!allowed()||foregroundPending()||!resourcesAllowed())
+   throw new IllegalStateException("native Runner admission changed");
+  completed++;
+  return raw;
+ }
+ static JSONObject run(Context context,boolean expectMissing)throws Exception{
+  if(!Monitor.tryResidentProfileTurn())throw new IllegalStateException("profile busy");
+  PV28NativeRunnerHost host=new PV28NativeRunnerHost(context);
+  File root=null;
+  try{
+   root=Files.createTempDirectory(context.getCacheDir().toPath(),"pv28-native-").toFile();
+   com.chaquo.python.PyObject module=Python.getInstance().getModule("pv28_runner_device_probe");
+   host.permit=false;
+   JSONObject denied=new JSONObject(module.callAttr("native_probe",root.getPath(),host).toString());
+   if(!"authority".equals(denied.optString("reason"))||host.getCalls()!=0)
+    throw new AssertionError("revoked authority reached transport");
+   host.permit=true;
+   if(expectMissing&&host.modelPresent())throw new AssertionError("model-free test contaminated");
+   JSONObject result=new JSONObject(module.callAttr("native_probe",root.getPath(),host).toString());
+   if(expectMissing&&(!"model_missing".equals(result.optString("reason"))||host.getCalls()!=0))
+    throw new AssertionError("missing model reached transport");
+   if(result.getBoolean("production")||result.getBoolean("native_execution_attested"))
+    throw new AssertionError("unexpected production or attestation");
+   if(!expectMissing&&"MEASURED".equals(result.optString("status"))&&host.completed!=2)
+    throw new AssertionError("native transport completion mismatch");
+   return result;
+  }finally{
+   host.permit=false;
+   try{if(root!=null)Files.deleteIfExists(root.toPath());}
+   finally{Monitor.profileLock.unlock();}
+  }
+ }
+}
