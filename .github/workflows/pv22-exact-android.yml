@@ -281,7 +281,7 @@ jobs:
   emulator:
     needs: compile
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
@@ -364,6 +364,12 @@ jobs:
             grep -F 'INSTRUMENTATION_CODE: -1' pv31-real-curriculum.txt
             adb exec-out run-as co.wataboo.triade cat cache/pv31-real-curriculum.json > pv31-real-curriculum.json
             python3 android-os-cognition/pv31_independent_review.py pv31-real-curriculum.json | tee pv31-independent-review.json
+            adb shell am force-stop co.wataboo.triade
+            timeout 1200 adb shell am instrument -w -r -e pv31Transfer 1 co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee pv31-real-transfer.txt
+            grep -F 'PV31_REAL_TRANSFER_PASS cases=12 calls=12 learned=false physical=false production=false' pv31-real-transfer.txt
+            grep -F 'INSTRUMENTATION_CODE: -1' pv31-real-transfer.txt
+            adb exec-out run-as co.wataboo.triade cat cache/pv31-real-transfer.json > pv31-real-transfer.json
+            python3 android-os-cognition/pv31_transfer_review.py pv31-real-transfer.json | tee pv31-transfer-review.json
             adb shell 'run-as co.wataboo.triade rm files/models/qwen.gguf'
             adb shell rm /data/local/tmp/pv31-qwen.gguf
             rm qwen.gguf
@@ -385,5 +391,8 @@ jobs:
             pv31-real-curriculum.txt
             pv31-real-curriculum.json
             pv31-independent-review.json
+            pv31-real-transfer.txt
+            pv31-real-transfer.json
+            pv31-transfer-review.json
             emulator.log
             crash.txt
