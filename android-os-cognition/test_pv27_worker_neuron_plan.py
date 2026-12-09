@@ -304,4 +304,6 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             print("PV27_WORKER_EDUCATION_PASS phases=3 assistance=true learned=false")
             print("PV27_WORKER_EXPERIENCE_PASS packets=3 replay=true learned=false")
             print("PV27_EDUCATION_COHORT_PASS cases=8 phases=24 learned=false")
-            print("PV27_EDUCATION_CANDIDATE_PASS packets=24 feedback=true learned=false")
+            print(
+                "PV27_EDUCATION_CANDIDATE_PASS packets=24 feedback=true learned=false"
+            )
