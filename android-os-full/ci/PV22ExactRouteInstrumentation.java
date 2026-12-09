@@ -10,9 +10,13 @@ import java.io.File;
 import org.json.JSONObject;
 
 public final class PV22ExactRouteInstrumentation extends Instrumentation {
- private boolean runnerProbe;
+ private boolean runnerProbe,authorityProbe,nativeProbe;
  @Override public void onCreate(Bundle args){
-  super.onCreate(args);runnerProbe=args!=null&&"1".equals(args.getString("pv28"));start();
+  super.onCreate(args);
+  runnerProbe=args!=null&&"1".equals(args.getString("pv28"));
+  authorityProbe=args!=null&&"1".equals(args.getString("pv28Authority"));
+  nativeProbe=args!=null&&"1".equals(args.getString("pv28Native"));
+  start();
  }
  public static final class PV28Fixture {
   private boolean permit;
@@ -193,6 +197,17 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
    if(runnerProbe){
     verifyPV28Runner(context);
     out.putString("stream",out.getString("stream")+"PV28_RUNNER_ANDROID_PASS fixture=true native=false production=false\n");
+   }
+   if(authorityProbe){
+    JSONObject measured=PV28NativeRunnerHost.run(context,!nativeProbe);
+    if(!nativeProbe){
+     if(!"DEFERRED".equals(measured.getString("status"))||measured.getInt("transport_calls")!=0)
+      throw new AssertionError("model-free native admission");
+     out.putString("stream",out.getString("stream")+"PV28_NATIVE_AUTHORITY_PASS missing_model=true calls=0 production=false\n");
+    }else{
+     out.putString("stream",out.getString("stream")+"PV28_NATIVE_MEASUREMENT "+measured.toString()+"\n");
+     if(!"MEASURED".equals(measured.getString("status")))throw new AssertionError("native measurement incomplete");
+    }
    }
    finish(Activity.RESULT_OK,out);
   }catch(Throwable error){
