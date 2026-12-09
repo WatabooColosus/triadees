@@ -164,6 +164,7 @@ jobs:
           printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
           TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
           python3 ../android-os-full/pv29_chat_metabolism_patch.py
+          cp ../android-os-full/ci/ResidentEducationAuthority.java app/src/main/java/co/wataboo/triade/
           if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness ]]; then
             cp ../android-os-cognition/pv34_education_readiness.py app/src/main/python/
             python3 ../android-os-full/pv34_monitor_readiness_patch.py
@@ -326,6 +327,7 @@ jobs:
           EXTRA=()
           if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness ]]; then EXTRA=(-e pv28 1 -e pv28Authority 1); fi
           if [[ "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness ]]; then EXTRA+=(-e pv31 1); fi
+          if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness ]]; then EXTRA+=(-e pv34Fence 1); fi
           timeout 180 adb shell am instrument -w -r "${EXTRA[@]}" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee instrumentation.txt
           if [[ "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness ]]; then
             grep -F 'PV31_ANDROID_EDUCATION_AUTHORITY_PASS missing_model=true calls=0 production=false' instrumentation.txt
@@ -342,6 +344,9 @@ jobs:
             grep -F 'PV28_WORKER_ANDROID_PASS pulse=true exclusive=true models=0 production=false' instrumentation.txt
             grep -F 'PV29_TELEMETRY_PASS process=true attribution=false physical=false production=false' instrumentation.txt
             grep -F 'PV33_METABOLIC_PATH_PASS alias=true symlinks_denied=true production=false' instrumentation.txt
+            if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness ]]; then
+              grep -F 'PV34_EDUCATION_FENCE_PASS thread=true revoked=true deadline=true calls=0 production=false' instrumentation.txt
+            fi
             grep -F 'PV29_CALIBRATION {' instrumentation.txt | sed 's/^.*PV29_CALIBRATION //' > pv29-calibration.json
             python3 -m json.tool pv29-calibration.json >/dev/null
           fi

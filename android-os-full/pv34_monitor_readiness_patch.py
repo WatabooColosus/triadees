@@ -82,4 +82,20 @@ edit(
    j.put("educationReadiness",authorizedInProcess&&!sampleToken.isEmpty()?educationObservation:
     new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));""",
 )
+edit(
+    " private JSONObject educationReadiness(JSONObject reading,long epoch,String token)throws JSONException{",
+    """ // A distinct session fence for future education turns. It does not
+ // inherit the five-second maintenance sample and cannot authorize inference alone.
+ static ResidentEducationAuthority educationAuthority(Monitor service,String token,long epoch){
+  java.util.function.BooleanSupplier session=()->service!=null&&instance==service&&running&&
+   authorizedInProcess&&requested(service)&&token!=null&&!token.isEmpty()&&token.equals(bodegaToken)&&
+   epoch==sessionEpoch&&profileLock.isHeldByCurrentThread()&&!profileLock.hasQueuedThreads()&&
+   !ResidentOverlay.appVisible;
+  if(!session.getAsBoolean())return null;
+  ResidentEducationAuthority authority=new ResidentEducationAuthority(session,SystemClock::elapsedRealtime);
+  if(!authority.allowed()){authority.close();return null;}
+  return authority;
+ }
+ private JSONObject educationReadiness(JSONObject reading,long epoch,String token)throws JSONException{""",
+)
 path.write_text(source)

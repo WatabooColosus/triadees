@@ -10,7 +10,7 @@ import java.io.File;
 import org.json.JSONObject;
 
 public final class PV22ExactRouteInstrumentation extends Instrumentation {
- private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe,curriculumProbe,transferProbe;
+ private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe,curriculumProbe,transferProbe,educationFenceProbe;
  @Override public void onCreate(Bundle args){
   super.onCreate(args);
   runnerProbe=args!=null&&"1".equals(args.getString("pv28"));
@@ -20,6 +20,7 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   realEducationProbe=args!=null&&"1".equals(args.getString("pv31Real"));
   curriculumProbe=args!=null&&"1".equals(args.getString("pv31Curriculum"));
   transferProbe=args!=null&&"1".equals(args.getString("pv31Transfer"));
+  educationFenceProbe=args!=null&&"1".equals(args.getString("pv34Fence"));
   start();
  }
  public static final class PV28Fixture {
@@ -55,6 +56,35 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
     result.getBoolean("native_execution_attested")||result.getBoolean("personal_memory_connected")||
     result.getBoolean("production")||result.getBoolean("full_worker_loop"))
    throw new AssertionError("PV28 Runner bridge contract");
+ }
+ private static void verifyEducationFence() throws Exception {
+  java.util.concurrent.atomic.AtomicLong clock=new java.util.concurrent.atomic.AtomicLong(1000);
+  java.util.concurrent.atomic.AtomicBoolean session=new java.util.concurrent.atomic.AtomicBoolean(true);
+  try(ResidentEducationAuthority fence=new ResidentEducationAuthority(session::get,clock::get)){
+   if(!fence.allowed()||!fence.claimGeneration()||fence.claimGeneration())
+    throw new AssertionError("education generation budget");
+   clock.addAndGet(6000);
+   if(!fence.allowed())throw new AssertionError("maintenance sample incorrectly expires session");
+   java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+   try{
+    if(worker.submit(()->fence.allowed()).get(2,java.util.concurrent.TimeUnit.SECONDS))
+     throw new AssertionError("cross-thread education authority");
+   }finally{worker.shutdownNow();}
+   session.set(false);
+   if(fence.allowed())throw new AssertionError("revoked education authority");
+   session.set(true);
+   if(fence.allowed())throw new AssertionError("revoked authority revived");
+  }
+  try(ResidentEducationAuthority fence=new ResidentEducationAuthority(session::get,clock::get)){
+   clock.addAndGet(120000);
+   if(fence.allowed())throw new AssertionError("education deadline");
+  }
+  try(ResidentEducationAuthority fence=new ResidentEducationAuthority(session::get,clock::get)){
+   clock.decrementAndGet();
+   if(fence.allowed())throw new AssertionError("clock discontinuity");
+  }
+  if(Monitor.class.getDeclaredMethod("educationAuthority",Monitor.class,String.class,long.class)
+   .invoke(null,null,"",0L)!=null)throw new AssertionError("missing session admitted");
  }
  private static void verifyMetabolicPaths(Context context) throws Exception {
   java.nio.file.Path tmp=java.nio.file.Files.createTempDirectory(context.getCacheDir().toPath(),"pv33-path-");
@@ -283,6 +313,10 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
      out.putString("stream",out.getString("stream")+"PV28_NATIVE_MEASUREMENT "+measured.toString()+"\n");
      if(!"MEASURED".equals(measured.getString("status")))throw new AssertionError("native measurement incomplete");
     }
+   }
+   if(educationFenceProbe){
+    verifyEducationFence();
+    out.putString("stream",out.getString("stream")+"PV34_EDUCATION_FENCE_PASS thread=true revoked=true deadline=true calls=0 production=false\n");
    }
    if(educationProbe){
     PV28NativeRunnerHost.verifyEducationAuthority(context);

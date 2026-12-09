@@ -36,9 +36,9 @@ def observe(directory, host):
             ) as conn:
                 conn.execute("BEGIN")
                 contract = _contract()
-                if conn.execute("SELECT record FROM curriculum_contract").fetchone() != (
-                    _encode(contract),
-                ):
+                if conn.execute(
+                    "SELECT record FROM curriculum_contract"
+                ).fetchone() != (_encode(contract),):
                     raise ValueError("curriculum contract mismatch")
                 completed = len(_read(conn))
                 pending = conn.execute(
