@@ -100,10 +100,7 @@ def process(directory, mission, reading, host):
             json.dump(expected, out, sort_keys=True)
             out.flush()
             os.fsync(out.fileno())
-        if (
-            not fresh()
-            or host.publishObservation(str(staged), str(target)) is not True
-        ):
+        if not fresh() or host.publishObservation(str(staged), str(target)) is not True:
             return paused("publication_denied")
     return {**expected, "reused": False} if fresh() else paused("authority")
 
