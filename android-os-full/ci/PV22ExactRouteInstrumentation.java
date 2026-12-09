@@ -10,7 +10,44 @@ import java.io.File;
 import org.json.JSONObject;
 
 public final class PV22ExactRouteInstrumentation extends Instrumentation {
- @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+ private boolean runnerProbe;
+ @Override public void onCreate(Bundle args){
+  super.onCreate(args);runnerProbe=args!=null&&"1".equals(args.getString("pv28"));start();
+ }
+ public static final class PV28Fixture {
+  private boolean permit;
+  private int calls;
+  public boolean allowed(){return permit;}
+  public boolean foregroundPending(){return false;}
+  public void enableFixture(){permit=true;}
+  public int getCalls(){return calls;}
+  public String readResources() throws Exception {
+   return new JSONObject().put("ramMiB",4096).put("diskGiB",10).put("thermal",0)
+    .put("batteryPercent",80).put("charging",false).put("cpuCount",8)
+    .put("lowMemory",false).put("powerSave",false).put("ageMillis",0).toString();
+  }
+  public String generate(String system,String prompt,int limit) throws Exception {
+   if(!permit||calls>=2||limit!=(calls==0?32:64))throw new AssertionError("fixture role order");
+   calls++;
+   return new JSONObject().put("status","PASS")
+    .put("model_sha256","74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db")
+    .put("cpu_threads",2).put("gpu_layers",0).put("context",1024)
+    .put("response",limit==32?"{\"tone\":\"friendly\"}":"Hola, puedo ayudarte.")
+    .put("generated_tokens",8).put("prompt_tokens",100).toString();
+  }
+ }
+ private static void verifyPV28Runner(Context context) throws Exception {
+  String root=java.nio.file.Files.createTempDirectory(context.getCacheDir().toPath(),"pv28-runner-").toString();
+  PV28Fixture fixture=new PV28Fixture();
+  JSONObject result=new JSONObject(Python.getInstance().getModule("pv28_runner_device_probe")
+   .callAttr("probe",root,fixture,fixture).toString());
+  if(!"PASS".equals(result.getString("status"))||!result.getBoolean("canonical_runner")||
+    !result.getBoolean("recovery")||!result.getBoolean("rest_gate")||
+    result.getInt("model_calls")!=2||fixture.getCalls()!=2||
+    result.getBoolean("native_execution_attested")||result.getBoolean("personal_memory_connected")||
+    result.getBoolean("production")||result.getBoolean("full_worker_loop"))
+   throw new AssertionError("PV28 Runner bridge contract");
+ }
  private static void verifyProfileAuthority() throws Exception {
   java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
   try{
@@ -153,6 +190,10 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
    verifyPV26Bridge(context);
    verifyPV26EpochIsolation();
    out.putString("stream","PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false\nPV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false\nPV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false\nPV26_ANDROID_BRIDGE_PASS fixture=true production=false\nPV26_EPOCH_CACHE_PASS detached=true production=false\n");
+   if(runnerProbe){
+    verifyPV28Runner(context);
+    out.putString("stream",out.getString("stream")+"PV28_RUNNER_ANDROID_PASS fixture=true native=false production=false\n");
+   }
    finish(Activity.RESULT_OK,out);
   }catch(Throwable error){
    out.putString("stream","PV22_EXACT_ROUTE_BLOCKED "+error.toString()+"\n");
