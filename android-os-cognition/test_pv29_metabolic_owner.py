@@ -3,8 +3,14 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from pv29_metabolic_owner import MetabolicOwner
+from pv29_metabolic_owner import (
+    MetabolicOwner,
+    _Registry,
+    inspect_owner,
+    semantic_admission,
+)
 from pv29_rest_ledger import RestLedger
 from test_pv29_adaptive_rest import resources
 
@@ -56,3 +62,29 @@ class OwnerTests(unittest.TestCase):
                 reopened.close()
             print("PV29_OWNER_PASS monotonic=true persistent=true production=false")
             print("PV29_SEMANTIC_GATE_PASS recovery=true fixture=true")
+
+
+    def test_supervisor_restores_existing_intent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "runner-rest.json"
+            registry = _Registry()
+            try:
+                with patch("pv29_metabolic_owner._registry", registry):
+                    self.assertIsNone(inspect_owner(path, 0, resources()))
+                    self.assertFalse(path.exists())
+                    ledger = RestLedger(path)
+                    try:
+                        ledger.begin()
+                    finally:
+                        ledger.close()
+                    self.assertFalse(semantic_admission(path))
+                    state = inspect_owner(path, 1000, resources())
+                    self.assertEqual(state["remaining_minimum_ms"], 120000)
+                    self.assertFalse(semantic_admission(path))
+                    for now in (31000, 61000, 91000, 121000):
+                        inspect_owner(path, now, resources())
+                    self.assertTrue(semantic_admission(path))
+            finally:
+                if registry.owner is not None:
+                    registry.owner.close()
+            print("PV29_SUPERVISOR_RESTORE_PASS restart=true fixture=true")
