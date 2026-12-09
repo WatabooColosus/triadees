@@ -19,7 +19,14 @@ def measure_echo_case(provider: AndroidNativeProvider, case_id: str, *, phase: s
         raise TypeError("explicit Android provider required")
     if phase not in {"baseline", "assisted", "unassisted_repeat"}:
         raise ValueError("unknown inference phase")
-    case = next((row for row in HELD_OUT if row[0] == case_id), None)
+    cases = HELD_OUT
+    if case_id.startswith("transfer-"):
+        from pv31_transfer_evaluation import CASES
+
+        if phase != "unassisted_repeat":
+            raise ValueError("transfer assistance prohibited")
+        cases = CASES
+    case = next((row for row in cases if row[0] == case_id), None)
     if case is None:
         raise ValueError("unknown evaluation case")
     _, question, answer, expected = case

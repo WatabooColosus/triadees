@@ -42,6 +42,7 @@ jobs:
           grep -Fx "PV31_REVIEW_PASS recomputed=true tamper_denied=true fixture=true" "$RUNNER_TEMP/pv30-mission.log"
           PYTHONPATH="$RUNNER_TEMP/pv30-package" python -S -W error::ResourceWarning -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv31_transfer_evaluation.py -v 2>&1 | tee -a "$RUNNER_TEMP/pv30-mission.log"
           grep -Fx "PV31_TRANSFER_BENCHMARK_PASS cases=12 balanced=true fixture=true" "$RUNNER_TEMP/pv30-mission.log"
+          grep -Fx "PV31_TRANSFER_AUTHORITY_PASS unassisted=true rest=true fixture=true" "$RUNNER_TEMP/pv30-mission.log"
           if grep -F 'ResourceWarning:' "$RUNNER_TEMP/pv30-mission.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()

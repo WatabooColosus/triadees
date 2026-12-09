@@ -23,13 +23,9 @@ CASES = (
 
 def _normalized(text):
     chars = (
-        char
-        for char in normalize("NFKD", text.casefold())
-        if category(char) != "Mn"
+        char for char in normalize("NFKD", text.casefold()) if category(char) != "Mn"
     )
-    return " ".join(
-        "".join(char if char.isalnum() else " " for char in chars).split()
-    )
+    return " ".join("".join(char if char.isalnum() else " " for char in chars).split())
 
 
 def manifest():

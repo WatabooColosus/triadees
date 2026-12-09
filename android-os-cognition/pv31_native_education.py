@@ -11,7 +11,13 @@ PHASES = ("baseline", "assisted", "unassisted_repeat")
 
 
 def probe(host, case_id="echo-1", phase="baseline"):
-    if case_id not in {row[0] for row in HELD_OUT} or phase not in PHASES:
+    if case_id.startswith("transfer-"):
+        from pv31_transfer_evaluation import CASES
+
+        valid = phase == "unassisted_repeat" and case_id in {row[0] for row in CASES}
+    else:
+        valid = case_id in {row[0] for row in HELD_OUT} and phase in PHASES
+    if not valid:
         raise ValueError("unsupported educational measurement")
     base = {
         "scope": "pv31_native_education_probe",

@@ -10,6 +10,7 @@ from pv29_metabolic_owner import MetabolicOwner
 from pv31_independent_review import digest, verify
 from pv31_native_curriculum import STEPS, step
 from pv31_native_education import probe
+from pv31_native_transfer import step_json
 from triade.models.android_native_provider import MODEL_SHA
 
 
@@ -205,3 +206,27 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             self.assertEqual(result["failure_stage"], "ledger_open")
             self.assertEqual(result["transport_calls"], 0)
             self.assertEqual(host.calls, 0)
+
+    def test_transfer_native_authority(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Host(Path(tmp) / "rest.json")
+            host.present = host.permit = True
+            with self.assertRaises(ValueError):
+                probe(host, "transfer-01", "assisted")
+            with self.assertRaises(ValueError):
+                step_json(host, 12)
+            owner = MetabolicOwner(host.path, host.now)
+            try:
+                with patch("pv31_native_education.open_owner", return_value=owner):
+                    result = json.loads(step_json(host, 0))
+                    self.assertEqual(result["status"], "MEASURED")
+                    self.assertEqual(result["report"]["case_id"], "transfer-01")
+                    self.assertIsNone(result["report"]["curriculum_sha256"])
+                    self.assertFalse(result["report"]["passed"])
+                    self.assertEqual(host.calls, 1)
+                    result = json.loads(step_json(host, 1))
+                    self.assertEqual(result["reason"], "shared_metabolic_recovery")
+                    self.assertEqual(host.calls, 1)
+            finally:
+                owner.close()
+        print("PV31_TRANSFER_AUTHORITY_PASS unassisted=true rest=true fixture=true")

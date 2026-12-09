@@ -12,12 +12,9 @@ class TransferBenchmarkTest(unittest.TestCase):
         self.assertEqual(contract, manifest())
         self.assertEqual(len(CASES), 12)
         self.assertEqual(sum(case[3] for case in CASES), 6)
-        self.assertFalse(
-            {case[0] for case in CASES} & {case[0] for case in HELD_OUT}
-        )
+        self.assertFalse({case[0] for case in CASES} & {case[0] for case in HELD_OUT})
         rows = [
-            {"case_id": case[0], "answer": "SI" if case[3] else "NO"}
-            for case in CASES
+            {"case_id": case[0], "answer": "SI" if case[3] else "NO"} for case in CASES
         ]
         result = score(rows, contract["manifest_sha256"])
         self.assertTrue(result["rubric_passed"])
