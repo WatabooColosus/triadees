@@ -82,7 +82,7 @@ edit(
 PYTHON = "app/src/main/python/local_profiles.py"
 edit(
     PYTHON,
-    "    recall_in_prompt = False\n    hypo_observed = []",
+    "    if (\n        device_reply is None\n        and not overview_query",
     """    from pv29_chat_metabolism import ChatMetabolicTurn
 
     metabolic_turn = (
@@ -90,8 +90,9 @@ edit(
         if symbolic_route is not None and hasattr(symbolic_route, "metabolicPermit")
         else None
     )
-    recall_in_prompt = False
-    hypo_observed = []""",
+    if (
+        device_reply is None
+        and not overview_query""",
 )
 edit(
     PYTHON,
@@ -137,16 +138,11 @@ edit(
 )
 edit(
     PYTHON,
-    "                else:\n                    candidates = semantic_memory.search(",
-    """                else:
-                    if symbolic_route is not None and hasattr(symbolic_route, "metabolicPermit"):
-                        from pv29_metabolic_owner import semantic_admission
-
-                        if not symbolic_route.metabolicPermit() or not semantic_admission(
-                            str(symbolic_route.restLedgerPath())
-                        ):
-                            raise RuntimeError("shared_metabolic_recovery")
-                    candidates = semantic_memory.search(""",
+    '                    candidates = semantic_memory.search(\n                        con, owner, question, transport\n                    )["hits"]',
+    """                    candidates = semantic_memory.search(
+                        con, owner, question,
+                        metabolic_turn if metabolic_turn is not None else transport,
+                    )["hits"]""",
 )
 
 
