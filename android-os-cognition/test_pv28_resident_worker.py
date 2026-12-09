@@ -10,6 +10,7 @@ from metabolic_continuity import tick
 from resident_mission import execute
 from resident_qualia import process as observe_qualia
 from resident_worker import process
+from pv29_rest_ledger import RestLedger
 
 
 class Host:
@@ -65,6 +66,17 @@ class ResidentWorkerTests(unittest.TestCase):
             self.assertEqual(
                 observe_qualia(root, mission, host.reading)["status"], "PASS"
             )
+            ledger = RestLedger(root / "runner-rest.json")
+            try:
+                ledger.begin()
+                blocked = process(root, mission, host.reading, host)
+                self.assertEqual(
+                    blocked["reason"], "shared_metabolism:inflight_or_interrupted"
+                )
+                self.assertFalse((root / "worker-observations").exists())
+                ledger.finish(60)
+            finally:
+                ledger.close()
             denied = process(root, mission, host.reading, host)
             self.assertEqual(denied["reason"], "publication_denied")
             self.assertEqual(list((root / "worker-observations").rglob("*.json")), [])
@@ -101,5 +113,11 @@ class ResidentWorkerTests(unittest.TestCase):
             self.assertEqual(
                 process(root, mission, host.reading, host)["reason"], "invalid_receipt"
             )
+            (root / "runner-rest.json").write_text("{")
+            self.assertEqual(
+                process(root, mission, host.reading, host)["reason"],
+                "shared_metabolism:invalid_rest_ledger",
+            )
+            print("PV29_COORDINATION_PASS inflight=true observe_only=true")
             print("PV28_RESIDENT_WORKER_PASS staged=true replay=true production=false")
             print("PV28_WORKER_HARDENING_PASS stale=true malformed=true")
