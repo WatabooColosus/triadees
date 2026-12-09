@@ -20,10 +20,14 @@ def _presence(lab):
                 "'pv30_formation_contracts','pv30_bodega_candidates')"
             )
         }
-        creator = "pv30_creator_candidates" in tables and conn.execute(
-            "SELECT 1 FROM pv30_creator_candidates WHERE capability=?",
-            (CAPABILITY,),
-        ).fetchone() is not None
+        creator = (
+            "pv30_creator_candidates" in tables
+            and conn.execute(
+                "SELECT 1 FROM pv30_creator_candidates WHERE capability=?",
+                (CAPABILITY,),
+            ).fetchone()
+            is not None
+        )
         if not creator and len(tables - {"pv30_creator_candidates"}):
             raise ValueError("orphaned cycle state")
         return creator, tables

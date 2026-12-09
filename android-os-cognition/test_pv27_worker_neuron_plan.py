@@ -14,6 +14,7 @@ from pv30_educator_lab import advance_education
 from pv30_mission_lab import direct_next
 from pv30_qualia_lab import interpret_education
 from pv30_trainer_lab import prepare_formation, read_formation
+from pv31_resident_cycle import ResidentCycleTurn
 from triade.models.android_native_provider import (
     MODEL,
     MODEL_SHA,
@@ -556,16 +557,20 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             educator = WorkerEducationLab(
                 lab, AndroidNativeProvider(education_transport)
             )
+            now = [0.0]
+            turn = ResidentCycleTurn(educator, run_id, clock=lambda: now[0])
             host.foreground = True
-            self.assertEqual(advance_cycle(educator, run_id)["status"], "deferred")
+            self.assertEqual(turn.step()["status"], "deferred")
             host.foreground = False
-            self.assertEqual(
-                advance_cycle(educator, run_id)["status"], "candidate_created"
-            )
-            self.assertEqual(
-                advance_cycle(educator, run_id)["status"], "formation_created"
-            )
+            reading["thermal"] = 3
+            self.assertEqual(turn.step()["status"], "deferred")
+            reading["thermal"] = 0
+            self.assertEqual(turn.step()["status"], "candidate_created")
+            self.assertEqual(turn.step()["status"], "idle")
+            now[0] += 60
+            self.assertEqual(turn.step()["status"], "formation_created")
             for index in range(24):
+                now[0] += 60
                 if index == 9:
                     lab = WorkerNeuronPlanLab(
                         db_path=db,
@@ -577,22 +582,27 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                     educator = WorkerEducationLab(
                         lab, AndroidNativeProvider(education_transport)
                     )
-                item = advance_cycle(educator, run_id)
+                    turn = ResidentCycleTurn(educator, run_id, clock=lambda: now[0])
+                reading["ageMillis"] = 6000
+                self.assertEqual(turn.step()["status"], "deferred")
+                self.assertEqual(len(calls), index)
+                reading["ageMillis"] = 0
+                item = turn.step()
                 self.assertEqual(item["status"], "observed")
+                self.assertFalse(item["native_execution_attested"])
                 self.assertEqual(len(calls), index + 1)
-            self.assertEqual(
-                advance_cycle(educator, run_id)["status"], "candidate_stored"
-            )
-            final = advance_cycle(educator, run_id)
+                self.assertEqual(turn.step()["status"], "idle")
+            now[0] += 60
+            self.assertEqual(turn.step()["status"], "candidate_stored")
+            now[0] += 60
+            final = turn.step()["cycle"]
             self.assertEqual(final["status"], "cycle_candidate_complete")
             self.assertEqual(final["packet_count"], 24)
             self.assertIn("refine_curriculum", final["next_mission_candidates"])
             self.assertFalse(final["learning_admitted"])
             self.assertEqual(advance_cycle(educator, run_id), final)
             self.assertEqual(len(calls), 24)
-            self.assertEqual(
-                advance_cycle(educator, "../other")["status"], "blocked"
-            )
+            self.assertEqual(advance_cycle(educator, "../other")["status"], "blocked")
             with sqlite3.connect(db) as conn:
                 self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
                 self.assertEqual(
@@ -603,3 +613,4 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                 advance_cycle(educator, run_id)
             self.assertEqual(connection_metrics()["open_connections"], baseline)
             print("PV30_CYCLE_PASS phases=24 resume=true feedback=true learned=false")
+            print("PV31_RESIDENT_PASS scheduled=true deferred=true native=false")
