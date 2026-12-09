@@ -13,6 +13,10 @@ from triade.core.architecture_contract import review_experience
 from triade.db import sqlite3
 
 MAX_EVIDENCE_BYTES = 1048576
+MAX_RECORD_BYTES = 65536
+MAX_CANDIDATES = 32
+MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
+MAX_DATABASE_BYTES = 16 * 1024 * 1024
 CATEGORY = "neuronal_education"
 SUBCATEGORY = "output_governance"
 
@@ -68,16 +72,24 @@ def _path(directory):
     if not root.is_dir() or root.resolve() != root:
         raise ValueError("isolated candidate directory required")
     path = root / "pv32-candidates.sqlite3"
-    if path.is_symlink():
-        raise ValueError("candidate database symlink prohibited")
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        target = path.with_name(path.name + suffix)
+        if target.is_symlink() or (
+            target.exists()
+            and (not target.is_file() or target.stat().st_size > MAX_DATABASE_BYTES)
+        ):
+            raise ValueError("invalid candidate database file")
     return path
 
 
 def _read(conn, key):
     row = conn.execute(
         "SELECT record, curriculum, transfer, source_commit, record_digest "
-        "FROM pv32_candidates WHERE candidate_id=?",
-        (key,),
+        "FROM pv32_candidates WHERE candidate_id=? "
+        "AND length(CAST(record AS BLOB))<=? "
+        "AND length(CAST(curriculum AS BLOB))<=? "
+        "AND length(CAST(transfer AS BLOB))<=?",
+        (key, MAX_RECORD_BYTES, MAX_EVIDENCE_BYTES, MAX_EVIDENCE_BYTES),
     ).fetchone()
     if row is None:
         raise ValueError("candidate not found")
@@ -99,6 +111,9 @@ def store(directory, curriculum, transfer, source_commit):
     if any(len(raw.encode("utf-8")) > MAX_EVIDENCE_BYTES for raw in evidence):
         raise ValueError("candidate evidence exceeds budget")
     record = fuse(curriculum, transfer, source_commit)
+    encoded = _encode(record)
+    if len(encoded.encode("utf-8")) > MAX_RECORD_BYTES:
+        raise ValueError("candidate record exceeds budget")
     key = record["fusion_sha256"]
     with sqlite3.connect(_path(directory), timeout=0.25) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -117,12 +132,24 @@ def store(directory, curriculum, transfer, source_commit):
             "need TEXT NOT NULL, candidate_id TEXT NOT NULL, "
             "PRIMARY KEY(need,candidate_id))"
         )
+        existing = conn.execute(
+            "SELECT 1 FROM pv32_candidates WHERE candidate_id=?", (key,)
+        ).fetchone()
+        if existing is None:
+            count, size = conn.execute(
+                "SELECT count(*), coalesce(sum(length(CAST(record AS BLOB)) + "
+                "length(CAST(curriculum AS BLOB)) + "
+                "length(CAST(transfer AS BLOB))), 0) FROM pv32_candidates"
+            ).fetchone()
+            added = sum(len(raw.encode("utf-8")) for raw in (encoded, *evidence))
+            if count >= MAX_CANDIDATES or size + added > MAX_PAYLOAD_BYTES:
+                raise ValueError("candidate storage capacity reached")
         cursor = conn.execute(
             "INSERT OR IGNORE INTO pv32_candidates VALUES(?,?,?,?,?,?,?)",
             (
                 key,
                 record["capability"],
-                _encode(record),
+                encoded,
                 *evidence,
                 source_commit,
                 digest(record),
@@ -148,24 +175,49 @@ def recover(directory, key):
     with sqlite3.connect(
         _path(directory).as_uri() + "?mode=ro", uri=True, timeout=0.25
     ) as conn:
+        conn.execute("BEGIN")
         return _read(conn, key)
 
 
-def find(directory, capability):
+def find(directory, capability=None, *, need=None):
+    """Exact indexed candidate lookup; no stable memory or automatic selection."""
+    if capability is None and need is None:
+        raise ValueError("candidate selector required")
+    for selector in (capability, need):
+        if selector is not None and (
+            type(selector) is not str or not 1 <= len(selector) <= 128
+        ):
+            raise ValueError("invalid candidate selector")
     with sqlite3.connect(
         _path(directory).as_uri() + "?mode=ro", uri=True, timeout=0.25
     ) as conn:
-        rows = conn.execute(
-            "SELECT candidate_id FROM pv32_candidates "
-            "WHERE capability=? ORDER BY candidate_id LIMIT 129",
-            (capability,),
-        ).fetchall()
-        if len(rows) > 128:
+        conn.execute("BEGIN")
+        if need is None:
+            rows = conn.execute(
+                "SELECT candidate_id FROM pv32_candidates "
+                "WHERE capability=? ORDER BY candidate_id LIMIT ?",
+                (capability, MAX_CANDIDATES + 1),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT candidate_id FROM pv32_needs "
+                "WHERE need=? ORDER BY candidate_id LIMIT ?",
+                (need, MAX_CANDIDATES + 1),
+            ).fetchall()
+        if len(rows) > MAX_CANDIDATES:
             raise ValueError("candidate retrieval exceeds budget")
         records = [_read(conn, row[0])[0] for row in rows]
-        if any(record["capability"] != capability for record in records):
+        if need is not None and any(need not in record["needs"] for record in records):
+            raise ValueError("need index mismatch")
+        if need is None and any(
+            record["capability"] != capability for record in records
+        ):
             raise ValueError("capability index mismatch")
-        return records
+        return [
+            record
+            for record in records
+            if capability is None or record["capability"] == capability
+        ]
 
 
 if __name__ == "__main__":

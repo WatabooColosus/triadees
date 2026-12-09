@@ -384,6 +384,21 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     host.present = True
                     self.assertEqual(host.calls, 36)
                     print("PV33_ROUTE_PASS symbolic=true fallback=false")
+                    need = recovered["needs"][0]
+                    self.assertEqual(find(root, need=need), [recovered])
+                    self.assertEqual(
+                        find(root, procedure["capability"], need=need), [recovered]
+                    )
+                    self.assertEqual(find(root, need="unknown_need"), [])
+                    self.assertEqual(find(root, "unknown", need=need), [])
+                    with patch("pv32_candidate_memory.MAX_CANDIDATES", 1):
+                        self.assertEqual(
+                            store(root, evidence, transfer, "a" * 40)["status"],
+                            "candidate_reused",
+                        )
+                        with self.assertRaises(ValueError):
+                            store(root, evidence, transfer, "b" * 40)
+                    print("PV33_BODEGA_PASS indexed=true bounded=true")
 
                     first = measure(root, stored["candidate_id"])
                     self.assertEqual(len(first["rows"]), 16)
