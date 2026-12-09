@@ -23,11 +23,14 @@ class OwnerTests(unittest.TestCase):
 
                 self.assertFalse(reserve(0, False))
                 self.assertFalse(path.exists())
+                self.assertTrue(owner.maintenance_allowed())
                 self.assertTrue(reserve(1000))
+                self.assertFalse(owner.maintenance_allowed())
                 self.assertEqual(RestLedger.inspect(path)["state"], "inflight")
                 self.assertFalse(reserve(2000))
                 self.assertFalse(owner.snapshot(2000)["remaining_rest_known"])
                 owner.finish(3000, successful=True)
+                self.assertFalse(owner.maintenance_allowed())
                 self.assertEqual(owner.snapshot(3000)["remaining_minimum_ms"], 15000)
                 self.assertEqual(owner.snapshot(8000)["remaining_minimum_ms"], 10000)
                 for now in (8000, 13000, 18000):
@@ -44,6 +47,12 @@ class OwnerTests(unittest.TestCase):
             try:
                 self.assertEqual(reopened.snapshot(0)["remaining_minimum_ms"], 60000)
                 self.assertFalse(reopened.snapshot(0)["execution_authorized"])
+                self.assertFalse(reopened.maintenance_allowed())
+                for now in (15000, 30000, 45000, 60000):
+                    reopened.observe(now, resources(), permitted=True)
+                self.assertTrue(reopened.maintenance_allowed())
+                reopened.observe(65000, resources(), permitted=False)
             finally:
                 reopened.close()
             print("PV29_OWNER_PASS monotonic=true persistent=true production=false")
+            print("PV29_SEMANTIC_GATE_PASS recovery=true fixture=true")
