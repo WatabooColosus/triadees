@@ -65,7 +65,7 @@ jobs:
           cd /tmp
           PYTHONPATH=/tmp/pv27-mobile python -X tracemalloc=5 -W always::ResourceWarning -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_constitution.py -v 2>&1 | tee "$GITHUB_WORKSPACE/constitution.log"
           grep -Fx 'PV27_CONSTITUTION_PASS synthetic=true runner=false production=false' "$GITHUB_WORKSPACE/constitution.log"
-          grep -Fx 'PV27_VETO_PASS cases=11 synthetic=true production=false' "$GITHUB_WORKSPACE/constitution.log"
+          grep -Fx 'PV27_VETO_PASS cases=13 synthetic=true production=false' "$GITHUB_WORKSPACE/constitution.log"
           grep -Fx 'PV27_CONSTITUTION_LIFECYCLE_PASS cycles=16 production=false' "$GITHUB_WORKSPACE/constitution.log"
           grep -Fx 'PV27_MOBILE_POLICY_PASS fixture=true native=false production=false' "$GITHUB_WORKSPACE/constitution.log"
           if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/constitution.log"; then exit 1; fi
