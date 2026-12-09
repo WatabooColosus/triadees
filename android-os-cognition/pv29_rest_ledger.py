@@ -48,6 +48,18 @@ class RestLedger:
             raise ValueError("invalid rest ledger contract")
         return record
 
+    @classmethod
+    def inspect(cls, path):
+        """Read the atomic record without acquiring the writer lease or creating files."""
+        reader = cls.__new__(cls)
+        reader.path = Path(path).absolute()
+        if (
+            reader.path.parent != reader.path.parent.resolve()
+            or reader.path.is_symlink()
+        ):
+            raise ValueError("invalid rest ledger path")
+        return reader._read()
+
     def restore(self, gate, now):
         if self.record is not None:
             # Monotonic epochs may change across reboot. Never subtract wall time.
