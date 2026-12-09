@@ -7,10 +7,12 @@ and cancellation independently at the native boundary.
 
 import json
 import time
+from math import ceil
 from threading import Lock
 
 from mobile_governor import admission
 from pv29_adaptive_rest import AdaptiveRest
+from pv29_rest_ledger import RestLedger
 from triade.models.android_native_provider import MODEL, AndroidNativeProvider
 
 from triade.core.runner import TriadeRunner
@@ -29,6 +31,7 @@ class RunnerMetabolicLab:
         config_path,
         clock=time.monotonic,
         adaptive_rest=False,
+        rest_ledger_path=None,
     ):
         self._transport = transport
         self._permitted = permitted
@@ -37,22 +40,34 @@ class RunnerMetabolicLab:
         self._clock = clock
         self._gate = Lock()
         self._rest_until = 0.0
+        if rest_ledger_path is not None and not adaptive_rest:
+            raise ValueError("persistent rest requires adaptive mode")
         self._adaptive = AdaptiveRest() if adaptive_rest else None
+        self._ledger = None
         self._calls = 0
         self._discarded = False
         self._reason = None
         self._closed = False
-        self._runner = TriadeRunner(
-            runs_dir=runs_dir,
-            db_path=db_path,
-            config_path=config_path,
-            use_ollama=False,
-            local_only=True,
-            isolated_cycle=True,
-            isolated_inference=True,
-            injected_model_client=AndroidNativeProvider(self._guarded_transport),
-            shared_model=MODEL,
-        )
+        if rest_ledger_path is not None:
+            self._ledger = RestLedger(rest_ledger_path)
+        try:
+            if self._ledger is not None:
+                self._ledger.restore(self._adaptive, self._clock())
+            self._runner = TriadeRunner(
+                runs_dir=runs_dir,
+                db_path=db_path,
+                config_path=config_path,
+                use_ollama=False,
+                local_only=True,
+                isolated_cycle=True,
+                isolated_inference=True,
+                injected_model_client=AndroidNativeProvider(self._guarded_transport),
+                shared_model=MODEL,
+            )
+        except BaseException:
+            if self._ledger is not None:
+                self._ledger.close()
+            raise
 
     def _check(self):
         try:
@@ -105,6 +120,8 @@ class RunnerMetabolicLab:
         try:
             if self._closed:
                 return {**base, "status": "DEFERRED", "reason": "closed"}
+            if self._ledger is not None and self._ledger.failed:
+                return {**base, "status": "DEFERRED", "reason": "rest_ledger_failed"}
             if self._adaptive is not None and self._adaptive.pending:
                 now = self._clock()
                 try:
@@ -128,6 +145,8 @@ class RunnerMetabolicLab:
             self._discarded = False
             started = self._clock()
             successful = False
+            if self._ledger is not None:
+                self._ledger.begin()
             try:
                 result = self._runner.run(
                     text,
@@ -137,7 +156,7 @@ class RunnerMetabolicLab:
                 )
                 successful = result["status"] == "ok" and not self._discarded
             finally:
-                if self._calls:
+                if self._calls or self._ledger is not None:
                     # Provisional recovery interval, not calibrated on device.
                     self._rest_until = self._clock() + 15.0
                     if self._adaptive is not None:
@@ -146,6 +165,9 @@ class RunnerMetabolicLab:
                             now, now - started, discarded=not successful
                         )
                         self._rest_until = self._adaptive.deadline
+                        if self._ledger is not None:
+                            delay = min(120, max(15, ceil(self._rest_until - now)))
+                            self._ledger.finish(delay)
             return {
                 **base,
                 "status": "DISCARDED" if self._discarded else "COMPLETED",
@@ -170,5 +192,9 @@ class RunnerMetabolicLab:
     def close(self):
         with self._gate:
             if not self._closed:
-                self._runner.close()
-                self._closed = True
+                try:
+                    self._runner.close()
+                finally:
+                    if self._ledger is not None:
+                        self._ledger.close()
+                    self._closed = True
