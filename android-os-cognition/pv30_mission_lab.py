@@ -33,7 +33,10 @@ def direct_next(lab, run_ids):
         return {**base, "status": "deferred"}
     # Validate every proposed source before enqueueing anything. The existing
     # worker checks the actual recovered Runner trace, not a caller assertion.
-    observations = [lab._evidence(run_id) for run_id in sorted(run_ids)]
+    try:
+        observations = [lab._evidence(run_id) for run_id in sorted(run_ids)]
+    except (OSError, ValueError):
+        return {**base, "status": "blocked", "reason": "invalid_observation_evidence"}
     source = observations[0]
     if not lab._allowed():
         return {**base, "status": "deferred"}
@@ -59,9 +62,21 @@ def direct_next(lab, run_ids):
         or central["execution_authorized"] is not False
         or route["execution_authorized"] is not False
         or route["evidence_refs"] != [source["evidence_ref"]]
+        or len(steps) != 11
+        or central["safety"]["status"] != "approved"
+        or central["safety"]["human_approval_required"] is not False
         or steps[:2] != ["hypothalamus", "central"]
         or steps[2] not in {"creator", "reuse_capability"}
-        or steps[3:5] != ["trainer", "educator"]
+        or steps[3:] != [
+            "trainer",
+            "educator",
+            "independent_verification",
+            "central",
+            "qualia",
+            "crystal_candidate_review",
+            "bodega_candidate",
+            "hypothalamus",
+        ]
     ):
         return {**base, "status": "blocked", "reason": "candidate_contract"}
     encoded = json.dumps(receipt, sort_keys=True, ensure_ascii=False, allow_nan=False)
