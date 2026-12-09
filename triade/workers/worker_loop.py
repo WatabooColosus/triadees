@@ -525,6 +525,7 @@ class WorkerLoop:
                         run_ref,
                         lease_seconds=max(60, int(config.task_timeout * 2)),
                         excluded_task_types=budget.excluded_types | saturated,
+                        exclude_lab_neuron_scopes=True,
                     )
                     if leased is None:
                         if not saturated:
@@ -586,6 +587,7 @@ class WorkerLoop:
                         str(governed["task_id"]),
                         run_ref,
                         lease_seconds=max(60, int(config.task_timeout * 2)),
+                        exclude_lab_neuron_scopes=True,
                     )
                     if leased is None:
                         self.store.return_delegation_to_pending(

@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 MAX_DISPATCH_DEFERRALS = 20
 SQLITE_BUSY_TIMEOUT_SECONDS = 30
 
+LAB_NEURON_SCOPES = frozenset({"synthetic_neuron_plan", "synthetic_worker_education"})
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -165,6 +167,7 @@ class AutonomousTaskStore:
         excluded_task_types: set[str] | None = None,
         allowed_task_types: set[str] | None = None,
         required_payload_hash: str | None = None,
+        exclude_lab_neuron_scopes: bool = False,
     ) -> dict[str, Any] | None:
         if not worker_id.strip():
             raise ValueError("worker_id_required")
@@ -189,6 +192,13 @@ class AutonomousTaskStore:
             if required_payload_hash is not None:
                 exclusion_sql += " AND payload_hash=?"
                 params.append(required_payload_hash)
+            if exclude_lab_neuron_scopes:
+                exclusion_sql += (
+                    " AND CASE WHEN json_valid(payload_json) "
+                    "THEN COALESCE(json_extract(payload_json,'$.scope'),'') "
+                    "NOT IN (?,?) ELSE 0 END"
+                )
+                params.extend(sorted(LAB_NEURON_SCOPES))
             params.append(_iso(now))
             row = conn.execute(
                 f"""SELECT task_id FROM autonomous_tasks
@@ -223,7 +233,12 @@ class AutonomousTaskStore:
         )
 
     def claim_task(
-        self, task_id: str, worker_id: str, *, lease_seconds: int = 60
+        self,
+        task_id: str,
+        worker_id: str,
+        *,
+        lease_seconds: int = 60,
+        exclude_lab_neuron_scopes: bool = False,
     ) -> dict[str, Any] | None:
         """Reclama una tarea concreta de forma atómica para migración legacy."""
         if not task_id.strip() or not worker_id.strip():
@@ -240,8 +255,21 @@ class AutonomousTaskStore:
                 WHERE task_id=?
                   AND (status IN ('pending','queued','recovered')
                     OR (status IN ('retry_wait','deferred') AND retry_after<=?))
-                  AND attempt < max_attempts""",
-                (worker_id, now_iso, expires, now_iso, now_iso, task_id, now_iso),
+                  AND attempt < max_attempts
+                  AND CASE WHEN ?=0 THEN 1 WHEN json_valid(payload_json)
+                      THEN COALESCE(json_extract(payload_json,'$.scope'),'')
+                      NOT IN (?,?) ELSE 0 END""",
+                (
+                    worker_id,
+                    now_iso,
+                    expires,
+                    now_iso,
+                    now_iso,
+                    task_id,
+                    now_iso,
+                    int(exclude_lab_neuron_scopes),
+                    *sorted(LAB_NEURON_SCOPES),
+                ),
             ).rowcount
             conn.commit()
         return self.get(task_id) if changed == 1 else None

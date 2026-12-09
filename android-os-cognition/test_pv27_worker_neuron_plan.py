@@ -112,6 +112,15 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertEqual(direct_next(lab, [run_id])["status"], "deferred")
             host.foreground = False
             task = lab.submit(result["run_id"])
+            self.assertIsNone(
+                lab.store.claim("normal-worker", exclude_lab_neuron_scopes=True)
+            )
+            self.assertIsNone(
+                lab.store.claim_task(
+                    task["task_id"], "normal-worker", exclude_lab_neuron_scopes=True
+                )
+            )
+            self.assertEqual(lab.store.get(task["task_id"])["attempt"], 0)
             self.assertEqual(lab.submit(result["run_id"])["task_id"], task["task_id"])
             host.foreground = True
             self.assertEqual(lab.step(task["task_id"])["status"], "deferred")
@@ -197,6 +206,15 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 educator.submit(task["task_id"], "echo-1", "assisted")
             before = educator.submit(task["task_id"], "echo-1", "baseline")
+            self.assertIsNone(
+                lab.store.claim("normal-worker", exclude_lab_neuron_scopes=True)
+            )
+            self.assertIsNone(
+                lab.store.claim_task(
+                    before["task_id"], "normal-worker", exclude_lab_neuron_scopes=True
+                )
+            )
+            self.assertEqual(lab.store.get(before["task_id"])["attempt"], 0)
             host.foreground = True
             self.assertEqual(educator.step(before["task_id"])["status"], "deferred")
             self.assertEqual(education_calls, [])
@@ -614,3 +632,27 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertEqual(connection_metrics()["open_connections"], baseline)
             print("PV30_CYCLE_PASS phases=24 resume=true feedback=true learned=false")
             print("PV31_RESIDENT_PASS scheduled=true deferred=true native=false")
+
+    def test_worker_scope_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            from triade.runtime.task_leases import AutonomousTaskStore
+
+            store = AutonomousTaskStore(Path(tmp) / "scope.sqlite3")
+            for index, scope in enumerate(
+                ("synthetic_neuron_plan", "synthetic_worker_education")
+            ):
+                store.enqueue(
+                    "neuron_education_cycle",
+                    {"scope": scope},
+                    idempotency_key=f"lab:{index}",
+                    priority=0,
+                )
+            normal = store.enqueue(
+                "neuron_education_cycle", {}, idempotency_key="normal"
+            )
+            claimed = store.claim("normal-worker", exclude_lab_neuron_scopes=True)
+            self.assertEqual(claimed["task_id"], normal["task_id"])
+            self.assertIsNone(
+                store.claim("normal-worker", exclude_lab_neuron_scopes=True)
+            )
+            print("PV31_WORKER_SCOPE_PASS lab_isolated=true normal_claim=true")
