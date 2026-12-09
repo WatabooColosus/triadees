@@ -16,6 +16,7 @@ from pv32_adaptive_formation import prepare
 from pv32_central_mission import direct
 from pv32_ontology_capability import build, query
 from pv32_qualia_needs import interpret
+from pv32_recoverable_procedure import apply, compile_procedure, recover, serialize
 from pv32_specialized_creator import evaluate_case, propose
 from triade.models.android_native_provider import MODEL_SHA
 
@@ -297,7 +298,9 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertEqual(graph, build(evidence, transfer, "a" * 40))
                     self.assertEqual(len(graph["facts"]), 4)
                     self.assertEqual(graph["owner"], "hypothalamus")
-                    result = query(evidence, transfer, "a" * 40, graph, "execution_kind")
+                    result = query(
+                        evidence, transfer, "a" * 40, graph, "execution_kind"
+                    )
                     self.assertEqual(result["answer"], "no_model_required")
                     self.assertFalse(result["execution_authorized"])
                     result = query(evidence, transfer, "a" * 40, graph, "semantic")
@@ -312,6 +315,26 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         )
                     self.assertEqual(host.calls, 36)
                     print("PV32_ONTOLOGY_PASS facts=4 reuse=true candidate=true")
+                    procedure = compile_procedure(evidence, transfer, "a" * 40)
+                    raw = serialize(procedure)
+                    self.assertEqual(
+                        recover(evidence, transfer, "a" * 40, raw), procedure
+                    )
+                    outcome = apply(
+                        evidence, transfer, "a" * 40, raw, "¡Señal!", "senal"
+                    )
+                    self.assertTrue(outcome["case_observation"]["observed"])
+                    self.assertEqual(outcome["model_calls"], 0)
+                    self.assertFalse(outcome["learning_admitted"])
+                    with self.assertRaises(ValueError):
+                        recover(
+                            evidence,
+                            transfer,
+                            "a" * 40,
+                            serialize({**procedure, "operations": []}),
+                        )
+                    self.assertEqual(host.calls, 36)
+                    print("PV32_RECOVERY_PASS identity=true model_calls=0")
                     transfer["records"][0]["native_call"]["synthetic_answer"] = "SI"
                     with self.assertRaises(ValueError):
                         integral_review(evidence, transfer, "a" * 40)
