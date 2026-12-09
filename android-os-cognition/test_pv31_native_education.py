@@ -33,6 +33,7 @@ from pv35_resident_crystal import consolidate, restore
 from pv35_resident_formation import compare
 from pv35_resident_qualia import observe as observe_qualia
 from pv36_resident_dispatch import dispatch
+from triade.db import sqlite3
 from triade.models.android_native_provider import MODEL_SHA
 
 
@@ -433,7 +434,11 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         feedback["crystal_sha256"], linked["crystal_sha256"]
                     )
                     # No prior in-memory feedback: recheck durable evidence.
-                    resumed = dispatch(root, host)
+                    with patch(
+                        "pv35_resident_crystal.restore",
+                        side_effect=AssertionError("duplicate restore"),
+                    ):
+                        resumed = dispatch(root, host)
                     self.assertEqual(resumed["status"], "OBSERVED")
                     self.assertEqual(
                         resumed["feedback"]["crystal_sha256"], linked["crystal_sha256"]
@@ -785,6 +790,33 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             finally:
                 owner.close()
         print("PV36_DISPATCH_PASS central=true recovery_fenced=true budget=1")
+
+    def test_curriculum_rejects_oversized_receipt_and_database(self):
+        from pv31_native_curriculum import MAX_CURRICULUM_DB_BYTES, MAX_RECEIPT_BYTES
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            host = Host(root / "rest.json")
+            host.permit = host.present = True
+            owner = MetabolicOwner(host.path, host.now)
+            try:
+                with patch("pv31_native_education.open_owner", return_value=owner):
+                    self.assertEqual(step(root, host)["completed"], 1)
+                path = root / "native-curriculum.sqlite3"
+                with sqlite3.connect(path) as conn:
+                    conn.execute(
+                        "UPDATE curriculum_receipts SET receipt=? WHERE idx=0",
+                        ("x" * (MAX_RECEIPT_BYTES + 1),),
+                    )
+                self.assertEqual(observe_qualia(root, host)["status"], "BLOCKED")
+                self.assertFalse(dispatch(root, host)["education_dispatched"])
+                with path.open("r+b") as stream:
+                    stream.truncate(MAX_CURRICULUM_DB_BYTES + 1)
+                self.assertEqual(observe_qualia(root, host)["status"], "BLOCKED")
+                self.assertEqual(host.calls, 1)
+            finally:
+                owner.close()
+        print("PV36_RESOURCE_BOUNDS_PASS receipts=true database=true")
 
     def test_external_resident_turn(self):
         with tempfile.TemporaryDirectory() as tmp:

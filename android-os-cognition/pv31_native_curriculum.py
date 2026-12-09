@@ -15,6 +15,8 @@ from triade.neurons.curriculum import operational_curriculum
 
 STEPS = tuple((row[0], phase) for row in HELD_OUT for phase in PHASES)
 EXPECTED = {row[0]: row[3] for row in HELD_OUT}
+MAX_RECEIPT_BYTES = 65536
+MAX_CURRICULUM_DB_BYTES = 4 * 1024 * 1024
 
 
 def _encode(value):
@@ -77,12 +79,16 @@ def _validate(record, index):
 
 def _read(conn):
     rows = conn.execute(
-        "SELECT idx,receipt,digest FROM curriculum_receipts ORDER BY idx"
+        "SELECT idx,CASE WHEN length(CAST(receipt AS BLOB))<=? THEN receipt END,"
+        "digest FROM curriculum_receipts ORDER BY idx LIMIT ?",
+        (MAX_RECEIPT_BYTES, len(STEPS) + 1),
     ).fetchall()
     if len(rows) > len(STEPS):
         raise ValueError("curriculum receipt count exceeds contract")
     records = []
     for index, row in enumerate(rows):
+        if row[1] is None:
+            raise ValueError("curriculum receipt exceeds budget")
         record = json.loads(row[1])
         if row[0] != index or row[2] != _digest(record):
             raise ValueError("curriculum receipt integrity mismatch")
@@ -98,8 +104,11 @@ def _path(directory):
     path = root / "native-curriculum.sqlite3"
     for suffix in ("", "-wal", "-shm", "-journal"):
         target = path.with_name(path.name + suffix)
-        if target.is_symlink() or (target.exists() and not target.is_file()):
-            raise ValueError("invalid curriculum path")
+        if target.is_symlink() or (
+            target.exists()
+            and (not target.is_file() or target.stat().st_size > MAX_CURRICULUM_DB_BYTES)
+        ):
+            raise ValueError("invalid curriculum path or storage budget")
     return path
 
 
@@ -216,9 +225,12 @@ def _step(directory, host):
                 "transport_calls": calls,
             }
         _validate(outcome, index)
+        encoded = _encode(outcome)
+        if len(encoded.encode("utf-8")) > MAX_RECEIPT_BYTES:
+            raise ValueError("curriculum receipt exceeds budget")
         conn.execute(
             "INSERT INTO curriculum_receipts VALUES(?,?,?)",
-            (index, _encode(outcome), _digest(outcome)),
+            (index, encoded, _digest(outcome)),
         )
         conn.execute("DELETE FROM curriculum_intent WHERE singleton=1")
         return {

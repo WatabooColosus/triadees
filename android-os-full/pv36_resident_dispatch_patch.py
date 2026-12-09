@@ -62,14 +62,25 @@ edit(
 )
 edit(
     '    JSONObject progress=result.optJSONObject("curriculum");',
-    """    educationFeedback=result.optJSONObject("feedback");
+    """    if(result.has("feedback")||!"admission".equals(result.optString("reason")))
+     educationFeedback=result.optJSONObject("feedback");
     JSONObject progress=result.optJSONObject("curriculum");""",
 )
 edit(
     '     .put("specialist",result.optJSONObject("specialist"));',
     """     .put("specialist",result.optJSONObject("specialist"))
-     .put("feedback",educationFeedback)
+     .put("feedback",result.optJSONObject("feedback"))
      .put("diagnosticReused",result.optBoolean("diagnostic_reused",false));""",
+)
+edit(
+    """    lastEducationTurn=elapsed;
+    educationTurn=educationPulse(sampleEpoch,sampleToken);""",
+    """    long turnNow=SystemClock.elapsedRealtime();
+    try{
+     educationTurn=educationPulse(sampleEpoch,sampleToken);
+    }finally{
+     lastEducationTurn=Math.max(turnNow,SystemClock.elapsedRealtime());
+    }""",
 )
 path.write_text(source)
 

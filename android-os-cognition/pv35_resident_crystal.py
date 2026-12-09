@@ -105,6 +105,7 @@ def consolidate(directory, candidates, host, candidate_id):
         "status": "candidate_linked" if created else "candidate_reused",
         "candidate_id": candidate_id,
         "crystal_sha256": record["crystal_sha256"],
+        "formation_sha256": record["formation_sha256"],
         "learning_admitted": False,
         "promotion_allowed": False,
         "stable_memory_written": False,

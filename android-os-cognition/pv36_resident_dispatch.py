@@ -5,7 +5,7 @@ import json
 from pv33_activity_gate import assess
 from pv33_resident_education_turn import ResidentEducationTurn
 from pv35_resident_central import direct
-from pv35_resident_crystal import consolidate, restore
+from pv35_resident_crystal import consolidate
 from pv36_resident_feedback import evidence_key, interpret, reusable
 from pv36_resident_specialists import specialize
 
@@ -63,10 +63,10 @@ def dispatch(directory, host, previous_feedback=None):
                 ):
                     candidate_id = specialist["candidate_id"]
                     crystal = consolidate(directory, directory, host, candidate_id)
-                    restored = restore(directory, directory, host, candidate_id)
+                    # The consolidation transaction already reconstructs and checks
+                    # the complete record. A second reconstruction here adds no proof.
                     if (
-                        restored["formation_sha256"] != specialist["formation_sha256"]
-                        or restored["crystal_sha256"] != crystal["crystal_sha256"]
+                        crystal["formation_sha256"] != specialist["formation_sha256"]
                         or direct(directory, host) != decision
                         or assess(host, "symbolic")["status"] != "REVIEW_READY"
                     ):
