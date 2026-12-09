@@ -204,6 +204,17 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
     co.wataboo.triade.standalone.ResidentModelScope.verifyEmptyLifecycle();
     out.putString("stream",out.getString("stream")+"PV28_RESIDENT_SCOPE_PASS exclusive=true release=true weights=false production=false\n");
     JSONObject measured=PV28NativeRunnerHost.run(context,!nativeProbe);
+    JSONObject calibration=measured.getJSONObject("calibration");
+    if(calibration.getBoolean("physical_device_verified")||
+       calibration.getBoolean("production")||
+       calibration.getJSONObject("interval").getBoolean("model_memory_attributed")||
+       calibration.getJSONObject("interval").getBoolean("energy_measured")||
+       calibration.getJSONArray("model_calls").length()!=measured.getInt("transport_calls")||
+       calibration.getJSONObject("before").getDouble("total_ram_mib")<=0||
+       calibration.getJSONObject("interval").getLong("elapsed_ms")<0)
+     throw new AssertionError("PV29 telemetry scope");
+    out.putString("stream",out.getString("stream")+"PV29_CALIBRATION "+calibration.toString()+"\n");
+    out.putString("stream",out.getString("stream")+"PV29_TELEMETRY_PASS process=true attribution=false physical=false production=false\n");
     if(!nativeProbe){
      if(!"DEFERRED".equals(measured.getString("status"))||measured.getInt("transport_calls")!=0)
       throw new AssertionError("model-free native admission");
