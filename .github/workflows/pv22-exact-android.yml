@@ -1,7 +1,7 @@
 name: PV22 Central exact route Android laboratory
 on:
   push:
-    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene, experiment/pv28-native-convergence]
+    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene, experiment/pv28-native-convergence, experiment/pv28-native-authority]
     # Every candidate commit needs its own exact-source Android evidence.
   workflow_dispatch:
 permissions:
@@ -139,7 +139,7 @@ jobs:
           cd android-native
           export TRIADE_VERSION_CODE=20
           export TRIADE_MODEL_BUNDLE=0
-          if [ "$GITHUB_REF_NAME" = experiment/pv28-native-convergence ]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv28-* ]]; then
             export TRIADE_RUNNER_PROBE=1
           fi
           bash ../android-os-cognition/bootstrap.sh
@@ -186,7 +186,7 @@ jobs:
           else
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p 'test_pv26_*.py' -v)
           fi
-          if [ "$GITHUB_REF_NAME" = experiment/pv28-native-convergence ]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv28-* ]]; then
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_runner_constructor.py -v)
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_runner_metabolic.py -v)
             test -s app/src/main/python/pv28_runner_device_probe.py
@@ -200,7 +200,7 @@ jobs:
           npm run build
           test ! -e app/src/main/assets/qwen.gguf
           mkdir -p app/src/androidTest/java/co/wataboo/triade
-          cp ../android-os-full/ci/PV22ExactRouteInstrumentation.java app/src/androidTest/java/co/wataboo/triade/
+          cp ../android-os-full/ci/{PV22ExactRouteInstrumentation,PV28NativeRunnerHost}.java app/src/androidTest/java/co/wataboo/triade/
           printf '\nandroid { defaultConfig { testInstrumentationRunner "co.wataboo.triade.PV22ExactRouteInstrumentation" } }\n' >> app/build.gradle
           gradle --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug > "$GITHUB_WORKSPACE/full-light-gradle.log" 2>&1 || { tail -n 100 "$GITHUB_WORKSPACE/full-light-gradle.log"; exit 1; }
           test ! -e app/src/main/assets/qwen.gguf
@@ -272,15 +272,16 @@ jobs:
           adb shell pm list instrumentation | tee instrumentation-registry.txt
           grep -E 'instrumentation:co[.]wataboo[.]triade[.]test/(co[.]wataboo[.]triade[.]PV22ExactRouteInstrumentation|[.]PV22ExactRouteInstrumentation) [(]target=co[.]wataboo[.]triade[)]' instrumentation-registry.txt
           EXTRA=()
-          if [ "$GITHUB_REF_NAME" = experiment/pv28-native-convergence ]; then EXTRA=(-e pv28 1); fi
+          if [[ "$GITHUB_REF_NAME" == experiment/pv28-* ]]; then EXTRA=(-e pv28 1 -e pv28Authority 1); fi
           timeout 180 adb shell am instrument -w -r "${EXTRA[@]}" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee instrumentation.txt
           grep -F 'PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false' instrumentation.txt
           grep -F 'PV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false' instrumentation.txt
           grep -F 'PV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false' instrumentation.txt
           grep -F 'PV26_ANDROID_BRIDGE_PASS fixture=true production=false' instrumentation.txt
           grep -F 'PV26_EPOCH_CACHE_PASS detached=true production=false' instrumentation.txt
-          if [ "$GITHUB_REF_NAME" = experiment/pv28-native-convergence ]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv28-* ]]; then
             grep -F 'PV28_RUNNER_ANDROID_PASS fixture=true native=false production=false' instrumentation.txt
+            grep -F 'PV28_NATIVE_AUTHORITY_PASS missing_model=true calls=0 production=false' instrumentation.txt
           fi
           grep -F 'INSTRUMENTATION_CODE: -1' instrumentation.txt
           adb shell 'run-as co.wataboo.triade test ! -e files/models/qwen.gguf'
