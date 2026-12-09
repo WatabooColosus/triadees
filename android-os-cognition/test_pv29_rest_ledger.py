@@ -23,8 +23,10 @@ class RestLedgerTests(unittest.TestCase):
                     sys.executable,
                     "-S",
                     "-c",
-                    "import os,sys; from pv29_rest_ledger import RestLedger;"
-                    " ledger=RestLedger(sys.argv[1]); ledger.begin(); os._exit(17)",
+                    (
+                        "import os,sys; from pv29_rest_ledger import RestLedger;"
+                        " ledger=RestLedger(sys.argv[1]); ledger.begin(); os._exit(17)"
+                    ),
                     str(path),
                 ],
                 check=False,
