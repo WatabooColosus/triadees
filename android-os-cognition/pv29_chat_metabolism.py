@@ -55,7 +55,10 @@ class ChatMetabolicTurn:
             from semantic_memory import MODEL_SHA, unit
 
             result = json.loads(raw)
-            if result.get("status") != "PASS" or result.get("model_sha256") != MODEL_SHA:
+            if (
+                result.get("status") != "PASS"
+                or result.get("model_sha256") != MODEL_SHA
+            ):
                 raise RuntimeError("semantic_result_unverified")
             unit(result.get("vector"))
             return raw
