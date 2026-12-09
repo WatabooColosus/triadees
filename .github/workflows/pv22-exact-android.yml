@@ -414,7 +414,12 @@ jobs:
             fi
             if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
               adb shell am force-stop co.wataboo.triade
-              timeout 300 adb shell am instrument -w -r -e pv34Host 1 co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee pv34-host-measure.txt
+              CENTRAL_EXTRA=()
+              if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then CENTRAL_EXTRA=(-e pv36Dispatch 1); fi
+              timeout 300 adb shell am instrument -w -r -e pv34Host 1 "${CENTRAL_EXTRA[@]}" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee pv34-host-measure.txt
+              if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+                grep -F 'PV36_ANDROID_CENTRAL_PASS calls=1 fixture_authority=true production=false' pv34-host-measure.txt
+              fi
               grep -F 'PV34_HOST_NATIVE_PASS calls=1 scope_released=true fixture_authority=true production=false' pv34-host-measure.txt
               grep -F 'INSTRUMENTATION_CODE: -1' pv34-host-measure.txt
               adb exec-out run-as co.wataboo.triade cat cache/pv34-host-measure.json > pv34-host-measure.json
@@ -425,6 +430,20 @@ jobs:
               adb exec-out run-as co.wataboo.triade cat cache/pv34-host-resume.json > pv34-host-resume.json
             fi
             adb shell 'run-as co.wataboo.triade rm files/models/qwen.gguf'
+            if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+              adb shell am force-stop co.wataboo.triade
+              adb shell run-as co.wataboo.triade mkdir cache/pv36-specialist
+              adb shell -T 'run-as co.wataboo.triade sh -c "cat > cache/pv36-specialist/native-curriculum.sqlite3"' < pv35-exported-curriculum.sqlite3
+              adb shell -T 'run-as co.wataboo.triade sh -c "cat > cache/pv36-specialist/pv32-candidates.sqlite3"' < pv32-candidates.sqlite3
+              for stage in first second; do
+                adb shell am force-stop co.wataboo.triade
+                timeout 180 adb shell am instrument -w -r -e pv36Specialist 1 co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee "pv36-specialist-$stage.txt"
+                grep -F 'PV36_ANDROID_SPECIALISTS_PASS cases=12 calls=0 fixture_authority=true production=false' "pv36-specialist-$stage.txt"
+                grep -F 'INSTRUMENTATION_CODE: -1' "pv36-specialist-$stage.txt"
+                adb exec-out run-as co.wataboo.triade cat cache/pv36-specialist.json > "pv36-specialist-$stage.json"
+              done
+              python3 -c 'import json; a=json.load(open("pv36-specialist-first.json")); b=json.load(open("pv36-specialist-second.json")); assert a["pid"] != b["pid"]; assert a["feedback"]["crystal_sha256"] == b["feedback"]["crystal_sha256"]; assert a["model_calls"] == b["model_calls"] == 0; print("PV36_ANDROID_RESTART_PASS fixture_authority=true production=false")' | tee pv36-restart.txt
+            fi
             adb shell rm /data/local/tmp/pv31-qwen.gguf
             rm qwen.gguf
           fi
@@ -469,5 +488,10 @@ jobs:
             pv35-integral-first.json
             pv35-integral-second.json
             pv35-integral-review.json
+            pv36-specialist-first.txt
+            pv36-specialist-first.json
+            pv36-specialist-second.txt
+            pv36-specialist-second.json
+            pv36-restart.txt
             emulator.log
             crash.txt

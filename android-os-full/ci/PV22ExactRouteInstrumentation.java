@@ -10,7 +10,7 @@ import java.io.File;
 import org.json.JSONObject;
 
 public final class PV22ExactRouteInstrumentation extends Instrumentation {
- private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe,curriculumProbe,transferProbe,educationFenceProbe,residentHostProbe,residentResumeProbe;
+ private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe,curriculumProbe,transferProbe,educationFenceProbe,residentHostProbe,residentResumeProbe,centralDispatchProbe,specialistDispatchProbe;
  @Override public void onCreate(Bundle args){
   super.onCreate(args);
   runnerProbe=args!=null&&"1".equals(args.getString("pv28"));
@@ -23,6 +23,8 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   educationFenceProbe=args!=null&&"1".equals(args.getString("pv34Fence"));
   residentHostProbe=args!=null&&"1".equals(args.getString("pv34Host"));
   residentResumeProbe=args!=null&&"1".equals(args.getString("pv34Resume"));
+  centralDispatchProbe=args!=null&&"1".equals(args.getString("pv36Dispatch"));
+  specialistDispatchProbe=args!=null&&"1".equals(args.getString("pv36Specialist"));
   start();
  }
  public static final class PV28Fixture {
@@ -103,7 +105,7 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   }
  }
  // The real host uses a synthetic test-only fence, not a restored user session.
- private static JSONObject measureResidentHost(Context context,boolean resume)throws Exception{
+ private static JSONObject measureResidentHost(Context context,boolean resume,boolean central)throws Exception{
   File root=new File(context.getCacheDir().getCanonicalFile(),"pv34-host-restart");
   if(!resume){
    if(!root.mkdir())throw new AssertionError("fresh fixture directory required");
@@ -125,9 +127,19 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
       throw new AssertionError("resident recovery observation: "+result);
      return result.put("fixture_authority",true).put("physical_device_verified",false);
     }
-    com.chaquo.python.PyObject turn=Python.getInstance().getModule("pv33_resident_education_turn")
-     .callAttr("ResidentEducationTurn",root.getCanonicalPath());
-    result=new JSONObject(turn.callAttr("worker_turn_json",host).toString());
+    if(central){
+     result=new JSONObject(Python.getInstance().getModule("pv36_resident_dispatch")
+      .callAttr("dispatch_json",root.getCanonicalPath(),host).toString());
+     if("MEASURED".equals(result.optString("status"))&&
+        (!"pv36_resident_dispatch".equals(result.getString("scope"))||
+         !result.getBoolean("education_dispatched")||
+         !"bootstrap_fixed_curriculum".equals(result.getJSONObject("central_mission").getString("objective"))))
+      throw new AssertionError("Central dispatch envelope");
+    }else{
+     com.chaquo.python.PyObject turn=Python.getInstance().getModule("pv33_resident_education_turn")
+      .callAttr("ResidentEducationTurn",root.getCanonicalPath());
+     result=new JSONObject(turn.callAttr("worker_turn_json",host).toString());
+    }
     if(result.getBoolean("production")||result.getBoolean("learning_admitted")||
        result.getBoolean("full_worker_loop")||result.getBoolean("native_execution_attested"))
      throw new AssertionError("resident host scope");
@@ -148,6 +160,37 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
    Thread.sleep(5000);
   }
   throw new AssertionError("resident fixture deadline");
+ }
+ // Test-only evidence directory populated from the synthetic Android CI cohort.
+ private static JSONObject measureSpecialistDispatch(Context context)throws Exception{
+  File root=new File(context.getCacheDir().getCanonicalFile(),"pv36-specialist");
+  if(!root.isDirectory()||!root.equals(root.getCanonicalFile()))throw new AssertionError("fixture path");
+  if(!Monitor.tryResidentProfileTurn())throw new AssertionError("profile busy");
+  try(ResidentEducationHost host=new ResidentEducationHost(context,
+    new ResidentEducationAuthority(()->Monitor.profileLock.isHeldByCurrentThread()&&
+     !Monitor.profileLock.hasQueuedThreads()&&!ResidentOverlay.appVisible,
+     android.os.SystemClock::elapsedRealtime))){
+   if(!host.allowed()||host.modelPresent())throw new AssertionError("no-model fixture required");
+   com.chaquo.python.PyObject module=Python.getInstance().getModule("pv36_resident_dispatch");
+   JSONObject result=new JSONObject(module.callAttr("dispatch_json",root.getCanonicalPath(),host).toString());
+   if(!"OBSERVED".equals(result.optString("status"))||result.getBoolean("education_dispatched")||
+      result.getInt("model_calls")!=0||host.getCalls()!=0||result.getBoolean("production")||
+      result.getBoolean("learning_admitted")||result.getBoolean("promotion_allowed"))
+    throw new AssertionError("specialist dispatch: "+result);
+   JSONObject specialist=result.getJSONObject("specialist"),feedback=result.getJSONObject("feedback");
+   if(!specialist.getBoolean("specialist_dispatched")||specialist.getInt("symbolic_correct")!=12||
+      specialist.getInt("total")!=12||feedback.getString("crystal_sha256").length()!=64||
+      feedback.getBoolean("execution_authorized"))
+    throw new AssertionError("specialist feedback: "+result);
+   JSONObject repeat=new JSONObject(module.callAttr("dispatch_json",root.getCanonicalPath(),host,feedback.toString()).toString());
+   if(!repeat.getBoolean("diagnostic_reused")||repeat.getInt("model_calls")!=0||
+      !feedback.getString("crystal_sha256").equals(repeat.getJSONObject("feedback").getString("crystal_sha256")))
+    throw new AssertionError("specialist feedback replay");
+   int[] released=co.wataboo.triade.standalone.ResidentModelScope.snapshot();
+   if(released[0]!=0||released[1]!=0||host.getCalls()!=0)throw new AssertionError("specialist model use");
+   return result.put("fixture_authority",true).put("physical_device_verified",false)
+    .put("diagnostic_reused",true).put("pid",android.os.Process.myPid());
+  }finally{Monitor.profileLock.unlock();}
  }
  private static void verifyMetabolicPaths(Context context) throws Exception {
   java.nio.file.Path tmp=java.nio.file.Files.createTempDirectory(context.getCacheDir().toPath(),"pv33-path-");
@@ -301,13 +344,23 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   try{
    Context context=getTargetContext().getApplicationContext();
    if(!Python.isStarted())Python.start(new AndroidPlatform(context));
+   if(specialistDispatchProbe){
+    JSONObject result=measureSpecialistDispatch(context);
+    File evidence=new File(context.getCacheDir(),"pv36-specialist.json");
+    java.nio.file.Files.write(evidence.toPath(),result.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    out.putString("stream","PV36_ANDROID_SPECIALISTS_PASS cases=12 calls=0 fixture_authority=true production=false\n");
+    finish(Activity.RESULT_OK,out);
+    return;
+   }
    if(residentHostProbe||residentResumeProbe){
-    JSONObject result=measureResidentHost(context,residentResumeProbe);
+    JSONObject result=measureResidentHost(context,residentResumeProbe,centralDispatchProbe);
     File evidence=new File(context.getCacheDir(),residentResumeProbe?"pv34-host-resume.json":"pv34-host-measure.json");
     java.nio.file.Files.write(evidence.toPath(),result.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     out.putString("stream",residentResumeProbe?
      "PV34_HOST_RESUME_PASS progress=1 calls=0 fixture_authority=true production=false\n":
      "PV34_HOST_NATIVE_PASS calls=1 scope_released=true fixture_authority=true production=false\n");
+    if(centralDispatchProbe&&!residentResumeProbe)
+     out.putString("stream",out.getString("stream")+"PV36_ANDROID_CENTRAL_PASS calls=1 fixture_authority=true production=false\n");
     finish(Activity.RESULT_OK,out);
     return;
    }
