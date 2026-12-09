@@ -57,7 +57,7 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
     result.getBoolean("production")||result.getBoolean("full_worker_loop"))
    throw new AssertionError("PV28 Runner bridge contract");
  }
- private static void verifyEducationFence() throws Exception {
+ private static void verifyEducationFence(Context context) throws Exception {
   java.util.concurrent.atomic.AtomicLong clock=new java.util.concurrent.atomic.AtomicLong(1000);
   java.util.concurrent.atomic.AtomicBoolean session=new java.util.concurrent.atomic.AtomicBoolean(true);
   try(ResidentEducationAuthority fence=new ResidentEducationAuthority(session::get,clock::get)){
@@ -85,6 +85,18 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   }
   if(Monitor.class.getDeclaredMethod("educationAuthority",Monitor.class,String.class,long.class)
    .invoke(null,null,"",0L)!=null)throw new AssertionError("missing session admitted");
+  if(Boolean.TRUE.equals(Monitor.class.getDeclaredMethod("educationEnabled",Context.class)
+   .invoke(null,context)))throw new AssertionError("education unexpectedly enabled");
+  try(ResidentEducationHost host=new ResidentEducationHost(context,
+    new ResidentEducationAuthority(()->false,android.os.SystemClock::elapsedRealtime))){
+   if(host.allowed()||host.modelPresent()||host.getCalls()!=0)
+    throw new AssertionError("denied resident education host");
+   try{
+    host.generate("synthetic","synthetic",8);
+    throw new AssertionError("denied host generated");
+   }catch(SecurityException expected){}
+   if(host.getCalls()!=0)throw new AssertionError("denied transport reached model");
+  }
  }
  private static void verifyMetabolicPaths(Context context) throws Exception {
   java.nio.file.Path tmp=java.nio.file.Files.createTempDirectory(context.getCacheDir().toPath(),"pv33-path-");
@@ -315,7 +327,8 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
     }
    }
    if(educationFenceProbe){
-    verifyEducationFence();
+    verifyEducationFence(context);
+    out.putString("stream",out.getString("stream")+"PV34_RESIDENT_HOST_DENIAL_PASS default_off=true calls=0 production=false\n");
     out.putString("stream",out.getString("stream")+"PV34_EDUCATION_FENCE_PASS thread=true revoked=true deadline=true calls=0 production=false\n");
    }
    if(educationProbe){

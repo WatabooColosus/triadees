@@ -164,7 +164,7 @@ jobs:
           printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
           TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
           python3 ../android-os-full/pv29_chat_metabolism_patch.py
-          cp ../android-os-full/ci/ResidentEducationAuthority.java app/src/main/java/co/wataboo/triade/
+          cp ../android-os-full/ci/{ResidentEducationAuthority,ResidentEducationHost}.java app/src/main/java/co/wataboo/triade/
           if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness ]]; then
             cp ../android-os-cognition/pv34_education_readiness.py app/src/main/python/
             python3 ../android-os-full/pv34_monitor_readiness_patch.py
@@ -346,6 +346,7 @@ jobs:
             grep -F 'PV33_METABOLIC_PATH_PASS alias=true symlinks_denied=true production=false' instrumentation.txt
             if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness ]]; then
               grep -F 'PV34_EDUCATION_FENCE_PASS thread=true revoked=true deadline=true calls=0 production=false' instrumentation.txt
+              grep -F 'PV34_RESIDENT_HOST_DENIAL_PASS default_off=true calls=0 production=false' instrumentation.txt
             fi
             grep -F 'PV29_CALIBRATION {' instrumentation.txt | sed 's/^.*PV29_CALIBRATION //' > pv29-calibration.json
             python3 -m json.tool pv29-calibration.json >/dev/null
