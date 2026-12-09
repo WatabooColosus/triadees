@@ -52,6 +52,6 @@ def review_json(path, reading, host):
             str(path),
             json.loads(str(reading)),
             permitted=host.allowed() is True,
-            foreground_pending=host.foregroundPending() is True,
+            foreground_pending=host.foregroundPending() is not False,
         )
     )
