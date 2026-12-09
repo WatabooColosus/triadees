@@ -160,7 +160,15 @@ def open_owner(path, now_ms):
 
 def inspect_owner(path, now_ms, reading=None):
     with _registry.lock:
-        if _registry.owner is None or _registry.path != Path(path).absolute():
+        path = Path(path).absolute()
+        if _registry.owner is None:
+            if reading is None or RestLedger.inspect(path) is None:
+                return None
+            # An authorized supervisor may recover existing intent, never
+            # create a new ledger or reserve a model on behalf of a worker.
+            _registry.owner = MetabolicOwner(path, now_ms)
+            _registry.path = path
+        if _registry.path != path:
             return None
         if reading is not None:
             _registry.owner.observe(now_ms, reading, permitted=True)
