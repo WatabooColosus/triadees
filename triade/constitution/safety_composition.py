@@ -17,7 +17,7 @@ def apply_constitution_veto(safety: SafetyPacket, articles: Iterable[int]) -> st
         return "allow"
     if (
         safety.status == "blocked"
-        or violations.intersection({1, 3, 6})
+        or violations - {2}
         or (2 in violations and safety.status == "sandbox_only")
     ):
         safety.status = "blocked"
