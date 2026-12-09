@@ -60,7 +60,6 @@ class ManualMetabolismTests(unittest.TestCase):
                 owner.close()
             print("PV29_MANUAL_METABOLISM_PASS semantic=true revoked=true fixture=true")
 
-
     def test_resident_embedding_accounts_for_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / "runner-rest.json"
