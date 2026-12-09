@@ -249,6 +249,11 @@ jobs:
           grep -Fx 'PV27_EDUCATION_COHORT_PASS cases=8 phases=24 learned=false' "$GITHUB_WORKSPACE/worker-neuron-plan.log"
           grep -Fx 'PV27_EDUCATION_CANDIDATE_PASS packets=24 feedback=true learned=false' "$GITHUB_WORKSPACE/worker-neuron-plan.log"
           if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/worker-neuron-plan.log"; then exit 1; fi
+      - name: Audit actual package boundaries before Android convergence
+        run: |
+          set -o pipefail
+          python android-os-cognition/pv27_release_boundary.py . /tmp/pv27-mobile /tmp/pv27-runner-probe | tee pv27-release-boundary.log
+          grep -Fx 'PV27_RELEASE_BOUNDARY_PASS production=false native=false' pv27-release-boundary.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -281,4 +286,5 @@ jobs:
             worker-recovery.log
             worker-supervisor.log
             worker-neuron-plan.log
+            pv27-release-boundary.log
             runner-probe-inventory.json
