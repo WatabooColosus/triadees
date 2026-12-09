@@ -54,8 +54,9 @@ edit(
   if(scope==null)throw new IllegalStateException("model scope absent");
   scope.close();scope=null;
  }
- public String readResources()throws Exception{
-  long start=elapsedMillis();
+ public String readResources()throws Exception{return sampleResources(context);}
+ static String sampleResources(android.content.Context context)throws Exception{
+  long start=android.os.SystemClock.elapsedRealtime();
   android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();
   context.getSystemService(android.app.ActivityManager.class).getMemoryInfo(mem);
   android.os.PowerManager power=context.getSystemService(android.os.PowerManager.class);
@@ -70,7 +71,7 @@ edit(
    .put("batteryPercent",100.0*level/scale).put("charging",plugged!=0)
    .put("cpuCount",Runtime.getRuntime().availableProcessors())
    .put("lowMemory",mem.lowMemory).put("powerSave",power.isPowerSaveMode())
-   .put("ageMillis",elapsedMillis()-start).toString();
+   .put("ageMillis",android.os.SystemClock.elapsedRealtime()-start).toString();
  }""",
 )
 edit(
@@ -161,4 +162,33 @@ edit(
       result=com.chaquo.python.Python.getInstance().getModule("pv29_manual_metabolism")
        .callAttr("dispatch",root,localToken,op,raw,transport,route).toString();
      else result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport,route).toString();""",
+)
+
+
+edit(
+    JAVA + "Monitor.java",
+    "  BodegaPermit(Monitor service,String token){this.service=service;this.token=token;}",
+    """  private final long epoch;
+  BodegaPermit(Monitor service,String token){this.service=service;this.token=token;this.epoch=sessionEpoch;}
+  public boolean metabolicPermit(){return allowed()&&epoch==sessionEpoch&&instance==service
+   &&profileLock.isHeldByCurrentThread()&&!profileLock.hasQueuedThreads();}
+  public long elapsedMillis(){return SystemClock.elapsedRealtime();}
+  public String readResources()throws Exception{return ResidentChatRoute.sampleResources(service);}
+  public String restLedgerPath()throws Exception{
+   if(!metabolicPermit())throw new SecurityException("metabolic authority");
+   java.io.File root=new java.io.File(service.getFilesDir(),"resident-metabolism-v1");
+   if(!root.isDirectory()&&!root.mkdir())throw new java.io.IOException("metabolic directory");
+   if(!root.equals(root.getCanonicalFile()))throw new java.io.IOException("metabolic path");
+   return new java.io.File(root,"runner-rest.json").getAbsolutePath();
+  }""",
+)
+edit(
+    JAVA + "Monitor.java",
+    "public boolean allowed(){return !token.isEmpty()&&token.equals(bodegaToken)&&authorizedInProcess&&running&&requested(service)&&!ResidentOverlay.appVisible&&!Thread.currentThread().isInterrupted();}",
+    "public boolean allowed(){return epoch==sessionEpoch&&instance==service&&!token.isEmpty()&&token.equals(bodegaToken)&&authorizedInProcess&&running&&requested(service)&&!ResidentOverlay.appVisible&&!Thread.currentThread().isInterrupted();}",
+)
+edit(
+    JAVA + "Monitor.java",
+    'getModule("semantic_memory").callAttr("resident_step_json",root,token,transport,permit)',
+    'getModule("pv29_manual_metabolism").callAttr("resident_step",root,token,transport,permit)',
 )
