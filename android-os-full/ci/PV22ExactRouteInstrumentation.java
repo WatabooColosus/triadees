@@ -199,6 +199,8 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
     out.putString("stream",out.getString("stream")+"PV28_RUNNER_ANDROID_PASS fixture=true native=false production=false\n");
    }
    if(authorityProbe){
+    co.wataboo.triade.standalone.ResidentModelScope.verifyEmptyLifecycle();
+    out.putString("stream",out.getString("stream")+"PV28_RESIDENT_SCOPE_PASS exclusive=true release=true weights=false production=false\n");
     JSONObject measured=PV28NativeRunnerHost.run(context,!nativeProbe);
     if(!nativeProbe){
      if(!"DEFERRED".equals(measured.getString("status"))||measured.getInt("transport_calls")!=0)
