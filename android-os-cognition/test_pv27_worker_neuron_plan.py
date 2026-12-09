@@ -5,10 +5,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from pv30_bodega_lab import find_need, read_memory, store_experience
 from pv30_creator_lab import create_candidate
 from pv30_creator_lab import read_candidate as read_creator_candidate
-from pv30_bodega_lab import find_need, read_memory, store_experience
 from pv30_crystal_lab import fuse_experiences
+from pv30_cycle_lab import advance_cycle
 from pv30_educator_lab import advance_education
 from pv30_mission_lab import direct_next
 from pv30_qualia_lab import interpret_education
@@ -473,3 +474,132 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             print(
                 "PV27_EDUCATION_CANDIDATE_PASS packets=24 feedback=true learned=false"
             )
+
+    def test_integrated_cycle_from_fresh_database(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "lab.sqlite3"
+            baseline = connection_metrics()["open_connections"]
+
+            def transport(system, prompt, limit):
+                return json.dumps(
+                    {
+                        "status": "PASS",
+                        "model_sha256": MODEL_SHA,
+                        "cpu_threads": 2,
+                        "gpu_layers": 0,
+                        "context": 1024,
+                        "response": '{"tone":"friendly"}' if limit == 32 else "Hola",
+                        "generated_tokens": 8,
+                        "prompt_tokens": 100,
+                    }
+                )
+
+            runner = TriadeRunner(
+                runs_dir=root / "runs",
+                db_path=db,
+                config_path=root / "missing.yml",
+                use_ollama=False,
+                local_only=True,
+                isolated_cycle=True,
+                isolated_inference=True,
+                injected_model_client=AndroidNativeProvider(transport),
+                shared_model=MODEL,
+            )
+            try:
+                result = runner.run(
+                    "Hola",
+                    source="synthetic_lab",
+                    semantic_recall_enabled=False,
+                    propose_neurons=False,
+                )
+                self.assertEqual(result["status"], "blocked")
+            finally:
+                runner.close()
+            host = Host()
+            reading = {
+                "ramMiB": 4096,
+                "diskGiB": 10,
+                "thermal": 0,
+                "batteryPercent": 80,
+                "charging": False,
+                "cpuCount": 8,
+                "lowMemory": False,
+                "powerSave": False,
+                "ageMillis": 0,
+            }
+            lab = WorkerNeuronPlanLab(
+                db_path=db,
+                runs_dir=root / "runs",
+                host=host,
+                read_resources=lambda: reading.copy(),
+                worker_id="proposal-lab",
+            )
+            run_id = result["run_id"]
+            calls = []
+
+            def education_transport(system, prompt, limit):
+                calls.append(limit)
+                return json.dumps(
+                    {
+                        "status": "PASS",
+                        "model_sha256": MODEL_SHA,
+                        "cpu_threads": 2,
+                        "gpu_layers": 0,
+                        "context": 1024,
+                        "response": "NO",
+                        "generated_tokens": 2,
+                        "prompt_tokens": 100,
+                    }
+                )
+
+            educator = WorkerEducationLab(
+                lab, AndroidNativeProvider(education_transport)
+            )
+            host.foreground = True
+            self.assertEqual(advance_cycle(educator, run_id)["status"], "deferred")
+            host.foreground = False
+            self.assertEqual(
+                advance_cycle(educator, run_id)["status"], "candidate_created"
+            )
+            self.assertEqual(
+                advance_cycle(educator, run_id)["status"], "formation_created"
+            )
+            for index in range(24):
+                if index == 9:
+                    lab = WorkerNeuronPlanLab(
+                        db_path=db,
+                        runs_dir=root / "runs",
+                        host=host,
+                        read_resources=lambda: reading.copy(),
+                        worker_id="cycle-recovery",
+                    )
+                    educator = WorkerEducationLab(
+                        lab, AndroidNativeProvider(education_transport)
+                    )
+                item = advance_cycle(educator, run_id)
+                self.assertEqual(item["status"], "observed")
+                self.assertEqual(len(calls), index + 1)
+            self.assertEqual(
+                advance_cycle(educator, run_id)["status"], "candidate_stored"
+            )
+            final = advance_cycle(educator, run_id)
+            self.assertEqual(final["status"], "cycle_candidate_complete")
+            self.assertEqual(final["packet_count"], 24)
+            self.assertIn("refine_curriculum", final["next_mission_candidates"])
+            self.assertFalse(final["learning_admitted"])
+            self.assertEqual(advance_cycle(educator, run_id), final)
+            self.assertEqual(len(calls), 24)
+            self.assertEqual(
+                advance_cycle(educator, "../other")["status"], "blocked"
+            )
+            with sqlite3.connect(db) as conn:
+                self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
+                self.assertEqual(
+                    conn.execute("SELECT COUNT(*) FROM neurons").fetchone()[0], 0
+                )
+                conn.execute("DELETE FROM pv30_bodega_needs")
+            with self.assertRaises(ValueError):
+                advance_cycle(educator, run_id)
+            self.assertEqual(connection_metrics()["open_connections"], baseline)
+            print("PV30_CYCLE_PASS phases=24 resume=true feedback=true learned=false")
