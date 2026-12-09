@@ -1,7 +1,7 @@
 name: PV22 Central exact route Android laboratory
 on:
   push:
-    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene, experiment/pv28-native-convergence, experiment/pv28-native-authority, experiment/pv28-model-residency, experiment/pv28-worker-convergence, experiment/pv28-resident-service, experiment/pv28-integral-stabilization, experiment/pv29-device-calibration, experiment/pv29-adaptive-rest, experiment/pv29-persistent-metabolism, experiment/pv29-metabolic-coordination, experiment/pv29-resident-metabolic-ui, experiment/pv29-resident-metabolic-owner, experiment/pv29-authenticated-metabolism]
+    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene, experiment/pv28-native-convergence, experiment/pv28-native-authority, experiment/pv28-model-residency, experiment/pv28-worker-convergence, experiment/pv28-resident-service, experiment/pv28-integral-stabilization, experiment/pv29-device-calibration, experiment/pv29-adaptive-rest, experiment/pv29-persistent-metabolism, experiment/pv29-metabolic-coordination, experiment/pv29-resident-metabolic-ui, experiment/pv29-resident-metabolic-owner, experiment/pv29-authenticated-metabolism, experiment/pv29-metabolic-closure]
     # Every candidate commit needs its own exact-source Android evidence.
   workflow_dispatch:
 permissions:
@@ -139,7 +139,7 @@ jobs:
           cd android-native
           export TRIADE_VERSION_CODE=20
           export TRIADE_MODEL_BUNDLE=0
-          if [[ "$GITHUB_REF_NAME" == experiment/pv29-authenticated-metabolism ]]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv29-metabolic-closure ]]; then
             export TRIADE_RUNNER_PROBE=1
           fi
           bash ../android-os-cognition/bootstrap.sh
@@ -153,7 +153,7 @@ jobs:
           p.write_text(s.replace(old,"LIMIT=1024L*1024*1024;",1))
           PY
           bash ../android-os-profiles/bootstrap.sh
-          if [ "$GITHUB_REF_NAME" = experiment/pv29-authenticated-metabolism ]; then
+          if [ "$GITHUB_REF_NAME" = experiment/pv29-metabolic-closure ]; then
             python3 ../android-os-full/pv28_residency_patch.py
             cp ../android-os-full/ci/ResidentModelScope.java app/src/main/java/co/wataboo/triade/standalone/
           else
@@ -193,7 +193,7 @@ jobs:
           else
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p 'test_pv26_*.py' -v)
           fi
-          if [[ "$GITHUB_REF_NAME" == experiment/pv29-authenticated-metabolism ]]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv29-metabolic-closure ]]; then
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_runner_constructor.py -v)
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_runner_metabolic.py -v)
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv29_adaptive_rest.py -v) | tee "$GITHUB_WORKSPACE/pv29-adaptive-rest.log"
@@ -202,6 +202,7 @@ jobs:
             grep -Fx "PV29_REST_LEDGER_PASS restart=true exclusive=true native=false" "$GITHUB_WORKSPACE/pv29-rest-ledger.log"
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv29_metabolic_owner.py -v) | tee "$GITHUB_WORKSPACE/pv29-owner.log"
             grep -Fx "PV29_OWNER_PASS monotonic=true persistent=true production=false" "$GITHUB_WORKSPACE/pv29-owner.log"
+            grep -Fx "PV29_SEMANTIC_GATE_PASS recovery=true fixture=true" "$GITHUB_WORKSPACE/pv29-owner.log"
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv29_chat_metabolism.py -v) | tee "$GITHUB_WORKSPACE/pv29-chat-metabolism.log"
             grep -Fx "PV29_CHAT_METABOLISM_PASS lazy=true revoked=true fixture=true" "$GITHUB_WORKSPACE/pv29-chat-metabolism.log"
             test -s app/src/main/python/pv28_runner_device_probe.py
@@ -311,14 +312,14 @@ jobs:
           adb shell pm list instrumentation | tee instrumentation-registry.txt
           grep -E 'instrumentation:co[.]wataboo[.]triade[.]test/(co[.]wataboo[.]triade[.]PV22ExactRouteInstrumentation|[.]PV22ExactRouteInstrumentation) [(]target=co[.]wataboo[.]triade[)]' instrumentation-registry.txt
           EXTRA=()
-          if [[ "$GITHUB_REF_NAME" == experiment/pv29-authenticated-metabolism ]]; then EXTRA=(-e pv28 1 -e pv28Authority 1); fi
+          if [[ "$GITHUB_REF_NAME" == experiment/pv29-metabolic-closure ]]; then EXTRA=(-e pv28 1 -e pv28Authority 1); fi
           timeout 180 adb shell am instrument -w -r "${EXTRA[@]}" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee instrumentation.txt
           grep -F 'PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false' instrumentation.txt
           grep -F 'PV23_PROFILE_AUTHORITY_PASS contention=true recovery=true production=false' instrumentation.txt
           grep -F 'PV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false' instrumentation.txt
           grep -F 'PV26_ANDROID_BRIDGE_PASS fixture=true production=false' instrumentation.txt
           grep -F 'PV26_EPOCH_CACHE_PASS detached=true production=false' instrumentation.txt
-          if [[ "$GITHUB_REF_NAME" == experiment/pv29-authenticated-metabolism ]]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv29-metabolic-closure ]]; then
             grep -F 'PV28_RUNNER_ANDROID_PASS fixture=true native=false production=false' instrumentation.txt
             grep -F 'PV28_NATIVE_AUTHORITY_PASS missing_model=true calls=0 production=false' instrumentation.txt
             grep -F 'PV28_RESIDENT_SCOPE_PASS exclusive=true release=true weights=false production=false' instrumentation.txt
