@@ -10,12 +10,13 @@ import java.io.File;
 import org.json.JSONObject;
 
 public final class PV22ExactRouteInstrumentation extends Instrumentation {
- private boolean runnerProbe,authorityProbe,nativeProbe;
+ private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe;
  @Override public void onCreate(Bundle args){
   super.onCreate(args);
   runnerProbe=args!=null&&"1".equals(args.getString("pv28"));
   authorityProbe=args!=null&&"1".equals(args.getString("pv28Authority"));
   nativeProbe=args!=null&&"1".equals(args.getString("pv28Native"));
+  educationProbe=args!=null&&"1".equals(args.getString("pv31"));
   start();
  }
  public static final class PV28Fixture {
@@ -223,6 +224,10 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
      out.putString("stream",out.getString("stream")+"PV28_NATIVE_MEASUREMENT "+measured.toString()+"\n");
      if(!"MEASURED".equals(measured.getString("status")))throw new AssertionError("native measurement incomplete");
     }
+   }
+   if(educationProbe){
+    PV28NativeRunnerHost.verifyEducationAuthority(context);
+    out.putString("stream",out.getString("stream")+"PV31_ANDROID_EDUCATION_AUTHORITY_PASS missing_model=true calls=0 production=false\n");
    }
    finish(Activity.RESULT_OK,out);
   }catch(Throwable error){

@@ -1,0 +1,119 @@
+"""Host fixtures verify the authority contract, not physical inference."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from pv29_metabolic_owner import MetabolicOwner
+from pv31_native_education import probe
+from triade.models.android_native_provider import MODEL_SHA
+
+
+class Host:
+    def __init__(self, path):
+        self.path = path
+        self.permit = False
+        self.foreground = False
+        self.present = False
+        self.revoke = False
+        self.calls = 0
+
+    def allowed(self):
+        return self.permit
+
+    def foregroundPending(self):
+        return self.foreground
+
+    def modelPresent(self):
+        return self.present
+
+    def getCalls(self):
+        return self.calls
+
+    def elapsedMillis(self):
+        return 1000
+
+    def restLedgerPath(self):
+        return str(self.path)
+
+    def readResources(self):
+        return json.dumps(
+            {
+                "ramMiB": 4096,
+                "diskGiB": 10,
+                "thermal": 0,
+                "batteryPercent": 80,
+                "charging": False,
+                "cpuCount": 8,
+                "lowMemory": False,
+                "powerSave": False,
+                "ageMillis": 0,
+            }
+        )
+
+    def generate(self, system, prompt, limit):
+        self.calls += 1
+        if limit != 8:
+            raise AssertionError("education budget changed")
+        if self.revoke:
+            self.permit = False
+        return json.dumps(
+            {
+                "status": "PASS",
+                "model_sha256": MODEL_SHA,
+                "cpu_threads": 2,
+                "gpu_layers": 0,
+                "context": 1024,
+                "response": "NO",
+                "generated_tokens": 1,
+                "prompt_tokens": 100,
+            }
+        )
+
+
+class NativeEducationAuthorityTest(unittest.TestCase):
+    def test_denial_and_shared_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rest.json"
+            host = Host(path)
+            self.assertEqual(json.loads(probe(host))["reason"], "authority")
+            host.permit = True
+            self.assertEqual(json.loads(probe(host))["reason"], "model_missing")
+            host.present = True
+            host.foreground = True
+            self.assertEqual(json.loads(probe(host))["reason"], "authority")
+            self.assertEqual(host.calls, 0)
+            self.assertFalse(path.exists())
+            host.foreground = False
+            owner = MetabolicOwner(path, 1000)
+            try:
+                with patch("pv31_native_education.open_owner", return_value=owner):
+                    result = json.loads(probe(host))
+                    self.assertEqual(result["status"], "MEASURED")
+                    self.assertEqual(result["transport_calls"], 1)
+                    self.assertFalse(result["native_execution_attested"])
+                    self.assertEqual(result["recovery"]["status"], "REST")
+                    again = json.loads(probe(host))
+                    self.assertEqual(again["reason"], "shared_metabolic_recovery")
+                    self.assertEqual(host.calls, 1)
+            finally:
+                owner.close()
+
+    def test_revocation_discards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rest.json"
+            host = Host(path)
+            host.permit = host.present = host.revoke = True
+            owner = MetabolicOwner(path, 1000)
+            try:
+                with patch("pv31_native_education.open_owner", return_value=owner):
+                    result = json.loads(probe(host))
+                    self.assertEqual(result["status"], "NOT_VERIFIED")
+                    self.assertIsNone(result["report"])
+                    self.assertEqual(host.calls, 1)
+                    self.assertEqual(result["recovery"]["status"], "REST")
+            finally:
+                owner.close()
+        print("PV31_NATIVE_EDUCATION_PASS revoked=true rest=true fixture=true")

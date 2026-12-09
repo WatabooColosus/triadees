@@ -21,6 +21,7 @@ public final class PV28NativeRunnerHost {
  private final Thread owner;
  private final ProviderTransport transport;
  private boolean permit=true;
+ private boolean education=false;
  private int completed;
  private final org.json.JSONArray measuredCalls=new org.json.JSONArray();
  private PV28NativeRunnerHost(Context c){
@@ -72,13 +73,13 @@ public final class PV28NativeRunnerHost {
  }
  public String generate(String system,String prompt,int limit)throws Exception{
   if(!allowed()||foregroundPending()||!modelPresent()||!resourcesAllowed()
-    ||completed>=2||limit!=(completed==0?32:64))
+    ||completed>=(education?1:2)||limit!=(education?8:(completed==0?32:64)))
    throw new IllegalStateException("native Runner admission denied");
   JSONObject before=PV29Telemetry.sample(context);
   String raw=transport.generate(system,prompt,limit);
   JSONObject after=PV29Telemetry.sample(context);
   JSONObject nativeResult=new JSONObject(raw);
-  JSONObject measured=new JSONObject().put("role",completed==0?"hypothalamus":"central")
+  JSONObject measured=new JSONObject().put("role",education?"educator":(completed==0?"hypothalamus":"central"))
    .put("before",before).put("after",after).put("interval",PV29Telemetry.interval(before,after));
   for(String field:new String[]{"status","model_sha256","generated_tokens","prompt_tokens",
     "elapsed_ms","asset_prepare_ms","model_load_ms","context_setup_ms","first_token_ms","generation_ms",
@@ -90,6 +91,27 @@ public final class PV28NativeRunnerHost {
    throw new IllegalStateException("native Runner admission changed");
   completed++;
   return raw;
+ }
+ static void verifyEducationAuthority(Context context)throws Exception{
+  if(!Monitor.tryResidentProfileTurn())throw new IllegalStateException("profile busy");
+  PV28NativeRunnerHost host=new PV28NativeRunnerHost(context);
+  host.education=true;
+  try{
+   com.chaquo.python.PyObject module=Python.getInstance().getModule("pv31_native_education");
+   host.permit=false;
+   JSONObject denied=new JSONObject(module.callAttr("probe",host).toString());
+   if(!"authority".equals(denied.optString("reason"))||host.getCalls()!=0)
+    throw new AssertionError("education revoked authority reached transport");
+   host.permit=true;
+   if(host.modelPresent())throw new AssertionError("model-free education test contaminated");
+   JSONObject missing=new JSONObject(module.callAttr("probe",host).toString());
+   if(!"model_missing".equals(missing.optString("reason"))||host.getCalls()!=0||
+      missing.getBoolean("production")||missing.getBoolean("native_execution_attested"))
+    throw new AssertionError("education missing model admission");
+  }finally{
+   host.permit=false;
+   Monitor.profileLock.unlock();
+  }
  }
  static JSONObject run(Context context,boolean expectMissing)throws Exception{
   if(!Monitor.tryResidentProfileTurn())throw new IllegalStateException("profile busy");
