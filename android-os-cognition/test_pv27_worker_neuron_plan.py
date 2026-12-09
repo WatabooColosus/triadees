@@ -8,6 +8,7 @@ from pathlib import Path
 from pv30_creator_lab import create_candidate
 from pv30_creator_lab import read_candidate as read_creator_candidate
 from pv30_mission_lab import direct_next
+from pv30_trainer_lab import prepare_formation, read_formation
 from triade.models.android_native_provider import (
     MODEL,
     MODEL_SHA,
@@ -141,6 +142,31 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             replayed = create_candidate(reopened_lab, [run_id])
             self.assertEqual(replayed["status"], "candidate_reused")
             self.assertEqual(replayed["candidate"], created["candidate"])
+            host.foreground = True
+            self.assertEqual(prepare_formation(lab)["status"], "deferred")
+            host.foreground = False
+            formed = prepare_formation(lab)
+            self.assertEqual(formed["status"], "formation_created")
+            contract = formed["formation"]
+            self.assertEqual(contract["status"], "awaiting_education")
+            self.assertEqual(
+                contract["candidate_id"], created["candidate"]["candidate_id"]
+            )
+            self.assertEqual(len(contract["held_out_case_ids"]), 8)
+            self.assertFalse(contract["competence_certified"])
+            self.assertFalse(contract["learning_admitted"])
+            self.assertFalse(contract["execution_authorized"])
+            self.assertEqual(read_formation(reopened_lab), contract)
+            self.assertEqual(
+                prepare_formation(reopened_lab)["status"], "formation_reused"
+            )
+            with sqlite3.connect(db) as conn:
+                conn.execute("UPDATE pv30_formation_contracts SET record_json='{}'")
+            with self.assertRaises(ValueError):
+                read_formation(reopened_lab)
+            with self.assertRaises(ValueError):
+                prepare_formation(reopened_lab)
+            print("PV30_FORMATION_PASS persistent=true curriculum=true learned=false")
             with sqlite3.connect(db) as conn:
                 self.assertEqual(
                     conn.execute(
@@ -148,9 +174,7 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                     ).fetchone()[0],
                     1,
                 )
-                conn.execute(
-                    "UPDATE pv30_creator_candidates SET record_json='{}'"
-                )
+                conn.execute("UPDATE pv30_creator_candidates SET record_json='{}'")
             with self.assertRaises(ValueError):
                 read_creator_candidate(reopened_lab)
             with self.assertRaises(ValueError):
