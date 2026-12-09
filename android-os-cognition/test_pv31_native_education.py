@@ -29,6 +29,7 @@ from pv34_curriculum_recovery import ACKNOWLEDGMENT, resolve
 from pv34_education_readiness import observe as observe_readiness
 from pv35_resident_central import direct as direct_resident
 from pv35_resident_creator import review as review_creator
+from pv35_resident_crystal import consolidate, restore
 from pv35_resident_formation import compare
 from pv35_resident_qualia import observe as observe_qualia
 from triade.models.android_native_provider import MODEL_SHA
@@ -397,6 +398,24 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         diagnostic,
                     )
                     print("PV35_FORMATION_MATCHED_PASS cases=12 causal=false")
+                    linked = consolidate(root, root, host, stored["candidate_id"])
+                    self.assertEqual(linked["status"], "candidate_linked")
+                    repeated = consolidate(root, root, host, stored["candidate_id"])
+                    self.assertEqual(repeated["status"], "candidate_reused")
+                    restored = restore(root, root, host, stored["candidate_id"])
+                    self.assertEqual(
+                        restored["crystal_sha256"], linked["crystal_sha256"]
+                    )
+                    self.assertEqual(restored["symbolic_correct"], 12)
+                    self.assertFalse(restored["stable_memory_written"])
+                    self.assertEqual(host.calls, 36)
+                    with self.assertRaises(ValueError):
+                        restore(root, root, host, "f" * 64)
+                    host.foreground = True
+                    with self.assertRaises(ValueError):
+                        consolidate(root, root, host, stored["candidate_id"])
+                    host.foreground = False
+                    print("PV35_CRYSTAL_PASS linked=true reused=true stable=false")
                     self.assertEqual(stored["status"], "candidate_stored")
                     self.assertEqual(
                         store(root, evidence, transfer, "a" * 40)["status"],
