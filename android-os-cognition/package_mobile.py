@@ -149,21 +149,26 @@ def package(source, target, *, runner_probe=False):
         raise ValueError("separate package destination required")
     manifest = {}
     probe_files = (
-        (
-            "triade/core/runner.py",
-            "triade/core/runner_isolated_cycle.py",
-            "triade/core/runner_isolated_inference.py",
-            "triade/runtime/cancellation.py",
-            "triade/core/runner_isolated_recovery.py",
-            "triade/core/run_neuron_orchestrator.py",
-            "triade/core/run_result.py",
-            "triade/models/model_client_factory.py",
-            "triade/models/llamacpp_client.py",
-        )
-        if runner_probe
-        else ()
+        "triade/core/runner.py",
+        "triade/core/runner_isolated_cycle.py",
+        "triade/core/runner_isolated_inference.py",
+        "triade/runtime/cancellation.py",
+        "triade/core/runner_isolated_recovery.py",
+        "triade/core/run_neuron_orchestrator.py",
+        "triade/core/run_result.py",
+        "triade/models/model_client_factory.py",
+        "triade/models/llamacpp_client.py",
     )
-    for relative in (*FILES, *probe_files):
+    # The Android bootstrap may reuse a directory with unrelated assets.
+    # Never delete them; refuse a default build contaminated by probe files.
+    if not runner_probe and any(
+        (target / relative).exists() or (target / relative).is_symlink()
+        for relative in probe_files
+    ):
+        raise ValueError("experimental Runner files in default mobile destination")
+    if not runner_probe and (target / "triade/workers/worker_loop.py").exists():
+        raise ValueError("full WorkerLoop in default mobile destination")
+    for relative in (*FILES, *(probe_files if runner_probe else ())):
         src, dst = source / relative, target / relative
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
