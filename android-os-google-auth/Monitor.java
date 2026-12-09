@@ -376,9 +376,10 @@ public final class Monitor extends Service {
    String root=new java.io.File(getFilesDir(),"resident-metabolism-v1").getAbsolutePath();
    String raw;
    if("resident_worker".equals(module)){
-    try(co.wataboo.triade.standalone.ResidentModelScope scope=co.wataboo.triade.standalone.ResidentModelScope.open()){
+    Class<?> scopeClass=Class.forName("co.wataboo.triade.standalone.ResidentModelScope");
+    try(AutoCloseable scope=(AutoCloseable)scopeClass.getMethod("open").invoke(null)){
      raw=com.chaquo.python.Python.getInstance().getModule(module).callAttr("process_json",root,verifiedMission.toString(),reading.toString(),host).toString();
-     if(co.wataboo.triade.standalone.ResidentModelScope.snapshot()[1]!=0)
+     if(((int[])scopeClass.getMethod("snapshot").invoke(null))[1]!=0)
       throw new IllegalStateException("worker loaded model");
     }
    }else raw=com.chaquo.python.Python.getInstance().getModule(module).callAttr("process_json",root,verifiedMission.toString(),reading.toString(),host).toString();
@@ -388,6 +389,10 @@ public final class Monitor extends Service {
   }catch(Exception|LinkageError e){
    return new JSONObject().put("status","BLOCKED").put("reason",e.getClass().getSimpleName());
   }finally{profileLock.unlock();}
+ }
+ private static boolean residentWorkerAvailable(){
+  try{Class.forName("co.wataboo.triade.standalone.ResidentModelScope",false,Monitor.class.getClassLoader());return true;}
+  catch(ClassNotFoundException|LinkageError absent){return false;}
  }
  private JSONObject governorDecision(JSONObject reading)throws JSONException{
   try{
@@ -475,7 +480,7 @@ public final class Monitor extends Service {
    }
    if(!requested(this)||!running||Thread.currentThread().isInterrupted())return;
    if(!authorizedInProcess){metabolic=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");governor=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");}
-   if(authorizedInProcess&&!sampleToken.isEmpty()&&"PASS".equals(mission.optString("status"))&&
+   if(residentWorkerAvailable()&&authorizedInProcess&&!sampleToken.isEmpty()&&"PASS".equals(mission.optString("status"))&&
       "PASS".equals(qualia.optString("status"))&&elapsed-lastWorkerAttempt>=60000L&&
       (!"PASS".equals(workerObservation.optString("status"))||
        !mission.optString("task_id").equals(workerObservation.optString("task_id")))){
