@@ -429,7 +429,24 @@ jobs:
               grep -F 'INSTRUMENTATION_CODE: -1' pv34-host-resume.txt
               adb exec-out run-as co.wataboo.triade cat cache/pv34-host-resume.json > pv34-host-resume.json
             fi
+            if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+              for stage in first second; do
+                adb shell am force-stop co.wataboo.triade
+                timeout 1600 adb shell am instrument -w -r -e pv37Cycle "$stage" -e pv37Source "$GITHUB_SHA" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee "pv37-cycle-$stage.txt"
+                grep -F "PV37_ANDROID_CYCLE_PASS stage=$stage fixture_authority=true production=false" "pv37-cycle-$stage.txt"
+                grep -F 'INSTRUMENTATION_CODE: -1' "pv37-cycle-$stage.txt"
+                adb exec-out run-as co.wataboo.triade cat "cache/pv37-cycle-$stage.json" > "pv37-cycle-$stage.json"
+              done
+            fi
             adb shell 'run-as co.wataboo.triade rm files/models/qwen.gguf'
+            if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+              adb shell am force-stop co.wataboo.triade
+              timeout 180 adb shell am instrument -w -r -e pv37Cycle restore -e pv37Source "$GITHUB_SHA" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee pv37-cycle-restore.txt
+              grep -F 'PV37_ANDROID_CYCLE_PASS stage=restore fixture_authority=true production=false' pv37-cycle-restore.txt
+              grep -F 'INSTRUMENTATION_CODE: -1' pv37-cycle-restore.txt
+              adb exec-out run-as co.wataboo.triade cat cache/pv37-cycle-restore.json > pv37-cycle-restore.json
+              python3 -c 'import json; a,b,c=[json.load(open("pv37-cycle-"+s+".json")) for s in ("first","second","restore")]; assert (a["completed"],b["completed"],c["completed"]) == (18,36,36); assert (a["model_calls"],b["model_calls"],c["model_calls"]) == (18,18,0); assert len({a["pid"],b["pid"],c["pid"]}) == 3; assert b["crystal_sha256"] == c["crystal_sha256"] and b["candidate_id"] == c["candidate_id"]; print("PV37_ANDROID_FRESH_CYCLE_PASS calls=36 restore_calls=0 fixture_authority=true production=false")' | tee pv37-cycle-verification.txt
+            fi
             if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
               adb shell am force-stop co.wataboo.triade
               adb shell run-as co.wataboo.triade mkdir cache/pv36-specialist
@@ -493,5 +510,7 @@ jobs:
             pv36-specialist-second.txt
             pv36-specialist-second.json
             pv36-restart.txt
+            pv37-cycle-*.txt
+            pv37-cycle-*.json
             emulator.log
             crash.txt

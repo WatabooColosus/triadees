@@ -326,7 +326,9 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                             self.assertEqual(observed["status"], "OBSERVED", observed)
                             self.assertEqual(observed["model_calls"], 0)
                             self.assertTrue(observed["feedback"]["crystal_sha256"])
-                            print("PV37_PULSE_PASS transfer=true admission=true calls=0")
+                            print(
+                                "PV37_PULSE_PASS transfer=true admission=true calls=0"
+                            )
                             print("PV37_ADMISSION_PASS candidate=true execution=false")
                     finally:
                         transfer_owner.close()

@@ -11,6 +11,7 @@ import org.json.JSONObject;
 
 public final class PV22ExactRouteInstrumentation extends Instrumentation {
  private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe,curriculumProbe,transferProbe,educationFenceProbe,residentHostProbe,residentResumeProbe,centralDispatchProbe,specialistDispatchProbe;
+ private String residentCycleStage,cycleSource;
  @Override public void onCreate(Bundle args){
   super.onCreate(args);
   runnerProbe=args!=null&&"1".equals(args.getString("pv28"));
@@ -25,6 +26,8 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   residentResumeProbe=args!=null&&"1".equals(args.getString("pv34Resume"));
   centralDispatchProbe=args!=null&&"1".equals(args.getString("pv36Dispatch"));
   specialistDispatchProbe=args!=null&&"1".equals(args.getString("pv36Specialist"));
+  residentCycleStage=args==null?null:args.getString("pv37Cycle");
+  cycleSource=args==null?null:args.getString("pv37Source");
   start();
  }
  public static final class PV28Fixture {
@@ -192,6 +195,70 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
     .put("diagnostic_reused",true).put("pid",android.os.Process.myPid());
   }finally{Monitor.profileLock.unlock();}
  }
+ // Fresh synthetic cohort, real native inference, no imported evidence.
+ private static JSONObject measureResidentCycle(Context context,String stage,String source)throws Exception{
+  if(source==null||!source.matches("[0-9a-f]{40}")||
+     (!"first".equals(stage)&&!"second".equals(stage)&&!"restore".equals(stage)))
+   throw new AssertionError("cycle fixture contract");
+  File root=new File(context.getCacheDir().getCanonicalFile(),"pv37-fresh-cycle");
+  boolean first="first".equals(stage),restore="restore".equals(stage);
+  if(first){if(!root.mkdir())throw new AssertionError("fresh cycle required");}
+  else if(!root.isDirectory()||!root.equals(root.getCanonicalFile()))throw new AssertionError("cycle missing");
+  int completed=first?0:restore?36:18, calls=0;
+  boolean admitted=false;
+  long deadline=android.os.SystemClock.elapsedRealtime()+1500000L;
+  com.chaquo.python.PyObject module=Python.getInstance().getModule("pv36_resident_dispatch");
+  for(int attempt=0;attempt<300&&android.os.SystemClock.elapsedRealtime()<deadline;attempt++){
+   if(!Monitor.tryResidentProfileTurn())throw new AssertionError("cycle profile contention");
+   try(ResidentEducationHost host=new ResidentEducationHost(context,
+    new ResidentEducationAuthority(()->Monitor.profileLock.isHeldByCurrentThread()&&
+     !Monitor.profileLock.hasQueuedThreads()&&!ResidentOverlay.appVisible,
+     android.os.SystemClock::elapsedRealtime))){
+    if(!host.allowed()||host.modelPresent()==restore)throw new AssertionError("cycle model or authority");
+    JSONObject result=new JSONObject(module.callAttr("dispatch_json",root.getCanonicalPath(),host,"null",source).toString());
+    String status=result.getString("status");
+    int n=result.getInt("model_calls");
+    if(n!=host.getCalls()||n<0||n>1||result.getBoolean("production")||
+       result.getBoolean("learning_admitted")||result.getBoolean("promotion_allowed"))
+     throw new AssertionError("cycle envelope: "+result);
+    int[] released=co.wataboo.triade.standalone.ResidentModelScope.snapshot();
+    if(released[0]!=0||released[1]!=0)throw new AssertionError("cycle scope leaked");
+    calls+=n;
+    if("MEASURED".equals(status)){
+     if(restore||n!=1)throw new AssertionError("unexpected measurement");
+     completed++;
+     int observed=result.has("transfer")?24+result.getJSONObject("transfer").getInt("completed"):
+      result.getJSONObject("curriculum").getInt("completed");
+     if(observed!=completed||completed>36)throw new AssertionError("cycle progress mismatch");
+     android.util.Log.i("TriadeRuntime","PV37_CYCLE_STEP "+completed);
+     if(first&&completed==18)return new JSONObject().put("completed",completed).put("model_calls",calls)
+      .put("pid",android.os.Process.myPid()).put("fixture_authority",true).put("production",false);
+    }else if("candidate_stored".equals(status)||"candidate_reused".equals(status)){
+     if(first||restore||completed!=36||n!=0)throw new AssertionError("unexpected admission");
+     admitted=true;
+    }else if("OBSERVED".equals(status)){
+     if(first||(!restore&&!admitted)||completed!=36||n!=0)
+      throw new AssertionError("unexpected specialist");
+     JSONObject feedback=result.getJSONObject("feedback");
+     if(feedback.getBoolean("execution_authorized")||feedback.getString("crystal_sha256").length()!=64)
+      throw new AssertionError("cycle feedback");
+     JSONObject repeat=new JSONObject(module.callAttr("dispatch_json",root.getCanonicalPath(),host,feedback.toString(),source).toString());
+     if(!repeat.getBoolean("diagnostic_reused")||repeat.getInt("model_calls")!=0||host.getCalls()!=0)
+      throw new AssertionError("cycle repeat");
+     return new JSONObject().put("completed",completed).put("model_calls",calls)
+      .put("crystal_sha256",feedback.getString("crystal_sha256")).put("candidate_id",feedback.getString("candidate_id"))
+      .put("pid",android.os.Process.myPid()).put("fixture_authority",true).put("production",false);
+    }else if("DEFERRED".equals(status)){
+     JSONObject progress=result.optJSONObject("curriculum");
+     String reason=progress==null?result.optString("reason"):progress.optString("reason");
+     if(n!=0||!"shared_metabolic_recovery".equals(reason))
+      throw new AssertionError("cycle deferred outside recovery: "+result);
+    }else throw new AssertionError("cycle blocked: "+result);
+   }finally{Monitor.profileLock.unlock();}
+   Thread.sleep(5000);
+  }
+  throw new AssertionError("cycle deadline progress="+completed+" calls="+calls);
+ }
  private static void verifyMetabolicPaths(Context context) throws Exception {
   java.nio.file.Path tmp=java.nio.file.Files.createTempDirectory(context.getCacheDir().toPath(),"pv33-path-");
   java.nio.file.Path files=java.nio.file.Files.createDirectory(tmp.resolve("files"));
@@ -344,6 +411,14 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   try{
    Context context=getTargetContext().getApplicationContext();
    if(!Python.isStarted())Python.start(new AndroidPlatform(context));
+   if(residentCycleStage!=null){
+    JSONObject result=measureResidentCycle(context,residentCycleStage,cycleSource);
+    File evidence=new File(context.getCacheDir(),"pv37-cycle-"+residentCycleStage+".json");
+    java.nio.file.Files.write(evidence.toPath(),result.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    out.putString("stream","PV37_ANDROID_CYCLE_PASS stage="+residentCycleStage+" fixture_authority=true production=false\n");
+    finish(Activity.RESULT_OK,out);
+    return;
+   }
    if(specialistDispatchProbe){
     JSONObject result=measureSpecialistDispatch(context);
     File evidence=new File(context.getCacheDir(),"pv36-specialist.json");

@@ -8,7 +8,8 @@ Requirements before any V137 publication:
 - Native Central dispatch, zero-model specialist dispatch and cross-process candidate recovery must pass in the emulator.
 - Instrumentation uses synthetic authority and preloaded synthetic cohort evidence. It does not attest personal authentication, a live Monitor lifecycle, or physical Xiaomi calibration.
 - Real authenticated opt-in, revocation, foreground priority, Bodega maintenance and resource measurements must be exercised on-device.
-- Resident transfer evidence acquisition and governed candidate admission are not yet implemented end-to-end. The test imports the lab candidate into cache only.
+- PV37 now implements resident transfer and governed candidate admission. A new fresh-directory instrumentation scenario must prove 36 real native calls and zero-call restoration across three processes. The older PV36 imported-cohort test remains separate.
+- PV37 uses the real dispatcher and native host with synthetic authority, not the authenticated Monitor lifecycle. Any unscorable or contradictory cohort must remain blocked rather than force candidate admission.
 - No automatic learning or production promotion is authorized.
 - Review the signed updater channel, package identity, signing certificate, versionCode and rollback procedure before creating a release.
 
