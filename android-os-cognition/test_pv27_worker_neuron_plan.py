@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from pv30_creator_lab import create_candidate
+from pv30_creator_lab import read_candidate as read_creator_candidate
 from pv30_mission_lab import direct_next
 from triade.models.android_native_provider import (
     MODEL,
@@ -121,6 +123,39 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertFalse(mission["execution_authorized"])
             self.assertEqual(direct_next(lab, [run_id]), mission)
             print("PV30_MISSION_PASS central=true evidence=true execution=false")
+            host.foreground = True
+            self.assertEqual(create_candidate(lab, [run_id])["status"], "deferred")
+            host.foreground = False
+            created = create_candidate(lab, [run_id])
+            self.assertEqual(created["status"], "candidate_created")
+            self.assertFalse(created["execution_authorized"])
+            self.assertEqual(created["candidate"]["status"], "awaiting_formation")
+            reopened_lab = WorkerNeuronPlanLab(
+                db_path=db,
+                runs_dir=root / "runs",
+                host=host,
+                read_resources=lambda: reading.copy(),
+                worker_id="creator-recovery",
+            )
+            self.assertEqual(read_creator_candidate(reopened_lab), created["candidate"])
+            replayed = create_candidate(reopened_lab, [run_id])
+            self.assertEqual(replayed["status"], "candidate_reused")
+            self.assertEqual(replayed["candidate"], created["candidate"])
+            with sqlite3.connect(db) as conn:
+                self.assertEqual(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM pv30_creator_candidates"
+                    ).fetchone()[0],
+                    1,
+                )
+                conn.execute(
+                    "UPDATE pv30_creator_candidates SET record_json='{}'"
+                )
+            with self.assertRaises(ValueError):
+                read_creator_candidate(reopened_lab)
+            with self.assertRaises(ValueError):
+                create_candidate(reopened_lab, [run_id])
+            print("PV30_CREATOR_PASS persistent=true reuse=true activation=false")
             self.assertEqual(receipt["proposal"]["status"], "candidate_plan")
             self.assertFalse(receipt["learning_admitted"])
             self.assertFalse(receipt["promotion_allowed"])
