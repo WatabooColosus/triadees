@@ -64,3 +64,81 @@ def probe(root, host, transport):
             "production": False,
         }
     )
+
+
+def native_probe(root, host):
+    """Fixed synthetic turn via the instrumentation-owned real transport."""
+    base = {
+        "scope": "android_native_runner_instrumentation",
+        "production": False,
+        "personal_memory_connected": False,
+        "full_worker_loop": False,
+        "native_execution_attested": False,
+        "transport_calls": 0,
+    }
+    if not host.allowed() or host.foregroundPending():
+        return json.dumps({**base, "status": "DEFERRED", "reason": "authority"})
+    if not host.modelPresent():
+        return json.dumps({**base, "status": "DEFERRED", "reason": "model_missing"})
+    from tempfile import TemporaryDirectory
+
+    baseline = connection_metrics()["open_connections"]
+    before = int(host.getCalls())
+    # Do not attach the synthetic cycle to personal memory or publish its text.
+    with TemporaryDirectory(prefix="native-runner-", dir=str(root)) as directory:
+        stage = Path(directory)
+        db = stage / "runner.sqlite3"
+        lab = RunnerMetabolicLab(
+            transport=lambda system, prompt, limit: str(
+                host.generate(system, prompt, limit)
+            ),
+            permitted=lambda: bool(host.allowed()),
+            foreground_pending=lambda: bool(host.foregroundPending()),
+            read_resources=lambda: json.loads(str(host.readResources())),
+            runs_dir=stage / "runs",
+            db_path=db,
+            config_path=stage / "missing.yml",
+        )
+        try:
+            result = lab.step("Hola")
+        finally:
+            lab.close()
+        calls = int(host.getCalls()) - before
+        if connection_metrics()["open_connections"] != baseline:
+            raise RuntimeError("native Runner connection leak")
+        if (
+            not host.allowed()
+            or host.foregroundPending()
+            or result["status"] != "COMPLETED"
+            or result.get("run_status") != "ok"
+            or calls != 2
+            or result.get("model_calls") != calls
+        ):
+            return json.dumps(
+                {
+                    **base,
+                    "status": "DEFERRED"
+                    if result["status"] == "DEFERRED" and calls == 0
+                    else "NOT_VERIFIED",
+                    "reason": result.get("reason") or "incomplete_native_cycle",
+                    "transport_calls": calls,
+                }
+            )
+        recovered = recover_isolated_cycle(db, Path(result["run_path"]))
+        if recovered["status"] != "recovered":
+            raise RuntimeError("native Runner recovery failed")
+        if not host.allowed() or host.foregroundPending():
+            return json.dumps(
+                {**base, "status": "NOT_VERIFIED", "transport_calls": calls}
+            )
+        return json.dumps(
+            {
+                **base,
+                "status": "MEASURED",
+                "transport_calls": calls,
+                "recovery": True,
+                "elapsed_ms": result["elapsed_ms"],
+                "rest_remaining_ms": result["rest_remaining_ms"],
+                "native_transport_completed": True,
+            }
+        )
