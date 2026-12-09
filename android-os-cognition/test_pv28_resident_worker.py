@@ -76,6 +76,17 @@ class ResidentWorkerTests(unittest.TestCase):
             self.assertEqual(first["model_calls"], 0)
             again = process(root, mission, host.reading, host)
             self.assertEqual(again, {**first, "reused": True})
+            host.reading["ageMillis"] = 5001
+            self.assertEqual(
+                process(root, mission, host.reading, host)["reason"], "resources"
+            )
+            host.reading["ageMillis"] = 0
+            self.assertEqual(
+                process(root, {**mission, "task_id": "../bad"}, host.reading, host)[
+                    "reason"
+                ],
+                "invalid_mission",
+            )
             host.foreground = True
             self.assertEqual(
                 process(root, mission, host.reading, host)["status"], "PAUSED"
@@ -86,4 +97,9 @@ class ResidentWorkerTests(unittest.TestCase):
             self.assertEqual(
                 process(root, mission, host.reading, host)["reason"], "invalid_receipt"
             )
+            path.write_text("{")
+            self.assertEqual(
+                process(root, mission, host.reading, host)["reason"], "invalid_receipt"
+            )
             print("PV28_RESIDENT_WORKER_PASS staged=true replay=true production=false")
+            print("PV28_WORKER_HARDENING_PASS stale=true malformed=true")
