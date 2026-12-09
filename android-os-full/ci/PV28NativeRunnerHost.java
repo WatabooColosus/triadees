@@ -157,6 +157,58 @@ public final class PV28NativeRunnerHost {
    Monitor.profileLock.unlock();
   }
  }
+ static JSONObject measureCurriculum(Context context)throws Exception{
+  File root=Files.createTempDirectory(context.getCacheDir().getCanonicalFile().toPath(),"pv31-cohort-").toFile();
+  com.chaquo.python.PyObject module=Python.getInstance().getModule("pv31_native_curriculum");
+  org.json.JSONArray calls=new org.json.JSONArray();
+  long deadline=SystemClock.elapsedRealtime()+1500000L;
+  for(int turns=0;turns<360&&SystemClock.elapsedRealtime()<deadline;turns++){
+   if(Thread.currentThread().isInterrupted())throw new InterruptedException("curriculum interrupted");
+   if(!Monitor.tryResidentProfileTurn())throw new IllegalStateException("profile busy");
+   PV28NativeRunnerHost host=new PV28NativeRunnerHost(context);
+   host.education=true;
+   JSONObject result;
+   try{
+    if(!host.modelPresent())throw new AssertionError("verified model required");
+    try(ResidentModelScope scope=ResidentModelScope.open()){
+     result=new JSONObject(module.callAttr("step_json",root.getCanonicalPath(),host).toString());
+     String status=result.getString("status");
+     int[] state=ResidentModelScope.snapshot();
+     if(result.getBoolean("production")||result.getBoolean("learning_admitted")||
+        result.getBoolean("promotion_allowed")||result.getBoolean("native_execution_attested"))
+      throw new AssertionError("curriculum scope");
+     if("MEASURED".equals(status)){
+      if(host.completed!=1||host.getCalls()!=1||host.measuredCalls.length()!=1||
+         result.getInt("completed")!=calls.length()+1||state[1]!=1||state[2]!=1||state[3]!=0)
+       throw new AssertionError("curriculum measurement mismatch");
+      JSONObject call=host.measuredCalls.getJSONObject(0);
+      if(!"PASS".equals(call.getString("status"))||
+         !"74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db".equals(call.getString("model_sha256")))
+       throw new AssertionError("curriculum native model identity");
+      calls.put(new JSONObject().put("index",calls.length()).put("receipt_sha256",result.getString("receipt_sha256")).put("native_call",call));
+      android.util.Log.i("TriadeRuntime","PV31_CURRICULUM_STEP "+result.getInt("completed")+" "+result.getString("receipt_sha256"));
+     }else if("COMPLETE".equals(status)||"DEFERRED".equals(status)){
+      if(host.getCalls()!=0||state[1]!=0||state[2]!=0||state[3]!=0)
+       throw new AssertionError("non-measurement loaded model");
+      if("DEFERRED".equals(status)&&!"shared_metabolic_recovery".equals(result.optString("reason")))
+       throw new AssertionError("curriculum admission: "+result.toString());
+     }else throw new AssertionError("curriculum failed: "+result.toString());
+    }
+    int[] released=ResidentModelScope.snapshot();
+    if(released[0]!=0||released[1]!=0)throw new AssertionError("curriculum scope leaked");
+   }finally{
+    host.permit=false;
+    Monitor.profileLock.unlock();
+   }
+   if("COMPLETE".equals(result.getString("status"))){
+    if(calls.length()!=24||result.getInt("completed")!=24||result.getJSONArray("receipts").length()!=24)
+     throw new AssertionError("incomplete curriculum");
+    return result.put("native_calls",calls).put("physical_device_verified",false).put("scope_released",true);
+   }
+   Thread.sleep(5000);
+  }
+  throw new AssertionError("bounded curriculum deadline exceeded, measurements="+calls.length());
+ }
  static JSONObject run(Context context,boolean expectMissing)throws Exception{
   if(!Monitor.tryResidentProfileTurn())throw new IllegalStateException("profile busy");
   PV28NativeRunnerHost host=new PV28NativeRunnerHost(context);

@@ -10,7 +10,7 @@ import java.io.File;
 import org.json.JSONObject;
 
 public final class PV22ExactRouteInstrumentation extends Instrumentation {
- private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe;
+ private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe,curriculumProbe;
  @Override public void onCreate(Bundle args){
   super.onCreate(args);
   runnerProbe=args!=null&&"1".equals(args.getString("pv28"));
@@ -18,6 +18,7 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   nativeProbe=args!=null&&"1".equals(args.getString("pv28Native"));
   educationProbe=args!=null&&"1".equals(args.getString("pv31"));
   realEducationProbe=args!=null&&"1".equals(args.getString("pv31Real"));
+  curriculumProbe=args!=null&&"1".equals(args.getString("pv31Curriculum"));
   start();
  }
  public static final class PV28Fixture {
@@ -174,6 +175,14 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   try{
    Context context=getTargetContext().getApplicationContext();
    if(!Python.isStarted())Python.start(new AndroidPlatform(context));
+   if(curriculumProbe){
+    JSONObject result=PV28NativeRunnerHost.measureCurriculum(context);
+    File evidence=new File(context.getCacheDir(),"pv31-real-curriculum.json");
+    java.nio.file.Files.write(evidence.toPath(),result.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    out.putString("stream","PV31_REAL_CURRICULUM_PASS phases=24 calls=24 learned=false physical=false production=false\n");
+    finish(Activity.RESULT_OK,out);
+    return;
+   }
    if(realEducationProbe){
     JSONObject measured=PV28NativeRunnerHost.measureEducation(context);
     out.putString("stream","PV31_REAL_EDUCATION "+measured.toString()+"\nPV31_REAL_EDUCATION_PASS cases=1 calls=1 learned=false physical=false production=false\n");

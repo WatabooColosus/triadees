@@ -281,7 +281,7 @@ jobs:
   emulator:
     needs: compile
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 80
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -355,6 +355,12 @@ jobs:
             grep -F 'INSTRUMENTATION_CODE: -1' pv31-real-education.txt
             grep -F 'PV31_REAL_EDUCATION {' pv31-real-education.txt | sed 's/^.*PV31_REAL_EDUCATION //' > pv31-real-education.json
             python3 -m json.tool pv31-real-education.json >/dev/null
+            adb shell am force-stop co.wataboo.triade
+            timeout 1800 adb shell am instrument -w -r -e pv31Curriculum 1 co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee pv31-real-curriculum.txt
+            grep -F 'PV31_REAL_CURRICULUM_PASS phases=24 calls=24 learned=false physical=false production=false' pv31-real-curriculum.txt
+            grep -F 'INSTRUMENTATION_CODE: -1' pv31-real-curriculum.txt
+            adb exec-out run-as co.wataboo.triade cat cache/pv31-real-curriculum.json > pv31-real-curriculum.json
+            python3 -m json.tool pv31-real-curriculum.json >/dev/null
             adb shell 'run-as co.wataboo.triade rm files/models/qwen.gguf'
             adb shell rm /data/local/tmp/pv31-qwen.gguf
             rm qwen.gguf
@@ -373,5 +379,7 @@ jobs:
             pv31-real-education.txt
             pv31-real-education.json
             pv31-runtime.log
+            pv31-real-curriculum.txt
+            pv31-real-curriculum.json
             emulator.log
             crash.txt

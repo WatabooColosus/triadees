@@ -120,7 +120,6 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                 owner.close()
         print("PV31_NATIVE_EDUCATION_PASS revoked=true rest=true fixture=true")
 
-
     def test_full_curriculum_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -152,7 +151,6 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             finally:
                 owner.close()
         print("PV31_CURRICULUM_PASS phases=24 persistent=true fixture=true")
-
 
     def test_failure_stage_does_not_authorize_transport(self):
         with tempfile.TemporaryDirectory() as tmp:
