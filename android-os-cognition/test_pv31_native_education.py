@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from pv29_metabolic_owner import MetabolicOwner
 from pv31_independent_review import digest, verify
+from pv31_integral_review import review as integral_review
 from pv31_native_curriculum import STEPS, step
 from pv31_native_education import probe
 from pv31_native_transfer import step_json
@@ -178,6 +179,43 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertFalse(review["rubric_passed"])
                     self.assertFalse(review["learning_demonstrated"])
                     self.assertEqual(review["model_calls"], 0)
+                    transfer = {
+                        "scope": "pv31_native_transfer_instrumentation",
+                        "completed": 12,
+                        "scope_released": True,
+                        "physical_device_verified": False,
+                        "production": False,
+                        "learning_admitted": False,
+                        "records": [],
+                    }
+                    for index in range(12):
+                        for _ in range(4):
+                            host.now += 5000
+                            receipt = json.loads(step_json(host, index))
+                        self.assertEqual(receipt["status"], "MEASURED")
+                        transfer["records"].append(
+                            {
+                                "receipt": receipt,
+                                "native_call": {
+                                    **evidence["native_calls"][0]["native_call"]
+                                },
+                            }
+                        )
+                    closure = integral_review(evidence, transfer, "a" * 40)
+                    self.assertEqual(host.calls, 36)
+                    self.assertEqual(closure["measurements_reviewed"], 36)
+                    self.assertEqual(closure["transfer_accuracy"], 0.5)
+                    self.assertFalse(closure["rubrics_passed"])
+                    self.assertFalse(closure["learning_admitted"])
+                    self.assertIn("refine_curriculum", closure["proposed_needs"])
+                    self.assertIn(
+                        "investigate_transfer_errors", closure["proposed_needs"]
+                    )
+                    self.assertEqual(closure["model_calls"], 0)
+                    transfer["records"][0]["native_call"]["synthetic_answer"] = "SI"
+                    with self.assertRaises(ValueError):
+                        integral_review(evidence, transfer, "a" * 40)
+                    print("PV31_INTEGRAL_REVIEW_PASS phases=36 candidate_only=true")
                     evidence["native_calls"][0]["native_call"]["synthetic_answer"] = (
                         "SI"
                     )

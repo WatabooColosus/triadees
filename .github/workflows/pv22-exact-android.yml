@@ -370,6 +370,7 @@ jobs:
             grep -F 'INSTRUMENTATION_CODE: -1' pv31-real-transfer.txt
             adb exec-out run-as co.wataboo.triade cat cache/pv31-real-transfer.json > pv31-real-transfer.json
             python3 android-os-cognition/pv31_transfer_review.py pv31-real-transfer.json | tee pv31-transfer-review.json
+            python3 android-os-cognition/pv31_integral_review.py pv31-real-curriculum.json pv31-real-transfer.json "$GITHUB_SHA" | tee pv31-integral-review.json
             adb shell 'run-as co.wataboo.triade rm files/models/qwen.gguf'
             adb shell rm /data/local/tmp/pv31-qwen.gguf
             rm qwen.gguf
@@ -394,5 +395,6 @@ jobs:
             pv31-real-transfer.txt
             pv31-real-transfer.json
             pv31-transfer-review.json
+            pv31-integral-review.json
             emulator.log
             crash.txt
