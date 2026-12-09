@@ -10,6 +10,7 @@ from triade.models.android_native_provider import (
     MODEL_SHA,
     AndroidNativeProvider,
 )
+from pv30_mission_lab import direct_next
 from worker_education_cohort import review_cohort
 from worker_education_consolidation import consolidate_cohort, read_candidate
 from worker_education_experience import archive_education_review
@@ -93,6 +94,12 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 lab.submit("../other")
+            run_id = result["run_id"]
+            self.assertEqual(direct_next(lab, [run_id, run_id])["status"], "blocked")
+            self.assertEqual(direct_next(lab, [run_id, "../other"])["status"], "blocked")
+            host.foreground = True
+            self.assertEqual(direct_next(lab, [run_id])["status"], "deferred")
+            host.foreground = False
             task = lab.submit(result["run_id"])
             self.assertEqual(lab.submit(result["run_id"])["task_id"], task["task_id"])
             host.foreground = True
@@ -102,6 +109,16 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertEqual(lab.step(task["task_id"])["status"], "observed")
             self.assertEqual(lab.step(task["task_id"])["status"], "already_observed")
             receipt = lab.read(task["task_id"])
+            mission = direct_next(lab, [run_id])
+            self.assertEqual(mission["status"], "candidate_ready")
+            self.assertEqual(mission["proposal_task_id"], task["task_id"])
+            self.assertEqual(mission["director"], "central")
+            self.assertEqual(mission["next_stage"], "formation_review")
+            self.assertFalse(mission["education_executed"])
+            self.assertFalse(mission["learning_admitted"])
+            self.assertFalse(mission["execution_authorized"])
+            self.assertEqual(direct_next(lab, [run_id]), mission)
+            print("PV30_MISSION_PASS central=true evidence=true execution=false")
             self.assertEqual(receipt["proposal"]["status"], "candidate_plan")
             self.assertFalse(receipt["learning_admitted"])
             self.assertFalse(receipt["promotion_allowed"])
