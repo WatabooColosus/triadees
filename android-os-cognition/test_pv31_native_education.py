@@ -33,8 +33,10 @@ from pv35_resident_crystal import consolidate, restore
 from pv35_resident_formation import compare
 from pv35_resident_qualia import observe as observe_qualia
 from pv36_resident_dispatch import dispatch
-from triade.db import sqlite3
+from pv37_resident_transfer import acquire
 from triade.models.android_native_provider import MODEL_SHA
+
+from triade.db import sqlite3
 
 
 class Host:
@@ -223,6 +225,35 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                                 },
                             }
                         )
+                    # Transfer acquisition uses the same fixed cases, but must
+                    # preserve its own durable intent and real captured transport.
+                    transfer_host = Host(root / "transfer-rest.json")
+                    transfer_host.permit = transfer_host.present = True
+                    transfer_owner = MetabolicOwner(
+                        transfer_host.path, transfer_host.now
+                    )
+                    try:
+                        with patch(
+                            "pv31_native_education.open_owner",
+                            return_value=transfer_owner,
+                        ):
+                            acquired = acquire(root, transfer_host)
+                            self.assertEqual(acquired["status"], "MEASURED")
+                            self.assertEqual(acquired["completed"], 1)
+                            self.assertEqual(transfer_host.calls, 1)
+                            with patch(
+                                "pv37_resident_transfer.step_json",
+                                side_effect=RuntimeError("interrupted"),
+                            ):
+                                uncertain = acquire(root, transfer_host)
+                            self.assertEqual(uncertain["status"], "NOT_VERIFIED")
+                            self.assertEqual(
+                                acquire(root, transfer_host)["status"], "BLOCKED"
+                            )
+                            self.assertEqual(transfer_host.calls, 1)
+                    finally:
+                        transfer_owner.close()
+                    print("PV37_TRANSFER_PASS durable=true replay_denied=true")
                     closure = integral_review(evidence, transfer, "a" * 40)
                     self.assertEqual(host.calls, 36)
                     self.assertEqual(closure["measurements_reviewed"], 36)
