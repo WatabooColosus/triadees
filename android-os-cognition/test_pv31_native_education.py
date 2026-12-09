@@ -29,6 +29,7 @@ from pv34_curriculum_recovery import ACKNOWLEDGMENT, resolve
 from pv34_education_readiness import observe as observe_readiness
 from pv35_resident_central import direct as direct_resident
 from pv35_resident_creator import review as review_creator
+from pv35_resident_formation import compare
 from pv35_resident_qualia import observe as observe_qualia
 from triade.models.android_native_provider import MODEL_SHA
 
@@ -378,6 +379,24 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         "BLOCKED",
                     )
                     print("PV35_CREATOR_RESIDENT_PASS reuse=true registry=false")
+                    diagnostic = compare(
+                        root, root, host, evidence, transfer, "a" * 40
+                    )
+                    self.assertEqual(diagnostic["status"], "diagnostic_ready")
+                    self.assertEqual(diagnostic["historical_model_correct"], 6)
+                    self.assertEqual(diagnostic["symbolic_correct"], 12)
+                    self.assertEqual(diagnostic["model_calls"], 0)
+                    self.assertEqual(host.calls, 36)
+                    self.assertFalse(diagnostic["winner_selected"])
+                    self.assertFalse(diagnostic["causal_improvement_demonstrated"])
+                    self.assertEqual(
+                        len(diagnostic["prospective_protocol"]["cases"]), 12
+                    )
+                    self.assertEqual(
+                        compare(root, root, host, evidence, transfer, "a" * 40),
+                        diagnostic,
+                    )
+                    print("PV35_FORMATION_MATCHED_PASS cases=12 causal=false")
                     self.assertEqual(stored["status"], "candidate_stored")
                     self.assertEqual(
                         store(root, evidence, transfer, "a" * 40)["status"],
