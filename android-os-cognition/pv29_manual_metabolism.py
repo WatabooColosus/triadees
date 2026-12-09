@@ -1,0 +1,107 @@
+"""Govern explicit model diagnostics without changing model-free operations."""
+
+import json
+
+from pv29_chat_metabolism import ChatMetabolicTurn
+from pv29_metabolic_owner import open_owner
+
+COMMANDS = frozenset(
+    {"model.test", "lab.nomic", "memory.auto", "memory.index", "memory.search"}
+)
+
+
+class SemanticTurn:
+    def __init__(self, host, transport):
+        self.host = host
+        self.transport = transport
+        self.owner = None
+        self.reserved = False
+        self.failed = False
+        self.calls = 0
+
+    def metabolicSensors(self):
+        return self.transport.metabolicSensors()
+
+    def _check(self):
+        if self.host.metabolicPermit() is not True:
+            raise RuntimeError("metabolic_authority")
+
+    def _invoke(self, method, *args):
+        try:
+            self._check()
+            if self.failed or self.calls >= 8:
+                raise RuntimeError("semantic_budget")
+            if not self.reserved:
+                self.owner = open_owner(
+                    str(self.host.restLedgerPath()), int(self.host.elapsedMillis())
+                )
+                if not self.owner.reserve(
+                    int(self.host.elapsedMillis()),
+                    json.loads(str(self.host.readResources())),
+                    permitted=self.host.metabolicPermit() is True,
+                    foreground_pending=False,
+                ):
+                    raise RuntimeError("metabolic_recovery")
+                self.reserved = True
+            if not self.owner.healthy(json.loads(str(self.host.readResources()))):
+                raise RuntimeError("metabolic_pressure")
+            self._check()
+            self.calls += 1
+            raw = str(method(*args))
+            self._check()
+            if not self.owner.healthy(json.loads(str(self.host.readResources()))):
+                raise RuntimeError("metabolic_pressure")
+            if json.loads(raw).get("status") != "PASS":
+                self.failed = True
+            return raw
+        except BaseException:
+            self.failed = True
+            raise
+
+    def nomicVector(self, role, text):
+        return self._invoke(self.transport.nomicVector, role, text)
+
+    def nomicProbe(self):
+        return self._invoke(self.transport.nomicProbe)
+
+    def finish(self, successful):
+        accepted = False
+        try:
+            accepted = (
+                successful is True
+                and not self.failed
+                and self.host.metabolicPermit() is True
+            )
+        finally:
+            if self.reserved:
+                self.owner.finish(int(self.host.elapsedMillis()), successful=accepted)
+                self.reserved = False
+        return accepted
+
+
+def dispatch(root, token, op, raw, transport, host):
+    from local_profiles import _owner
+    from local_profiles import dispatch as local_dispatch
+
+    if op != "localDiagnostic":
+        raise ValueError("diagnostic operation required")
+    command = json.loads(str(raw)).get("command")
+    if command not in COMMANDS:
+        return local_dispatch(root, token, op, raw, transport)
+    _owner(root, token)
+    if host is None or host.metabolicPermit() is not True:
+        return json.dumps({"status": "BLOCKED", "reason": "metabolic_authority"})
+    turn = (
+        ChatMetabolicTurn(host, transport)
+        if command == "model.test"
+        else SemanticTurn(host, transport)
+    )
+    accepted = False
+    try:
+        result = json.loads(local_dispatch(root, token, op, raw, turn))
+        accepted = result.get("status") == "PASS"
+    finally:
+        accepted = turn.finish(accepted)
+    if not accepted:
+        return json.dumps({"status": "BLOCKED", "reason": "metabolic_diagnostic"})
+    return json.dumps(result)
