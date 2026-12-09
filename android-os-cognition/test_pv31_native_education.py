@@ -360,6 +360,11 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertEqual(proposed["status"], "proposal_review_ready")
                     self.assertFalse(proposed["new_neuron_created"])
                     self.assertFalse((root / "pv32-candidates.sqlite3").exists())
+                    without_candidate = dispatch(root, host)
+                    self.assertEqual(
+                        without_candidate["reason"], "candidate_evidence_required"
+                    )
+                    self.assertFalse(without_candidate["education_dispatched"])
                     stored = store(root, evidence, transfer, "a" * 40)
                     reused = review_creator(
                         root, root, host, evidence, transfer, "a" * 40
@@ -397,6 +402,16 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         diagnostic,
                     )
                     print("PV35_FORMATION_MATCHED_PASS cases=12 causal=false")
+                    host.present = False
+                    specialist = dispatch(root, host)
+                    self.assertEqual(specialist["status"], "OBSERVED")
+                    self.assertFalse(specialist["education_dispatched"])
+                    self.assertTrue(specialist["specialist"]["specialist_dispatched"])
+                    self.assertEqual(specialist["specialist"]["symbolic_correct"], 12)
+                    self.assertEqual(specialist["model_calls"], 0)
+                    self.assertEqual(host.calls, 36)
+                    host.present = True
+                    print("PV36_SPECIALISTS_PASS candidate=true native_calls=0")
                     linked = consolidate(root, root, host, stored["candidate_id"])
                     self.assertEqual(linked["status"], "candidate_linked")
                     repeated = consolidate(root, root, host, stored["candidate_id"])

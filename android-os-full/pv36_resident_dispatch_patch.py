@@ -40,6 +40,15 @@ edit(
      .put("centralMission",result.optJSONObject("central_mission"))
      .put("educationDispatched",result.optBoolean("education_dispatched",false));""",
 )
+edit(
+    '    if(!host.modelPresent())return base.put("status","PAUSED").put("reason","model_missing");\n',
+    "",
+)
+edit(
+    '     .put("educationDispatched",result.optBoolean("education_dispatched",false));',
+    """     .put("educationDispatched",result.optBoolean("education_dispatched",false))
+     .put("specialist",result.optJSONObject("specialist"));""",
+)
 path.write_text(source)
 
 ui = Path("ui.jsx")
@@ -47,6 +56,7 @@ source = ui.read_text()
 edit(
     """ <p>Último estado: {labels[current]||'Sin observación reciente'}</p>""",
     """ <p>Último estado: {labels[current]||'Sin observación reciente'}</p>
- {fresh&&turn?.centralMission&&<p>Central · {turn.centralMission.owner} · {turn.centralMission.objective}</p>}""",
+ {fresh&&turn?.centralMission&&<p>Central · {turn.centralMission.owner} · {turn.centralMission.objective}</p>}
+ {fresh&&turn?.specialist?.status==='OBSERVED'&&<p>Formadora · diagnóstico retrospectivo: {turn.specialist.symbolic_correct}/{turn.specialist.total}. Pendiente evaluación prospectiva.</p>}""",
 )
 ui.write_text(source)

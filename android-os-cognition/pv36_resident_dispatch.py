@@ -5,6 +5,7 @@ import json
 from pv33_activity_gate import assess
 from pv33_resident_education_turn import ResidentEducationTurn
 from pv35_resident_central import direct
+from pv36_resident_specialists import specialize
 
 
 def dispatch(directory, host):
@@ -29,7 +30,7 @@ def dispatch(directory, host):
         }
 
     try:
-        if assess(host, "education")["status"] != "REVIEW_READY":
+        if assess(host, "symbolic")["status"] != "REVIEW_READY":
             return paused("admission")
         decision = direct(directory, host)
         mission = None
@@ -40,15 +41,26 @@ def dispatch(directory, host):
                 "owner": selected["owner"],
                 "objective": selected["objective"],
             }
+            if decision["recovery_required"]:
+                return paused("central_review_required", mission)
+            if selected["owner"] in ("trainer", "independent_verification"):
+                specialist = specialize(directory, host, decision)
+                return {
+                    **base,
+                    "status": specialist["status"],
+                    "reason": specialist["reason"],
+                    "model_calls": 0,
+                    "central_mission": mission,
+                    "education_dispatched": False,
+                    "specialist": specialist,
+                }
             if (
-                decision["recovery_required"]
-                or selected["owner"] != "educator"
+                selected["owner"] != "educator"
                 or selected["objective"] != "complete_existing_curriculum"
             ):
                 return paused("central_review_required", mission)
         elif (
-            decision["status"] != "DEFERRED"
-            or decision["reason"] != "no_measurements"
+            decision["status"] != "DEFERRED" or decision["reason"] != "no_measurements"
         ):
             return paused("central_evidence_unavailable")
         else:

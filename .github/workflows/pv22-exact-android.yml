@@ -169,7 +169,7 @@ jobs:
             cp ../android-os-cognition/{pv34_education_readiness,pv34_curriculum_recovery}.py app/src/main/python/
             python3 ../android-os-full/pv34_monitor_readiness_patch.py
             if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
-              cp ../android-os-cognition/{pv31_integral_review,pv31_transfer_review,pv32_qualia_needs,pv32_central_mission,pv35_resident_qualia,pv35_resident_central,pv36_resident_dispatch}.py app/src/main/python/
+              cp ../android-os-cognition/{pv16_ontology_candidate,pv31_integral_review,pv31_transfer_review,pv32_qualia_needs,pv32_central_mission,pv32_adaptive_formation,pv32_specialized_creator,pv32_ontology_capability,pv32_recoverable_procedure,pv32_candidate_memory,pv32_retention,pv35_resident_qualia,pv35_resident_central,pv35_resident_creator,pv35_resident_formation,pv36_resident_specialists,pv36_resident_dispatch}.py app/src/main/python/
               python3 ../android-os-full/pv36_resident_dispatch_patch.py
             fi
           fi
