@@ -116,25 +116,29 @@ class MetabolicOwner:
 
 # Single app-process owner for the explicit native instrumentation route.
 # The supervisor may inspect it, but cannot open it or grant a reservation.
-_registry_lock = Lock()
-_owner = None
-_owner_path = None
+class _Registry:
+    def __init__(self):
+        self.lock = Lock()
+        self.owner = None
+        self.path = None
+
+
+_registry = _Registry()
 
 
 def open_owner(path, now_ms):
-    global _owner, _owner_path
     path = Path(path).absolute()
-    with _registry_lock:
-        if _owner is None:
-            _owner = MetabolicOwner(path, now_ms)
-            _owner_path = path
-        elif _owner_path != path:
+    with _registry.lock:
+        if _registry.owner is None:
+            _registry.owner = MetabolicOwner(path, now_ms)
+            _registry.path = path
+        elif _registry.path != path:
             raise RuntimeError("metabolic owner already bound")
-        return _owner
+        return _registry.owner
 
 
 def inspect_owner(path, now_ms):
-    with _registry_lock:
-        if _owner is None or _owner_path != Path(path).absolute():
+    with _registry.lock:
+        if _registry.owner is None or _registry.path != Path(path).absolute():
             return None
-        return _owner.snapshot(now_ms)
+        return _registry.owner.snapshot(now_ms)
