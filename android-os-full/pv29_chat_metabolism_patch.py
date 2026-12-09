@@ -107,7 +107,10 @@ edit(
     '    with closing(_connect(root)) as con, con:\n        _conversation(con, _owner(root, token), ident)',
     """    if metabolic_turn is not None:
         try:
-            accepted = metabolic_turn.finish(status == "completed")
+            accepted = metabolic_turn.finish(
+                status == "completed"
+                and (metabolic_turn.calls == 0 or provenance == "llama.cpp-android-jni")
+            )
             if not accepted:
                 answer, provenance, status = None, "", "blocked"
                 evidence = {"reason": "metabolic_turn_not_accepted"}
