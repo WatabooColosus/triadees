@@ -16,6 +16,19 @@ def process(directory, mission, reading, host):
     def permitted():
         return host.allowed() is True and host.foregroundPending() is False
 
+    def fresh():
+        try:
+            current = json.loads(str(host.readResources()))
+            age = current.get("ageMillis")
+            return (
+                type(age) is int
+                and 0 <= age <= 5000
+                and admission(current)["status"] == "PASS"
+                and permitted()
+            )
+        except (TypeError, ValueError, AttributeError):
+            return False
+
     base = {
         "scope": "resident_worker_observation_only",
         "model_calls": 0,
@@ -29,12 +42,15 @@ def process(directory, mission, reading, host):
 
     if not permitted():
         return paused("authority")
-    if admission(reading)["status"] != "PASS":
+    if admission(reading)["status"] != "PASS" or not fresh():
         return paused("resources")
     root = Path(directory).resolve()
     # Revalidate the maintenance evidence and its existing Qualia observation.
     task_id, cycle = mission.get("task_id"), mission.get("cycle_id")
-    source = observation_path(root, task_id, cycle)
+    try:
+        source = observation_path(root, task_id, cycle)
+    except (TypeError, ValueError):
+        return paused("invalid_mission")
     if not source.is_file():
         return paused("qualia_required")
     verified = verify_qualia(
@@ -57,13 +73,17 @@ def process(directory, mission, reading, host):
         "worker_pulse": 1,
     }
     if target.exists():
-        if (
-            not target.is_file()
-            or target.stat().st_size > 4096
-            or json.loads(target.read_text(encoding="utf-8")) != expected
-        ):
+        try:
+            valid = (
+                target.is_file()
+                and target.stat().st_size <= 4096
+                and json.loads(target.read_text(encoding="utf-8")) == expected
+            )
+        except (OSError, ValueError):
+            valid = False
+        if not valid:
             return paused("invalid_receipt")
-        return {**expected, "reused": True} if permitted() else paused("authority")
+        return {**expected, "reused": True} if fresh() else paused("authority")
     if not permitted() or root.stat().st_dev != source.stat().st_dev:
         return paused("authority_or_storage")
     if shutil.disk_usage(root).free < DISK_RESERVE:
@@ -81,11 +101,11 @@ def process(directory, mission, reading, host):
             out.flush()
             os.fsync(out.fileno())
         if (
-            not permitted()
+            not fresh()
             or host.publishObservation(str(staged), str(target)) is not True
         ):
             return paused("publication_denied")
-    return {**expected, "reused": False} if permitted() else paused("authority")
+    return {**expected, "reused": False} if fresh() else paused("authority")
 
 
 def process_json(directory, mission, reading, host):
