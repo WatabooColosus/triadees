@@ -92,6 +92,62 @@ edit(
      lastEducationTurn=Math.max(turnNow,SystemClock.elapsedRealtime());
     }""",
 )
+# Alternate only at an observed idle opportunity. Bodega still runs every pulse.
+edit(
+    " private JSONObject educationFeedback=null;",
+    """ private JSONObject educationFeedback=null;
+ private boolean preferEducationNext=false;""",
+)
+edit(
+    "  educationFeedback=null;",
+    """  educationFeedback=null;
+  preferEducationNext=false;""",
+)
+edit(
+    " private JSONObject educationPulse(long epoch,String token)throws JSONException{",
+    """ static boolean educationOpportunity(JSONObject shared){
+  if(shared==null)return false;
+  if("UNAVAILABLE".equals(shared.optString("status"))&&
+     "no_recovery_record".equals(shared.optString("reason")))return true;
+  JSONObject owner=shared.optJSONObject("owner_observation");
+  return "OBSERVE_ONLY".equals(shared.optString("status"))&&owner!=null&&
+   "IDLE".equals(owner.optString("status"));
+ }
+ private void runEducationPulse(long epoch,String token)throws JSONException{
+  long turnNow=SystemClock.elapsedRealtime();
+  try{educationTurn=educationPulse(epoch,token);}
+  finally{lastEducationTurn=Math.max(turnNow,SystemClock.elapsedRealtime());}
+ }
+ private JSONObject educationPulse(long epoch,String token)throws JSONException{""",
+)
+edit(
+    """   bodega=bodegaTick(j);
+   if(residentWorkerAvailable()&&authorizedInProcess&&!sampleToken.isEmpty()&&
+      elapsed-lastEducationObservation>=60000L){""",
+    """   boolean educationDue=residentWorkerAvailable()&&authorizedInProcess&&!sampleToken.isEmpty()&&
+    elapsed-lastEducationTurn>=60000L;
+   boolean educationFirst=false;
+   if(educationDue&&educationEnabled(this)&&educationOpportunity(j.optJSONObject("sharedMetabolism"))){
+    educationFirst=preferEducationNext;
+    preferEducationNext=!preferEducationNext;
+   }
+   if(educationFirst)runEducationPulse(sampleEpoch,sampleToken);
+   bodega=bodegaTick(j);
+   if(residentWorkerAvailable()&&authorizedInProcess&&!sampleToken.isEmpty()&&
+      elapsed-lastEducationObservation>=60000L){""",
+)
+edit(
+    """   if(residentWorkerAvailable()&&authorizedInProcess&&!sampleToken.isEmpty()&&
+      elapsed-lastEducationTurn>=60000L){
+    long turnNow=SystemClock.elapsedRealtime();
+    try{
+     educationTurn=educationPulse(sampleEpoch,sampleToken);
+    }finally{
+     lastEducationTurn=Math.max(turnNow,SystemClock.elapsedRealtime());
+    }
+   }""",
+    """   if(educationDue&&!educationFirst)runEducationPulse(sampleEpoch,sampleToken);""",
+)
 path.write_text(source)
 
 ui = Path("ui.jsx")

@@ -413,9 +413,18 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
    Context context=getTargetContext().getApplicationContext();
    if(!Python.isStarted())Python.start(new AndroidPlatform(context));
    if(sourceProbe){
+    java.lang.reflect.Method opportunity=Monitor.class.getDeclaredMethod("educationOpportunity",JSONObject.class);
+    JSONObject noLedger=new JSONObject().put("status","UNAVAILABLE").put("reason","no_recovery_record");
+    JSONObject idle=new JSONObject().put("status","OBSERVE_ONLY").put("owner_observation",new JSONObject().put("status","IDLE"));
+    JSONObject rest=new JSONObject().put("status","OBSERVE_ONLY").put("owner_observation",new JSONObject().put("status","REST"));
+    JSONObject uncertain=new JSONObject().put("status","PAUSED").put("reason","inflight_or_interrupted");
+    if(!(Boolean)opportunity.invoke(null,noLedger)||!(Boolean)opportunity.invoke(null,idle)||
+       (Boolean)opportunity.invoke(null,rest)||(Boolean)opportunity.invoke(null,uncertain)||
+       (Boolean)opportunity.invoke(null,new JSONObject().put("status","UNAVAILABLE").put("reason","profile_unavailable")))
+     throw new AssertionError("education opportunity policy");
     String hash=Python.getInstance().getModule("pv32_specialized_creator").callAttr("_implementation_digest").toString();
     if(!hash.matches("[0-9a-f]{64}"))throw new AssertionError("source digest unavailable");
-    out.putString("stream","PV37_ANDROID_SOURCE_PASS sha256="+hash+" production=false\n");
+    out.putString("stream","PV37_ANDROID_SOURCE_PASS sha256="+hash+" production=false\nPV37_METABOLIC_OPPORTUNITY_PASS idle=true rest_denied=true\n");
     finish(Activity.RESULT_OK,out);
     return;
    }

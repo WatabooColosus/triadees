@@ -18,3 +18,7 @@ V136 remains unchanged. No signed V137 APK is produced by this lab.
 ## Stabilization finding
 
 PV36.6 Android specialist dispatch failed with `specialist_evidence_unavailable`. Source availability is a plausible cause because PV32 uses inspect.getsource. The exact experimental build retains source and checks the on-device function digest against checkout bytes before native tests. This is a diagnostic candidate, not a confirmed fix until Android passes. The production packaging and startup cost remain to be evaluated. Specialist failures now report only stage and exception type. Consent generation invalidates earlier fences on every opt-in change.
+
+### Resident scheduling
+
+The previous fixed Bodega-before-education order could starve education if semantic indexing consumed each idle metabolic opportunity. The experimental Monitor now alternates first position only when education is due, explicitly authorized and the shared observation indicates an idle owner or no ledger. Bodega is still invoked every heartbeat; both routes keep their independent resource, consent, foreground and metabolic gates. The opportunity probe verifies the idle/rest distinction, not end-to-end fairness or physical latency. No recovery thresholds were reduced.
