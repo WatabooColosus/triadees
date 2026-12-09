@@ -98,6 +98,7 @@ def native_probe(root, host):
             runs_dir=stage / "runs",
             db_path=db,
             config_path=stage / "missing.yml",
+            adaptive_rest=True,
         )
         try:
             result = lab.step("Hola")
