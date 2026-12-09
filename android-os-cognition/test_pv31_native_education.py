@@ -22,6 +22,7 @@ from pv32_recoverable_procedure import apply, compile_procedure, recover, serial
 from pv32_retention import measure
 from pv32_retention import verify as verify_retention
 from pv32_specialized_creator import evaluate_case, propose
+from pv33_resident_education_turn import ResidentEducationTurn
 from triade.models.android_native_provider import MODEL_SHA
 
 
@@ -386,6 +387,35 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             finally:
                 owner.close()
         print("PV31_CURRICULUM_PASS phases=24 persistent=true fixture=true")
+
+    def test_external_resident_turn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            host = Host(root / "rest.json")
+            turn = ResidentEducationTurn(root)
+            self.assertEqual(turn.worker_turn(host)["reason"], "authority")
+            self.assertFalse((root / "native-curriculum.sqlite3").exists())
+            host.permit = host.present = True
+            owner = MetabolicOwner(host.path, host.now)
+            try:
+                with patch("pv31_native_education.open_owner", return_value=owner):
+                    first = turn.worker_turn(host)
+                    self.assertEqual(first["status"], "MEASURED")
+                    self.assertEqual(first["model_calls"], 1)
+                    self.assertEqual(turn.worker_turn(host)["reason"], "turn_interval")
+                    host.now += 5000
+                    host.foreground = True
+                    self.assertEqual(turn.worker_turn(host)["reason"], "authority")
+                    host.foreground = False
+                    resumed = ResidentEducationTurn(root)
+                    result = resumed.worker_turn(host)
+                    self.assertEqual(result["status"], "DEFERRED")
+                    self.assertEqual(result["model_calls"], 0)
+                    self.assertEqual(host.calls, 1)
+                    self.assertFalse(result["learning_admitted"])
+            finally:
+                owner.close()
+        print("PV33_RESIDENT_TURN_PASS bounded=true foreground=true rest=true")
 
     def test_failure_stage_does_not_authorize_transport(self):
         with tempfile.TemporaryDirectory() as tmp:
