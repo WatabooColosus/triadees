@@ -63,9 +63,9 @@ class WorkerEducationLab:
                 source["proposal_id"] != proposal_id
                 or source["case_id"] != case_id
                 or source["phase"] != PHASES[PHASES.index(phase) - 1]
-                or parent["report"]["status"] != "scored"
+                or parent["report"]["status"] not in {"scored", "unscorable"}
             ):
-                raise ValueError("previous scored phase required")
+                raise ValueError("previous recorded phase required")
         return {
             "scope": "synthetic_worker_education",
             "proposal_id": proposal_id,
@@ -147,6 +147,34 @@ class WorkerEducationLab:
             ):
                 raise ValueError("education sequence mismatch")
         reports = [row["report"] for row in records]
+        case = next(row for row in HELD_OUT if row[0] == final["source"]["case_id"])
+        for record, report in zip(records, reports, strict=True):
+            source = record["source"]
+            observed = report.get("observed")
+            expected_curriculum = (
+                source["curriculum_sha256"] if source["phase"] == "assisted" else None
+            )
+            if (
+                report.get("case_id") != case[0]
+                or report.get("phase") != source["phase"]
+                or report.get("expected") is not case[3]
+                or (observed is not None and type(observed) is not bool)
+                or report.get("passed") is not (observed is case[3])
+                or report.get("status")
+                != ("unscorable" if observed is None else "scored")
+                or report.get("curriculum_sha256") != expected_curriculum
+                or (observed is not None and report.get("generation_ok") is not True)
+                or any(
+                    report.get(flag) is not False
+                    for flag in (
+                        "native_execution_attested",
+                        "weights_updated",
+                        "learning_demonstrated",
+                        "promotion_allowed",
+                    )
+                )
+            ):
+                raise ValueError("invalid education measurement")
         return {
             "scope": "single_case_synthetic_education_review",
             "reports": reports,
