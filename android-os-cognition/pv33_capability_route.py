@@ -1,40 +1,18 @@
 """PV33.3: explicit candidate-only Central capability routing, no model fallback."""
 
-import json
 import re
 
 from mobile_cycle import is_response_echo
-from mobile_governor import admission
-from pv29_metabolic_coordination import review
 from pv31_independent_review import digest
 from pv32_candidate_memory import recover
 from pv32_specialized_creator import CAPABILITY, MAX_INPUT_BYTES
+from pv33_activity_gate import assess
 
 TASK = "response_echo"
 
 
 def _ready(host):
-    if host.allowed() is not True or host.foregroundPending() is not False:
-        return False
-    reading = json.loads(str(host.readResources()))
-    age = reading.get("ageMillis")
-    if (
-        type(age) is not int
-        or not 0 <= age <= 5000
-        or admission(reading)["status"] != "PASS"
-    ):
-        return False
-    shared = review(
-        str(host.restLedgerPath()),
-        reading,
-        permitted=host.allowed() is True,
-        foreground_pending=host.foregroundPending(),
-    )
-    return (
-        shared["status"] in {"UNAVAILABLE", "OBSERVE_ONLY"}
-        and host.allowed() is True
-        and host.foregroundPending() is False
-    )
+    return assess(host, "symbolic")["status"] == "REVIEW_READY"
 
 
 def route(directory, candidate_id, task, inputs, host):

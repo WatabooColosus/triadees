@@ -1,11 +1,10 @@
 """PV33.2: externally driven native curriculum turn, not a resident service."""
 
-import json
 from pathlib import Path
 from threading import Lock
 
-from mobile_governor import admission
 from pv31_native_curriculum import step
+from pv33_activity_gate import assess
 
 MIN_TURN_MILLIS = 5000
 
@@ -38,21 +37,9 @@ class ResidentEducationTurn:
             return deferred("turn_busy")
         try:
             try:
-                if host.allowed() is not True or host.foregroundPending() is not False:
-                    return deferred("authority")
-                if host.modelPresent() is not True:
-                    return deferred("model_missing")
-                reading = json.loads(str(host.readResources()))
-                age = reading.get("ageMillis")
-                if (
-                    type(age) is not int
-                    or not 0 <= age <= 5000
-                    or admission(reading)["status"] != "PASS"
-                    or reading["ramMiB"] < 3072
-                    or reading["thermal"] != 0
-                    or (reading["batteryPercent"] < 50 and not reading["charging"])
-                ):
-                    return deferred("resources")
+                advisory = assess(host, "education")
+                if advisory["status"] != "REVIEW_READY":
+                    return deferred(advisory["reason"])
                 now = int(host.elapsedMillis())
                 before = int(host.getCalls())
                 if now < 0 or before < 0:

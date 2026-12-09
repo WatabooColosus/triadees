@@ -22,6 +22,7 @@ from pv32_recoverable_procedure import apply, compile_procedure, recover, serial
 from pv32_retention import measure
 from pv32_retention import verify as verify_retention
 from pv32_specialized_creator import evaluate_case, propose
+from pv33_activity_gate import assess
 from pv33_capability_route import route
 from pv33_resident_education_turn import ResidentEducationTurn
 from triade.models.android_native_provider import MODEL_SHA
@@ -430,6 +431,50 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             finally:
                 owner.close()
         print("PV31_CURRICULUM_PASS phases=24 persistent=true fixture=true")
+
+    def test_shared_activity_advisory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            host = Host(root / "rest.json")
+            host.permit = True
+            self.assertEqual(assess(host, "education")["reason"], "model_missing")
+            symbolic = assess(host, "symbolic")
+            self.assertEqual(symbolic["status"], "REVIEW_READY")
+            self.assertFalse(symbolic["execution_authorized"])
+            self.assertFalse(symbolic["model_required"])
+            host.present = True
+            reading = json.loads(host.readResources())
+            with patch.object(
+                host,
+                "readResources",
+                return_value=json.dumps({**reading, "ramMiB": 2048}),
+            ):
+                self.assertEqual(assess(host, "education")["reason"], "resources")
+                self.assertEqual(assess(host, "symbolic")["status"], "REVIEW_READY")
+            with patch.object(
+                host,
+                "readResources",
+                return_value=json.dumps({**reading, "ageMillis": 6000}),
+            ):
+                self.assertEqual(assess(host, "symbolic")["status"], "PAUSED")
+            owner = MetabolicOwner(host.path, host.now)
+            try:
+                self.assertTrue(
+                    owner.reserve(
+                        host.now, reading, permitted=True, foreground_pending=False
+                    )
+                )
+                self.assertEqual(assess(host, "symbolic")["status"], "PAUSED")
+                self.assertEqual(assess(host, "education")["status"], "PAUSED")
+                owner.finish(host.now, successful=True)
+                result = assess(host, "education")
+                self.assertEqual(result["metabolic_observation"], "OBSERVE_ONLY")
+                self.assertTrue(result["owner_reservation_required"])
+                self.assertFalse(result["execution_authorized"])
+                self.assertEqual(host.calls, 0)
+            finally:
+                owner.close()
+        print("PV33_ACTIVITY_PASS shared=true reservation_required=true")
 
     def test_external_resident_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
