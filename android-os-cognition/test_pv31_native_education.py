@@ -32,6 +32,7 @@ from pv35_resident_creator import review as review_creator
 from pv35_resident_crystal import consolidate, restore
 from pv35_resident_formation import compare
 from pv35_resident_qualia import observe as observe_qualia
+from pv36_resident_dispatch import dispatch
 from triade.models.android_native_provider import MODEL_SHA
 
 
@@ -707,6 +708,42 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             finally:
                 owner.close()
         print("PV35_CENTRAL_RESIDENT_PASS recovery_first=true execution=false")
+
+    def test_central_dispatch_bootstrap_and_recovery_fence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            host = Host(root / "rest.json")
+            self.assertFalse(dispatch(root, host)["education_dispatched"])
+            host.permit = host.present = True
+            owner = MetabolicOwner(host.path, host.now)
+            try:
+                with patch("pv31_native_education.open_owner", return_value=owner):
+                    first = dispatch(root, host)
+                    self.assertEqual(first["status"], "MEASURED")
+                    self.assertEqual(first["model_calls"], 1)
+                    self.assertTrue(first["education_dispatched"])
+                    self.assertEqual(
+                        first["central_mission"]["objective"],
+                        "bootstrap_fixed_curriculum",
+                    )
+                    with (
+                        patch(
+                            "pv31_native_curriculum.probe",
+                            side_effect=RuntimeError("interrupted"),
+                        ),
+                        self.assertRaises(RuntimeError),
+                    ):
+                        step(root, host)
+                    blocked = dispatch(root, host)
+                    self.assertFalse(blocked["education_dispatched"])
+                    self.assertEqual(blocked["central_mission"]["owner"], "governance")
+                    self.assertEqual(blocked["model_calls"], 0)
+                    self.assertEqual(host.calls, 1)
+                    host.foreground = True
+                    self.assertFalse(dispatch(root, host)["education_dispatched"])
+            finally:
+                owner.close()
+        print("PV36_DISPATCH_PASS central=true recovery_fenced=true budget=1")
 
     def test_external_resident_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
