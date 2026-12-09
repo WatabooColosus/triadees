@@ -15,6 +15,7 @@ class OwnerTests(unittest.TestCase):
             path = Path(tmp).resolve() / "runner-rest.json"
             owner = MetabolicOwner(path, 0)
             try:
+
                 def reserve(now, permitted=True):
                     return owner.reserve(
                         now, resources(), permitted=permitted, foreground_pending=False
