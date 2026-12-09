@@ -1,6 +1,12 @@
 """Integrate bounded Central dispatch only in the PV36 exact Android build."""
 
+import os
+import re
 from pathlib import Path
+
+source_commit = os.environ.get("GITHUB_SHA", "")
+if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+    raise ValueError("exact build source commit required")
 
 path = Path("app/src/main/java/co/wataboo/triade/Monitor.java")
 source = path.read_text()
@@ -33,7 +39,9 @@ edit(
     JSONObject result=new JSONObject(turn.callAttr("worker_turn_json",host).toString());""",
     """    JSONObject result=new JSONObject(com.chaquo.python.Python.getInstance()
      .getModule("pv36_resident_dispatch").callAttr("dispatch_json",root.getPath(),host,
-      educationFeedback==null?"null":educationFeedback.toString()).toString());""",
+      educationFeedback==null?"null":educationFeedback.toString(),"SOURCE_COMMIT").toString());""".replace(
+        "SOURCE_COMMIT", source_commit
+    ),
 )
 edit(
     """     .put("completed",progress==null||!progress.has("completed")?JSONObject.NULL:progress.getInt("completed"));""",
@@ -70,7 +78,9 @@ edit(
     '     .put("specialist",result.optJSONObject("specialist"));',
     """     .put("specialist",result.optJSONObject("specialist"))
      .put("feedback",result.optJSONObject("feedback"))
-     .put("diagnosticReused",result.optBoolean("diagnostic_reused",false));""",
+     .put("diagnosticReused",result.optBoolean("diagnostic_reused",false))
+     .put("transfer",result.optJSONObject("transfer"))
+     .put("candidateAdmission",result.optJSONObject("candidate_admission"));""",
 )
 edit(
     """    lastEducationTurn=elapsed;
@@ -92,6 +102,8 @@ edit(
  {fresh&&turn?.centralMission&&<p>Central · {turn.centralMission.owner} · {turn.centralMission.objective}</p>}
  {fresh&&turn?.specialist?.status==='OBSERVED'&&<p>Formadora · diagnóstico retrospectivo: {turn.specialist.symbolic_correct}/{turn.specialist.total}. Pendiente evaluación prospectiva.</p>}
  {fresh&&turn?.feedback&&<p>Qualia · {turn.feedback.need}{turn.diagnosticReused?' · diagnóstico reutilizado':''}</p>}
- {fresh&&turn?.feedback?.crystal_sha256&&<p>Cristal · experiencia candidata consolidada o recuperada. Memoria estable no modificada.</p>}""",
+ {fresh&&turn?.feedback?.crystal_sha256&&<p>Cristal · experiencia candidata consolidada o recuperada. Memoria estable no modificada.</p>}
+ {fresh&&turn?.transfer&&<p>Transferencia · {turn.transfer.completed}/{turn.transfer.total} · {turn.transfer.status}</p>}
+ {fresh&&turn?.candidateAdmission&&<p>Bodega · {turn.candidateAdmission.status} · capacidad candidata</p>}""",
 )
 ui.write_text(source)

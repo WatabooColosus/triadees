@@ -8,9 +8,11 @@ from pv35_resident_central import direct
 from pv35_resident_crystal import consolidate
 from pv36_resident_feedback import evidence_key, interpret, reusable
 from pv36_resident_specialists import specialize
+from pv37_candidate_admission import admit
+from pv37_resident_transfer import acquire, progress
 
 
-def dispatch(directory, host, previous_feedback=None):
+def dispatch(directory, host, previous_feedback=None, source_commit=None):
     base = {
         "scope": "pv36_resident_dispatch",
         "director": "central",
@@ -54,6 +56,38 @@ def dispatch(directory, host, previous_feedback=None):
                         "diagnostic_reused": True,
                     }
                 specialist = specialize(directory, host, decision)
+                if (
+                    source_commit is not None
+                    and selected["owner"] == "independent_verification"
+                    and specialist["reason"] == "candidate_evidence_required"
+                ):
+                    state = progress(directory, host, decision)
+                    if state["status"] == "BLOCKED":
+                        return {
+                            **paused("uncertain_transfer_intent", mission),
+                            "transfer": state,
+                        }
+                    if state["status"] == "COMPLETE":
+                        admitted = admit(directory, host, source_commit)
+                        return {
+                            **paused(
+                                admitted.get("reason", "candidate_reviewed"), mission
+                            ),
+                            "status": admitted["status"],
+                            "candidate_admission": admitted,
+                            "transfer": state,
+                        }
+                    measured = acquire(directory, host)
+                    return {
+                        **paused(measured["reason"], mission),
+                        "status": measured["status"],
+                        "model_calls": measured["model_calls"],
+                        "transfer": {
+                            **state,
+                            "status": measured["status"],
+                            "completed": measured.get("completed", state["completed"]),
+                        },
+                    }
                 feedback = None
                 if (
                     specialist["status"] == "OBSERVED"
@@ -123,8 +157,10 @@ def dispatch(directory, host, previous_feedback=None):
         }
 
 
-def dispatch_json(directory, host, previous_feedback="null"):
+def dispatch_json(directory, host, previous_feedback="null", source_commit=None):
     previous = json.loads(str(previous_feedback))
     return json.dumps(
-        dispatch(str(directory), host, previous), sort_keys=True, allow_nan=False
+        dispatch(str(directory), host, previous, source_commit),
+        sort_keys=True,
+        allow_nan=False,
     )

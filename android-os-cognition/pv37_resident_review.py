@@ -43,9 +43,7 @@ def reconstruct(directory, host, source_commit):
     if assess(host, "symbolic")["status"] != "REVIEW_READY":
         raise ValueError("review authority")
     path = _path(directory)
-    with sqlite3.connect(
-        path.as_uri() + "?mode=ro", uri=True, timeout=0.25
-    ) as conn:
+    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.25) as conn:
         conn.execute("BEGIN")
         contract = _contract()
         if conn.execute("SELECT record FROM curriculum_contract").fetchone() != (
@@ -56,7 +54,8 @@ def reconstruct(directory, host, source_commit):
         if (
             len(receipts) != len(STEPS)
             or conn.execute("SELECT idx FROM curriculum_intent").fetchone() is not None
-            or conn.execute("SELECT idx FROM pv37_transfer_intent").fetchone() is not None
+            or conn.execute("SELECT idx FROM pv37_transfer_intent").fetchone()
+            is not None
             or conn.execute("SELECT digest FROM pv37_transfer_contract").fetchone()
             != (digest([digest(receipts), manifest()["manifest_sha256"]]),)
         ):

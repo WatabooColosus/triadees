@@ -23,7 +23,7 @@ from pv35_resident_qualia import observe
 from triade.db import sqlite3
 
 
-def _state(conn, expected):
+def _state(conn, expected, *, initialize=True):
     if conn.execute("SELECT record FROM curriculum_contract").fetchone() != (
         _encode(_contract()),
     ):
@@ -36,22 +36,23 @@ def _state(conn, expected):
     ):
         raise ValueError("curriculum incomplete or changed")
     contract = digest([expected, manifest()["manifest_sha256"]])
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS pv37_transfer_contract "
-        "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), digest TEXT NOT NULL)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS pv37_transfer_receipts "
-        "(idx INTEGER PRIMARY KEY, record TEXT NOT NULL, digest TEXT NOT NULL)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS pv37_transfer_intent "
-        "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
-        "idx INTEGER NOT NULL, digest TEXT NOT NULL)"
-    )
-    conn.execute(
-        "INSERT OR IGNORE INTO pv37_transfer_contract VALUES(1,?)", (contract,)
-    )
+    if initialize:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS pv37_transfer_contract "
+            "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), digest TEXT NOT NULL)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS pv37_transfer_receipts "
+            "(idx INTEGER PRIMARY KEY, record TEXT NOT NULL, digest TEXT NOT NULL)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS pv37_transfer_intent "
+            "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+            "idx INTEGER NOT NULL, digest TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO pv37_transfer_contract VALUES(1,?)", (contract,)
+        )
     if conn.execute("SELECT digest FROM pv37_transfer_contract").fetchone() != (
         contract,
     ):
@@ -64,12 +65,58 @@ def _state(conn, expected):
     if len(rows) > len(CASES):
         raise ValueError("transfer count")
     for index, row in enumerate(rows):
+        if row[1] is None:
+            raise ValueError("transfer record exceeds budget")
         record = json.loads(row[1])
         if row[0] != index or row[2] != digest(record):
             raise ValueError("transfer integrity")
         validate_record(index, record)
     pending = conn.execute("SELECT idx,digest FROM pv37_transfer_intent").fetchone()
+    if pending is not None and (
+        len(rows) >= len(CASES) or pending != (len(rows), digest([contract, len(rows)]))
+    ):
+        raise ValueError("transfer intent integrity")
     return contract, len(rows), pending
+
+
+def progress(directory, host, decision):
+    """Read-only transfer readiness; old incomplete captures cannot bootstrap."""
+    if assess(host, "symbolic")["status"] != "REVIEW_READY":
+        raise ValueError("transfer observation authority")
+    observation = observe(directory, host)
+    if (
+        observation["status"] != "hypothesis_ready"
+        or observation["observation_sha256"] != decision["observation_sha256"]
+        or observation["observation"]["completed"] != len(STEPS)
+    ):
+        raise ValueError("curriculum observation changed")
+    expected = observation["observation"]["receipts_sha256"]
+    path = _path(directory)
+    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.25) as conn:
+        conn.execute("BEGIN")
+        from pv37_resident_review import _records
+
+        _records(conn, "pv37_curriculum_native", len(STEPS))
+        tables = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name IN ('pv37_transfer_contract','pv37_transfer_receipts',"
+            "'pv37_transfer_intent')"
+        ).fetchall()
+        if not tables:
+            completed, pending = 0, None
+        elif len(tables) == 3:
+            _, completed, pending = _state(conn, expected, initialize=False)
+        else:
+            raise ValueError("partial transfer schema")
+    if direct(directory, host) != decision:
+        raise ValueError("central changed")
+    return {
+        "status": (
+            "BLOCKED" if pending else "COMPLETE" if completed == len(CASES) else "READY"
+        ),
+        "completed": completed,
+        "total": len(CASES),
+    }
 
 
 def acquire(directory, host):

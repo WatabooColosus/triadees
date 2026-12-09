@@ -240,9 +240,12 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                             "pv31_native_education.open_owner",
                             return_value=transfer_owner,
                         ):
-                            acquired = acquire(root, transfer_host)
-                            self.assertEqual(acquired["status"], "MEASURED")
-                            self.assertEqual(acquired["completed"], 1)
+                            acquired = dispatch(
+                                root, transfer_host, source_commit="a" * 40
+                            )
+                            self.assertEqual(acquired["status"], "MEASURED", acquired)
+                            self.assertEqual(acquired["transfer"]["completed"], 1)
+                            self.assertEqual(acquired["model_calls"], 1)
                             self.assertEqual(transfer_host.calls, 1)
                             interrupted = root / "interrupted-transfer"
                             interrupted.mkdir()
@@ -289,7 +292,10 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                                 admit(interrupted, transfer_host, "a" * 40)["status"],
                                 "DEFERRED",
                             )
-                            admitted = admit(admission_root, transfer_host, "a" * 40)
+                            dispatched_admission = dispatch(
+                                admission_root, transfer_host, source_commit="a" * 40
+                            )
+                            admitted = dispatched_admission["candidate_admission"]
                             self.assertEqual(
                                 admitted["status"], "candidate_stored", admitted
                             )
@@ -307,11 +313,20 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                             self.assertFalse(admitted["execution_authorized"])
                             transfer_host.foreground = True
                             self.assertEqual(
-                                admit(admission_root, transfer_host, "a" * 40)["status"],
+                                admit(admission_root, transfer_host, "a" * 40)[
+                                    "status"
+                                ],
                                 "DEFERRED",
                             )
                             transfer_host.foreground = False
                             self.assertEqual(transfer_host.calls, 12)
+                            observed = dispatch(
+                                admission_root, transfer_host, source_commit="a" * 40
+                            )
+                            self.assertEqual(observed["status"], "OBSERVED", observed)
+                            self.assertEqual(observed["model_calls"], 0)
+                            self.assertTrue(observed["feedback"]["crystal_sha256"])
+                            print("PV37_PULSE_PASS transfer=true admission=true calls=0")
                             print("PV37_ADMISSION_PASS candidate=true execution=false")
                     finally:
                         transfer_owner.close()
