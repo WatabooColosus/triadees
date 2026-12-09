@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import sys
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -228,15 +229,14 @@ class TriadeRunner:
         self.isolated_cycle = isolated_cycle
         self.isolated_inference = isolated_inference
         if isolated_inference:
-            from triade.models.android_native_provider import (
-                MODEL,
-                AndroidNativeProvider,
-            )
-
+            # The native provider is supplied only by the Android package.
+            native_provider = import_module("triade.models.android_native_provider")
             if (
                 not isolated_cycle
-                or not isinstance(injected_model_client, AndroidNativeProvider)
-                or shared_model != MODEL
+                or not isinstance(
+                    injected_model_client, native_provider.AndroidNativeProvider
+                )
+                or shared_model != native_provider.MODEL
             ):
                 raise ValueError(
                     "isolated inference requires explicit Android provider"
@@ -260,7 +260,7 @@ class TriadeRunner:
             )
         self._injected_model_client = injected_model_client is not None
         self.model_client = injected_model_client
-        if self._injected_model_client:
+        if injected_model_client is not None:
             if use_ollama or not shared_model or not shared_model.strip():
                 raise ValueError(
                     "injected provider requires explicit shared model and use_ollama=False"
@@ -309,9 +309,9 @@ class TriadeRunner:
             model_client=self.model_client, central_model=self.central_model
         )
         if self.isolated_inference:
-            from mobile_cycle import MobileCentral
-
-            self.central = MobileCentral(
+            # Optional Android implementation; absence must fail the isolated route.
+            mobile = import_module("mobile_cycle")
+            self.central = mobile.MobileCentral(
                 model_client=self.model_client, central_model=self.central_model
             )
         # Atención viva: el Hipotálamo aporta tono/riesgo, Salience decide qué
@@ -1412,14 +1412,17 @@ class TriadeRunner:
         }
         semantic_state = dict(memory.semantic_recall)
         semantic_state["authorized_matches"] = memory.semantic_matches
+        edge_probe = edge_context.get("intent_probe")
+        if not isinstance(edge_probe, dict):
+            edge_probe = {}
         edge_usage = {
             "used_edge": bool(edge_context.get("used_edge")),
             "accepted": bool(edge_context.get("accepted")),
             "node_id": edge_context.get("node_id"),
-            "intent": (edge_context.get("intent_probe") or {}).get("intent"),
-            "urgency": (edge_context.get("intent_probe") or {}).get("urgency"),
-            "risk": (edge_context.get("intent_probe") or {}).get("risk"),
-            "needs_tool": (edge_context.get("intent_probe") or {}).get("needs_tool"),
+            "intent": edge_probe.get("intent"),
+            "urgency": edge_probe.get("urgency"),
+            "risk": edge_probe.get("risk"),
+            "needs_tool": edge_probe.get("needs_tool"),
             "keywords": edge_context.get("keywords", []),
             "policy": "auxiliary_signal_only_central_validates",
         }
