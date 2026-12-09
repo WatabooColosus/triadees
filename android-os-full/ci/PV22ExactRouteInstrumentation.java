@@ -87,6 +87,8 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
    .invoke(null,null,"",0L)!=null)throw new AssertionError("missing session admitted");
   if(Boolean.TRUE.equals(Monitor.class.getDeclaredMethod("educationEnabled",Context.class)
    .invoke(null,context)))throw new AssertionError("education unexpectedly enabled");
+  if(Boolean.TRUE.equals(Monitor.class.getDeclaredMethod("setEducationConsent",Context.class,String.class,boolean.class)
+   .invoke(null,context,"",true)))throw new AssertionError("anonymous education consent");
   try(ResidentEducationHost host=new ResidentEducationHost(context,
     new ResidentEducationAuthority(()->false,android.os.SystemClock::elapsedRealtime))){
    if(host.allowed()||host.modelPresent()||host.getCalls()!=0)

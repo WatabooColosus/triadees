@@ -2,6 +2,7 @@
 
 import json
 
+from pv31_independent_review import digest
 from pv31_native_curriculum import (
     STEPS,
     _contract,
@@ -10,7 +11,6 @@ from pv31_native_curriculum import (
     _prepare,
     turn_lease,
 )
-from pv31_independent_review import digest
 
 from triade.db import sqlite3
 

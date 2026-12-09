@@ -112,9 +112,18 @@ edit(
 )
 edit(
     " private JSONObject educationReadiness(JSONObject reading,long epoch,String token)throws JSONException{",
-    """ // Explicit experimental opt-in, initially false; no public action enables it yet.
+    """ // Explicit opt-in bound to this authenticated in-process session only.
+ private static volatile long educationConsentEpoch=-1;
  static boolean educationEnabled(android.content.Context c){
-  return c.getSharedPreferences("pv34_experimental_education",0).getBoolean("enabled",false);
+  return instance!=null&&running&&authorizedInProcess&&requested(c)&&educationConsentEpoch==sessionEpoch;
+ }
+ static boolean setEducationConsent(android.content.Context c,String token,boolean enabled){
+  synchronized(SESSION_LOCK){
+   if(token==null||token.isEmpty()||!token.equals(bodegaToken)||!authorizedInProcess||
+      !running||instance==null||!requested(c)||!ResidentOverlay.appVisible)return false;
+   educationConsentEpoch=enabled?sessionEpoch:-1;
+   return true;
+  }
  }
  private JSONObject educationPulse(long epoch,String token)throws JSONException{
   JSONObject base=new JSONObject().put("scope","resident_education_pulse")
@@ -170,3 +179,69 @@ edit(
     if(instance!=this||!running||!requested(this)||sampleEpoch!=sessionEpoch)return;""",
 )
 path.write_text(source)
+
+activity = Path("app/src/main/java/co/wataboo/triade/MainActivity.java")
+source = activity.read_text()
+edit(
+    '    j.put("localUser",localUser);',
+    """    j.put("educationEnabled",!localToken.isEmpty()&&Monitor.educationEnabled(MainActivity.this));
+    j.put("educationAvailable",true);
+    j.put("localUser",localUser);""",
+)
+edit(
+    '   if("supervisorStart".equals(action)){startLocalSupervisor();return;}',
+    """   if("educationEnable".equals(action)||"educationDisable".equals(action)){
+    final String session=localToken;
+    final boolean enable="educationEnable".equals(action);
+    runOnUiThread(()->{
+     if(closed||isFinishing()||isDestroyed()||session.isEmpty()||!session.equals(localToken)
+        ||!ResidentOverlay.appVisible)return;
+     if(!enable){
+      if(!Monitor.setEducationConsent(MainActivity.this,session,false))
+       reply("notice",error("Sesión o supervisor no disponible"));
+      return;
+     }
+     new android.app.AlertDialog.Builder(MainActivity.this)
+      .setTitle("Educación experimental")
+      .setMessage("Autorizar un currículo sintético local en segundo plano durante esta sesión. Usa recursos del dispositivo; no aprende de tus conversaciones. Puedes detenerlo en cualquier momento.")
+      .setNegativeButton("Cancelar",null)
+      .setPositiveButton("Autorizar",(dialog,which)->{
+       if(closed||!session.equals(localToken)||!ResidentOverlay.appVisible||
+          !Monitor.setEducationConsent(MainActivity.this,session,true))
+        reply("notice",error("Autorización educativa no disponible"));
+      }).show();
+    });return;
+   }
+   if("supervisorStart".equals(action)){startLocalSupervisor();return;}""",
+)
+activity.write_text(source)
+
+ui = Path("ui.jsx")
+source = ui.read_text()
+edit(
+    "function SupervisorControls({s,view,busy}){",
+    """function EducationPanel({s,busy}){
+ const ready=s.checks?.educationReadiness,turn=s.checks?.educationTurn;
+ const fresh=s.running&&Number.isFinite(s.checks?.timestamp)&&Date.now()-s.checks.timestamp>=0&&Date.now()-s.checks.timestamp<=90000;
+ const observed=fresh&&(turn?.completed!=null?turn.completed:ready?.completed);
+ const completed=Number.isInteger(observed)&&observed>=0&&observed<=24?observed:null;
+ const labels={OBSERVED:'Preparación observada',MEASURED:'Turno medido',COMPLETE:'Currículo completado',PAUSED:'Pausado',DEFERRED:'Aplazado',BLOCKED:'Bloqueado',NOT_VERIFIED:'Sin verificar'};
+ const current=fresh?(turn?.status||ready?.status):null;
+ if(!s.educationAvailable)return null;
+ return <article className="organism-panel"><h3>Educadora · laboratorio residente</h3>
+ <p>{s.educationEnabled?'Autorizada para esta sesión':'Desactivada'}</p>
+ <p>Último estado: {labels[current]||'Sin observación reciente'}</p>
+ <p>{completed===null?'Progreso sin comprobar':completed+' / 24 mediciones'}</p>
+ {completed!==null&&<progress max={24} value={completed}/>}
+ <small>{fresh?(turn?.reason||ready?.reason||''):''}</small>
+ <p>Currículo sintético. No modifica tus conversaciones ni acredita aprendizaje autónomo. Se pausa al volver a la aplicación; una inferencia iniciada puede tardar en terminar.</p>
+ <button disabled={busy||!s.running||s.localBusy} onClick={()=>action(s.educationEnabled?'educationDisable':'educationEnable')}>{s.educationEnabled?'Detener educación':'Autorizar educación experimental'}</button>
+ <small>La autorización se pierde al cambiar la sesión o detener el supervisor.</small></article>
+}
+function SupervisorControls({s,view,busy}){""",
+)
+anchor = "<MetabolicStatus s={s} view={view}/>"
+if source.count(anchor) != 2:
+    raise ValueError("unexpected education panel placement")
+source = source.replace(anchor, anchor + "<EducationPanel s={s} busy={busy}/>")
+ui.write_text(source)
