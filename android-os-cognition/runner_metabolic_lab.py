@@ -109,6 +109,13 @@ class RunnerMetabolicLab:
             return json.dumps({"status": "FAIL"})
         return raw
 
+    def _recovery_snapshot(self, now):
+        result = self._adaptive.snapshot(now)
+        result["durable_across_restart"] = (
+            self._ledger is not None and not self._ledger.failed
+        )
+        return result
+
     def step(self, text):
         base = {
             "scope": "synthetic_runner_metabolic_lab",
@@ -133,7 +140,7 @@ class RunnerMetabolicLab:
                         **base,
                         "status": "DEFERRED",
                         "reason": "adaptive_rest",
-                        "recovery": self._adaptive.snapshot(now),
+                        "recovery": self._recovery_snapshot(now),
                     }
             elif self._clock() < self._rest_until:
                 return {**base, "status": "DEFERRED", "reason": "rest"}
@@ -161,13 +168,18 @@ class RunnerMetabolicLab:
                     self._rest_until = self._clock() + 15.0
                     if self._adaptive is not None:
                         now = self._clock()
-                        self._adaptive.complete(
-                            now, now - started, discarded=not successful
-                        )
-                        self._rest_until = self._adaptive.deadline
-                        if self._ledger is not None:
-                            delay = min(120, max(15, ceil(self._rest_until - now)))
-                            self._ledger.finish(delay)
+                        try:
+                            self._adaptive.complete(
+                                now, now - started, discarded=not successful
+                            )
+                            self._rest_until = self._adaptive.deadline
+                            if self._ledger is not None:
+                                delay = min(120, max(15, ceil(self._rest_until - now)))
+                                self._ledger.finish(delay)
+                        except BaseException:
+                            if self._ledger is not None:
+                                self._ledger.failed = True
+                            raise
             return {
                 **base,
                 "status": "DISCARDED" if self._discarded else "COMPLETED",
@@ -181,7 +193,7 @@ class RunnerMetabolicLab:
                 "run_status": result["status"],
                 "run_path": result["run_path"],
                 **(
-                    {"recovery": self._adaptive.snapshot(self._clock())}
+                    {"recovery": self._recovery_snapshot(self._clock())}
                     if self._adaptive is not None
                     else {}
                 ),
