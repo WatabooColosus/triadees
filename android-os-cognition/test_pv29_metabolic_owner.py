@@ -63,7 +63,6 @@ class OwnerTests(unittest.TestCase):
             print("PV29_OWNER_PASS monotonic=true persistent=true production=false")
             print("PV29_SEMANTIC_GATE_PASS recovery=true fixture=true")
 
-
     def test_supervisor_restores_existing_intent(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / "runner-rest.json"
