@@ -61,6 +61,6 @@ def review_json(path, reading, host):
         and host.foregroundPending() is False
     ):
         result["owner_observation"] = inspect_owner(
-            str(path), int(host.elapsedMillis())
+            str(path), int(host.elapsedMillis()), json.loads(str(reading))
         )
     return json.dumps(result)
