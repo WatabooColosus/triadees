@@ -37,6 +37,13 @@ public final class PV28NativeRunnerHost {
   return !Files.isSymbolicLink(f.toPath())&&f.isFile()&&f.length()==491400032L;
  }
  public int getCalls(){return transport.getCalls();}
+ public long elapsedMillis(){return SystemClock.elapsedRealtime();}
+ public String restLedgerPath()throws Exception{
+  File root=new File(context.getFilesDir(),"resident-metabolism-v1");
+  if(!root.isDirectory()&&!root.mkdir())throw new java.io.IOException("metabolic directory");
+  if(!root.equals(root.getCanonicalFile()))throw new java.io.IOException("metabolic path");
+  return new File(root,"runner-rest.json").getAbsolutePath();
+ }
  public String readResources() throws Exception {
   long start=SystemClock.elapsedRealtime();
   ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();
