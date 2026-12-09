@@ -5,12 +5,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from pv30_mission_lab import direct_next
 from triade.models.android_native_provider import (
     MODEL,
     MODEL_SHA,
     AndroidNativeProvider,
 )
-from pv30_mission_lab import direct_next
 from worker_education_cohort import review_cohort
 from worker_education_consolidation import consolidate_cohort, read_candidate
 from worker_education_experience import archive_education_review
