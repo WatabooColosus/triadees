@@ -12,6 +12,7 @@ from pv31_integral_review import review as integral_review
 from pv31_native_curriculum import STEPS, step
 from pv31_native_education import probe
 from pv31_native_transfer import step_json
+from pv32_central_mission import direct
 from pv32_qualia_needs import interpret
 from triade.models.android_native_provider import MODEL_SHA
 
@@ -225,7 +226,25 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertFalse(needs["learning_admitted"])
                     self.assertEqual(needs["model_calls"], 0)
                     self.assertEqual(host.calls, 36)
-                    print("PV32_QUALIA_NEEDS_PASS deterministic=true candidate_only=true")
+                    print(
+                        "PV32_QUALIA_NEEDS_PASS deterministic=true candidate_only=true"
+                    )
+                    mission = direct(evidence, transfer, "a" * 40)
+                    self.assertEqual(mission, direct(evidence, transfer, "a" * 40))
+                    self.assertEqual(
+                        mission["selected_mission"]["need"],
+                        "investigate_absent_unassisted_gain",
+                    )
+                    self.assertEqual(mission["selected_mission"]["owner"], "trainer")
+                    self.assertEqual(
+                        mission["selected_mission"]["acceptance"]["regressions_max"], 0
+                    )
+                    self.assertFalse(mission["execution_authorized"])
+                    self.assertFalse(mission["learning_admitted"])
+                    self.assertEqual(host.calls, 36)
+                    print(
+                        "PV32_CENTRAL_MISSION_PASS deterministic=true execution=false"
+                    )
                     transfer["records"][0]["native_call"]["synthetic_answer"] = "SI"
                     with self.assertRaises(ValueError):
                         integral_review(evidence, transfer, "a" * 40)
