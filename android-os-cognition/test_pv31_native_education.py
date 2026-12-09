@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from pv29_metabolic_owner import MetabolicOwner
+from pv31_native_curriculum import STEPS, step
 from pv31_native_education import probe
 from triade.models.android_native_provider import MODEL_SHA
 
@@ -19,6 +20,7 @@ class Host:
         self.present = False
         self.revoke = False
         self.calls = 0
+        self.now = 1000
 
     def allowed(self):
         return self.permit
@@ -33,7 +35,7 @@ class Host:
         return self.calls
 
     def elapsedMillis(self):
-        return 1000
+        return self.now
 
     def restLedgerPath(self):
         return str(self.path)
@@ -117,3 +119,36 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             finally:
                 owner.close()
         print("PV31_NATIVE_EDUCATION_PASS revoked=true rest=true fixture=true")
+
+
+    def test_full_curriculum_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            host = Host(root / "rest.json")
+            host.present = host.permit = True
+            owner = MetabolicOwner(host.path, host.now)
+            try:
+                with patch("pv31_native_education.open_owner", return_value=owner):
+                    for index, (case_id, phase) in enumerate(STEPS):
+                        result = step(root, host)
+                        self.assertEqual(result["status"], "MEASURED")
+                        self.assertEqual(result["completed"], index + 1)
+                        self.assertEqual(result["report"]["case_id"], case_id)
+                        self.assertEqual(result["report"]["phase"], phase)
+                        self.assertEqual(host.calls, index + 1)
+                        if index + 1 < len(STEPS):
+                            for _ in range(3):
+                                host.now += 5000
+                                deferred = step(root, host)
+                                self.assertEqual(deferred["status"], "DEFERRED")
+                                self.assertEqual(host.calls, index + 1)
+                            host.now += 5000
+                    complete = step(root, host)
+                    self.assertEqual(complete["status"], "COMPLETE")
+                    self.assertEqual(len(complete["receipts"]), 24)
+                    self.assertEqual(step(root, host), complete)
+                    self.assertEqual(host.calls, 24)
+                    self.assertFalse(complete["learning_admitted"])
+            finally:
+                owner.close()
+        print("PV31_CURRICULUM_PASS phases=24 persistent=true fixture=true")

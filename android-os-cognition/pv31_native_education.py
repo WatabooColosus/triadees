@@ -2,12 +2,18 @@
 
 import json
 
+from echo_evaluation import HELD_OUT
 from echo_metabolic_lab import EchoMetabolicLab
 from pv29_metabolic_owner import open_owner
 from triade.models.android_native_provider import AndroidNativeProvider
 
 
-def probe(host):
+PHASES = ("baseline", "assisted", "unassisted_repeat")
+
+
+def probe(host, case_id="echo-1", phase="baseline"):
+    if case_id not in {row[0] for row in HELD_OUT} or phase not in PHASES:
+        raise ValueError("unsupported educational measurement")
     base = {
         "scope": "pv31_native_education_probe",
         "production": False,
@@ -55,10 +61,13 @@ def probe(host):
             return denied("shared_metabolic_recovery")
         successful = False
         try:
-            result = lab.step("echo-1", phase="baseline")
+            result = lab.step(case_id, phase=phase)
             calls = int(host.getCalls()) - before
             successful = (
-                result["status"] == "MEASURED" and calls == 1 and lab._check() is None
+                result["status"] in {"MEASURED", "FAILED"}
+                and calls == 1
+                and result.get("report", {}).get("generation_ok") is True
+                and lab._check() is None
             )
         finally:
             owner.finish(int(host.elapsedMillis()), successful=successful)
