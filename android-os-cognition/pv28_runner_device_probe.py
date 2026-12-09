@@ -67,6 +67,39 @@ def probe(root, host, transport):
 
 
 def native_probe(root, host):
+    """Only positive native instrumentation owns the shared recovery record."""
+    if not host.allowed() or host.foregroundPending() or not host.modelPresent():
+        return _native_probe(root, host)
+    from pv29_metabolic_owner import open_owner
+
+    owner = open_owner(str(host.restLedgerPath()), int(host.elapsedMillis()))
+    if not owner.reserve(
+        int(host.elapsedMillis()),
+        json.loads(str(host.readResources())),
+        permitted=host.allowed() is True,
+        foreground_pending=host.foregroundPending() is not False,
+    ):
+        return json.dumps(
+            {
+                "status": "DEFERRED",
+                "reason": "shared_metabolic_recovery",
+                "production": False,
+                "native_execution_attested": False,
+                "transport_calls": 0,
+            }
+        )
+    success = False
+    try:
+        result = json.loads(_native_probe(root, host))
+        success = result["status"] == "MEASURED"
+    finally:
+        owner.finish(int(host.elapsedMillis()), successful=success)
+    return json.dumps(
+        {**result, "shared_recovery": owner.snapshot(int(host.elapsedMillis()))}
+    )
+
+
+def _native_probe(root, host):
     """Fixed synthetic turn via the instrumentation-owned real transport."""
     base = {
         "scope": "android_native_runner_instrumentation",
