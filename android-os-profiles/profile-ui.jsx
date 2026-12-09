@@ -20,10 +20,14 @@ function MetabolicStatus({s,view}){
  const state=fresh?shared?.status:'UNAVAILABLE';
  const reasons={authority_or_priority:'Sin autorización o conversación prioritaria',interactive_priority:'Conversación prioritaria',resources:'Límites de recursos',invalid_rest_ledger:'Registro metabólico inválido',inflight_or_interrupted:'Ciclo iniciado o interrumpido',no_recovery_record:'Sin registro del Runner residente',persisted_rest_requires_owner_review:'Descanso registrado; requiere revisión del propietario',profile_unavailable:'Perfil no disponible',review_unavailable:'Consulta no disponible'};
  const minimum=fresh&&state==='OBSERVE_ONLY'&&Number.isInteger(shared?.recorded_minimum_seconds)&&shared.recorded_minimum_seconds>=15&&shared.recorded_minimum_seconds<=120?shared.recorded_minimum_seconds:null;
+ const owner=fresh?shared?.owner_observation:null;
+ const remaining=owner?.scope==='experimental_metabolic_owner'&&owner?.status==='REST'&&owner?.remaining_rest_known===true&&owner?.execution_authorized===false&&Number.isSafeInteger(owner?.remaining_minimum_ms)&&owner.remaining_minimum_ms>=0?Math.ceil(owner.remaining_minimum_ms/1000):null;
+
  return <article className="organism-panel" aria-label="Metabolismo y descanso"><div className="row"><strong>Metabolismo y descanso</strong><HealthDot level={!fresh||state==='UNAVAILABLE'?'unknown':state==='BLOCKED'?'blocked':'degraded'}/></div>
  <p role="status">{!fresh?'Sin muestra reciente':reasons[shared?.reason]||'Disponibilidad cognitiva no acreditada'}</p>
  {samples!==null&&<><small>Recuperación de mantenimiento · {Math.min(samples,4)}/4 muestras saludables</small><progress aria-label="Muestras saludables de mantenimiento" className="profile-meter" max="4" value={Math.min(samples,4)}/></>}
- {minimum!==null&&<p>Descanso mínimo registrado: {minimum} s. Tiempo restante no disponible.</p>}
+ {minimum!==null&&<p>Descanso mínimo registrado: {minimum} s.</p>}
+ {remaining!==null?<p>Mínimo restante en la última muestra: {remaining} s. La recuperación aún requiere validación.</p>:minimum!==null&&<p>Tiempo restante no disponible.</p>}
  <small>{fresh?'Última muestra: '+new Date(checks.timestamp).toLocaleTimeString():'El indicador requiere un latido reciente.'} · No autoriza inferencia. No es un contador del modelo.</small></article>
 }
 function SupervisorControls({s,view,busy}){
