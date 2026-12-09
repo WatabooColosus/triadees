@@ -166,7 +166,7 @@ jobs:
           python3 ../android-os-full/pv29_chat_metabolism_patch.py
           cp ../android-os-full/ci/{ResidentEducationAuthority,ResidentEducationHost}.java app/src/main/java/co/wataboo/triade/
           if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness ]]; then
-            cp ../android-os-cognition/pv34_education_readiness.py app/src/main/python/
+            cp ../android-os-cognition/{pv34_education_readiness,pv34_curriculum_recovery}.py app/src/main/python/
             python3 ../android-os-full/pv34_monitor_readiness_patch.py
           fi
           python3 - <<'PY'

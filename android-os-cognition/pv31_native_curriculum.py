@@ -1,6 +1,8 @@
 """Persistent isolated curriculum, one bounded native transport per turn."""
 
 import json
+from contextlib import contextmanager
+from fcntl import LOCK_EX, LOCK_NB, flock
 from hashlib import sha256
 from pathlib import Path
 
@@ -130,7 +132,27 @@ def _intent(index, base):
     return _digest({"contract": base, "index": index, "step": list(STEPS[index])})
 
 
+@contextmanager
+def turn_lease(directory):
+    path = _path(directory).with_name("curriculum-turn.lock")
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError("invalid curriculum lease")
+    with path.open("ab") as lock:
+        flock(lock, LOCK_EX | LOCK_NB)
+        yield
+
+
 def step(directory, host):
+    if host.allowed() is not True or host.foregroundPending() is not False:
+        return {**_contract(), "status": "DEFERRED", "reason": "authority"}
+    try:
+        with turn_lease(directory):
+            return _step(directory, host)
+    except BlockingIOError:
+        return {**_contract(), "status": "DEFERRED", "reason": "turn_busy"}
+
+
+def _step(directory, host):
     base = _contract()
     if host.allowed() is not True or host.foregroundPending() is not False:
         return {**base, "status": "DEFERRED", "reason": "authority"}

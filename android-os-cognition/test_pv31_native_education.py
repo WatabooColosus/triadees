@@ -25,6 +25,7 @@ from pv32_specialized_creator import evaluate_case, propose
 from pv33_activity_gate import assess
 from pv33_capability_route import route
 from pv33_resident_education_turn import ResidentEducationTurn
+from pv34_curriculum_recovery import ACKNOWLEDGMENT, resolve
 from pv34_education_readiness import observe as observe_readiness
 from triade.models.android_native_provider import MODEL_SHA
 
@@ -510,6 +511,54 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             finally:
                 owner.close()
         print("PV33_RESTART_PASS durable_intent=true replay_denied=true")
+
+    def test_governed_recovery_preserves_progress(self):
+        from pv31_native_curriculum import _contract, _intent, turn_lease
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            host = Host(root / "rest.json")
+            host.permit = host.present = True
+            with (
+                patch(
+                    "pv31_native_curriculum.probe",
+                    side_effect=RuntimeError("interrupted"),
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                step(root, host)
+            token = _intent(0, _contract())
+            self.assertEqual(
+                resolve(root, host, token, ACKNOWLEDGMENT)["status"], "BLOCKED"
+            )
+            with patch.object(host, "recoveryAllowed", return_value=True, create=True):
+                with turn_lease(root):
+                    self.assertEqual(
+                        resolve(root, host, token, ACKNOWLEDGMENT)["status"], "BLOCKED"
+                    )
+                self.assertEqual(
+                    resolve(root, host, token, "automatic")["status"], "BLOCKED"
+                )
+                reviewed = resolve(root, host, token, ACKNOWLEDGMENT)
+                self.assertEqual(reviewed["status"], "RETRY_REVIEWED")
+                self.assertFalse(reviewed["prior_execution_known"])
+                self.assertFalse(reviewed["execution_authorized"])
+                self.assertEqual(host.calls, 0)
+                with (
+                    patch(
+                        "pv31_native_curriculum.probe",
+                        side_effect=RuntimeError("interrupted_again"),
+                    ),
+                    self.assertRaises(RuntimeError),
+                ):
+                    step(root, host)
+                self.assertEqual(
+                    resolve(root, host, token, ACKNOWLEDGMENT)["reason"],
+                    "retry_budget_exhausted",
+                )
+                self.assertEqual(step(root, host)["status"], "BLOCKED")
+                self.assertEqual(host.calls, 0)
+        print("PV34_RECOVERY_PASS explicit=true exclusive=true retry_budget=1")
 
     def test_readiness_never_starts_curriculum(self):
         with tempfile.TemporaryDirectory() as tmp:

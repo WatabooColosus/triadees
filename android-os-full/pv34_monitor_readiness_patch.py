@@ -90,7 +90,7 @@ edit(
   java.util.function.BooleanSupplier session=()->service!=null&&instance==service&&running&&
    authorizedInProcess&&requested(service)&&token!=null&&!token.isEmpty()&&token.equals(bodegaToken)&&
    epoch==sessionEpoch&&profileLock.isHeldByCurrentThread()&&!profileLock.hasQueuedThreads()&&
-   !ResidentOverlay.appVisible;
+   !ResidentOverlay.appVisible&&educationEnabled(service);
   if(!session.getAsBoolean())return null;
   ResidentEducationAuthority authority=new ResidentEducationAuthority(session,SystemClock::elapsedRealtime);
   if(!authority.allowed()){authority.close();return null;}
@@ -158,7 +158,7 @@ edit(
  private JSONObject educationReadiness(JSONObject reading,long epoch,String token)throws JSONException{""",
 )
 edit(
-    '   synchronized(SESSION_LOCK){\\n    if(instance!=this||!running||!requested(this)||sampleEpoch!=sessionEpoch)return;',
+    '   synchronized(SESSION_LOCK){\n    if(instance!=this||!running||!requested(this)||sampleEpoch!=sessionEpoch)return;',
     """   if(residentWorkerAvailable()&&authorizedInProcess&&!sampleToken.isEmpty()&&
       elapsed-lastEducationTurn>=60000L){
     lastEducationTurn=elapsed;
