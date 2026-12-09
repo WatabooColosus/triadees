@@ -96,7 +96,9 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                 lab.submit("../other")
             run_id = result["run_id"]
             self.assertEqual(direct_next(lab, [run_id, run_id])["status"], "blocked")
-            self.assertEqual(direct_next(lab, [run_id, "../other"])["status"], "blocked")
+            self.assertEqual(
+                direct_next(lab, [run_id, "../other"])["status"], "blocked"
+            )
             host.foreground = True
             self.assertEqual(direct_next(lab, [run_id])["status"], "deferred")
             host.foreground = False

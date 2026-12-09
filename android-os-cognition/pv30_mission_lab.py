@@ -67,7 +67,8 @@ def direct_next(lab, run_ids):
         or central["safety"]["human_approval_required"] is not False
         or steps[:2] != ["hypothalamus", "central"]
         or steps[2] not in {"creator", "reuse_capability"}
-        or steps[3:] != [
+        or steps[3:]
+        != [
             "trainer",
             "educator",
             "independent_verification",
