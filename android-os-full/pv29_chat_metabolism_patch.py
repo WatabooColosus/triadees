@@ -147,3 +147,18 @@ edit(
                             raise RuntimeError("shared_metabolic_recovery")
                     candidates = semantic_memory.search(""",
 )
+
+
+edit(
+    JAVA + "MainActivity.java",
+    'ResidentChatRoute route="localSend".equals(op)&&!routeSession.isEmpty()?',
+    'ResidentChatRoute route=("localSend".equals(op)||"localDiagnostic".equals(op))&&!routeSession.isEmpty()?',
+)
+edit(
+    JAVA + "MainActivity.java",
+    'result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport,route).toString();',
+    """if("localDiagnostic".equals(op))
+      result=com.chaquo.python.Python.getInstance().getModule("pv29_manual_metabolism")
+       .callAttr("dispatch",root,localToken,op,raw,transport,route).toString();
+     else result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport,route).toString();""",
+)
