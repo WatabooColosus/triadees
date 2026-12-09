@@ -19,6 +19,8 @@ from pv32_central_mission import direct
 from pv32_ontology_capability import build, query
 from pv32_qualia_needs import interpret
 from pv32_recoverable_procedure import apply, compile_procedure, recover, serialize
+from pv32_retention import measure
+from pv32_retention import verify as verify_retention
 from pv32_specialized_creator import evaluate_case, propose
 from triade.models.android_native_provider import MODEL_SHA
 
@@ -354,6 +356,20 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertFalse(recovered["stable_memory_written"])
                     self.assertEqual(host.calls, 36)
                     print("PV32_BODEGA_PASS indexed=true persistent=true")
+                    first = measure(root, stored["candidate_id"])
+                    self.assertEqual(len(first["rows"]), 16)
+                    self.assertEqual(first["model_calls"], 0)
+                    with self.assertRaises(ValueError):
+                        verify_retention(first, first)
+                    second = {**first, "pid": first["pid"] + 1}
+                    del second["measurement_sha256"]
+                    second["measurement_sha256"] = digest(second)
+                    retention = verify_retention(first, second)
+                    self.assertEqual(retention["correct"], 16)
+                    self.assertFalse(retention["learning_demonstrated"])
+                    self.assertFalse(retention["independent_process_attested"])
+                    self.assertEqual(host.calls, 36)
+                    print("PV32_RETENTION_PASS cases=16 model_calls=0 fixture=true")
 
                     transfer["records"][0]["native_call"]["synthetic_answer"] = "SI"
                     with self.assertRaises(ValueError):
