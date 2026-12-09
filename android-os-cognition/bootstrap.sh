@@ -7,7 +7,7 @@ case "${TRIADE_RUNNER_PROBE:-0}" in
   1)
     test "${TRIADE_MODEL_BUNDLE:-}" = 0
     python3 ../android-os-cognition/package_mobile.py .. app/src/main/python --runner-probe
-    cp ../android-os-cognition/{runner_metabolic_lab,pv28_runner_device_probe,worker_observation_lab,worker_supervisor_lab,pv28_worker_device_probe}.py app/src/main/python/
+    cp ../android-os-cognition/{runner_metabolic_lab,pv28_runner_device_probe,worker_observation_lab,worker_supervisor_lab,pv28_worker_device_probe,resident_worker}.py app/src/main/python/
     ;;
   *) echo "Invalid experimental Runner profile" >&2; exit 1 ;;
 esac
