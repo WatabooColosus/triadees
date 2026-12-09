@@ -177,10 +177,14 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertFalse(review["rubric_passed"])
                     self.assertFalse(review["learning_demonstrated"])
                     self.assertEqual(review["model_calls"], 0)
-                    evidence["native_calls"][0]["native_call"]["synthetic_answer"] = "SI"
+                    evidence["native_calls"][0]["native_call"]["synthetic_answer"] = (
+                        "SI"
+                    )
                     with self.assertRaises(ValueError):
                         verify(evidence)
-                    print("PV31_REVIEW_PASS recomputed=true tamper_denied=true fixture=true")
+                    print(
+                        "PV31_REVIEW_PASS recomputed=true tamper_denied=true fixture=true"
+                    )
             finally:
                 owner.close()
         print("PV31_CURRICULUM_PASS phases=24 persistent=true fixture=true")
