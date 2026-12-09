@@ -247,6 +247,7 @@ jobs:
           grep -Fx 'PV27_WORKER_EDUCATION_PASS phases=3 assistance=true learned=false' "$GITHUB_WORKSPACE/worker-neuron-plan.log"
           grep -Fx 'PV27_WORKER_EXPERIENCE_PASS packets=3 replay=true learned=false' "$GITHUB_WORKSPACE/worker-neuron-plan.log"
           grep -Fx 'PV27_EDUCATION_COHORT_PASS cases=8 phases=24 learned=false' "$GITHUB_WORKSPACE/worker-neuron-plan.log"
+          grep -Fx 'PV27_EDUCATION_CANDIDATE_PASS packets=24 feedback=true learned=false' "$GITHUB_WORKSPACE/worker-neuron-plan.log"
           if grep -F 'ResourceWarning: unclosed database' "$GITHUB_WORKSPACE/worker-neuron-plan.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
