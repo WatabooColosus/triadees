@@ -1,0 +1,85 @@
+"""Opt-in exact Android lab patch: expose readiness in the existing Monitor."""
+
+from pathlib import Path
+
+path = Path("app/src/main/java/co/wataboo/triade/Monitor.java")
+source = path.read_text()
+
+
+def edit(old, new):
+    global source
+    if source.count(old) != 1:
+        raise ValueError("unexpected Monitor source: " + old[:100])
+    source = source.replace(old, new, 1)
+
+
+edit(
+    " private long lastWorkerAttempt=-60000L;",
+    """ private long lastWorkerAttempt=-60000L;
+ private long lastEducationObservation=-60000L;
+ private JSONObject educationObservation=new JSONObject();""",
+)
+edit(
+    "  observationsEpoch=epoch;",
+    """  educationObservation=new JSONObject(paused.toString());
+  lastEducationObservation=-60000L;
+  observationsEpoch=epoch;""",
+)
+edit(
+    "  public long elapsedMillis(){return SystemClock.elapsedRealtime();}\n  // Only publish fixed technical observation",
+    """  public long elapsedMillis(){return SystemClock.elapsedRealtime();}
+  public boolean modelPresent(){
+   if(!allowed()||foregroundPending())return false;
+   java.io.File f=new java.io.File(service.getFilesDir(),"models/qwen.gguf");
+   return !java.nio.file.Files.isSymbolicLink(f.toPath())&&f.isFile()&&f.length()==491400032L;
+  }
+  public String restLedgerPath()throws Exception{
+   if(!allowed()||foregroundPending())throw new SecurityException("education observation authority");
+   return ResidentChatRoute.metabolicLedgerPath(service.getFilesDir());
+  }
+  // Only publish fixed technical observation""",
+)
+edit(
+    '   String path=new java.io.File(getFilesDir(),"resident-metabolism-v1/runner-rest.json").getAbsolutePath();',
+    "   String path=ResidentChatRoute.metabolicLedgerPath(getFilesDir());",
+)
+edit(
+    " private JSONObject governorDecision(JSONObject reading)throws JSONException{",
+    """ private JSONObject educationReadiness(JSONObject reading,long epoch,String token)throws JSONException{
+  JSONObject base=new JSONObject().put("scope","resident_education_readiness")
+   .put("model_calls",0).put("execution_authorized",false).put("production",false);
+  if(!tryResidentProfileTurn())return base.put("status","PAUSED").put("reason","interactive_priority");
+  try{
+   MaintenanceHost host=new MaintenanceHost(this,token,epoch,reading);
+   if(!host.allowed()||host.foregroundPending()||ResidentOverlay.appVisible)
+    return base.put("status","PAUSED").put("reason","authorization_or_foreground");
+   java.io.File root=new java.io.File(getFilesDir().getCanonicalFile(),"pv33-education-v1");
+   if(java.nio.file.Files.isSymbolicLink(root.toPath()))
+    return base.put("status","BLOCKED").put("reason","invalid_path");
+   String raw=com.chaquo.python.Python.getInstance().getModule("pv34_education_readiness")
+    .callAttr("observe_json",root.getAbsolutePath(),host).toString();
+   if(!host.allowed()||host.foregroundPending()||ResidentOverlay.appVisible)
+    return base.put("status","PAUSED").put("reason","authorization_changed");
+   return new JSONObject(raw);
+  }catch(Exception|LinkageError e){
+   return base.put("status","BLOCKED").put("reason","readiness_unavailable");
+  }finally{profileLock.unlock();}
+ }
+ private JSONObject governorDecision(JSONObject reading)throws JSONException{""",
+)
+edit(
+    "   bodega=bodegaTick(j);",
+    """   if(residentWorkerAvailable()&&authorizedInProcess&&!sampleToken.isEmpty()&&
+      elapsed-lastEducationObservation>=60000L){
+    lastEducationObservation=elapsed;
+    educationObservation=educationReadiness(j,sampleEpoch,sampleToken);
+   }
+   bodega=bodegaTick(j);""",
+)
+edit(
+    '   j.put("governor",governor);',
+    """   j.put("governor",governor);
+   j.put("educationReadiness",authorizedInProcess&&!sampleToken.isEmpty()?educationObservation:
+    new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));""",
+)
+path.write_text(source)

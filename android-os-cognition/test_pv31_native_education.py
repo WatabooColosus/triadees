@@ -25,6 +25,7 @@ from pv32_specialized_creator import evaluate_case, propose
 from pv33_activity_gate import assess
 from pv33_capability_route import route
 from pv33_resident_education_turn import ResidentEducationTurn
+from pv34_education_readiness import observe as observe_readiness
 from triade.models.android_native_provider import MODEL_SHA
 
 
@@ -509,6 +510,22 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             finally:
                 owner.close()
         print("PV33_RESTART_PASS durable_intent=true replay_denied=true")
+
+    def test_readiness_never_starts_curriculum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            host = Host(root / "rest.json")
+            host.permit = host.present = True
+            target = root / "not-created"
+            observed = observe_readiness(target, host)
+            self.assertEqual(observed["status"], "OBSERVED")
+            self.assertEqual(observed["completed"], 0)
+            self.assertFalse(target.exists())
+            self.assertFalse(observed["execution_authorized"])
+            host.foreground = True
+            self.assertEqual(observe_readiness(target, host)["status"], "PAUSED")
+            self.assertEqual(host.calls, 0)
+        print("PV34_READINESS_PASS read_only=true model_calls=0")
 
     def test_external_resident_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
