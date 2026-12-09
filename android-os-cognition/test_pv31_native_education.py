@@ -490,12 +490,14 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         host.now += 5000
                         step(root, host)
                     before = host.calls
-                    with patch(
-                        "pv31_native_curriculum.probe",
-                        side_effect=RuntimeError("interrupted"),
+                    with (
+                        patch(
+                            "pv31_native_curriculum.probe",
+                            side_effect=RuntimeError("interrupted"),
+                        ),
+                        self.assertRaises(RuntimeError),
                     ):
-                        with self.assertRaises(RuntimeError):
-                            step(root, host)
+                        step(root, host)
                     resumed = Host(host.path)
                     resumed.permit = resumed.present = True
                     result = step(root, resumed)

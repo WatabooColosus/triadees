@@ -161,7 +161,8 @@ public final class PV28NativeRunnerHost {
  }
  static JSONObject measureCurriculum(Context context)throws Exception{
   File root=Files.createTempDirectory(context.getCacheDir().getCanonicalFile().toPath(),"pv31-cohort-").toFile();
-  com.chaquo.python.PyObject module=Python.getInstance().getModule("pv31_native_curriculum");
+  com.chaquo.python.PyObject turn=Python.getInstance().getModule("pv33_resident_education_turn")
+   .callAttr("ResidentEducationTurn",root.getCanonicalPath());
   org.json.JSONArray calls=new org.json.JSONArray();
   long deadline=SystemClock.elapsedRealtime()+1500000L;
   for(int turns=0;turns<360&&SystemClock.elapsedRealtime()<deadline;turns++){
@@ -173,8 +174,17 @@ public final class PV28NativeRunnerHost {
    try{
     if(!host.modelPresent())throw new AssertionError("verified model required");
     try(ResidentModelScope scope=ResidentModelScope.open()){
-     result=new JSONObject(module.callAttr("step_json",root.getCanonicalPath(),host).toString());
-     String status=result.getString("status");
+     JSONObject envelope=new JSONObject(turn.callAttr("worker_turn_json",host).toString());
+     String status=envelope.getString("status");
+     if(!"pv33_experimental_resident_education_turn".equals(envelope.getString("scope"))||
+        envelope.getBoolean("production")||envelope.getBoolean("full_worker_loop")||
+        envelope.getBoolean("learning_admitted")||envelope.getBoolean("promotion_allowed")||
+        envelope.getBoolean("native_execution_attested")||
+        envelope.getInt("model_calls")!=host.getCalls())
+      throw new AssertionError("resident curriculum envelope");
+     result=envelope.optJSONObject("curriculum");
+     if(result==null)throw new AssertionError("resident curriculum admission: "+envelope.toString());
+     if(!status.equals(result.getString("status")))throw new AssertionError("resident status mismatch");
      int[] state=ResidentModelScope.snapshot();
      if(result.getBoolean("production")||result.getBoolean("learning_admitted")||
         result.getBoolean("promotion_allowed")||result.getBoolean("native_execution_attested"))
@@ -205,6 +215,7 @@ public final class PV28NativeRunnerHost {
    if("COMPLETE".equals(result.getString("status"))){
     if(calls.length()!=24||result.getInt("completed")!=24||result.getJSONArray("receipts").length()!=24)
      throw new AssertionError("incomplete curriculum");
+    android.util.Log.i("TriadeRuntime","PV33_NATIVE_TURN_PASS phases=24 calls=24 production=false");
     return result.put("native_calls",calls).put("physical_device_verified",false).put("scope_released",true);
    }
    Thread.sleep(5000);

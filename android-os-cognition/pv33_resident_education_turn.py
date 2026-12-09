@@ -1,5 +1,6 @@
 """PV33.2: externally driven native curriculum turn, not a resident service."""
 
+import json
 from pathlib import Path
 from threading import Lock
 
@@ -86,3 +87,6 @@ class ResidentEducationTurn:
                 }
         finally:
             self._gate.release()
+
+    def worker_turn_json(self, host):
+        return json.dumps(self.worker_turn(host), sort_keys=True, allow_nan=False)
