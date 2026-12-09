@@ -1,0 +1,112 @@
+"""Single experimental owner of a monotonic recovery window and durable intent."""
+
+from math import ceil
+from threading import Lock
+
+from mobile_governor import admission
+from pv29_adaptive_rest import AdaptiveRest
+from pv29_rest_ledger import RestLedger
+
+
+class MetabolicOwner:
+    def __init__(self, path, now_ms):
+        self._gate = Lock()
+        self._ledger = RestLedger(path)
+        self._rest = AdaptiveRest()
+        self._active = None
+        self._closed = False
+        self._last_ms = -1
+        try:
+            self._ledger.restore(self._rest, self._time(now_ms))
+        except BaseException:
+            self._ledger.close()
+            raise
+
+    def _time(self, now_ms):
+        if type(now_ms) is not int or now_ms < 0 or now_ms < self._last_ms:
+            raise ValueError("invalid monotonic clock")
+        self._last_ms = now_ms
+        return now_ms / 1000
+
+    @staticmethod
+    def _healthy(reading):
+        if not isinstance(reading, dict):
+            return False
+        age = reading.get("ageMillis")
+        return (
+            type(age) is int
+            and 0 <= age <= 5000
+            and admission(reading)["status"] == "PASS"
+            and reading["ramMiB"] >= 3072
+            and reading["thermal"] == 0
+        )
+
+    def reserve(self, now_ms, reading, *, permitted, foreground_pending):
+        with self._gate:
+            now = self._time(now_ms)
+            if self._closed or self._ledger.failed or self._active is not None:
+                return False
+            healthy = (
+                permitted is True
+                and foreground_pending is False
+                and self._healthy(reading)
+            )
+            if self._rest.pending and not self._rest.review(
+                now, reading if healthy else {}
+            ):
+                return False
+            if not healthy:
+                return False
+            self._ledger.begin()
+            self._active = now
+            return True
+
+    def finish(self, now_ms, *, successful):
+        with self._gate:
+            if self._closed or self._active is None:
+                raise RuntimeError("no active metabolic cycle")
+            try:
+                now = self._time(now_ms)
+                self._rest.complete(
+                    now, now - self._active, discarded=successful is not True
+                )
+                delay = min(120, max(15, ceil(self._rest.deadline - now)))
+                self._ledger.finish(delay)
+                self._active = None
+            except BaseException:
+                self._ledger.failed = True
+                raise
+
+    def snapshot(self, now_ms):
+        with self._gate:
+            now = self._time(now_ms)
+            active = self._active is not None
+            available = not self._closed and not self._ledger.failed
+            pending = self._rest.pending
+            known = available and pending and not active
+            return {
+                "scope": "experimental_metabolic_owner",
+                "status": (
+                    "UNAVAILABLE"
+                    if not available
+                    else "INFLIGHT"
+                    if active
+                    else "REST"
+                    if pending
+                    else "IDLE"
+                ),
+                "remaining_minimum_ms": (
+                    max(0, ceil((self._rest.deadline - now) * 1000)) if known else None
+                ),
+                "remaining_rest_known": known,
+                "healthy_samples": self._rest.samples,
+                "recovery_verified": False,
+                "execution_authorized": False,
+                "production": False,
+            }
+
+    def close(self):
+        with self._gate:
+            if not self._closed:
+                self._ledger.close()
+                self._closed = True
