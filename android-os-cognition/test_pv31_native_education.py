@@ -22,6 +22,7 @@ from pv32_recoverable_procedure import apply, compile_procedure, recover, serial
 from pv32_retention import measure
 from pv32_retention import verify as verify_retention
 from pv32_specialized_creator import evaluate_case, propose
+from pv33_capability_route import route
 from pv33_resident_education_turn import ResidentEducationTurn
 from triade.models.android_native_provider import MODEL_SHA
 
@@ -357,6 +358,33 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertFalse(recovered["stable_memory_written"])
                     self.assertEqual(host.calls, 36)
                     print("PV32_BODEGA_PASS indexed=true persistent=true")
+                    pair = {"question": "¿Pulso listo?", "answer": "pulso listo"}
+                    host.present = False
+                    routed = route(
+                        root, stored["candidate_id"], "response_echo", pair, host
+                    )
+                    self.assertEqual(routed["status"], "OBSERVED")
+                    self.assertTrue(routed["observed"])
+                    self.assertEqual(routed["model_calls"], 0)
+                    self.assertFalse(routed["execution_authorized"])
+                    self.assertFalse(routed["model_fallback"])
+                    denied = route(root, "f" * 64, "response_echo", pair, host)
+                    self.assertEqual(denied["status"], "BLOCKED")
+                    unsupported = route(
+                        root, stored["candidate_id"], "semantic", pair, host
+                    )
+                    self.assertEqual(unsupported["status"], "NOT_APPLICABLE")
+                    host.foreground = True
+                    paused = route(
+                        root, stored["candidate_id"], "response_echo", pair, host
+                    )
+                    self.assertEqual(paused["status"], "DEFERRED")
+                    self.assertIsNone(paused["observed"])
+                    host.foreground = False
+                    host.present = True
+                    self.assertEqual(host.calls, 36)
+                    print("PV33_ROUTE_PASS symbolic=true fallback=false")
+
                     first = measure(root, stored["candidate_id"])
                     self.assertEqual(len(first["rows"]), 16)
                     self.assertEqual(first["model_calls"], 0)
