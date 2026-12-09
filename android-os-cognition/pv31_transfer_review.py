@@ -40,8 +40,7 @@ def validate_record(index, record):
         or call["role"] != "educator"
         or call["status"] != "PASS"
         or call["model_sha256"] != MODEL_SHA
-        or (call["cpu_threads"], call["gpu_layers"], call["context"])
-        != (2, 0, 1024)
+        or (call["cpu_threads"], call["gpu_layers"], call["context"]) != (2, 0, 1024)
         or type(call["generated_tokens"]) is not int
         or not 1 <= call["generated_tokens"] <= 8
         or type(call["prompt_tokens"]) is not int

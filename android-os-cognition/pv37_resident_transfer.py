@@ -3,6 +3,7 @@
 import json
 
 from pv31_independent_review import digest
+from pv31_native_capture import Capture
 from pv31_native_curriculum import (
     MAX_RECEIPT_BYTES,
     STEPS,
@@ -20,37 +21,6 @@ from pv35_resident_central import direct
 from pv35_resident_qualia import observe
 
 from triade.db import sqlite3
-
-
-class Capture:
-    def __init__(self, host):
-        self.host = host
-        self.call = None
-
-    def __getattr__(self, name):
-        return getattr(self.host, name)
-
-    def generate(self, system, prompt, limit):
-        if self.call is not None:
-            raise ValueError("transfer generation budget")
-        raw = str(self.host.generate(system, prompt, limit))
-        if len(raw.encode("utf-8")) > 65536:
-            raise ValueError("native result budget")
-        native = json.loads(raw)
-        self.call = {
-            key: native[key]
-            for key in (
-                "status",
-                "model_sha256",
-                "cpu_threads",
-                "gpu_layers",
-                "context",
-                "generated_tokens",
-                "prompt_tokens",
-            )
-        }
-        self.call.update(role="educator", synthetic_answer=native["response"])
-        return raw
 
 
 def _state(conn, expected):
@@ -79,7 +49,9 @@ def _state(conn, expected):
         "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
         "idx INTEGER NOT NULL, digest TEXT NOT NULL)"
     )
-    conn.execute("INSERT OR IGNORE INTO pv37_transfer_contract VALUES(1,?)", (contract,))
+    conn.execute(
+        "INSERT OR IGNORE INTO pv37_transfer_contract VALUES(1,?)", (contract,)
+    )
     if conn.execute("SELECT digest FROM pv37_transfer_contract").fetchone() != (
         contract,
     ):
@@ -110,7 +82,13 @@ def acquire(directory, host):
     }
 
     def result(status, reason, calls=0, **extra):
-        return {**base, "status": status, "reason": reason, "model_calls": calls, **extra}
+        return {
+            **base,
+            "status": status,
+            "reason": reason,
+            "model_calls": calls,
+            **extra,
+        }
 
     started = False
     try:

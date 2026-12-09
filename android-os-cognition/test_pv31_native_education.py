@@ -1,6 +1,7 @@
 """Host fixtures verify the authority contract, not physical inference."""
 
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,6 +34,7 @@ from pv35_resident_crystal import consolidate, restore
 from pv35_resident_formation import compare
 from pv35_resident_qualia import observe as observe_qualia
 from pv36_resident_dispatch import dispatch
+from pv37_resident_review import reconstruct
 from pv37_resident_transfer import acquire
 from triade.models.android_native_provider import MODEL_SHA
 
@@ -241,16 +243,37 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                             self.assertEqual(acquired["status"], "MEASURED")
                             self.assertEqual(acquired["completed"], 1)
                             self.assertEqual(transfer_host.calls, 1)
+                            interrupted = root / "interrupted-transfer"
+                            interrupted.mkdir()
+                            shutil.copyfile(
+                                root / "native-curriculum.sqlite3",
+                                interrupted / "native-curriculum.sqlite3",
+                            )
                             with patch(
                                 "pv37_resident_transfer.step_json",
                                 side_effect=RuntimeError("interrupted"),
                             ):
-                                uncertain = acquire(root, transfer_host)
+                                uncertain = acquire(interrupted, transfer_host)
                             self.assertEqual(uncertain["status"], "NOT_VERIFIED")
                             self.assertEqual(
-                                acquire(root, transfer_host)["status"], "BLOCKED"
+                                acquire(interrupted, transfer_host)["status"], "BLOCKED"
                             )
                             self.assertEqual(transfer_host.calls, 1)
+                            for index in range(1, 12):
+                                transfer_host.now += 20000
+                                item = acquire(root, transfer_host)
+                                self.assertEqual(item["status"], "MEASURED")
+                                self.assertEqual(item["completed"], index + 1)
+                            rebuilt = reconstruct(root, transfer_host, "a" * 40)
+                            self.assertEqual(rebuilt["curriculum"], evidence)
+                            self.assertEqual(
+                                rebuilt["review"]["measurements_reviewed"], 36
+                            )
+                            self.assertEqual(rebuilt["model_calls"], 0)
+                            self.assertEqual(transfer_host.calls, 12)
+                            with self.assertRaises(ValueError):
+                                reconstruct(interrupted, transfer_host, "a" * 40)
+                            print("PV37_RECONSTRUCTION_PASS records=36 model_calls=0")
                     finally:
                         transfer_owner.close()
                     print("PV37_TRANSFER_PASS durable=true replay_denied=true")

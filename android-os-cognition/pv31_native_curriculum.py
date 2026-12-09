@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from echo_evaluation import HELD_OUT
+from pv31_native_capture import Capture
 from pv31_native_education import PHASES, probe
 from triade.models.android_native_provider import MODEL, MODEL_SHA
 
@@ -106,7 +107,9 @@ def _path(directory):
         target = path.with_name(path.name + suffix)
         if target.is_symlink() or (
             target.exists()
-            and (not target.is_file() or target.stat().st_size > MAX_CURRICULUM_DB_BYTES)
+            and (
+                not target.is_file() or target.stat().st_size > MAX_CURRICULUM_DB_BYTES
+            )
         ):
             raise ValueError("invalid curriculum path or storage budget")
     return path
@@ -201,7 +204,8 @@ def _step(directory, host):
         conn.execute("INSERT INTO curriculum_intent VALUES(1,?,?)", (index, token))
 
     case_id, phase = STEPS[index]
-    outcome = json.loads(probe(host, case_id, phase))
+    capture = Capture(host)
+    outcome = json.loads(probe(capture, case_id, phase))
     calls = int(host.getCalls()) - before
     with sqlite3.connect(path, timeout=0.25) as conn:
         if len(_prepare(conn, base)) != index or conn.execute(
@@ -232,6 +236,24 @@ def _step(directory, host):
             "INSERT INTO curriculum_receipts VALUES(?,?,?)",
             (index, encoded, _digest(outcome)),
         )
+        call = {
+            "index": index,
+            "receipt_sha256": _digest(outcome),
+            "native_call": capture.call,
+        }
+        raw = _encode(call)
+        if capture.call is None or len(raw.encode("utf-8")) > MAX_RECEIPT_BYTES:
+            raise ValueError("native capture unavailable")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS pv37_curriculum_native "
+            "(idx INTEGER PRIMARY KEY, record TEXT NOT NULL, digest TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO pv37_curriculum_native VALUES(?,?,?)",
+            (index, raw, _digest(call)),
+        )
+        if host.allowed() is not True or host.foregroundPending() is not False:
+            raise ValueError("curriculum authority changed")
         conn.execute("DELETE FROM curriculum_intent WHERE singleton=1")
         return {
             **base,
