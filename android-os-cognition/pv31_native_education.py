@@ -58,9 +58,7 @@ def probe(host):
             result = lab.step("echo-1", phase="baseline")
             calls = int(host.getCalls()) - before
             successful = (
-                result["status"] == "MEASURED"
-                and calls == 1
-                and lab._check() is None
+                result["status"] == "MEASURED" and calls == 1 and lab._check() is None
             )
         finally:
             owner.finish(int(host.elapsedMillis()), successful=successful)
@@ -74,4 +72,6 @@ def probe(host):
             }
         )
     except Exception:  # noqa: BLE001 - foreign authority and ledger fail closed
-        return json.dumps({**base, "status": "NOT_VERIFIED", "reason": "host_or_ledger"})
+        return json.dumps(
+            {**base, "status": "NOT_VERIFIED", "reason": "host_or_ledger"}
+        )

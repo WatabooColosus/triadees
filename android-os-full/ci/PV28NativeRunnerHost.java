@@ -69,7 +69,7 @@ public final class PV28NativeRunnerHost {
   return r.getLong("ageMillis")<=5000&&r.getDouble("ramMiB")>=3072
    &&r.getDouble("diskGiB")>=2&&r.getInt("thermal")==0
    &&!r.getBoolean("lowMemory")&&!r.getBoolean("powerSave")
-   &&(r.getBoolean("charging")||r.getDouble("batteryPercent")>=25);
+   &&(r.getBoolean("charging")||r.getDouble("batteryPercent")>=(education?50:25));
  }
  public String generate(String system,String prompt,int limit)throws Exception{
   if(!allowed()||foregroundPending()||!modelPresent()||!resourcesAllowed()
@@ -108,6 +108,46 @@ public final class PV28NativeRunnerHost {
    if(!"model_missing".equals(missing.optString("reason"))||host.getCalls()!=0||
       missing.getBoolean("production")||missing.getBoolean("native_execution_attested"))
     throw new AssertionError("education missing model admission");
+  }finally{
+   host.permit=false;
+   Monitor.profileLock.unlock();
+  }
+ }
+ static JSONObject measureEducation(Context context)throws Exception{
+  if(!Monitor.tryResidentProfileTurn())throw new IllegalStateException("profile busy");
+  PV28NativeRunnerHost host=new PV28NativeRunnerHost(context);
+  host.education=true;
+  try{
+   if(!host.modelPresent())throw new AssertionError("verified model required");
+   JSONObject result;
+   try(ResidentModelScope scope=ResidentModelScope.open()){
+    result=new JSONObject(Python.getInstance().getModule("pv31_native_education")
+      .callAttr("probe",host).toString());
+    if(!"MEASURED".equals(result.optString("status"))||host.completed!=1||
+       host.getCalls()!=1||result.optInt("transport_calls")!=1||
+       host.measuredCalls.length()!=1||result.getBoolean("production")||
+       result.getBoolean("learning_admitted")||result.getBoolean("promotion_allowed"))
+     throw new AssertionError("education not measured: "+result.toString());
+    JSONObject report=result.getJSONObject("report");
+    JSONObject call=host.measuredCalls.getJSONObject(0);
+    if(!"echo-1".equals(report.getString("case_id"))||
+       !"baseline".equals(report.getString("phase"))||
+       !report.getBoolean("generation_ok")||report.getBoolean("weights_updated")||
+       !"PASS".equals(call.getString("status"))||
+       !"74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db".equals(call.getString("model_sha256"))||
+       call.getInt("generated_tokens")<1||call.getInt("generated_tokens")>8||
+       !"REST".equals(result.getJSONObject("recovery").getString("status")))
+     throw new AssertionError("invalid native education evidence");
+    int[] state=ResidentModelScope.snapshot();
+    if(state[0]!=1||state[1]!=1||state[2]!=1||state[3]!=0)
+     throw new AssertionError("unexpected model residency");
+    result.put("resident_loads",state[2]).put("resident_reuses",state[3]);
+   }
+   int[] released=ResidentModelScope.snapshot();
+   if(released[0]!=0||released[1]!=0)throw new AssertionError("education scope leaked");
+   return result.put("native_transport_completed",true)
+    .put("physical_device_verified",false).put("scope_released",true)
+    .put("native_call",host.measuredCalls.getJSONObject(0));
   }finally{
    host.permit=false;
    Monitor.profileLock.unlock();

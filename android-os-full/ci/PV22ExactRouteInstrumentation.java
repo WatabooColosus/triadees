@@ -10,13 +10,14 @@ import java.io.File;
 import org.json.JSONObject;
 
 public final class PV22ExactRouteInstrumentation extends Instrumentation {
- private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe;
+ private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe;
  @Override public void onCreate(Bundle args){
   super.onCreate(args);
   runnerProbe=args!=null&&"1".equals(args.getString("pv28"));
   authorityProbe=args!=null&&"1".equals(args.getString("pv28Authority"));
   nativeProbe=args!=null&&"1".equals(args.getString("pv28Native"));
   educationProbe=args!=null&&"1".equals(args.getString("pv31"));
+  realEducationProbe=args!=null&&"1".equals(args.getString("pv31Real"));
   start();
  }
  public static final class PV28Fixture {
@@ -173,6 +174,12 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   try{
    Context context=getTargetContext().getApplicationContext();
    if(!Python.isStarted())Python.start(new AndroidPlatform(context));
+   if(realEducationProbe){
+    JSONObject measured=PV28NativeRunnerHost.measureEducation(context);
+    out.putString("stream","PV31_REAL_EDUCATION "+measured.toString()+"\nPV31_REAL_EDUCATION_PASS cases=1 calls=1 learned=false physical=false production=false\n");
+    finish(Activity.RESULT_OK,out);
+    return;
+   }
    String root=new File(context.getCacheDir(),"pv22-exact-lab").getAbsolutePath();
    String[] expressions={"sum(range(6))","len('casa')","4**2","17//3"};
    String[] answers={"15","4","16","5"};

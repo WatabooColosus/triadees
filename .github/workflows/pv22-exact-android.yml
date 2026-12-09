@@ -281,7 +281,7 @@ jobs:
   emulator:
     needs: compile
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -340,6 +340,25 @@ jobs:
           grep -F 'INSTRUMENTATION_CODE: -1' instrumentation.txt
           adb shell 'run-as co.wataboo.triade test ! -e files/models/qwen.gguf'
           adb shell 'run-as co.wataboo.triade test ! -e files/models/nomic-v2.gguf'
+          if [[ "$GITHUB_REF_NAME" == experiment/pv30-mission-lab ]]; then
+            # Separate model-free regression from one real offline measurement.
+            curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf -o qwen.gguf
+            test "$(wc -c < qwen.gguf)" -eq 491400032
+            echo '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  qwen.gguf' | sha256sum -c -
+            adb push qwen.gguf /data/local/tmp/pv31-qwen.gguf
+            adb shell chmod 644 /data/local/tmp/pv31-qwen.gguf
+            adb shell 'run-as co.wataboo.triade mkdir -p files/models'
+            adb shell 'run-as co.wataboo.triade sh -c "cat /data/local/tmp/pv31-qwen.gguf > files/models/qwen.gguf"'
+            adb shell 'run-as co.wataboo.triade sha256sum files/models/qwen.gguf' | grep -F '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+            timeout 300 adb shell am instrument -w -r -e pv31Real 1 co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee pv31-real-education.txt
+            grep -F 'PV31_REAL_EDUCATION_PASS cases=1 calls=1 learned=false physical=false production=false' pv31-real-education.txt
+            grep -F 'INSTRUMENTATION_CODE: -1' pv31-real-education.txt
+            grep -F 'PV31_REAL_EDUCATION {' pv31-real-education.txt | sed 's/^.*PV31_REAL_EDUCATION //' > pv31-real-education.json
+            python3 -m json.tool pv31-real-education.json >/dev/null
+            adb shell 'run-as co.wataboo.triade rm files/models/qwen.gguf'
+            adb shell rm /data/local/tmp/pv31-qwen.gguf
+            rm qwen.gguf
+          fi
           adb shell dumpsys battery reset
           adb logcat -b crash -d > crash.txt
           if grep -F 'Process: co.wataboo.triade' crash.txt; then exit 1; fi
@@ -351,5 +370,7 @@ jobs:
             instrumentation.txt
             instrumentation-registry.txt
             pv29-calibration.json
+            pv31-real-education.txt
+            pv31-real-education.json
             emulator.log
             crash.txt
