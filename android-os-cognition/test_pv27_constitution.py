@@ -90,6 +90,8 @@ class CanonicalConstitutionTests(unittest.TestCase):
             ("approved", (3,), "blocked"),
             ("approved", (6,), "blocked"),
             ("approved", (99,), "blocked"),
+            ("approved", (2, 99), "blocked"),
+            ("approved", (2, 7), "blocked"),
             ("sandbox_only", (), "sandbox_only"),
             ("blocked", (), "blocked"),
         )
@@ -110,7 +112,7 @@ class CanonicalConstitutionTests(unittest.TestCase):
                 )
                 self.assertEqual(packet.required_controls, ["existing control"])
                 self.assertEqual(packet.risk_level, "high")
-        print("PV27_VETO_PASS cases=11 synthetic=true production=false")
+        print("PV27_VETO_PASS cases=13 synthetic=true production=false")
 
     def test_connection_ownership_and_recovery(self):
         baseline = connection_metrics()["open_connections"]
