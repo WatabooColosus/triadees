@@ -22,6 +22,7 @@ def specialize(directory, host, decision):
     def stop(reason):
         return {**base, "reason": reason}
 
+    stage = "authority"
     try:
         if (
             assess(host, "symbolic")["status"] != "REVIEW_READY"
@@ -36,9 +37,11 @@ def specialize(directory, host, decision):
         if mission["owner"] != "independent_verification":
             return stop("unsupported_specialist_mission")
         # No evidence import, registry mutation, or DB creation in this pulse.
+        stage = "candidate_path"
         path = _path(directory)
         if not path.exists():
             return stop("candidate_evidence_required")
+        stage = "candidate_index"
         with sqlite3.connect(
             path.as_uri() + "?mode=ro", uri=True, timeout=0.25
         ) as conn:
@@ -52,11 +55,14 @@ def specialize(directory, host, decision):
             return stop("candidate_evidence_required")
         if len(ids) != 1:
             return stop("candidate_selection_required")
+        stage = "candidate_provenance"
         record, curriculum, transfer = recover(directory, ids[0][0])
         source = record["source_commit_claimed"]
+        stage = "creator_review"
         creator = review(directory, directory, host, curriculum, transfer, source)
         if creator["status"] != "candidate_reuse_ready":
             return stop("creator_review_required")
+        stage = "formation_review"
         formation = compare(directory, directory, host, curriculum, transfer, source)
         if (
             formation["status"] != "diagnostic_ready"
@@ -79,5 +85,9 @@ def specialize(directory, host, decision):
             "total": formation["total"],
             "prospective_evaluation_required": True,
         }
-    except Exception:  # noqa: BLE001 - do not use unverified candidates
-        return stop("specialist_evidence_unavailable")
+    except Exception as exc:  # noqa: BLE001 - do not use unverified candidates
+        return {
+            **stop("specialist_evidence_unavailable"),
+            "failure_stage": stage,
+            "failure_type": type(exc).__name__,
+        }

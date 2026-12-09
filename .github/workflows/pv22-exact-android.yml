@@ -171,6 +171,9 @@ jobs:
             if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
               cp ../android-os-cognition/{pv16_ontology_candidate,pv31_integral_review,pv31_transfer_review,pv32_qualia_needs,pv32_central_mission,pv32_adaptive_formation,pv32_specialized_creator,pv32_ontology_capability,pv32_recoverable_procedure,pv32_candidate_memory,pv32_retention,pv35_resident_qualia,pv35_resident_central,pv35_resident_creator,pv35_resident_formation,pv35_resident_crystal,pv36_resident_specialists,pv36_resident_feedback,pv36_resident_dispatch,pv37_resident_transfer,pv37_resident_review,pv37_candidate_admission}.py app/src/main/python/
               python3 ../android-os-full/pv36_resident_dispatch_patch.py
+              # The existing candidate identity hashes inspect.getsource. Keep
+              # source in this experimental APK; do not change the release build.
+              printf '\nchaquopy { defaultConfig { pyc { src = false } } }\n' >> app/build.gradle
             fi
           fi
           python3 - <<'PY'
@@ -332,6 +335,19 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then EXTRA=(-e pv28 1 -e pv28Authority 1); fi
           if [[ "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then EXTRA+=(-e pv31 1); fi
           if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then EXTRA+=(-e pv34Fence 1); fi
+          if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+            timeout 120 adb shell am instrument -w -r -e pv37SourceProbe 1 co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee pv37-source-probe.txt
+            grep -F 'INSTRUMENTATION_CODE: -1' pv37-source-probe.txt
+            python3 - <<'PY'
+          import ast,hashlib,pathlib,re
+          source=pathlib.Path("android-os-cognition/mobile_cycle.py").read_text()
+          node=next(n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name=="is_response_echo")
+          expected=hashlib.sha256("".join(source.splitlines(keepends=True)[node.lineno-1:node.end_lineno]).encode()).hexdigest()
+          report=pathlib.Path("pv37-source-probe.txt").read_text()
+          assert re.search(r"PV37_ANDROID_SOURCE_PASS sha256="+expected+r" production=false",report), "source identity mismatch"
+          PY
+            adb shell am force-stop co.wataboo.triade
+          fi
           timeout 180 adb shell am instrument -w -r "${EXTRA[@]}" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee instrumentation.txt
           if [[ "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
             grep -F 'PV31_ANDROID_EDUCATION_AUTHORITY_PASS missing_model=true calls=0 production=false' instrumentation.txt
@@ -510,6 +526,7 @@ jobs:
             pv36-specialist-second.txt
             pv36-specialist-second.json
             pv36-restart.txt
+            pv37-source-probe.txt
             pv37-cycle-*.txt
             pv37-cycle-*.json
             emulator.log

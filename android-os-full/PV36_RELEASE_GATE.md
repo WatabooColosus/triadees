@@ -14,3 +14,7 @@ Requirements before any V137 publication:
 - Review the signed updater channel, package identity, signing certificate, versionCode and rollback procedure before creating a release.
 
 V136 remains unchanged. No signed V137 APK is produced by this lab.
+
+## Stabilization finding
+
+PV36.6 Android specialist dispatch failed with `specialist_evidence_unavailable`. Source availability is a plausible cause because PV32 uses inspect.getsource. The exact experimental build retains source and checks the on-device function digest against checkout bytes before native tests. This is a diagnostic candidate, not a confirmed fix until Android passes. The production packaging and startup cost remain to be evaluated. Specialist failures now report only stage and exception type. Consent generation invalidates earlier fences on every opt-in change.

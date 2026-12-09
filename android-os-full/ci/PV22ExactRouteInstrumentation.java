@@ -10,7 +10,7 @@ import java.io.File;
 import org.json.JSONObject;
 
 public final class PV22ExactRouteInstrumentation extends Instrumentation {
- private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe,curriculumProbe,transferProbe,educationFenceProbe,residentHostProbe,residentResumeProbe,centralDispatchProbe,specialistDispatchProbe;
+ private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe,curriculumProbe,transferProbe,educationFenceProbe,residentHostProbe,residentResumeProbe,centralDispatchProbe,specialistDispatchProbe,sourceProbe;
  private String residentCycleStage,cycleSource;
  @Override public void onCreate(Bundle args){
   super.onCreate(args);
@@ -26,6 +26,7 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   residentResumeProbe=args!=null&&"1".equals(args.getString("pv34Resume"));
   centralDispatchProbe=args!=null&&"1".equals(args.getString("pv36Dispatch"));
   specialistDispatchProbe=args!=null&&"1".equals(args.getString("pv36Specialist"));
+  sourceProbe=args!=null&&"1".equals(args.getString("pv37SourceProbe"));
   residentCycleStage=args==null?null:args.getString("pv37Cycle");
   cycleSource=args==null?null:args.getString("pv37Source");
   start();
@@ -411,6 +412,13 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   try{
    Context context=getTargetContext().getApplicationContext();
    if(!Python.isStarted())Python.start(new AndroidPlatform(context));
+   if(sourceProbe){
+    String hash=Python.getInstance().getModule("pv32_specialized_creator").callAttr("_implementation_digest").toString();
+    if(!hash.matches("[0-9a-f]{64}"))throw new AssertionError("source digest unavailable");
+    out.putString("stream","PV37_ANDROID_SOURCE_PASS sha256="+hash+" production=false\n");
+    finish(Activity.RESULT_OK,out);
+    return;
+   }
    if(residentCycleStage!=null){
     JSONObject result=measureResidentCycle(context,residentCycleStage,cycleSource);
     File evidence=new File(context.getCacheDir(),"pv37-cycle-"+residentCycleStage+".json");

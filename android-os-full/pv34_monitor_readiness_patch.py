@@ -87,10 +87,11 @@ edit(
     """ // A distinct session fence for future education turns. It does not
  // inherit the five-second maintenance sample and cannot authorize inference alone.
  static ResidentEducationAuthority educationAuthority(Monitor service,String token,long epoch){
+  final long consentGeneration=educationConsentGeneration;
   java.util.function.BooleanSupplier session=()->service!=null&&instance==service&&running&&
    authorizedInProcess&&requested(service)&&token!=null&&!token.isEmpty()&&token.equals(bodegaToken)&&
    epoch==sessionEpoch&&profileLock.isHeldByCurrentThread()&&!profileLock.hasQueuedThreads()&&
-   !ResidentOverlay.appVisible&&educationEnabled(service);
+   !ResidentOverlay.appVisible&&educationEnabled(service)&&consentGeneration==educationConsentGeneration;
   if(!session.getAsBoolean())return null;
   ResidentEducationAuthority authority=new ResidentEducationAuthority(session,SystemClock::elapsedRealtime);
   if(!authority.allowed()){authority.close();return null;}
@@ -114,6 +115,7 @@ edit(
     " private JSONObject educationReadiness(JSONObject reading,long epoch,String token)throws JSONException{",
     """ // Explicit opt-in bound to this authenticated in-process session only.
  private static volatile long educationConsentEpoch=-1;
+ private static volatile long educationConsentGeneration=0;
  static boolean educationEnabled(android.content.Context c){
   return instance!=null&&running&&authorizedInProcess&&requested(c)&&educationConsentEpoch==sessionEpoch;
  }
@@ -121,6 +123,7 @@ edit(
   synchronized(SESSION_LOCK){
    if(token==null||token.isEmpty()||!token.equals(bodegaToken)||!authorizedInProcess||
       !running||instance==null||!requested(c)||!ResidentOverlay.appVisible)return false;
+   educationConsentGeneration++;
    educationConsentEpoch=enabled?sessionEpoch:-1;
    return true;
   }
