@@ -152,3 +152,21 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             finally:
                 owner.close()
         print("PV31_CURRICULUM_PASS phases=24 persistent=true fixture=true")
+
+
+    def test_failure_stage_does_not_authorize_transport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Host(Path(tmp) / "rest.json")
+            host.present = host.permit = True
+            with patch.object(host, "restLedgerPath", side_effect=OSError):
+                result = json.loads(probe(host))
+            self.assertEqual(result["status"], "NOT_VERIFIED")
+            self.assertEqual(result["failure_stage"], "ledger_path")
+            self.assertEqual(result["error_type"], "OSError")
+            self.assertEqual(result["transport_calls"], 0)
+            self.assertFalse(result["learning_admitted"])
+            with patch("pv31_native_education.open_owner", side_effect=ValueError):
+                result = json.loads(probe(host))
+            self.assertEqual(result["failure_stage"], "ledger_open")
+            self.assertEqual(result["transport_calls"], 0)
+            self.assertEqual(host.calls, 0)

@@ -7,7 +7,6 @@ from echo_metabolic_lab import EchoMetabolicLab
 from pv29_metabolic_owner import open_owner
 from triade.models.android_native_provider import AndroidNativeProvider
 
-
 PHASES = ("baseline", "assisted", "unassisted_repeat")
 
 
@@ -34,12 +33,16 @@ def probe(host, case_id="echo-1", phase="baseline"):
     def resources():
         return json.loads(str(host.readResources()))
 
+    stage = "authority"
+    before = None
     try:
         if not permitted() or foreground():
             return denied("authority")
         if host.modelPresent() is not True:
             return denied("model_missing")
+        stage = "transport_counter"
         before = int(host.getCalls())
+        stage = "resource_admission"
         lab = EchoMetabolicLab(
             AndroidNativeProvider(
                 lambda system, prompt, limit: str(host.generate(system, prompt, limit))
@@ -51,7 +54,11 @@ def probe(host, case_id="echo-1", phase="baseline"):
         reason = lab._check()
         if reason is not None:
             return denied(reason)
-        owner = open_owner(str(host.restLedgerPath()), int(host.elapsedMillis()))
+        stage = "ledger_path"
+        path = str(host.restLedgerPath())
+        stage = "ledger_open"
+        owner = open_owner(path, int(host.elapsedMillis()))
+        stage = "ledger_reserve"
         if not owner.reserve(
             int(host.elapsedMillis()),
             resources(),
@@ -61,6 +68,7 @@ def probe(host, case_id="echo-1", phase="baseline"):
             return denied("shared_metabolic_recovery")
         successful = False
         try:
+            stage = "inference"
             result = lab.step(case_id, phase=phase)
             calls = int(host.getCalls()) - before
             successful = (
@@ -70,7 +78,11 @@ def probe(host, case_id="echo-1", phase="baseline"):
                 and lab._check() is None
             )
         finally:
+            prior_stage = stage
+            stage = "ledger_finish"
             owner.finish(int(host.elapsedMillis()), successful=successful)
+            stage = prior_stage
+        stage = "receipt"
         return json.dumps(
             {
                 **base,
@@ -80,7 +92,20 @@ def probe(host, case_id="echo-1", phase="baseline"):
                 "recovery": owner.snapshot(int(host.elapsedMillis())),
             }
         )
-    except Exception:  # noqa: BLE001 - foreign authority and ledger fail closed
+    except Exception as exc:  # noqa: BLE001 - foreign boundary fails closed
+        calls = None
+        if before is not None:
+            try:
+                calls = int(host.getCalls()) - before
+            except Exception:  # noqa: BLE001 - telemetry may also be unavailable
+                pass
         return json.dumps(
-            {**base, "status": "NOT_VERIFIED", "reason": "host_or_ledger"}
+            {
+                **base,
+                "status": "NOT_VERIFIED",
+                "reason": "host_or_ledger",
+                "failure_stage": stage,
+                "error_type": type(exc).__name__,
+                "transport_calls": calls,
+            }
         )

@@ -300,7 +300,7 @@ jobs:
           echo no | avdmanager create avd --force --name v132 --package 'system-images;android-36;google_apis;x86_64'
           "$ANDROID_HOME/emulator/emulator" -avd v132 -memory 6144 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           EMU_PID=$!
-          trap 'adb logcat -b crash -d > crash.txt || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          trap 'adb logcat -b crash -d > crash.txt || true; adb logcat -d -s TriadeRuntime AndroidRuntime > pv31-runtime.log || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
           timeout 300 adb wait-for-device
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
           adb shell input keyevent 224
@@ -372,5 +372,6 @@ jobs:
             pv29-calibration.json
             pv31-real-education.txt
             pv31-real-education.json
+            pv31-runtime.log
             emulator.log
             crash.txt
