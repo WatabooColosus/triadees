@@ -28,6 +28,7 @@ from pv33_resident_education_turn import ResidentEducationTurn
 from pv34_curriculum_recovery import ACKNOWLEDGMENT, resolve
 from pv34_education_readiness import observe as observe_readiness
 from pv35_resident_central import direct as direct_resident
+from pv35_resident_creator import review as review_creator
 from pv35_resident_qualia import observe as observe_qualia
 from triade.models.android_native_provider import MODEL_SHA
 
@@ -346,7 +347,37 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         )
                     self.assertEqual(host.calls, 36)
                     print("PV32_RECOVERY_PASS identity=true model_calls=0")
+                    self.assertEqual(
+                        review_creator(root, root, host)["reason"],
+                        "independent_review_evidence_required",
+                    )
+                    proposed = review_creator(
+                        root, root, host, evidence, transfer, "a" * 40
+                    )
+                    self.assertEqual(proposed["status"], "proposal_review_ready")
+                    self.assertFalse(proposed["new_neuron_created"])
+                    self.assertFalse((root / "pv32-candidates.sqlite3").exists())
                     stored = store(root, evidence, transfer, "a" * 40)
+                    reused = review_creator(
+                        root, root, host, evidence, transfer, "a" * 40
+                    )
+                    self.assertEqual(reused["status"], "candidate_reuse_ready")
+                    self.assertEqual(reused["candidate_id"], stored["candidate_id"])
+                    self.assertFalse(reused["registry_written"])
+                    self.assertFalse(reused["execution_authorized"])
+                    self.assertEqual(host.calls, 36)
+                    self.assertEqual(
+                        review_creator(
+                            root,
+                            root,
+                            host,
+                            {**evidence, "receipts": []},
+                            transfer,
+                            "a" * 40,
+                        )["status"],
+                        "BLOCKED",
+                    )
+                    print("PV35_CREATOR_RESIDENT_PASS reuse=true registry=false")
                     self.assertEqual(stored["status"], "candidate_stored")
                     self.assertEqual(
                         store(root, evidence, transfer, "a" * 40)["status"],
