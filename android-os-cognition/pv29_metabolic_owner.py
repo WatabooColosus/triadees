@@ -1,6 +1,7 @@
 """Single experimental owner of a monotonic recovery window and durable intent."""
 
 from math import ceil
+from pathlib import Path
 from threading import Lock
 
 from mobile_governor import admission
@@ -100,6 +101,7 @@ class MetabolicOwner:
                 ),
                 "remaining_rest_known": known,
                 "healthy_samples": self._rest.samples,
+                "sample_elapsed_ms": now_ms,
                 "recovery_verified": False,
                 "execution_authorized": False,
                 "production": False,
@@ -110,3 +112,29 @@ class MetabolicOwner:
             if not self._closed:
                 self._ledger.close()
                 self._closed = True
+
+
+# Single app-process owner for the explicit native instrumentation route.
+# The supervisor may inspect it, but cannot open it or grant a reservation.
+_registry_lock = Lock()
+_owner = None
+_owner_path = None
+
+
+def open_owner(path, now_ms):
+    global _owner, _owner_path
+    path = Path(path).absolute()
+    with _registry_lock:
+        if _owner is None:
+            _owner = MetabolicOwner(path, now_ms)
+            _owner_path = path
+        elif _owner_path != path:
+            raise RuntimeError("metabolic owner already bound")
+        return _owner
+
+
+def inspect_owner(path, now_ms):
+    with _registry_lock:
+        if _owner is None or _owner_path != Path(path).absolute():
+            return None
+        return _owner.snapshot(now_ms)
