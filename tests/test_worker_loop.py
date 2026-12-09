@@ -1101,10 +1101,31 @@ def test_experimental_neuronal_turn_is_explicit_and_governed(
     assert blocked["experimental_neuron_turn"]["status"] == "deferred"
     assert calls == []
 
-    monkeypatch.setattr(loop.backpressure, "allows", lambda *_, **__: True)
+    def sample_pressure(state):
+        def allows(*args, **kwargs):
+            loop.backpressure.last_snapshot = backpressure.PressureSnapshot(
+                state, (), 4096, 10000, 35
+            )
+            return True
+
+        return allows
+
+    monkeypatch.setattr(loop.backpressure, "allows", sample_pressure("observe_only"))
+    limited = loop.run(config, experimental_neuron_turn=turn)
+    assert limited["experimental_neuron_turn"]["reason"] == "metabolic_pressure"
+    assert calls == []
+
+    monkeypatch.setattr(loop.backpressure, "allows", sample_pressure("normal"))
+    with monkeypatch.context() as patch:
+        patch.setattr(loop.live_heartbeat, "snapshot", lambda: {"status": "stalled"})
+        stalled = loop.run(config, experimental_neuron_turn=turn)
+    assert stalled["experimental_neuron_turn"]["reason"] == "heartbeat"
+    assert calls == []
+
     allowed = loop.run(config, experimental_neuron_turn=turn)
     assert allowed["experimental_neuron_turn"]["status"] == "observed"
-    assert allowed["live_scheduler"]["jobs"]["experimental_neuronal_turn"][
-        "run_count"
-    ] == 1
+    assert (
+        allowed["live_scheduler"]["jobs"]["experimental_neuronal_turn"]["run_count"]
+        == 1
+    )
     assert calls == ["tick"]

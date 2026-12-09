@@ -741,9 +741,23 @@ class WorkerLoop:
                     ):
                         outcome = {"status": "deferred", "reason": "backpressure"}
                     else:
-                        outcome = experimental_neuron_turn()
+                        pressure = self.backpressure.last_snapshot
+                        heartbeat = self.live_heartbeat.snapshot()
+                        if pressure is None or pressure.state != "normal":
+                            outcome = {
+                                "status": "deferred",
+                                "reason": "metabolic_pressure",
+                            }
+                        elif (
+                            heartbeat.get("status") != "healthy"
+                            or heartbeat.get("pid") != os.getpid()
+                        ):
+                            outcome = {"status": "deferred", "reason": "heartbeat"}
+                        else:
+                            outcome = experimental_neuron_turn()
                     summary["experimental_neuron_turn"] = {
                         "status": str(outcome.get("status", "unknown")),
+                        "reason": str(outcome.get("reason", "")),
                         "production_activated": False,
                         "native_execution_attested": False,
                     }
