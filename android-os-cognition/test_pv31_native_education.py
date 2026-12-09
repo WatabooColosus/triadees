@@ -12,6 +12,7 @@ from pv31_integral_review import review as integral_review
 from pv31_native_curriculum import STEPS, step
 from pv31_native_education import probe
 from pv31_native_transfer import step_json
+from pv32_adaptive_formation import prepare
 from pv32_central_mission import direct
 from pv32_qualia_needs import interpret
 from triade.models.android_native_provider import MODEL_SHA
@@ -245,6 +246,18 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     print(
                         "PV32_CENTRAL_MISSION_PASS deterministic=true execution=false"
                     )
+                    formation = prepare(evidence, transfer, "a" * 40)
+                    self.assertEqual(formation, prepare(evidence, transfer, "a" * 40))
+                    self.assertEqual(formation["status"], "candidate_methods_ready")
+                    self.assertEqual(len(formation["methods"]), 3)
+                    self.assertFalse(formation["comparison"]["winner_selected"])
+                    self.assertTrue(
+                        formation["comparison"]["common_fresh_cases_required"]
+                    )
+                    self.assertFalse(formation["execution_authorized"])
+                    self.assertFalse(formation["learning_admitted"])
+                    self.assertEqual(host.calls, 36)
+                    print("PV32_FORMATION_PASS methods=3 execution=false")
                     transfer["records"][0]["native_call"]["synthetic_answer"] = "SI"
                     with self.assertRaises(ValueError):
                         integral_review(evidence, transfer, "a" * 40)
