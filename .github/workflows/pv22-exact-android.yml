@@ -1,7 +1,7 @@
 name: PV22 Central exact route Android laboratory
 on:
   push:
-    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene, experiment/pv28-native-convergence, experiment/pv28-native-authority, experiment/pv28-model-residency, experiment/pv28-worker-convergence]
+    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene, experiment/pv28-native-convergence, experiment/pv28-native-authority, experiment/pv28-model-residency, experiment/pv28-worker-convergence, experiment/pv28-resident-service]
     # Every candidate commit needs its own exact-source Android evidence.
   workflow_dispatch:
 permissions:
@@ -153,7 +153,7 @@ jobs:
           p.write_text(s.replace(old,"LIMIT=1024L*1024*1024;",1))
           PY
           bash ../android-os-profiles/bootstrap.sh
-          if [ "$GITHUB_REF_NAME" = experiment/pv28-worker-convergence ]; then
+          if [ "$GITHUB_REF_NAME" = experiment/pv28-resident-service ]; then
             python3 ../android-os-full/pv28_residency_patch.py
             cp ../android-os-full/ci/ResidentModelScope.java app/src/main/java/co/wataboo/triade/standalone/
           else
@@ -197,6 +197,8 @@ jobs:
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_runner_metabolic.py -v)
             test -s app/src/main/python/pv28_runner_device_probe.py
             test -s app/src/main/python/pv28_worker_device_probe.py
+            test -s app/src/main/python/resident_worker.py
+            (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv28_resident_worker.py -v)
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_worker_supervisor.py -v)
           fi
           node --test ../android-os-profiles/health-policy.test.mjs
