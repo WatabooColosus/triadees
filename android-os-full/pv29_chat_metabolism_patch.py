@@ -104,7 +104,7 @@ edit(
 )
 edit(
     PYTHON,
-    '    with closing(_connect(root)) as con, con:\n        _conversation(con, _owner(root, token), ident)',
+    "    with closing(_connect(root)) as con, con:\n        _conversation(con, _owner(root, token), ident)",
     """    if metabolic_turn is not None:
         try:
             accepted = metabolic_turn.finish(
