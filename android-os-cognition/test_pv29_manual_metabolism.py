@@ -1,0 +1,58 @@
+"""Exercise manual diagnostics admission using the existing synthetic host."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from pv29_manual_metabolism import SemanticTurn
+from pv29_metabolic_owner import MetabolicOwner
+from test_pv29_chat_metabolism import Host
+
+
+class SemanticHost(Host):
+    def nomicVector(self, role, text):
+        self.calls += 1
+        self.now += 1000
+        return json.dumps({"status": "PASS"})
+
+
+class ManualMetabolismTests(unittest.TestCase):
+    def test_semantic_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "runner-rest.json"
+            host = SemanticHost(path)
+            owner = MetabolicOwner(path, 0)
+            try:
+                with patch("pv29_manual_metabolism.open_owner", return_value=owner):
+                    turn = SemanticTurn(host, host)
+                    self.assertFalse(path.exists())
+                    turn.nomicVector("query", "Hola")
+                    self.assertFalse(owner.maintenance_allowed())
+                    self.assertTrue(turn.finish(True))
+                    self.assertEqual(host.calls, 1)
+                    denied = SemanticTurn(host, host)
+                    with self.assertRaisesRegex(RuntimeError, "metabolic_recovery"):
+                        denied.nomicVector("query", "Hola")
+                    self.assertFalse(denied.finish(False))
+                    self.assertEqual(host.calls, 1)
+                    self.assertFalse(owner.maintenance_allowed())
+                    for now in (30000, 60000, 90000, 120000):
+                        host.now = now
+                        owner.observe(
+                            now, json.loads(host.readResources()), permitted=True
+                        )
+                    self.assertTrue(owner.maintenance_allowed())
+                    revoked = SemanticTurn(host, host)
+                    revoked.nomicVector("query", "Hola")
+                    host.permitted = False
+                    with self.assertRaisesRegex(RuntimeError, "metabolic_authority"):
+                        revoked.nomicVector("query", "Hola")
+                    self.assertFalse(revoked.finish(False))
+                    self.assertEqual(
+                        owner.snapshot(host.now)["remaining_minimum_ms"], 60000
+                    )
+            finally:
+                owner.close()
+            print("PV29_MANUAL_METABOLISM_PASS semantic=true revoked=true fixture=true")
