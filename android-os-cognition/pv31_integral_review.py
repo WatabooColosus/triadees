@@ -48,9 +48,7 @@ def review(curriculum, transfer, source_commit):
         "transfer_failed_ids": [
             row["case_id"] for row in generalized["outcomes"] if not row["passed"]
         ],
-        "rubrics_passed": (
-            educated["rubric_passed"] and generalized["rubric_passed"]
-        ),
+        "rubrics_passed": (educated["rubric_passed"] and generalized["rubric_passed"]),
         "proposed_needs": needs,
         "disposition": "candidate_only",
         "model_calls": 0,
