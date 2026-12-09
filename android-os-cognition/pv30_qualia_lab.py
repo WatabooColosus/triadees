@@ -42,7 +42,10 @@ def interpret_education(educator):
         needs.append("investigate_regressions")
     if review["transient_assistance_ids"]:
         needs.append("investigate_assistance_dependency")
-    if review["scores"]["unassisted_repeat"]["accuracy"] < formation["minimum_accuracy"]:
+    if (
+        review["scores"]["unassisted_repeat"]["accuracy"]
+        < formation["minimum_accuracy"]
+    ):
         needs.append("refine_curriculum")
     if not needs:
         needs.append("request_independent_verification")

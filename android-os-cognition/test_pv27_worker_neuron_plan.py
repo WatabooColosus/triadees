@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pv30_creator_lab import create_candidate
 from pv30_creator_lab import read_candidate as read_creator_candidate
+from pv30_crystal_lab import fuse_experiences
 from pv30_educator_lab import advance_education
 from pv30_mission_lab import direct_next
 from pv30_qualia_lab import interpret_education
@@ -256,6 +257,7 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             preview = interpret_education(reopened)
             self.assertEqual(preview["status"], "incomplete")
             self.assertEqual(len(preview["missing_case_ids"]), 7)
+            self.assertEqual(fuse_experiences(reopened)["status"], "incomplete")
             self.assertEqual(
                 consolidate_cohort(reopened, task["task_id"])["status"], "incomplete"
             )
@@ -374,6 +376,20 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             stored = read_candidate(db, task["task_id"])
             self.assertEqual(stored["review"], aggregate)
             self.assertEqual(consolidate_cohort(cohort, task["task_id"]), candidate)
+            host.foreground = True
+            self.assertEqual(fuse_experiences(cohort)["status"], "deferred")
+            host.foreground = False
+            fusion = fuse_experiences(cohort)
+            self.assertEqual(fusion["status"], "candidate_fused")
+            self.assertEqual(fusion["packet_count"], 24)
+            self.assertEqual(len(fusion["chains"]), 8)
+            self.assertEqual(fusion["regression_ids"], ["echo-2"])
+            self.assertEqual(fusion["transient_assistance_ids"], ["echo-1"])
+            self.assertEqual(fusion["disposition"], "continue_investigation")
+            self.assertFalse(fusion["stable_memory_written"])
+            self.assertFalse(fusion["learning_admitted"])
+            self.assertEqual(fuse_experiences(cohort), fusion)
+            print("PV30_CRYSTAL_PASS chains=8 packets=24 learned=false")
             self.assertEqual(len(cohort_calls), 21)
             with sqlite3.connect(db) as conn:
                 count = conn.execute(
@@ -385,6 +401,8 @@ class WorkerNeuronPlanTests(unittest.TestCase):
                 )
             with self.assertRaises(ValueError):
                 read_candidate(db, task["task_id"])
+            with self.assertRaises(ValueError):
+                fuse_experiences(cohort)
 
             with sqlite3.connect(db) as conn:
                 for table in ("neurons", "learning_queue", "semantic_documents"):
