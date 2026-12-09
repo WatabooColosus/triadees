@@ -10,7 +10,7 @@ import java.io.File;
 import org.json.JSONObject;
 
 public final class PV22ExactRouteInstrumentation extends Instrumentation {
- private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe,curriculumProbe,transferProbe,educationFenceProbe;
+ private boolean runnerProbe,authorityProbe,nativeProbe,educationProbe,realEducationProbe,curriculumProbe,transferProbe,educationFenceProbe,residentHostProbe,residentResumeProbe;
  @Override public void onCreate(Bundle args){
   super.onCreate(args);
   runnerProbe=args!=null&&"1".equals(args.getString("pv28"));
@@ -21,6 +21,8 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   curriculumProbe=args!=null&&"1".equals(args.getString("pv31Curriculum"));
   transferProbe=args!=null&&"1".equals(args.getString("pv31Transfer"));
   educationFenceProbe=args!=null&&"1".equals(args.getString("pv34Fence"));
+  residentHostProbe=args!=null&&"1".equals(args.getString("pv34Host"));
+  residentResumeProbe=args!=null&&"1".equals(args.getString("pv34Resume"));
   start();
  }
  public static final class PV28Fixture {
@@ -99,6 +101,53 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
    }catch(SecurityException expected){}
    if(host.getCalls()!=0)throw new AssertionError("denied transport reached model");
   }
+ }
+ // The real host uses a synthetic test-only fence, not a restored user session.
+ private static JSONObject measureResidentHost(Context context,boolean resume)throws Exception{
+  File root=new File(context.getCacheDir().getCanonicalFile(),"pv34-host-restart");
+  if(!resume){
+   if(!root.mkdir())throw new AssertionError("fresh fixture directory required");
+  }else if(!root.isDirectory())throw new AssertionError("fixture progress missing");
+  long deadline=android.os.SystemClock.elapsedRealtime()+180000L;
+  for(int attempt=0;attempt<36&&android.os.SystemClock.elapsedRealtime()<deadline;attempt++){
+   if(!Monitor.tryResidentProfileTurn())throw new AssertionError("resident profile contention");
+   try(ResidentEducationHost host=new ResidentEducationHost(context,
+     new ResidentEducationAuthority(()->Monitor.profileLock.isHeldByCurrentThread()&&
+      !Monitor.profileLock.hasQueuedThreads()&&!ResidentOverlay.appVisible,
+      android.os.SystemClock::elapsedRealtime))){
+    if(!host.allowed()||!host.modelPresent())throw new AssertionError("fixture authority or model missing");
+    JSONObject result;
+    if(resume){
+     result=new JSONObject(Python.getInstance().getModule("pv34_education_readiness")
+      .callAttr("observe_json",root.getCanonicalPath(),host).toString());
+     if(!"OBSERVED".equals(result.optString("status"))||result.getInt("completed")!=1||
+        result.getBoolean("execution_authorized")||host.getCalls()!=0)
+      throw new AssertionError("resident recovery observation: "+result);
+     return result.put("fixture_authority",true).put("physical_device_verified",false);
+    }
+    com.chaquo.python.PyObject turn=Python.getInstance().getModule("pv33_resident_education_turn")
+     .callAttr("ResidentEducationTurn",root.getCanonicalPath());
+    result=new JSONObject(turn.callAttr("worker_turn_json",host).toString());
+    if(result.getBoolean("production")||result.getBoolean("learning_admitted")||
+       result.getBoolean("full_worker_loop")||result.getBoolean("native_execution_attested"))
+     throw new AssertionError("resident host scope");
+    if("MEASURED".equals(result.optString("status"))){
+     if(host.getCalls()!=1||result.getInt("model_calls")!=1||
+        result.getJSONObject("curriculum").getInt("completed")!=1)
+      throw new AssertionError("resident native measurement");
+     int[] state=co.wataboo.triade.standalone.ResidentModelScope.snapshot();
+     if(state[0]!=0||state[1]!=0)throw new AssertionError("resident scope leaked");
+     return result.put("fixture_authority",true).put("physical_device_verified",false)
+      .put("scope_released",true);
+    }
+    JSONObject progress=result.optJSONObject("curriculum");
+    if(!"DEFERRED".equals(result.optString("status"))||host.getCalls()!=0||
+       progress==null||!"shared_metabolic_recovery".equals(progress.optString("reason")))
+     throw new AssertionError("resident host deferred: "+result);
+   }finally{Monitor.profileLock.unlock();}
+   Thread.sleep(5000);
+  }
+  throw new AssertionError("resident fixture deadline");
  }
  private static void verifyMetabolicPaths(Context context) throws Exception {
   java.nio.file.Path tmp=java.nio.file.Files.createTempDirectory(context.getCacheDir().toPath(),"pv33-path-");
@@ -252,6 +301,16 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
   try{
    Context context=getTargetContext().getApplicationContext();
    if(!Python.isStarted())Python.start(new AndroidPlatform(context));
+   if(residentHostProbe||residentResumeProbe){
+    JSONObject result=measureResidentHost(context,residentResumeProbe);
+    File evidence=new File(context.getCacheDir(),residentResumeProbe?"pv34-host-resume.json":"pv34-host-measure.json");
+    java.nio.file.Files.write(evidence.toPath(),result.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    out.putString("stream",residentResumeProbe?
+     "PV34_HOST_RESUME_PASS progress=1 calls=0 fixture_authority=true production=false\n":
+     "PV34_HOST_NATIVE_PASS calls=1 scope_released=true fixture_authority=true production=false\n");
+    finish(Activity.RESULT_OK,out);
+    return;
+   }
    if(transferProbe){
     JSONObject result=PV28NativeRunnerHost.measureTransfer(context);
     File evidence=new File(context.getCacheDir(),"pv31-real-transfer.json");

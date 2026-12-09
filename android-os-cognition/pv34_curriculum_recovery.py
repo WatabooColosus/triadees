@@ -44,9 +44,10 @@ def resolve(directory, host, expected_intent, acknowledgment):
             return denied("recovery_authority")
         if not _path(directory).is_file():
             return denied("curriculum_missing")
-        with turn_lease(directory), sqlite3.connect(
-            _path(directory), timeout=0.25
-        ) as conn:
+        with (
+            turn_lease(directory),
+            sqlite3.connect(_path(directory), timeout=0.25) as conn,
+        ):
             contract = _contract()
             index = len(_prepare(conn, contract))
             pending = conn.execute(

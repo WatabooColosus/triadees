@@ -157,7 +157,7 @@ edit(
     JSONObject progress=result.optJSONObject("curriculum");
     return base.put("status",result.getString("status")).put("model_calls",host.getCalls())
      .put("reason",progress==null?result.optString("reason"):progress.optString("reason"))
-     .put("completed",progress==null?JSONObject.NULL:progress.optInt("completed",0));
+     .put("completed",progress==null||!progress.has("completed")?JSONObject.NULL:progress.getInt("completed"));
    }
   }catch(Exception|LinkageError e){
    return base.put("status","NOT_VERIFIED").put("reason","education_turn_unavailable")
@@ -167,7 +167,7 @@ edit(
  private JSONObject educationReadiness(JSONObject reading,long epoch,String token)throws JSONException{""",
 )
 edit(
-    '   synchronized(SESSION_LOCK){\n    if(instance!=this||!running||!requested(this)||sampleEpoch!=sessionEpoch)return;',
+    "   synchronized(SESSION_LOCK){\n    if(instance!=this||!running||!requested(this)||sampleEpoch!=sessionEpoch)return;",
     """   if(residentWorkerAvailable()&&authorizedInProcess&&!sampleToken.isEmpty()&&
       elapsed-lastEducationTurn>=60000L){
     lastEducationTurn=elapsed;
