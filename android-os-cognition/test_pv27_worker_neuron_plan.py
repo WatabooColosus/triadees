@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pv30_creator_lab import create_candidate
 from pv30_creator_lab import read_candidate as read_creator_candidate
+from pv30_bodega_lab import find_need, read_memory, store_experience
 from pv30_crystal_lab import fuse_experiences
 from pv30_educator_lab import advance_education
 from pv30_mission_lab import direct_next
@@ -390,6 +391,35 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertFalse(fusion["learning_admitted"])
             self.assertEqual(fuse_experiences(cohort), fusion)
             print("PV30_CRYSTAL_PASS chains=8 packets=24 learned=false")
+            host.foreground = True
+            self.assertEqual(store_experience(cohort)["status"], "deferred")
+            host.foreground = False
+            memory = store_experience(cohort)
+            self.assertEqual(memory["status"], "candidate_stored")
+            self.assertEqual(memory["memory"]["fusion"], fusion)
+            self.assertEqual(read_memory(reopened_lab), memory["memory"])
+            self.assertEqual(
+                find_need(reopened_lab, "investigate_regressions"),
+                [memory["memory"]],
+            )
+            self.assertEqual(find_need(reopened_lab, "unknown_need"), [])
+            replay_memory = store_experience(cohort)
+            self.assertEqual(replay_memory["status"], "candidate_reused")
+            self.assertEqual(replay_memory["memory"], memory["memory"])
+            with sqlite3.connect(db) as conn:
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM pv30_bodega_needs"
+                ).fetchone()[0]
+                self.assertEqual(count, 4)
+                conn.execute(
+                    "DELETE FROM pv30_bodega_needs WHERE need=?",
+                    ("investigate_regressions",),
+                )
+            with self.assertRaises(ValueError):
+                read_memory(reopened_lab)
+            with self.assertRaises(ValueError):
+                store_experience(cohort)
+            print("PV30_BODEGA_PASS persistent=true indexed=true learned=false")
             self.assertEqual(len(cohort_calls), 21)
             with sqlite3.connect(db) as conn:
                 count = conn.execute(

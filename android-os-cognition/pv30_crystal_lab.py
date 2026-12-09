@@ -74,8 +74,7 @@ def fuse_experiences(educator):
             receipt = educator._receipt(task_id)
             if (
                 packet.experience["observation"] != _encode(receipt)
-                or packet.experience["evidence_refs"]
-                != ["sha256:" + _digest(receipt)]
+                or packet.experience["evidence_refs"] != ["sha256:" + _digest(receipt)]
                 or packet.run_id != "education-observation-" + task_id
             ):
                 raise ValueError("Crystal observation provenance mismatch")
