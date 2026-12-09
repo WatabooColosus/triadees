@@ -11,6 +11,7 @@ from triade.models.android_native_provider import (
     AndroidNativeProvider,
 )
 from worker_education_cohort import review_cohort
+from worker_education_consolidation import consolidate_cohort, read_candidate
 from worker_education_experience import archive_education_review
 from worker_education_lab import WorkerEducationLab
 from worker_neuron_plan_lab import WorkerNeuronPlanLab
@@ -192,6 +193,9 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertEqual(len(partial["missing_case_ids"]), 7)
             self.assertIsNone(partial["scores"]["baseline"]["accuracy"])
             self.assertFalse(partial["rubric_passed"])
+            self.assertEqual(
+                consolidate_cohort(reopened, task["task_id"])["status"], "incomplete"
+            )
 
             # Seven additional cases: one regression and one unscorable phase.
             # The fixture labels are fixed, not supplied by the evaluator.
@@ -258,6 +262,36 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             self.assertFalse(aggregate["learning_demonstrated"])
             self.assertEqual(review_cohort(cohort, task["task_id"]), aggregate)
             self.assertEqual(len(cohort_calls), 21)
+            host.foreground = True
+            self.assertEqual(
+                consolidate_cohort(cohort, task["task_id"])["status"], "deferred"
+            )
+            host.foreground = False
+            candidate = consolidate_cohort(cohort, task["task_id"])
+            self.assertEqual(candidate["status"], "candidate_recorded")
+            self.assertEqual(candidate["disposition"], "continue_investigation")
+            self.assertEqual(len(candidate["chains"]), 8)
+            packet_ids = {
+                pid for chain in candidate["chains"] for pid in chain["packet_ids"]
+            }
+            self.assertEqual(len(packet_ids), 24)
+            self.assertFalse(candidate["hypothalamus_feedback"]["state_written"])
+            self.assertFalse(candidate["learning_admitted"])
+            stored = read_candidate(db, task["task_id"])
+            self.assertEqual(stored["review"], aggregate)
+            self.assertEqual(consolidate_cohort(cohort, task["task_id"]), candidate)
+            self.assertEqual(len(cohort_calls), 21)
+            with sqlite3.connect(db) as conn:
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM experience_packet_archive"
+                ).fetchone()[0]
+                self.assertEqual(count, 24)
+                conn.execute(
+                    "UPDATE synthetic_education_candidates SET record_json='{}'"
+                )
+            with self.assertRaises(ValueError):
+                read_candidate(db, task["task_id"])
+
             with sqlite3.connect(db) as conn:
                 for table in ("neurons", "learning_queue", "semantic_documents"):
                     count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
@@ -270,3 +304,4 @@ class WorkerNeuronPlanTests(unittest.TestCase):
             print("PV27_WORKER_EDUCATION_PASS phases=3 assistance=true learned=false")
             print("PV27_WORKER_EXPERIENCE_PASS packets=3 replay=true learned=false")
             print("PV27_EDUCATION_COHORT_PASS cases=8 phases=24 learned=false")
+            print("PV27_EDUCATION_CANDIDATE_PASS packets=24 feedback=true learned=false")
