@@ -14,6 +14,7 @@ from pv31_native_education import probe
 from pv31_native_transfer import step_json
 from pv32_adaptive_formation import prepare
 from pv32_central_mission import direct
+from pv32_ontology_capability import build, query
 from pv32_qualia_needs import interpret
 from pv32_specialized_creator import evaluate_case, propose
 from triade.models.android_native_provider import MODEL_SHA
@@ -290,9 +291,27 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                             evidence, transfer, "a" * 40, candidate, "x" * 4097, "x"
                         )
                     self.assertEqual(host.calls, 36)
-                    print(
-                        "PV32_CREATOR_PASS reuse=true model_calls=0 candidate=true"
-                    )
+                    print("PV32_CREATOR_PASS reuse=true model_calls=0 candidate=true")
+                    graph = build(evidence, transfer, "a" * 40)
+                    self.assertEqual(graph["status"], "candidate_graph_ready")
+                    self.assertEqual(graph, build(evidence, transfer, "a" * 40))
+                    self.assertEqual(len(graph["facts"]), 4)
+                    self.assertEqual(graph["owner"], "hypothalamus")
+                    result = query(evidence, transfer, "a" * 40, graph, "execution_kind")
+                    self.assertEqual(result["answer"], "no_model_required")
+                    self.assertFalse(result["execution_authorized"])
+                    result = query(evidence, transfer, "a" * 40, graph, "semantic")
+                    self.assertEqual(result["status"], "unknown")
+                    with self.assertRaises(ValueError):
+                        query(
+                            evidence,
+                            transfer,
+                            "a" * 40,
+                            {**graph, "facts": []},
+                            "purpose",
+                        )
+                    self.assertEqual(host.calls, 36)
+                    print("PV32_ONTOLOGY_PASS facts=4 reuse=true candidate=true")
                     transfer["records"][0]["native_call"]["synthetic_answer"] = "SI"
                     with self.assertRaises(ValueError):
                         integral_review(evidence, transfer, "a" * 40)
