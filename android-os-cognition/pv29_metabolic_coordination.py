@@ -55,9 +55,12 @@ def review_json(path, reading, host):
         permitted=host.allowed() is True,
         foreground_pending=host.foregroundPending() is not False,
     )
-    if result["status"] in ("OBSERVE_ONLY", "PAUSED") and host.allowed() is True:
-        if host.foregroundPending() is False:
-            result["owner_observation"] = inspect_owner(
-                str(path), int(host.elapsedMillis())
-            )
+    if (
+        result["status"] in ("OBSERVE_ONLY", "PAUSED")
+        and host.allowed() is True
+        and host.foregroundPending() is False
+    ):
+        result["owner_observation"] = inspect_owner(
+            str(path), int(host.elapsedMillis())
+        )
     return json.dumps(result)
