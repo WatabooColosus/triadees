@@ -21,6 +21,8 @@ public final class Monitor extends Service {
  private JSONObject mission=new JSONObject();
  private JSONObject qualia=new JSONObject();
  private JSONObject life=new JSONObject();
+ private JSONObject workerObservation=new JSONObject();
+ private long lastWorkerAttempt=-60000L;
  private JSONObject bodega=new JSONObject();
  // Owned only by the single heartbeat executor. Never delete durable history.
  private long observationsEpoch=-1;
@@ -30,6 +32,7 @@ public final class Monitor extends Service {
   metabolic=new JSONObject(paused.toString());governor=new JSONObject(paused.toString());
   mission=new JSONObject(paused.toString());qualia=new JSONObject(paused.toString());
   life=new JSONObject(paused.toString());bodega=new JSONObject(paused.toString());
+  workerObservation=new JSONObject(paused.toString());lastWorkerAttempt=-60000L;
   observationsEpoch=epoch;
  }
  // Advisory only: never grants a Rust, Bodega or model execution permit.
@@ -329,7 +332,8 @@ public final class Monitor extends Service {
     String rel=dst.getPath().substring(prefix.length());
     boolean qualia=rel.matches("qualia-observations/(segments-v2/[0-9]+/)?task-[0-9a-f]{32}[.]sqlite3");
     boolean life=rel.matches("life-observations/(segments-v2/[0-9]+/)?task-[0-9a-f]{32}[.]json");
-    if(!qualia&&!life)return false;
+    boolean worker=rel.matches("worker-observations/segments-v2/[0-9]+/task-[0-9a-f]{32}[.]json");
+    if(!qualia&&!life&&!worker)return false;
     java.io.File stage=src.getParentFile();
     if(stage==null||!stage.getName().startsWith("staging-")||
        !dst.getParentFile().equals(stage.getParentFile())||
@@ -370,7 +374,14 @@ public final class Monitor extends Service {
    if(!host.allowed()||host.foregroundPending())
     return new JSONObject().put("status","PAUSED").put("reason","authorization_or_priority");
    String root=new java.io.File(getFilesDir(),"resident-metabolism-v1").getAbsolutePath();
-   String raw=com.chaquo.python.Python.getInstance().getModule(module).callAttr("process_json",root,verifiedMission.toString(),reading.toString(),host).toString();
+   String raw;
+   if("resident_worker".equals(module)){
+    try(co.wataboo.triade.standalone.ResidentModelScope scope=co.wataboo.triade.standalone.ResidentModelScope.open()){
+     raw=com.chaquo.python.Python.getInstance().getModule(module).callAttr("process_json",root,verifiedMission.toString(),reading.toString(),host).toString();
+     if(co.wataboo.triade.standalone.ResidentModelScope.snapshot()[1]!=0)
+      throw new IllegalStateException("worker loaded model");
+    }
+   }else raw=com.chaquo.python.Python.getInstance().getModule(module).callAttr("process_json",root,verifiedMission.toString(),reading.toString(),host).toString();
    if(!host.allowed()||host.foregroundPending())
     return new JSONObject().put("status","PAUSED").put("reason","authorization_or_priority_changed");
    return new JSONObject(raw).put("source","foreground_supervisor").put("observed_at_ms",System.currentTimeMillis());
@@ -464,6 +475,13 @@ public final class Monitor extends Service {
    }
    if(!requested(this)||!running||Thread.currentThread().isInterrupted())return;
    if(!authorizedInProcess){metabolic=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");governor=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");}
+   if(authorizedInProcess&&!sampleToken.isEmpty()&&"PASS".equals(mission.optString("status"))&&
+      "PASS".equals(qualia.optString("status"))&&elapsed-lastWorkerAttempt>=60000L&&
+      (!"PASS".equals(workerObservation.optString("status"))||
+       !mission.optString("task_id").equals(workerObservation.optString("task_id")))){
+    lastWorkerAttempt=elapsed;
+    workerObservation=observeVerifiedMission("resident_worker",j,mission,sampleEpoch,sampleToken);
+   }
    bodega=bodegaTick(j);
    if(!requested(this)||!running||Thread.currentThread().isInterrupted())return;
    j.put("bodega",authorizedInProcess&&!bodegaToken.isEmpty()?bodega:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
@@ -484,6 +502,7 @@ public final class Monitor extends Service {
    j.put("mission",authorizedInProcess?mission:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
    j.put("qualia",authorizedInProcess?qualia:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
    j.put("life",authorizedInProcess?life:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
+   j.put("workerObservation",authorizedInProcess&&!sampleToken.isEmpty()?workerObservation:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
    synchronized(SESSION_LOCK){
     if(instance!=this||!running||!requested(this)||sampleEpoch!=sessionEpoch)return;
     j.put("session_epoch",sampleEpoch);
