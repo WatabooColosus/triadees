@@ -1,0 +1,48 @@
+"""Monotonic owner tests. No real weights, session or physical calibration."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from pv29_metabolic_owner import MetabolicOwner
+from pv29_rest_ledger import RestLedger
+from test_pv29_adaptive_rest import resources
+
+
+class OwnerTests(unittest.TestCase):
+    def test_reservation_recovery_and_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "runner-rest.json"
+            owner = MetabolicOwner(path, 0)
+            try:
+                def reserve(now, permitted=True):
+                    return owner.reserve(
+                        now, resources(), permitted=permitted, foreground_pending=False
+                    )
+
+                self.assertFalse(reserve(0, False))
+                self.assertFalse(path.exists())
+                self.assertTrue(reserve(1000))
+                self.assertEqual(RestLedger.inspect(path)["state"], "inflight")
+                self.assertFalse(reserve(2000))
+                self.assertFalse(owner.snapshot(2000)["remaining_rest_known"])
+                owner.finish(3000, successful=True)
+                self.assertEqual(owner.snapshot(3000)["remaining_minimum_ms"], 15000)
+                self.assertEqual(owner.snapshot(8000)["remaining_minimum_ms"], 10000)
+                for now in (8000, 13000, 18000):
+                    self.assertFalse(reserve(now))
+                self.assertTrue(reserve(23000))
+                owner.finish(24000, successful=False)
+                self.assertEqual(owner.snapshot(24000)["remaining_minimum_ms"], 60000)
+                self.assertFalse(owner.snapshot(24000)["execution_authorized"])
+                with self.assertRaises(ValueError):
+                    owner.snapshot(23000)
+            finally:
+                owner.close()
+            reopened = MetabolicOwner(path, 0)
+            try:
+                self.assertEqual(reopened.snapshot(0)["remaining_minimum_ms"], 60000)
+                self.assertFalse(reopened.snapshot(0)["execution_authorized"])
+            finally:
+                reopened.close()
+            print("PV29_OWNER_PASS monotonic=true persistent=true production=false")
