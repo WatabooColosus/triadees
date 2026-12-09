@@ -394,6 +394,26 @@ public final class Monitor extends Service {
   try{Class.forName("co.wataboo.triade.standalone.ResidentModelScope",false,Monitor.class.getClassLoader());return true;}
   catch(ClassNotFoundException|LinkageError absent){return false;}
  }
+ private JSONObject sharedMetabolism(JSONObject reading,long epoch,String token)throws JSONException{
+  JSONObject base=new JSONObject().put("execution_authorized",false).put("remaining_rest_known",false);
+  if(!residentWorkerAvailable()||!com.chaquo.python.Python.isStarted())
+   return base.put("status","UNAVAILABLE").put("reason","profile_unavailable");
+  if(!tryResidentProfileTurn())
+   return base.put("status","PAUSED").put("reason","interactive_priority");
+  try{
+   MaintenanceHost host=new MaintenanceHost(this,token,epoch,reading);
+   if(!host.allowed()||host.foregroundPending())
+    return base.put("status","PAUSED").put("reason","authority_or_priority");
+   String path=new java.io.File(getFilesDir(),"resident-metabolism-v1/runner-rest.json").getAbsolutePath();
+   String raw=com.chaquo.python.Python.getInstance().getModule("pv29_metabolic_coordination")
+    .callAttr("review_json",path,host.readResources(),host).toString();
+   if(!host.allowed()||host.foregroundPending())
+    return base.put("status","PAUSED").put("reason","authority_or_priority");
+   return new JSONObject(raw).put("observed_at_ms",System.currentTimeMillis());
+  }catch(Exception|LinkageError e){
+   return base.put("status","BLOCKED").put("reason","review_unavailable");
+  }finally{profileLock.unlock();}
+ }
  private JSONObject governorDecision(JSONObject reading)throws JSONException{
   try{
    if(!authorizedInProcess||!requested(this)||!com.chaquo.python.Python.isStarted())
@@ -451,6 +471,7 @@ public final class Monitor extends Service {
    long sampleFinish=SystemClock.elapsedRealtimeNanos();
    JSONObject restReading=new JSONObject(j.toString()).put("clock","android_elapsed_realtime_nanos").put("scope","android_app_process").put("sampleStartedElapsedNanos",sampleStart).put("sampleFinishedElapsedNanos",sampleFinish);
    j.put("adaptive_rest",adaptiveRest(restReading,sampleEpoch));
+   j.put("sharedMetabolism",sharedMetabolism(j,sampleEpoch,sampleToken));
    long elapsed=SystemClock.elapsedRealtime();
    if(!authorizedInProcess){
     metabolic=new JSONObject().put("status","PAUSED").put("reason","session_not_restored");
