@@ -13,7 +13,7 @@ class MetabolicOwner:
     def __init__(self, path, now_ms):
         self._gate = Lock()
         self._ledger = RestLedger(path)
-        self._rest = AdaptiveRest()
+        self._rest = AdaptiveRest(max_gap_seconds=35.0)
         self._active = None
         self._closed = False
         self._last_ms = -1
@@ -30,7 +30,7 @@ class MetabolicOwner:
         return now_ms / 1000
 
     @staticmethod
-    def _healthy(reading):
+    def healthy(reading):
         if not isinstance(reading, dict):
             return False
         age = reading.get("ageMillis")
@@ -50,7 +50,7 @@ class MetabolicOwner:
             healthy = (
                 permitted is True
                 and foreground_pending is False
-                and self._healthy(reading)
+                and self.healthy(reading)
             )
             if self._rest.pending and not self._rest.review(
                 now, reading if healthy else {}
@@ -77,6 +77,13 @@ class MetabolicOwner:
             except BaseException:
                 self._ledger.failed = True
                 raise
+
+    def observe(self, now_ms, reading, *, permitted):
+        with self._gate:
+            now = self._time(now_ms)
+            if not self._closed and not self._ledger.failed and self._active is None:
+                if self._rest.pending:
+                    self._rest.review(now, reading if permitted is True else {})
 
     def snapshot(self, now_ms):
         with self._gate:
@@ -137,8 +144,10 @@ def open_owner(path, now_ms):
         return _registry.owner
 
 
-def inspect_owner(path, now_ms):
+def inspect_owner(path, now_ms, reading=None):
     with _registry.lock:
         if _registry.owner is None or _registry.path != Path(path).absolute():
             return None
+        if reading is not None:
+            _registry.owner.observe(now_ms, reading, permitted=True)
         return _registry.owner.snapshot(now_ms)
