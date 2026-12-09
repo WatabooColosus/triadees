@@ -90,6 +90,13 @@ public final class PV28NativeRunnerHost {
     "decode_tokens_per_second","cpu_threads","gpu_layers","context"}){
    if(nativeResult.has(field))measured.put(field,nativeResult.get(field));
   }
+  // The fixed educational prompts are synthetic, never user conversations.
+  if(education&&"PASS".equals(nativeResult.optString("status"))){
+   String answer=nativeResult.getString("response");
+   if(answer.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>4096)
+    throw new IllegalStateException("education answer exceeds budget");
+   measured.put("synthetic_answer",answer);
+  }
   measuredCalls.put(measured);
   if(!allowed()||foregroundPending()||!resourcesAllowed())
    throw new IllegalStateException("native Runner admission changed");

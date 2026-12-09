@@ -283,6 +283,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 80
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: pv22-exact-debug-ci-only
@@ -360,7 +363,7 @@ jobs:
             grep -F 'PV31_REAL_CURRICULUM_PASS phases=24 calls=24 learned=false physical=false production=false' pv31-real-curriculum.txt
             grep -F 'INSTRUMENTATION_CODE: -1' pv31-real-curriculum.txt
             adb exec-out run-as co.wataboo.triade cat cache/pv31-real-curriculum.json > pv31-real-curriculum.json
-            python3 -m json.tool pv31-real-curriculum.json >/dev/null
+            python3 android-os-cognition/pv31_independent_review.py pv31-real-curriculum.json | tee pv31-independent-review.json
             adb shell 'run-as co.wataboo.triade rm files/models/qwen.gguf'
             adb shell rm /data/local/tmp/pv31-qwen.gguf
             rm qwen.gguf
@@ -381,5 +384,6 @@ jobs:
             pv31-runtime.log
             pv31-real-curriculum.txt
             pv31-real-curriculum.json
+            pv31-independent-review.json
             emulator.log
             crash.txt

@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from pv29_metabolic_owner import MetabolicOwner
+from pv31_independent_review import digest, verify
 from pv31_native_curriculum import STEPS, step
 from pv31_native_education import probe
 from triade.models.android_native_provider import MODEL_SHA
@@ -148,6 +149,38 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertEqual(step(root, host), complete)
                     self.assertEqual(host.calls, 24)
                     self.assertFalse(complete["learning_admitted"])
+                    evidence = {
+                        **complete,
+                        "scope_released": True,
+                        "physical_device_verified": False,
+                        "native_calls": [
+                            {
+                                "index": index,
+                                "receipt_sha256": digest(receipt),
+                                "native_call": {
+                                    "role": "educator",
+                                    "status": "PASS",
+                                    "model_sha256": MODEL_SHA,
+                                    "synthetic_answer": "NO",
+                                    "cpu_threads": 2,
+                                    "gpu_layers": 0,
+                                    "context": 1024,
+                                    "generated_tokens": 1,
+                                    "prompt_tokens": 100,
+                                },
+                            }
+                            for index, receipt in enumerate(complete["receipts"])
+                        ],
+                    }
+                    review = verify(evidence)
+                    self.assertEqual(review["scores"]["baseline"]["correct"], 4)
+                    self.assertFalse(review["rubric_passed"])
+                    self.assertFalse(review["learning_demonstrated"])
+                    self.assertEqual(review["model_calls"], 0)
+                    evidence["native_calls"][0]["native_call"]["synthetic_answer"] = "SI"
+                    with self.assertRaises(ValueError):
+                        verify(evidence)
+                    print("PV31_REVIEW_PASS recomputed=true tamper_denied=true fixture=true")
             finally:
                 owner.close()
         print("PV31_CURRICULUM_PASS phases=24 persistent=true fixture=true")
