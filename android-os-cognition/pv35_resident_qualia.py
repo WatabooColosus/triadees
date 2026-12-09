@@ -33,7 +33,9 @@ def observe(directory, host):
             return {**base, "status": "DEFERRED", "reason": "no_measurements"}
         if path.stat().st_size > 4 * 1024 * 1024:
             return blocked("storage_budget")
-        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.25) as conn:
+        with sqlite3.connect(
+            path.as_uri() + "?mode=ro", uri=True, timeout=0.25
+        ) as conn:
             conn.execute("BEGIN")
             contract = _contract()
             if conn.execute("SELECT record FROM curriculum_contract").fetchone() != (

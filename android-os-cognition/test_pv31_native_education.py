@@ -27,6 +27,7 @@ from pv33_capability_route import route
 from pv33_resident_education_turn import ResidentEducationTurn
 from pv34_curriculum_recovery import ACKNOWLEDGMENT, resolve
 from pv34_education_readiness import observe as observe_readiness
+from pv35_resident_central import direct as direct_resident
 from pv35_resident_qualia import observe as observe_qualia
 from triade.models.android_native_provider import MODEL_SHA
 
@@ -602,6 +603,43 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             finally:
                 owner.close()
         print("PV35_QUALIA_RESIDENT_PASS partial=true deterministic=true model_calls=0")
+
+    def test_resident_central_prioritizes_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            host = Host(root / "rest.json")
+            self.assertEqual(direct_resident(root, host)["status"], "BLOCKED")
+            host.permit = host.present = True
+            self.assertEqual(direct_resident(root, host)["status"], "DEFERRED")
+            owner = MetabolicOwner(host.path, host.now)
+            try:
+                with patch("pv31_native_education.open_owner", return_value=owner):
+                    self.assertEqual(step(root, host)["completed"], 1)
+                    first = direct_resident(root, host)
+                    self.assertEqual(first["selected_mission"]["owner"], "educator")
+                    self.assertEqual(direct_resident(root, host), first)
+                    with (
+                        patch(
+                            "pv31_native_curriculum.probe",
+                            side_effect=RuntimeError("interrupted"),
+                        ),
+                        self.assertRaises(RuntimeError),
+                    ):
+                        step(root, host)
+                    pending = direct_resident(root, host)
+                    self.assertEqual(pending["selected_mission"]["owner"], "governance")
+                    self.assertTrue(pending["recovery_required"])
+                    self.assertEqual(
+                        pending["deferred_missions"][0]["owner"], "educator"
+                    )
+                    self.assertFalse(pending["execution_authorized"])
+                    self.assertFalse(pending["learning_admitted"])
+                    self.assertEqual(host.calls, 1)
+                    host.foreground = True
+                    self.assertEqual(direct_resident(root, host)["status"], "BLOCKED")
+            finally:
+                owner.close()
+        print("PV35_CENTRAL_RESIDENT_PASS recovery_first=true execution=false")
 
     def test_external_resident_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
