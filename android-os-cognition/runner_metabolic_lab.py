@@ -10,6 +10,7 @@ import time
 from threading import Lock
 
 from mobile_governor import admission
+from pv29_adaptive_rest import AdaptiveRest
 from triade.models.android_native_provider import MODEL, AndroidNativeProvider
 
 from triade.core.runner import TriadeRunner
@@ -27,6 +28,7 @@ class RunnerMetabolicLab:
         db_path,
         config_path,
         clock=time.monotonic,
+        adaptive_rest=False,
     ):
         self._transport = transport
         self._permitted = permitted
@@ -35,6 +37,7 @@ class RunnerMetabolicLab:
         self._clock = clock
         self._gate = Lock()
         self._rest_until = 0.0
+        self._adaptive = AdaptiveRest() if adaptive_rest else None
         self._calls = 0
         self._discarded = False
         self._reason = None
@@ -102,7 +105,20 @@ class RunnerMetabolicLab:
         try:
             if self._closed:
                 return {**base, "status": "DEFERRED", "reason": "closed"}
-            if self._clock() < self._rest_until:
+            if self._adaptive is not None and self._adaptive.pending:
+                now = self._clock()
+                try:
+                    reading = self._resources() if self._check() is None else {}
+                except Exception:  # noqa: BLE001 - foreign host boundary
+                    reading = {}
+                if not self._adaptive.review(now, reading):
+                    return {
+                        **base,
+                        "status": "DEFERRED",
+                        "reason": "adaptive_rest",
+                        "recovery": self._adaptive.snapshot(now),
+                    }
+            elif self._clock() < self._rest_until:
                 return {**base, "status": "DEFERRED", "reason": "rest"}
             reason = self._check()
             if reason is not None:
@@ -111,6 +127,7 @@ class RunnerMetabolicLab:
             self._reason = None
             self._discarded = False
             started = self._clock()
+            successful = False
             try:
                 result = self._runner.run(
                     text,
@@ -118,10 +135,17 @@ class RunnerMetabolicLab:
                     semantic_recall_enabled=False,
                     propose_neurons=False,
                 )
+                successful = result["status"] == "ok" and not self._discarded
             finally:
                 if self._calls:
                     # Provisional recovery interval, not calibrated on device.
                     self._rest_until = self._clock() + 15.0
+                    if self._adaptive is not None:
+                        now = self._clock()
+                        self._adaptive.complete(
+                            now, now - started, discarded=not successful
+                        )
+                        self._rest_until = self._adaptive.deadline
             return {
                 **base,
                 "status": "DISCARDED" if self._discarded else "COMPLETED",
@@ -134,6 +158,11 @@ class RunnerMetabolicLab:
                 "run_id": result["run_id"],
                 "run_status": result["status"],
                 "run_path": result["run_path"],
+                **(
+                    {"recovery": self._adaptive.snapshot(self._clock())}
+                    if self._adaptive is not None
+                    else {}
+                ),
             }
         finally:
             self._gate.release()
