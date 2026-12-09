@@ -94,9 +94,10 @@ def compare(directory, candidates, host, curriculum, transfer, source_commit):
                     "symbolic_correct": observed is expected,
                 }
             )
-        if review(
-            directory, candidates, host, curriculum, transfer, source_commit
-        ) != creator:
+        if (
+            review(directory, candidates, host, curriculum, transfer, source_commit)
+            != creator
+        ):
             return stop("BLOCKED", "creator_evidence_changed")
         result = {
             **base,

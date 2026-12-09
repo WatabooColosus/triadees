@@ -215,6 +215,15 @@ public final class PV28NativeRunnerHost {
    if("COMPLETE".equals(result.getString("status"))){
     if(calls.length()!=24||result.getInt("completed")!=24||result.getJSONArray("receipts").length()!=24)
      throw new AssertionError("incomplete curriculum");
+    File database=new File(root,"native-curriculum.sqlite3");
+    for(String suffix:new String[]{"-wal","-journal"}){
+     File sidecar=new File(root,database.getName()+suffix);
+     if(sidecar.exists()&&sidecar.length()!=0)throw new AssertionError("uncheckpointed curriculum");
+    }
+    if(!database.isFile()||database.length()>4194304L)
+     throw new AssertionError("curriculum export budget");
+    Files.copy(database.toPath(),new File(context.getCacheDir(),"pv35-exported-curriculum.sqlite3").toPath(),
+     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     android.util.Log.i("TriadeRuntime","PV33_NATIVE_TURN_PASS phases=24 calls=24 production=false");
     return result.put("native_calls",calls).put("physical_device_verified",false).put("scope_released",true);
    }

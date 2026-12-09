@@ -380,9 +380,7 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         "BLOCKED",
                     )
                     print("PV35_CREATOR_RESIDENT_PASS reuse=true registry=false")
-                    diagnostic = compare(
-                        root, root, host, evidence, transfer, "a" * 40
-                    )
+                    diagnostic = compare(root, root, host, evidence, transfer, "a" * 40)
                     self.assertEqual(diagnostic["status"], "diagnostic_ready")
                     self.assertEqual(diagnostic["historical_model_correct"], 6)
                     self.assertEqual(diagnostic["symbolic_correct"], 12)

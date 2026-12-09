@@ -88,9 +88,9 @@ def consolidate(directory, candidates, host, candidate_id):
         ).fetchone()
         created = existing is None
         if created:
-            count = conn.execute(
-                "SELECT count(*) FROM pv35_crystal_links"
-            ).fetchone()[0]
+            count = conn.execute("SELECT count(*) FROM pv35_crystal_links").fetchone()[
+                0
+            ]
             if count >= MAX_LINKS:
                 raise ValueError("crystal capacity")
             conn.execute(
