@@ -47,11 +47,17 @@ def review(path, reading, *, permitted, foreground_pending):
 
 
 def review_json(path, reading, host):
-    return json.dumps(
-        review(
-            str(path),
-            json.loads(str(reading)),
-            permitted=host.allowed() is True,
-            foreground_pending=host.foregroundPending() is not False,
-        )
+    from pv29_metabolic_owner import inspect_owner
+
+    result = review(
+        str(path),
+        json.loads(str(reading)),
+        permitted=host.allowed() is True,
+        foreground_pending=host.foregroundPending() is not False,
     )
+    if result["status"] in ("OBSERVE_ONLY", "PAUSED") and host.allowed() is True:
+        if host.foregroundPending() is False:
+            result["owner_observation"] = inspect_owner(
+                str(path), int(host.elapsedMillis())
+            )
+    return json.dumps(result)
