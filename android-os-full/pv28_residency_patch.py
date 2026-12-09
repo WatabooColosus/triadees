@@ -53,7 +53,7 @@ Java_co_wataboo_triade_standalone_NativeInference_residentSnapshot(JNIEnv* env,j
     )
     s = replace(
         s,
-        "    std::unique_ptr<llama_model,decltype(&llama_model_free)> model(llama_model_load_from_file(path.c_str(),mp),llama_model_free);\n    if(!model||llama_model_has_encoder(model.get()))throw std::runtime_error(\"model load failed\");",
+        '    std::unique_ptr<llama_model,decltype(&llama_model_free)> model(llama_model_load_from_file(path.c_str(),mp),llama_model_free);\n    if(!model||llama_model_has_encoder(model.get()))throw std::runtime_error("model load failed");',
         """    std::unique_ptr<llama_model,decltype(&llama_model_free)> local_model(nullptr,llama_model_free);
     llama_model* model=nullptr;
     if(resident_scope){
