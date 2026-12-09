@@ -89,6 +89,16 @@ class MetabolicOwner:
             ):
                 self._rest.review(now, reading if permitted is True else {})
 
+    def maintenance_allowed(self):
+        """No semantic model work during unresolved recovery or active Qwen."""
+        with self._gate:
+            return (
+                not self._closed
+                and not self._ledger.failed
+                and self._active is None
+                and not self._rest.pending
+            )
+
     def snapshot(self, now_ms):
         with self._gate:
             now = self._time(now_ms)
@@ -155,3 +165,15 @@ def inspect_owner(path, now_ms, reading=None):
         if reading is not None:
             _registry.owner.observe(now_ms, reading, permitted=True)
         return _registry.owner.snapshot(now_ms)
+
+
+def semantic_admission(path):
+    """Advisory only; callers still require native authorization and locking."""
+    path = Path(path).absolute()
+    with _registry.lock:
+        if _registry.owner is not None:
+            return _registry.path == path and _registry.owner.maintenance_allowed()
+        try:
+            return RestLedger.inspect(path) is None
+        except (OSError, ValueError):
+            return False
