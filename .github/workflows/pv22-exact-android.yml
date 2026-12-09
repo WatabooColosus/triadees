@@ -378,6 +378,9 @@ jobs:
             PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv32_specialized_creator.py pv31-real-curriculum.json pv31-real-transfer.json "$GITHUB_SHA" | tee pv32-specialized-candidate.json
             PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv32_ontology_capability.py pv31-real-curriculum.json pv31-real-transfer.json "$GITHUB_SHA" | tee pv32-ontology-graph.json
             PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv32_recoverable_procedure.py pv31-real-curriculum.json pv31-real-transfer.json "$GITHUB_SHA" | tee pv32-recoverable-procedure.json
+            mkdir -p "$RUNNER_TEMP/pv32-memory"
+            PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv32_candidate_memory.py "$RUNNER_TEMP/pv32-memory" pv31-real-curriculum.json pv31-real-transfer.json "$GITHUB_SHA" | tee pv32-candidate-storage.json
+            cp "$RUNNER_TEMP/pv32-memory/pv32-candidates.sqlite3" pv32-candidates.sqlite3
             adb shell 'run-as co.wataboo.triade rm files/models/qwen.gguf'
             adb shell rm /data/local/tmp/pv31-qwen.gguf
             rm qwen.gguf
@@ -409,5 +412,7 @@ jobs:
             pv32-specialized-candidate.json
             pv32-ontology-graph.json
             pv32-recoverable-procedure.json
+            pv32-candidate-storage.json
+            pv32-candidates.sqlite3
             emulator.log
             crash.txt

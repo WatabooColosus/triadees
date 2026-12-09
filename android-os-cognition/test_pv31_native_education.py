@@ -13,6 +13,8 @@ from pv31_native_curriculum import STEPS, step
 from pv31_native_education import probe
 from pv31_native_transfer import step_json
 from pv32_adaptive_formation import prepare
+from pv32_candidate_memory import find, store
+from pv32_candidate_memory import recover as recover_memory
 from pv32_central_mission import direct
 from pv32_ontology_capability import build, query
 from pv32_qualia_needs import interpret
@@ -335,6 +337,24 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         )
                     self.assertEqual(host.calls, 36)
                     print("PV32_RECOVERY_PASS identity=true model_calls=0")
+                    stored = store(root, evidence, transfer, "a" * 40)
+                    self.assertEqual(stored["status"], "candidate_stored")
+                    self.assertEqual(
+                        store(root, evidence, transfer, "a" * 40)["status"],
+                        "candidate_reused",
+                    )
+                    recovered, original, novel = recover_memory(
+                        root, stored["candidate_id"]
+                    )
+                    self.assertEqual(original, evidence)
+                    self.assertEqual(novel, transfer)
+                    self.assertEqual(recovered["procedure"], procedure)
+                    self.assertEqual(find(root, procedure["capability"]), [recovered])
+                    self.assertFalse(recovered["learning_admitted"])
+                    self.assertFalse(recovered["stable_memory_written"])
+                    self.assertEqual(host.calls, 36)
+                    print("PV32_BODEGA_PASS indexed=true persistent=true")
+
                     transfer["records"][0]["native_call"]["synthetic_answer"] = "SI"
                     with self.assertRaises(ValueError):
                         integral_review(evidence, transfer, "a" * 40)
