@@ -157,7 +157,7 @@ class Verifier:
 
         return VerificationReport(
             run_id=output.run_id,
-            status=status,  # type: ignore[arg-type]
+            status=status,
             coherence_score=coherence_score,
             memory_score=memory_score,
             safety_score=safety_score,
