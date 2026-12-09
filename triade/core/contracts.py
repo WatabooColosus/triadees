@@ -12,6 +12,9 @@ from typing import Any, Literal
 from uuid import uuid4
 
 Status = Literal["ok", "warning", "blocked", "failed"]
+OutputStatus = Literal[
+    "ok", "warning", "blocked", "failed", "pending_approval", "sandbox"
+]
 RiskLevel = Literal["low", "medium", "high", "critical"]
 Urgency = Literal["low", "medium", "high"]
 SafetyStatus = Literal[
@@ -202,7 +205,7 @@ class OutputPacket:
     response: str
     actions_taken: list[str] = field(default_factory=list)
     memory_diff: dict[str, Any] = field(default_factory=dict)
-    status: Status = "ok"
+    status: OutputStatus = "ok"
     model_provider: str = "template"
     model_name: str = "template-fallback"
     model_ok: bool = False
@@ -216,7 +219,7 @@ class OutputPacket:
 @dataclass(slots=True)
 class VerificationReport:
     run_id: str
-    status: Status
+    status: OutputStatus
     coherence_score: float = 0.0
     memory_score: float = 0.0
     safety_score: float = 0.0
