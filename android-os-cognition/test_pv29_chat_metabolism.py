@@ -69,6 +69,33 @@ class ChatMetabolismTests(unittest.TestCase):
         self.assertEqual(evidence["maximum_observed_process_pss_mib"], 550)
         self.assertFalse(evidence["native_peak_measured"])
 
+    def test_light_profile_consecutive_calls_under_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "runner-rest.json"
+            host = Host(path)
+            owner = MetabolicOwner(path, 0)
+            try:
+                readings = [2400, 1900, 1700, 1700, 1650, 2400]
+                with (
+                    patch("pv29_chat_metabolism.open_owner", return_value=owner),
+                    patch.object(
+                        host,
+                        "readResources",
+                        side_effect=[
+                            json.dumps({**resources(), "ramMiB": ram})
+                            for ram in readings
+                        ],
+                    ),
+                ):
+                    turn = ChatMetabolicTurn(host, host)
+                    turn.generate("system", "prompt", 32)
+                    turn.generate("system", "prompt", 64)
+                    self.assertTrue(turn.finish(True))
+                    self.assertEqual(host.calls, 2)
+                    self.assertFalse(host.scope)
+            finally:
+                owner.close()
+
     def test_lazy_scope_recovery_and_revocation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / "runner-rest.json"

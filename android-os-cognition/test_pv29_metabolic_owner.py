@@ -17,11 +17,12 @@ from test_pv29_adaptive_rest import resources
 
 class OwnerTests(unittest.TestCase):
     def test_manual_memory_budget_and_recovery(self):
-        good = {**resources(), "ramMiB": 2787}
+        good = {**resources(), "ramMiB": 2400}
         self.assertTrue(MetabolicOwner.healthy(good))
-        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 2559}))
-        self.assertTrue(MetabolicOwner.healthy({**good, "ramMiB": 2048}, active=True))
-        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 2047}, active=True))
+        self.assertTrue(MetabolicOwner.healthy({**good, "ramMiB": 2048}))
+        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 2047}))
+        self.assertTrue(MetabolicOwner.healthy({**good, "ramMiB": 1536}, active=True))
+        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 1535}, active=True))
         for override in (
             {"thermal": 1},
             {"lowMemory": True},

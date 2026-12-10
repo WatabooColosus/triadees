@@ -70,10 +70,11 @@ def admission(reading):
     }
 
 
-# Experimental manual-turn budgets, pending physical calibration.
-# Leave the canonical maintenance and isolated education gates unchanged.
-MANUAL_START_RAM_MIB = 2560
-MANUAL_ACTIVE_RAM_MIB = 2048
+# Provisional Full Light profile for the verified small GGUF models.
+# Match Nomic's native pre-call floor and the mobile governor's active floor.
+# These are available-memory thresholds, not measured model peak footprints.
+MANUAL_START_RAM_MIB = 2048
+MANUAL_ACTIVE_RAM_MIB = 1536
 
 
 def inference_resources(reading, *, minimum_ram_mib):

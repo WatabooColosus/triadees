@@ -11,7 +11,7 @@ class AdaptiveRest:
     def __init__(self, max_gap_seconds=5.0, *, minimum_ram_mib=3072):
         if type(max_gap_seconds) not in (int, float) or not 5 <= max_gap_seconds <= 35:
             raise ValueError("invalid recovery sample cadence")
-        if minimum_ram_mib not in (2560, 3072):
+        if minimum_ram_mib not in (2048, 3072):
             raise ValueError("invalid recovery memory budget")
         self.minimum_ram_mib = minimum_ram_mib
         self.max_gap_seconds = max_gap_seconds
