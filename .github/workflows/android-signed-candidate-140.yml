@@ -1,0 +1,469 @@
+name: V140 signed Full Light candidate (no publication)
+on:
+  push:
+    branches: [android-native-v0.1]
+    paths: ['.github/workflows/android-signed-candidate-140.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: triade-android-signed-v140-candidate
+  cancel-in-progress: false
+jobs:
+  certified-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: eb9ac8f48c2bee2bfeeac189be4400aad061d92d
+    steps:
+      - name: Require exact-source Android and general certifications
+        run: |
+          set -euo pipefail
+          for entry in '48467750515:PV22 Central exact route Android laboratory' '48467750563:Runtime Truth CI' '48467750804:Tríade Tests' '48467750528:PV30.1 Central mission laboratory'; do
+            RUN="${entry%%:*}"
+            NAME="${entry#*:}"
+            gh api "repos/$GH_REPO/actions/runs/$RUN" | jq -e --arg sha "$SOURCE_SHA" --arg name "$NAME" '.head_sha==$sha and .head_branch=="experiment/pv36-resident-dispatch" and .name==$name and .status=="completed" and .conclusion=="success"' >/dev/null
+          done
+          echo EXACT_SOURCE_CERTIFICATION_PASS
+          # A candidate version is never chosen over an equal/newer published Android release.
+          gh release list --repo "$GH_REPO" --limit 100 --json tagName,isDraft > releases.json
+          python3 - <<'PY'
+          import json,re
+          versions=[int(m.group(1)) for r in json.load(open("releases.json")) if not r["isDraft"] and (m:=re.fullmatch(r"android-native-v(\d+)",r["tagName"]))]
+          assert versions and max(versions) == 137, "Reconcile actual release channel before signing"
+          print("PUBLISHED_ANDROID_BASELINE",max(versions))
+          PY
+  compile:
+    needs: certified-source
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    environment: android-signing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: eb9ac8f48c2bee2bfeeac189be4400aad061d92d
+          persist-credentials: false
+      - name: Verify immutable source identity
+        run: test "$(git rev-parse HEAD)" = "eb9ac8f48c2bee2bfeeac189be4400aad061d92d"
+      - uses: actions/checkout@v4
+        with:
+          ref: d518b08cee3730eea6d0db73f621ca9d8909b400
+          path: observatory-source
+          sparse-checkout: android-native/bootstrap.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1835ba4834c30d9c7b56c1a6e3ee15b582495195
+          path: updater-source
+          sparse-checkout: android-os-updater/progress.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Preflight shell syntax and model-free branches
+        run: |
+          set -euo pipefail
+          for f in android-standalone/inference-bootstrap.sh android-os-profiles/bootstrap.sh android-os-sources/convergence-observatory.sh android-os-google-auth/bootstrap.sh android-os-cognition/bootstrap.sh; do
+            bash -n "$f"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import tempfile,subprocess,os
+          for model,filename in (("qwen","android-standalone/inference-bootstrap.sh"),("nomic","android-os-profiles/bootstrap.sh")):
+              s=Path(filename).read_text()
+              start=s.index("MODEL=app/src/main/assets/"+model+".gguf\n")
+              end=s.index("\nesac\n",start)+len("\nesac\n")
+              block=s[start:end]
+              with tempfile.TemporaryDirectory() as tmp:
+                  root=Path(tmp); assets=root/"app/src/main/assets";assets.mkdir(parents=True)
+                  for suffix in ("",".part"):
+                      (assets/(model+".gguf"+suffix)).write_bytes(b"stale")
+                  # Any attempt to use curl in model-free mode is fatal.
+                  env={**os.environ,"TRIADE_MODEL_BUNDLE":"0"}
+                  subprocess.run(["bash","-euc","curl(){ return 98; }; "+block],cwd=root,env=env,check=True)
+                  assert not (assets/(model+".gguf")).exists()
+                  assert not (assets/(model+".gguf.part")).exists()
+                  bad=subprocess.run(["bash","-euc",block],cwd=root,env={**env,"TRIADE_MODEL_BUNDLE":"invalid"})
+                  assert bad.returncode!=0
+          print("Both optional model branches executed; stale assets removed and invalid flags rejected.")
+          PY
+      - name: Prepare SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Build exact Rust workspace and verify host JNI
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          rustup target add --toolchain 1.85.1 aarch64-linux-android x86_64-linux-android
+          cargo +1.85.1 test --locked --manifest-path rust-core/Cargo.toml --workspace
+          cargo +1.85.1 build --locked --manifest-path rust-core/Cargo.toml -p triade-native --release
+          mkdir -p /tmp/rust-java
+          javac -d /tmp/rust-java rust-core/android/co/wataboo/triade/rustcore/NativeCore.java
+          java -Djava.library.path="$PWD/rust-core/target/release" -cp /tmp/rust-java co.wataboo.triade.rustcore.NativeCore | tee /tmp/rust-jni.log
+          grep -Fx TRIADE_RUST_ONTOLOGY_JNI_6_OF_6_PASS /tmp/rust-jni.log
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android28-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android28-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.85.1 build --locked --manifest-path rust-core/Cargo.toml -p triade-native --target "$target" --release
+            lib="rust-core/target/$target/release/libtriade_native.so"
+            "$NDK/llvm-readelf" -h -lW -d "$lib"
+            "$NDK/llvm-nm" -D "$lib" | grep 'Java_co_wataboo_triade_rustcore_NativeCore_evaluateResources'
+          done
+      - name: Cross-build bounded SQLite ontology JNI for both ABIs
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p private-libs/{arm64-v8a,x86_64}
+          for item in 'aarch64-linux-android:aarch64-linux-android28-clang:arm64-v8a' 'x86_64-linux-android:x86_64-linux-android28-clang:x86_64'; do
+            IFS=: read -r target compiler abi <<< "$item"
+            export CC="$NDK/$compiler" AR="$NDK/llvm-ar"
+            export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android28-clang"
+            export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK/x86_64-linux-android28-clang"
+            cargo +1.85.1 build --locked --release --manifest-path rust-core/storage-lab/Cargo.toml -p triade-cognitive-jni --target "$target"
+            "$NDK/$compiler" -shared -fPIC -Wl,--no-undefined -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL \
+              android-os-full/private_ontology_bridge.c "rust-core/storage-lab/target/$target/release/libtriade_cognitive_jni.a" -ldl -llog -lm \
+              -o "private-libs/$abi/libtriade_private_ontology.so"
+            "$NDK/llvm-readelf" -h -lW -d "private-libs/$abi/libtriade_private_ontology.so"
+            "$NDK/llvm-nm" -D "private-libs/$abi/libtriade_private_ontology.so" | grep Java_co_wataboo_triade_rustcore_PrivateOntology_callNative
+            for symbol in pulseNative dashboardNative curriculumNative needsNative previewNative routeNative; do
+              "$NDK/llvm-nm" -D "private-libs/$abi/libtriade_private_ontology.so" | grep "Java_co_wataboo_triade_ResidentRust_$symbol"
+            done
+          done
+      - name: Generate full Android OS with existing official identity
+        shell: bash
+        env:
+          GOOGLE_CONFIG: ${{ secrets.TRIADE_GOOGLE_SERVICES_JSON }}
+          TRIADE_ADMIN_EMAIL: ${{ secrets.TRIADE_ADMIN_EMAIL }}
+        run: |
+          set -euo pipefail
+          umask 077
+          CFG="$(mktemp)"
+          trap 'rm -f "$CFG" "$GITHUB_WORKSPACE/android-native/app/google-services.json"' EXIT
+          test -n "$GOOGLE_CONFIG" && test -n "$TRIADE_ADMIN_EMAIL"
+          printf '%s' "$GOOGLE_CONFIG" > "$CFG"
+          unset GOOGLE_CONFIG
+          cd android-native
+          export TRIADE_VERSION_CODE=40
+          export TRIADE_RUNNER_PROBE=1
+          export TRIADE_MODEL_BUNDLE=0
+          bash ../android-os-cognition/bootstrap.sh
+          bash "$GITHUB_WORKSPACE/updater-source/android-os-updater/progress.sh"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("app/src/main/java/co/wataboo/triade/Updates.java")
+          s=p.read_text()
+          old="LIMIT=768L*1024*1024;"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"LIMIT=1024L*1024*1024;",1))
+          PY
+          bash ../android-os-profiles/bootstrap.sh
+          python3 ../android-os-full/pv28_residency_patch.py
+          cp ../android-os-full/ci/ResidentModelScope.java app/src/main/java/co/wataboo/triade/standalone/
+          curl --fail --location --retry 3 --max-time 60 https://www.apache.org/licenses/LICENSE-2.0.txt -o app/src/main/assets/NOMIC-LICENSE.txt
+          printf '%s\n' 'Nomic AI: nomic-embed-text-v2-moe, Q4_K_M GGUF distribution by nomic-ai; Apache-2.0. Source: https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe-GGUF. Model is separately acquired in Light builds.' > app/src/main/assets/NOMIC-NOTICE.txt
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
+          TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
+          python3 ../android-os-full/pv29_chat_metabolism_patch.py
+          cp ../android-os-full/ci/{ResidentEducationAuthority,ResidentEducationHost}.java app/src/main/java/co/wataboo/triade/
+          cp ../android-os-cognition/{pv34_education_readiness,pv34_curriculum_recovery}.py app/src/main/python/
+          python3 ../android-os-full/pv34_monitor_readiness_patch.py
+          cp ../android-os-cognition/{pv16_ontology_candidate,pv31_integral_review,pv31_transfer_review,pv32_qualia_needs,pv32_central_mission,pv32_adaptive_formation,pv32_specialized_creator,pv32_ontology_capability,pv32_recoverable_procedure,pv32_candidate_memory,pv32_retention,pv35_resident_qualia,pv35_resident_central,pv35_resident_creator,pv35_resident_formation,pv35_resident_crystal,pv36_resident_specialists,pv36_resident_feedback,pv36_resident_dispatch,pv37_resident_transfer,pv37_resident_review,pv37_candidate_admission}.py app/src/main/python/
+          GITHUB_SHA=eb9ac8f48c2bee2bfeeac189be4400aad061d92d python3 ../android-os-full/pv36_resident_dispatch_patch.py
+          printf '\nchaquopy { defaultConfig { pyc { src = false } } }\n' >> app/build.gradle
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("app/src/main/java/co/wataboo/triade/MainActivity.java").read_text()
+          assert "pm.getCurrentThermalStatus()!=android.os.PowerManager.THERMAL_STATUS_NONE" in s
+          assert "pm.getCurrentThermalStatus()!=0" not in s
+          assert "modelImport:qwen" in s and "modelImport:nomic" in s
+          assert "ACTION_OPEN_DOCUMENT" in s
+          ui=Path("ui.jsx").read_text()
+          for feature in ("function OrganismHome","function SupervisorControls","function CentralPanel","function QualiaPanel","function FormationPanel","function BloodPanel","function OntologyLab"):
+              assert feature in ui,feature
+          for action in ("ontologyLab:verify","ontologyLab:advance","ontologyLab:revoke","ontologyLab:query","ontologyLab:control","residentTeach:geometry","residentTeach:numbers","residentPreview"):
+              assert action in s,action
+          PY
+          test -s app/src/main/java/co/wataboo/triade/ResidentRust.java
+          test -s app/src/main/java/co/wataboo/triade/ResidentChatRoute.java
+          grep -F "routeSession" app/src/main/java/co/wataboo/triade/MainActivity.java
+          grep -F "rust-resident-symbolic" app/src/main/python/local_profiles.py
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/x86_64
+          cp ../rust-core/target/aarch64-linux-android/release/libtriade_native.so app/src/main/jniLibs/arm64-v8a/
+          cp ../rust-core/target/x86_64-linux-android/release/libtriade_native.so app/src/main/jniLibs/x86_64/
+          cp ../private-libs/arm64-v8a/libtriade_private_ontology.so app/src/main/jniLibs/arm64-v8a/
+          cp ../private-libs/x86_64/libtriade_private_ontology.so app/src/main/jniLibs/x86_64/
+          unset TRIADE_ADMIN_EMAIL
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_profiles.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-google-auth" -p test_google_profiles.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_semantic_memory.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v)
+          # Repeat the regression on the exact Python files packaged into this APK.
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_resident_continuity.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_pv18_formation_observation.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv20_operational_curriculum.py -v)
+          (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv18_resident_gate.py -v)
+          node --test ../android-os-profiles/health-policy.test.mjs
+          for f in semantic_memory.py mobile_governor.py metabolic_continuity.py resident_mission.py resident_qualia.py resident_life.py; do
+            test -s "app/src/main/python/$f"
+          done
+          test ! -e app/src/main/assets/nomic.gguf
+          npm install --no-audit --no-fund
+          npm run build
+          test ! -e app/src/main/assets/qwen.gguf
+          gradle --no-daemon --max-workers=2 :app:assembleRelease :app:lintRelease > "$GITHUB_WORKSPACE/full-light-gradle.log" 2>&1 || { tail -n 100 "$GITHUB_WORKSPACE/full-light-gradle.log"; exit 1; }
+          echo 'OFFICIAL_IDENTITY_CONFIG_BUILD: PASS'
+          echo 'GOOGLE_LIVE_SIGN_IN: NOT_TESTED'
+          echo 'PUBLICATION: HOLD_UNTIL_SIGNED_UPGRADE_TEST'
+      - name: Sign V140 candidate with permanent channel key and inspect
+        env:
+          KEYSTORE_B64: ${{ secrets.TRIADE_ANDROID_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.TRIADE_ANDROID_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64" && test -n "$STORE_PASSWORD"
+          umask 077
+          KS="$(mktemp)"
+          trap 'rm -f "$KS"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p dist evidence
+          "$BT/zipalign" -f -P 16 4 android-native/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias triade --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out dist/Triade-Android.apk aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk > evidence/signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb' evidence/signature.txt
+          "$BT/aapt" dump badging dist/Triade-Android.apk > evidence/badging.txt
+          grep -F "package: name='co.wataboo.triade' versionCode='140'" evidence/badging.txt
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' evidence/signature.txt)" = 1
+          test "$(stat -c %s dist/Triade-Android.apk)" -le "$((1024*1024*1024))"
+          "$BT/zipalign" -c -P 16 4 dist/Triade-Android.apk
+          unzip -Z1 dist/Triade-Android.apk > evidence/contents.txt
+          if grep -Ei '\.gguf$' evidence/contents.txt; then exit 1; fi
+          for abi in arm64-v8a x86_64; do
+            for lib in triade_native triade_private_ontology triade_inference; do
+              grep -Fx "lib/$abi/lib$lib.so" evidence/contents.txt
+            done
+          done
+          printf '%s\n' 'eb9ac8f48c2bee2bfeeac189be4400aad061d92d' > dist/CORE_SOURCE_SHA
+          (cd dist && sha256sum Triade-Android.apk > SHA256SUMS)
+          printf '%s\n' '{"scope":"PV40.3 exact-source Full Light memory floors and recovery observations; signed candidate only","synthetic_android_authorization_tested":true,"fresh_cycle_native_calls":36,"restore_native_calls":0,"authenticated_service":false,"autonomous_learning":false,"personal_memory_migration":false,"gpu_inference":false,"local_import_fixture_tested":true,"full_size_model_import_physical":false,"physical":false,"production_release":false}' > evidence/scope.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv40-v140-signed-unverified
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pv40-v140-build-evidence
+          path: |
+            evidence/
+            full-light-gradle.log
+          if-no-files-found: warn
+
+
+  startup-smoke:
+    needs: compile
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: [137, 139]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pv40-v140-signed-unverified
+          path: dist
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Enable emulator acceleration
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Download and verify pinned signed baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASELINE: ${{ matrix.baseline }}
+        run: |
+          set -euo pipefail
+          mkdir baseline
+          if [ "$BASELINE" = 137 ]; then
+            gh api "repos/$GH_REPO/commits/android-native-v137" --jq '.sha' | grep -Fx '80c4336e983cfde34c8ed90588ab8f46b21ff8be'
+            gh release download android-native-v137 --repo "$GH_REPO" --pattern Triade-Android.apk --pattern SHA256SUMS --dir baseline
+          elif [ "$BASELINE" = 139 ]; then
+            gh api "repos/$GH_REPO/actions/runs/48463361892" | jq -e '.head_sha=="5104c91b43684658d0c90def83e3b4b36c691abc" and .conclusion=="success" and .status=="completed"'
+            gh api "repos/$GH_REPO/actions/artifacts/16362691934" | jq -e '.name=="pv39-v139-v137-v138-upgrade-tested" and .expired==false and .digest=="sha256:48700f79797c641422c22ac217cd48a8c11175b5ea7c2a3e1a86ae031713fa45" and .workflow_run.id==48463361892'
+            gh api "repos/$GH_REPO/actions/artifacts/16362691934/zip" > baseline.zip
+            printf '%s  baseline.zip\n' '48700f79797c641422c22ac217cd48a8c11175b5ea7c2a3e1a86ae031713fa45' | sha256sum -c -
+            unzip -p baseline.zip Triade-Android.apk > baseline/Triade-Android.apk
+            unzip -p baseline.zip SHA256SUMS > baseline/SHA256SUMS
+            unzip -p baseline.zip CORE_SOURCE_SHA | grep -Fx '812340aad5c574b205cff45bc30a10f19d667f45'
+          else
+            exit 1
+          fi
+          grep -Ex '[a-f0-9]{64} [ *]Triade-Android\.apk' baseline/SHA256SUMS
+          test "$(wc -l < baseline/SHA256SUMS)" = 1
+          (cd baseline && sha256sum -c SHA256SUMS)
+          printf '%s\n' "$BASELINE" > baseline-version.txt
+          sdkmanager 'build-tools;35.0.0'
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          for apk in baseline/Triade-Android.apk dist/Triade-Android.apk; do
+            "$BT/apksigner" verify --print-certs "$apk" | grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb'
+          done
+          "$BT/aapt" dump badging baseline/Triade-Android.apk > baseline-badging.txt
+          grep -F "package: name='co.wataboo.triade' versionCode='$BASELINE'" baseline-badging.txt
+      - name: Signed upgrade and unauthenticated offline access gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          for attempt in 1 2 3; do
+            if sdkmanager 'emulator' 'system-images;android-36;google_apis;x86_64'; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 10
+          done
+          echo no | avdmanager create avd --force --name googlecandidate --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd googlecandidate -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'adb logcat -b crash -d > crash.txt || true; adb exec-out screencap -p > final-screen.png || true; adb emu kill || true; kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell input keyevent 224
+          adb shell wm dismiss-keyguard
+          adb shell input keyevent 82
+          adb shell wm size 1200x1600
+          adb shell wm density 160
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell pm list packages > packages.txt
+          ! grep -Fx 'package:com.termux' packages.txt
+          adb install baseline/Triade-Android.apk
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee old-launch.txt
+          grep -q 'Status: ok' old-launch.txt
+          adb shell am force-stop co.wataboo.triade
+          adb shell dumpsys package co.wataboo.triade > before-upgrade.txt
+          adb shell pm list packages -U co.wataboo.triade > before-uid.txt
+          adb install -r dist/Triade-Android.apk
+          adb shell dumpsys package co.wataboo.triade | grep -F 'versionCode=140'
+          adb shell dumpsys package co.wataboo.triade > after-upgrade.txt
+          adb shell pm list packages -U co.wataboo.triade > after-uid.txt
+          cmp before-uid.txt after-uid.txt
+          grep -m1 'firstInstallTime=' before-upgrade.txt > before-install-time.txt
+          grep -m1 'firstInstallTime=' after-upgrade.txt > after-install-time.txt
+          cmp before-install-time.txt after-install-time.txt
+          adb logcat -b crash -c
+          adb shell am start -W -n co.wataboo.triade/.MainActivity | tee new-launch.txt
+          grep -q 'Status: ok' new-launch.txt
+          cat > gate.py <<'PY'
+          import subprocess,sys,time,xml.etree.ElementTree as ET
+          for _ in range(20):
+              try:
+                  subprocess.run(["adb","shell","rm","-f","/sdcard/gate.xml"],check=True,timeout=10)
+                  subprocess.run(["adb","shell","uiautomator","dump","/sdcard/gate.xml"],check=True,stdout=subprocess.DEVNULL,timeout=15)
+                  subprocess.run(["adb","pull","/sdcard/gate.xml",sys.argv[1]],check=True,stdout=subprocess.DEVNULL,timeout=10)
+                  nodes=list(ET.parse(sys.argv[1]).iter("node"))
+              except (subprocess.SubprocessError, OSError, ET.ParseError):
+                  time.sleep(2)
+                  continue
+              labels=" ".join(n.attrib.get("text","")+" "+n.attrib.get("content-desc","") for n in nodes)
+              if "Continuar con Google" in labels and "Tu instancia comienza aquí" in labels:
+                  assert "Mapa cognitivo" not in labels
+                  assert "Mapa del organismo" not in labels
+                  assert "Consultar Central simbólica" not in labels
+                  assert "Activar vigilancia" not in labels
+                  assert "Sesión local validada" not in labels
+                  assert "Crear cuenta" not in labels
+                  assert "Desbloquear Tríade" not in labels
+                  assert "Minimizar Ω" not in labels
+                  assert "Activar modo residente" not in labels
+                  print("UNREGISTERED_OFFLINE_GATE: PASS")
+                  break
+              time.sleep(2)
+          else:
+              raise SystemExit("Google gate not visible")
+          PY
+          python3 gate.py first-gate.xml
+          adb exec-out screencap -p > first-gate.png
+          if adb shell am start -W -n co.wataboo.triade/.standalone.MainActivity > bypass.txt 2>&1; then
+            grep -Eiq 'Permission Denial|not exported|SecurityException' bypass.txt
+          else
+            grep -Eiq 'Permission Denial|not exported|SecurityException' bypass.txt
+          fi
+          adb shell am force-stop co.wataboo.triade
+          adb shell am start -W -n co.wataboo.triade/.MainActivity
+          python3 gate.py restart-gate.xml
+          # Even if overlay permission was granted in Android, unregistered
+          # production users must never obtain the floating resident service.
+          adb shell appops set co.wataboo.triade SYSTEM_ALERT_WINDOW allow
+          adb shell input keyevent KEYCODE_HOME
+          sleep 5
+          adb shell dumpsys activity services co.wataboo.triade > services-unregistered.txt
+          ! grep -E 'ServiceRecord\{.*co\.wataboo\.triade/\.Monitor' services-unregistered.txt
+          adb shell dumpsys window windows > windows-unregistered.txt
+          ! grep -E 'Window\{.*co\.wataboo\.triade.*(APPLICATION_OVERLAY|TYPE_APPLICATION_OVERLAY)' windows-unregistered.txt
+          adb shell appops set co.wataboo.triade SYSTEM_ALERT_WINDOW default
+          adb logcat -b crash -d > crash.txt
+          ! grep -Fq 'Process: co.wataboo.triade' crash.txt
+          printf 'PERMANENT_SIGNER_MATCH: PASS\nSAME_PACKAGE_UPGRADE_TO_V140: PASS\nINSTALL_IDENTITY_PRESERVED: PASS\nUNREGISTERED_OFFLINE_GATE: PASS\nEXTERNAL_STANDALONE_BYPASS: DENIED\nUNREGISTERED_RESIDENT_SERVICE: DENIED\nAUTHENTICATED_RESIDENT_OVERLAY: NOT_TESTED\nANDROID_KEYSTORE_RESTORE_PHYSICAL: NOT_TESTED\nGOOGLE_LIVE_SIGN_IN: NOT_TESTED\nAUTHENTICATED_ANDROID_HISTORY: NOT_TESTED\nMODEL_CACHE_REUSE_PHYSICAL: NOT_TESTED\nPRODUCTION_PUBLICATION: NOT_ATTEMPTED\n' | tee STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pv40-v140-signed-upgrade-evidence-${{ matrix.baseline }}
+          path: |
+            emulator.log
+            before-uid.txt
+            after-uid.txt
+            before-install-time.txt
+            after-install-time.txt
+            first-gate.xml
+            first-gate.png
+            restart-gate.xml
+            final-screen.png
+            bypass.txt
+            crash.txt
+            services-unregistered.txt
+            windows-unregistered.txt
+            STATUS.txt
+            baseline-version.txt
+
+  verified-candidate:
+    needs: [compile, startup-smoke]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pv40-v140-signed-unverified
+          path: dist
+      - name: Check exact signed artifact integrity
+        run: |
+          test "$(cat dist/CORE_SOURCE_SHA)" = 'eb9ac8f48c2bee2bfeeac189be4400aad061d92d'
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv40-v140-v137-v139-upgrade-tested
+          path: dist/
+          if-no-files-found: error
