@@ -29,15 +29,11 @@ class OwnerTests(unittest.TestCase):
         self.assertFalse(
             MetabolicOwner.healthy({**good, "ramMiB": 1024, "lowMemory": True})
         )
-        self.assertFalse(
-            MetabolicOwner.healthy({**good, "ramMiB": 1024, "thermal": 1})
-        )
+        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 1024, "thermal": 1}))
         self.assertFalse(
             MetabolicOwner.healthy({**good, "ramMiB": 1024, "batteryPercent": 20})
         )
-        self.assertFalse(
-            MetabolicOwner.healthy({**good, "ramMiB": 1024, "diskGiB": 1})
-        )
+        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 1024, "diskGiB": 1}))
         self.assertFalse(
             MetabolicOwner.healthy({**good, "ramMiB": 1024, "ageMillis": 5001})
         )
@@ -55,7 +51,11 @@ class OwnerTests(unittest.TestCase):
             try:
                 self.assertTrue(
                     owner.reserve(
-                        0, good, permitted=True, foreground_pending=False, interactive=True
+                        0,
+                        good,
+                        permitted=True,
+                        foreground_pending=False,
+                        interactive=True,
                     )
                 )
                 owner.finish(1000, successful=True)

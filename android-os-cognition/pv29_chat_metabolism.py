@@ -91,7 +91,9 @@ class ChatMetabolicTurn:
                 self.scope = True
             reading = self.trace.sample(self.host)
             if (
-                not self.owner.healthy(reading, active=True, interactive=self.interactive)
+                not self.owner.healthy(
+                    reading, active=True, interactive=self.interactive
+                )
                 or self.host.metabolicPermit() is not True
                 or self.calls >= 3
             ):
@@ -126,7 +128,9 @@ class ChatMetabolicTurn:
                 and not self.failed
                 and self.host.metabolicPermit() is True
                 and self.owner.healthy(
-                    self.trace.sample(self.host), active=True, interactive=self.interactive
+                    self.trace.sample(self.host),
+                    active=True,
+                    interactive=self.interactive,
                 )
             )
         finally:
