@@ -59,12 +59,13 @@ class MetabolicOwner:
             # turn still needs fresh admission and the exclusive durable lease.
             if not healthy:
                 self._foreground_ready = False
-            continuation = (
-                interactive is True and self._foreground_ready and healthy
-            )
-            if self._rest.pending and not continuation:
-                if not self._rest.review(now, reading if healthy else {}):
-                    return False
+            continuation = interactive is True and self._foreground_ready and healthy
+            if (
+                self._rest.pending
+                and not continuation
+                and not self._rest.review(now, reading if healthy else {})
+            ):
+                return False
             if not healthy:
                 return False
             self._ledger.begin()
