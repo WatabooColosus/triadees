@@ -2,7 +2,7 @@ name: V139 signed Full Light candidate (no publication)
 on:
   push:
     branches: [android-native-v0.1]
-    paths: ['.github/workflows/android-signed-candidate-138.yml']
+    paths: ['.github/workflows/android-signed-candidate-139.yml']
   workflow_dispatch:
 permissions:
   contents: read
