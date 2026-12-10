@@ -56,6 +56,7 @@ def probe(host, case_id="echo-1", phase="baseline"):
             permitted=lambda: permitted() and host.modelPresent() is True,
             foreground_pending=foreground,
             read_resources=resources,
+            minimum_ram_mib=2048,
         )
         reason = lab._check()
         if reason is not None:

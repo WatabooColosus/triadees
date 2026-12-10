@@ -34,7 +34,7 @@ def assess(host, activity):
         ):
             return paused("resources")
         if activity == "education" and (
-            reading["ramMiB"] < 3072
+            reading["ramMiB"] < 2048
             or reading["thermal"] != 0
             or (reading["batteryPercent"] < 50 and not reading["charging"])
         ):

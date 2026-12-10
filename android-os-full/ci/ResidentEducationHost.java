@@ -39,7 +39,7 @@ public final class ResidentEducationHost implements AutoCloseable {
  }
  private boolean resourcesAllowed()throws Exception{
   JSONObject r=new JSONObject(readResources());
-  return r.getLong("ageMillis")>=0&&r.getLong("ageMillis")<=5000&&r.getDouble("ramMiB")>=3072
+  return r.getLong("ageMillis")>=0&&r.getLong("ageMillis")<=5000&&r.getDouble("ramMiB")>=2048
    &&r.getDouble("diskGiB")>=2&&r.getInt("thermal")==0&&!r.getBoolean("lowMemory")
    &&!r.getBoolean("powerSave")&&(r.getBoolean("charging")||r.getDouble("batteryPercent")>=50);
  }

@@ -14,7 +14,18 @@ from triade.constitution.autonomy import AutonomyClass, authorize_task
 
 
 class EchoMetabolicLab:
-    def __init__(self, provider, *, permitted, foreground_pending, read_resources):
+    def __init__(
+        self,
+        provider,
+        *,
+        permitted,
+        foreground_pending,
+        read_resources,
+        minimum_ram_mib=3072,
+    ):
+        if minimum_ram_mib not in (2048, 3072):
+            raise ValueError("unsupported education memory profile")
+        self._minimum_ram_mib = minimum_ram_mib
         self._provider = provider
         self._permitted = permitted
         self._foreground_pending = foreground_pending
@@ -41,7 +52,7 @@ class EchoMetabolicLab:
                 return "resources"
             # Conservative additional lab limits, not calibrated device limits.
             if (
-                reading["ramMiB"] < 3072
+                reading["ramMiB"] < self._minimum_ram_mib
                 or reading["thermal"] != 0
                 or (reading["batteryPercent"] < 50 and not reading["charging"])
             ):

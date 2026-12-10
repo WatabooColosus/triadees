@@ -236,8 +236,8 @@ edit(
  <p>Último estado: {labels[current]||'Sin observación reciente'}</p>
  <p>{completed===null?'Progreso sin comprobar':completed+' / 24 mediciones'}</p>
  {completed!==null&&<progress max={24} value={completed}/>}
- <small>{fresh?(turn?.reason||ready?.reason||''):''}</small>
- <p>Currículo sintético. No modifica tus conversaciones ni acredita aprendizaje autónomo. Se pausa al volver a la aplicación; una inferencia iniciada puede tardar en terminar.</p>
+ <small>{s.educationEnabled&&turn?.reason==='opt_in_required'?'Autorización concedida; falta observar el siguiente turno':fresh?(turn?.reason||ready?.reason||''):''}</small>
+ <p>Currículo sintético residente. Requiere 2.048 MiB disponibles, batería ≥ 50 % o carga y temperatura normal. No modifica tus conversaciones ni acredita aprendizaje autónomo. Se pausa al volver a la aplicación; una inferencia iniciada puede tardar en terminar.</p>
  <button disabled={busy||!s.running||s.localBusy} onClick={()=>action(s.educationEnabled?'educationDisable':'educationEnable')}>{s.educationEnabled?'Detener educación':'Autorizar educación experimental'}</button>
  <small>La autorización se pierde al cambiar la sesión o detener el supervisor.</small></article>
 }

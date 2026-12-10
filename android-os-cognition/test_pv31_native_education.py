@@ -133,6 +133,33 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             finally:
                 owner.close()
 
+    def test_resident_education_at_mobile_floor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rest.json"
+            host = Host(path)
+            host.permit = host.present = True
+            reading = json.loads(host.readResources())
+            owner = MetabolicOwner(path, 1000)
+            try:
+                with patch("pv31_native_education.open_owner", return_value=owner):
+                    with patch.object(
+                        host,
+                        "readResources",
+                        return_value=json.dumps({**reading, "ramMiB": 2047}),
+                    ):
+                        self.assertEqual(
+                            json.loads(probe(host))["reason"], "education_resource_floor"
+                        )
+                    with patch.object(
+                        host,
+                        "readResources",
+                        return_value=json.dumps({**reading, "ramMiB": 2048}),
+                    ):
+                        self.assertEqual(json.loads(probe(host))["status"], "MEASURED")
+                    self.assertEqual(host.calls, 1)
+            finally:
+                owner.close()
+
     def test_revocation_discards(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "rest.json"
@@ -675,10 +702,16 @@ class NativeEducationAuthorityTest(unittest.TestCase):
             with patch.object(
                 host,
                 "readResources",
-                return_value=json.dumps({**reading, "ramMiB": 2048}),
+                return_value=json.dumps({**reading, "ramMiB": 2047}),
             ):
                 self.assertEqual(assess(host, "education")["reason"], "resources")
                 self.assertEqual(assess(host, "symbolic")["status"], "REVIEW_READY")
+            with patch.object(
+                host,
+                "readResources",
+                return_value=json.dumps({**reading, "ramMiB": 2048}),
+            ):
+                self.assertEqual(assess(host, "education")["status"], "REVIEW_READY")
             with patch.object(
                 host,
                 "readResources",
