@@ -42,3 +42,7 @@ Si la RAM disponible de la tablet no alcanza la admisión existente, documentar 
 ## Decisión
 
 Conservar el SHA experimental certificado sin cambios y mantener V136 pública intacta. Este documento de traspaso vive en la rama de preparación, no modifica el candidato ni concede permisos de publicación. No existe APK V137 firmada en este laboratorio.
+
+## Signed candidate V137 — verified, not published
+
+Official signing workflow 48440105942 on dd12dc182fbdc25146caa7913d49920ea3b82bda completed successfully (exact source gate, compile, startup-smoke 136, verified-candidate). Source remains 80c4336e983cfde34c8ed90588ab8f46b21ff8be. Artifact 16352121811 `pv37-v137-v136-upgrade-tested`, ZIP bytes 32884760, archive digest sha256:a3a3a5eb1ec01c2aefaff44df775835c9c49d600ba50d371dc7ee0b594ea5477. Signing and baseline certificate match; versionCode 137; installation UID and firstInstallTime retained; unauthenticated offline and bypass denial verified. Build evidence 16352032829, upgrade evidence 16352607515. No public release. A1 emulator compatibility portion passes, physical personal data preservation remains unverified. A2–A10 physical gates remain open. Candidate artifact can be used for authorized private physical testing, not automatic public distribution. Previous claim of no signed APK in this document applied to the earlier laboratory only.
