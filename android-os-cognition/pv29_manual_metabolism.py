@@ -48,13 +48,17 @@ class SemanticTurn:
                 ):
                     raise RuntimeError("metabolic_recovery")
                 self.reserved = True
-            if not self.owner.healthy(self.trace.sample(self.host), active=True):
+            if not self.owner.healthy(
+                self.trace.sample(self.host), active=True, interactive=self.interactive
+            ):
                 raise RuntimeError("metabolic_pressure")
             self._check()
             self.calls += 1
             raw = str(method(*args))
             self._check()
-            if not self.owner.healthy(self.trace.sample(self.host), active=True):
+            if not self.owner.healthy(
+                self.trace.sample(self.host), active=True, interactive=self.interactive
+            ):
                 raise RuntimeError("metabolic_pressure")
             if json.loads(raw).get("status") != "PASS":
                 self.failed = True
@@ -114,7 +118,7 @@ def dispatch(root, token, op, raw, transport, host):
     turn = (
         ChatMetabolicTurn(host, transport, interactive=True)
         if command == "model.test"
-        else SemanticTurn(host, transport, interactive=command == "lab.nomic")
+        else SemanticTurn(host, transport, interactive=True)
     )
     accepted = False
     result = {}

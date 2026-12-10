@@ -5,6 +5,8 @@ from pathlib import Path
 from threading import Lock
 
 from mobile_governor import (
+    BACKGROUND_ACTIVE_RAM_MIB,
+    BACKGROUND_START_RAM_MIB,
     MANUAL_ACTIVE_RAM_MIB,
     MANUAL_START_RAM_MIB,
     inference_resources,
@@ -38,8 +40,11 @@ class MetabolicOwner:
         return now_ms / 1000
 
     @staticmethod
-    def healthy(reading, *, active=False):
-        minimum = MANUAL_ACTIVE_RAM_MIB if active else MANUAL_START_RAM_MIB
+    def healthy(reading, *, active=False, interactive=True):
+        if interactive is True:
+            minimum = MANUAL_ACTIVE_RAM_MIB if active else MANUAL_START_RAM_MIB
+        else:
+            minimum = BACKGROUND_ACTIVE_RAM_MIB if active else BACKGROUND_START_RAM_MIB
         return inference_resources(reading, minimum_ram_mib=minimum) is None
 
     def reserve(
@@ -52,7 +57,7 @@ class MetabolicOwner:
             healthy = (
                 permitted is True
                 and foreground_pending is False
-                and self.healthy(reading)
+                and self.healthy(reading, interactive=interactive)
             )
             # Only a successful authenticated foreground turn in this process
             # can continue without waiting for background recovery. Every new

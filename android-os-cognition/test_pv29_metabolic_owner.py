@@ -17,12 +17,30 @@ from test_pv29_adaptive_rest import resources
 
 class OwnerTests(unittest.TestCase):
     def test_manual_memory_budget_and_recovery(self):
-        good = {**resources(), "ramMiB": 2400}
+        good = {**resources(), "ramMiB": 1200}
         self.assertTrue(MetabolicOwner.healthy(good))
-        self.assertTrue(MetabolicOwner.healthy({**good, "ramMiB": 2048}))
-        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 2047}))
-        self.assertTrue(MetabolicOwner.healthy({**good, "ramMiB": 1536}, active=True))
-        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 1535}, active=True))
+        self.assertTrue(MetabolicOwner.healthy({**good, "ramMiB": 1024}))
+        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 1023}))
+        self.assertTrue(MetabolicOwner.healthy({**good, "ramMiB": 1024}, active=True))
+        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 1023}, active=True))
+        self.assertFalse(
+            MetabolicOwner.healthy({**good, "ramMiB": 1024}, interactive=False)
+        )
+        self.assertFalse(
+            MetabolicOwner.healthy({**good, "ramMiB": 1024, "lowMemory": True})
+        )
+        self.assertFalse(
+            MetabolicOwner.healthy({**good, "ramMiB": 1024, "thermal": 1})
+        )
+        self.assertFalse(
+            MetabolicOwner.healthy({**good, "ramMiB": 1024, "batteryPercent": 20})
+        )
+        self.assertFalse(
+            MetabolicOwner.healthy({**good, "ramMiB": 1024, "diskGiB": 1})
+        )
+        self.assertFalse(
+            MetabolicOwner.healthy({**good, "ramMiB": 1024, "ageMillis": 5001})
+        )
         for override in (
             {"thermal": 1},
             {"lowMemory": True},
@@ -36,7 +54,9 @@ class OwnerTests(unittest.TestCase):
             owner = MetabolicOwner(Path(tmp) / "runner-rest.json", 0)
             try:
                 self.assertTrue(
-                    owner.reserve(0, good, permitted=True, foreground_pending=False)
+                    owner.reserve(
+                        0, good, permitted=True, foreground_pending=False, interactive=True
+                    )
                 )
                 owner.finish(1000, successful=True)
                 for now in (6000, 11000, 16000, 21000):

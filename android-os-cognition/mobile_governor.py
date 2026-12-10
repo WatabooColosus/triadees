@@ -70,11 +70,13 @@ def admission(reading):
     }
 
 
-# Provisional Full Light profile for the verified small GGUF models.
-# Match Nomic's native pre-call floor and the mobile governor's active floor.
-# These are available-memory thresholds, not measured model peak footprints.
-MANUAL_START_RAM_MIB = 2048
-MANUAL_ACTIVE_RAM_MIB = 1536
+# Experimental, owner-requested 1 GiB floor for explicit Android inference.
+# This is available memory, not a certified peak allocation budget.
+# Keep background work on the previous, more conservative profile.
+MANUAL_START_RAM_MIB = 1024
+MANUAL_ACTIVE_RAM_MIB = 1024
+BACKGROUND_START_RAM_MIB = 2048
+BACKGROUND_ACTIVE_RAM_MIB = 1536
 
 
 def inference_resources(reading, *, minimum_ram_mib):
@@ -86,7 +88,17 @@ def inference_resources(reading, *, minimum_ram_mib):
         return "telemetry_unavailable"
     decision = admission(reading)
     if decision["status"] != "PASS":
-        return decision["reason"]
+        # The desktop/maintenance policy may reject the experimental mobile
+        # band solely for RAM. Never waive malformed telemetry, Android
+        # lowMemory, energy, disk or thermal restrictions.
+        blockers = set(decision["reason"].split(","))
+        if not (
+            minimum_ram_mib == MANUAL_START_RAM_MIB
+            and blockers <= {"memory", "canonical_governor"}
+            and MANUAL_START_RAM_MIB <= reading["ramMiB"] < 1536
+            and reading["lowMemory"] is False
+        ):
+            return decision["reason"]
     if reading["thermal"] != 0:
         return "thermal"
     if reading["ramMiB"] < minimum_ram_mib:

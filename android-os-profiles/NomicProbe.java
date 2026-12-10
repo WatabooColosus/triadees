@@ -36,7 +36,7 @@ final class NomicProbe {
   ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();
   c.getSystemService(ActivityManager.class).getMemoryInfo(m);
   PowerManager p=c.getSystemService(PowerManager.class);
-  if(m.lowMemory||m.availMem<2048L*1048576||(Build.VERSION.SDK_INT>=29&&p.getCurrentThermalStatus()>=3))
+  if(m.lowMemory||m.availMem<1024L*1048576||(Build.VERSION.SDK_INT>=29&&p.getCurrentThermalStatus()>=3))
    throw new IllegalStateException("Resource governor blocked Nomic");
   float[] v=NativeInference.embedNomic(model.getAbsolutePath(),text.getBytes(StandardCharsets.UTF_8));
   if(v==null||v.length!=768)throw new IllegalStateException("Invalid vector dimension");

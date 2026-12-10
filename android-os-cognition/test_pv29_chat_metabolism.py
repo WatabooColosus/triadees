@@ -75,7 +75,7 @@ class ChatMetabolismTests(unittest.TestCase):
             host = Host(path)
             owner = MetabolicOwner(path, 0)
             try:
-                readings = [2400, 1900, 1700, 1700, 1650, 2400]
+                readings = [1400, 1300, 1200, 1150, 1024, 1400]
                 with (
                     patch("pv29_chat_metabolism.open_owner", return_value=owner),
                     patch.object(
@@ -87,7 +87,7 @@ class ChatMetabolismTests(unittest.TestCase):
                         ],
                     ),
                 ):
-                    turn = ChatMetabolicTurn(host, host)
+                    turn = ChatMetabolicTurn(host, host, interactive=True)
                     turn.generate("system", "prompt", 32)
                     turn.generate("system", "prompt", 64)
                     self.assertTrue(turn.finish(True))

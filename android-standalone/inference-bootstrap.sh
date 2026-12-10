@@ -237,7 +237,7 @@ once(' private void run(String cmd){',''' private void infer(String prompt,int m
   if(prompt.trim().isEmpty()||prompt.length()>2048){show("Escribe una pregunta de hasta 2048 caracteres.");return;}
   ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();getSystemService(ActivityManager.class).getMemoryInfo(m);
   PowerManager power=getSystemService(PowerManager.class);
-  if(m.lowMemory||m.availMem<1536L*1048576||(Build.VERSION.SDK_INT>=29&&power.getCurrentThermalStatus()>=3)){show("Inferencia bloqueada por RAM o estado térmico.");return;}
+  if(m.lowMemory||m.availMem<1024L*1048576||(Build.VERSION.SDK_INT>=29&&power.getCurrentThermalStatus()>=3)){show("Inferencia bloqueada por RAM o estado térmico.");return;}
   active=true;show("Preparando modelo local. La primera ejecución extrae y verifica los pesos.");
   Context ctx=getApplicationContext();
   worker.execute(()->{String result;try{
