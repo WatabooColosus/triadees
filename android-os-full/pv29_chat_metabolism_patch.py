@@ -80,6 +80,7 @@ edit(
    .put("batteryPercent",100.0*level/scale).put("charging",plugged!=0)
    .put("cpuCount",Runtime.getRuntime().availableProcessors())
    .put("lowMemory",mem.lowMemory).put("powerSave",power.isPowerSaveMode())
+   .put("processPssMiB",android.os.Debug.getPss()/1024.0)
    .put("ageMillis",android.os.SystemClock.elapsedRealtime()-start).toString();
  }""",
 )
@@ -123,10 +124,16 @@ edit(
             )
             if not accepted:
                 answer, provenance, status = None, "", "blocked"
-                evidence = {"reason": "metabolic_turn_not_accepted"}
+                evidence = {
+                    "reason": metabolic_turn.trace.failure_reason
+                    or evidence.get("reason")
+                    or "metabolic_turn_not_accepted",
+                    "metabolic_trace": metabolic_turn.trace.evidence(),
+                }
         except Exception:  # noqa: BLE001 - fail closed before conversation commit
             answer, provenance, status = None, "", "blocked"
             evidence = {"reason": "metabolic_recovery_unavailable"}
+        evidence["metabolic_trace"] = metabolic_turn.trace.evidence()
     with closing(_connect(root)) as con, con:
         _conversation(con, _owner(root, token), ident)""",
 )
@@ -197,4 +204,34 @@ edit(
     JAVA + "Monitor.java",
     'getModule("semantic_memory").callAttr("resident_step_json",root,token,transport,permit)',
     'getModule("pv29_manual_metabolism").callAttr("resident_step",root,token,transport,permit)',
+)
+
+
+# Observe recovery independently of expensive heartbeat work, on the same
+# serialized executor. Never authorize model execution from this task.
+edit(
+    JAVA + "Monitor.java",
+    " private ScheduledFuture<?> heartbeatTask;",
+    " private ScheduledFuture<?> heartbeatTask,recoveryTask;",
+)
+edit(
+    JAVA + "Monitor.java",
+    "   heartbeatTask=executor.scheduleWithFixedDelay(()->{try{",
+    """   recoveryTask=executor.scheduleWithFixedDelay(()->{
+    if(!running||!authorizedInProcess||!requested(this)||bodegaToken.isEmpty())return;
+    if(!new java.io.File(getFilesDir(),"resident-metabolism-v1/runner-rest.json").isFile())return;
+    try{
+     final long epoch;final String token;
+     synchronized(SESSION_LOCK){epoch=sessionEpoch;token=bodegaToken;}
+     JSONObject reading=new JSONObject(ResidentChatRoute.sampleResources(this))
+      .put("elapsed",SystemClock.elapsedRealtime());
+     sharedMetabolism(reading,epoch,token);
+    }catch(Exception|LinkageError e){android.util.Log.w("TriadeSupervisor","Recovery observation unavailable");}
+   },5,5,TimeUnit.SECONDS);
+   heartbeatTask=executor.scheduleWithFixedDelay(()->{try{""",
+)
+edit(
+    JAVA + "Monitor.java",
+    "if(heartbeatTask!=null)heartbeatTask.cancel(false);",
+    "if(heartbeatTask!=null)heartbeatTask.cancel(false);if(recoveryTask!=null)recoveryTask.cancel(false);",
 )

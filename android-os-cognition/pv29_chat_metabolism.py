@@ -1,8 +1,58 @@
 """Lazy Qwen-cycle admission for the experimental authenticated chat path."""
 
 import json
+from math import isfinite
 
 from pv29_metabolic_owner import open_owner
+
+
+class MetabolicTrace:
+    """Bounded endpoint observations; not a measurement of native peak memory."""
+
+    def __init__(self, model):
+        self.model = model
+        self.failure_reason = None
+        self.samples = []
+
+    def sample(self, host):
+        reading = json.loads(str(host.readResources()))
+        if isinstance(reading, dict) and len(self.samples) < 24:
+            sample = {}
+            for key in ("ramMiB", "processPssMiB"):
+                value = reading.get(key)
+                if type(value) in (int, float) and isfinite(value) and value >= 0:
+                    sample[key] = value
+            if sample:
+                self.samples.append(sample)
+        return reading
+
+    def fail(self, exc):
+        code = str(exc) if type(exc) is RuntimeError else ""
+        allowed = {
+            "metabolic_authority",
+            "metabolic_recovery",
+            "metabolic_pressure",
+            "metabolic_revoked",
+            "metabolic_resource_or_call_budget",
+            "metabolic_turn_closed",
+            "semantic_budget",
+        }
+        self.failure_reason = code if code in allowed else type(exc).__name__
+
+    def evidence(self):
+        ram = [s["ramMiB"] for s in self.samples if "ramMiB" in s]
+        pss = [s["processPssMiB"] for s in self.samples if "processPssMiB" in s]
+        return {
+            "model": self.model,
+            "sample_count": len(self.samples),
+            "initial_available_mib": ram[0] if ram else None,
+            "minimum_observed_available_mib": min(ram) if ram else None,
+            "observed_ram_drop_mib": max(0, ram[0] - min(ram)) if ram else None,
+            "initial_process_pss_mib": pss[0] if pss else None,
+            "maximum_observed_process_pss_mib": max(pss) if pss else None,
+            "native_peak_measured": False,
+            "failure_reason": self.failure_reason,
+        }
 
 
 class ChatMetabolicTurn:
@@ -15,6 +65,7 @@ class ChatMetabolicTurn:
         self.calls = 0
         self.failed = False
         self.closed = False
+        self.trace = MetabolicTrace("qwen")
 
     def generate(self, system, prompt, limit):
         if self.closed or self.failed:
@@ -28,7 +79,7 @@ class ChatMetabolicTurn:
                 )
                 if not self.owner.reserve(
                     int(self.host.elapsedMillis()),
-                    json.loads(str(self.host.readResources())),
+                    self.trace.sample(self.host),
                     permitted=self.host.metabolicPermit() is True,
                     foreground_pending=False,
                 ):
@@ -36,7 +87,7 @@ class ChatMetabolicTurn:
                 self.reserved = True
                 self.host.beginModelScope()
                 self.scope = True
-            reading = json.loads(str(self.host.readResources()))
+            reading = self.trace.sample(self.host)
             if (
                 not self.owner.healthy(reading, active=True)
                 or self.host.metabolicPermit() is not True
@@ -48,11 +99,12 @@ class ChatMetabolicTurn:
             if self.host.metabolicPermit() is not True:
                 raise RuntimeError("metabolic_revoked")
             if not self.owner.healthy(
-                json.loads(str(self.host.readResources())), active=True
+                self.trace.sample(self.host), active=True
             ):
                 raise RuntimeError("metabolic_pressure")
             return raw
-        except BaseException:
+        except BaseException as exc:
+            self.trace.fail(exc)
             self.failed = True
             raise
 
@@ -72,9 +124,11 @@ class ChatMetabolicTurn:
                 and not self.failed
                 and self.host.metabolicPermit() is True
                 and self.owner.healthy(
-                    json.loads(str(self.host.readResources())), active=True
+                    self.trace.sample(self.host), active=True
                 )
             )
         finally:
+            if not success and self.trace.failure_reason is None and successful:
+                self.trace.failure_reason = "metabolic_final_check"
             self.owner.finish(int(self.host.elapsedMillis()), successful=success)
         return success

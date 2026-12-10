@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pv29_chat_metabolism import ChatMetabolicTurn
+from pv29_chat_metabolism import ChatMetabolicTurn, MetabolicTrace
 from pv29_metabolic_owner import MetabolicOwner
 from test_pv29_adaptive_rest import resources
 
@@ -50,6 +50,25 @@ class Host:
 
 
 class ChatMetabolismTests(unittest.TestCase):
+    def test_endpoint_observation_is_not_peak(self):
+        trace = MetabolicTrace("qwen")
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Host(Path(tmp) / "runner-rest.json")
+            with patch.object(
+                host,
+                "readResources",
+                side_effect=[
+                    json.dumps({**resources(), "ramMiB": 2640, "processPssMiB": 120}),
+                    json.dumps({**resources(), "ramMiB": 2200, "processPssMiB": 550}),
+                ],
+            ):
+                trace.sample(host)
+                trace.sample(host)
+        evidence = trace.evidence()
+        self.assertEqual(evidence["observed_ram_drop_mib"], 440)
+        self.assertEqual(evidence["maximum_observed_process_pss_mib"], 550)
+        self.assertFalse(evidence["native_peak_measured"])
+
     def test_lazy_scope_recovery_and_revocation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / "runner-rest.json"
@@ -70,6 +89,7 @@ class ChatMetabolismTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "metabolic_recovery"):
                         waiting.generate("system", "prompt", 32)
                     self.assertFalse(waiting.finish(False))
+                    self.assertEqual(waiting.trace.failure_reason, "metabolic_recovery")
                     self.assertEqual(host.calls, 2)
                     for now in (30000, 60000, 90000, 120000):
                         host.now = now

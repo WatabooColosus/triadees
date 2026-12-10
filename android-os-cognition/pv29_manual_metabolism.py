@@ -3,7 +3,7 @@
 import json
 
 from mobile_governor import MANUAL_START_RAM_MIB, inference_resources
-from pv29_chat_metabolism import ChatMetabolicTurn
+from pv29_chat_metabolism import ChatMetabolicTurn, MetabolicTrace
 from pv29_metabolic_owner import open_owner
 
 COMMANDS = frozenset(
@@ -20,6 +20,7 @@ class SemanticTurn:
         self.failed = False
         self.calls = 0
         self.closed = False
+        self.trace = MetabolicTrace("nomic")
 
     def metabolicSensors(self):
         return self.transport.metabolicSensors()
@@ -39,26 +40,27 @@ class SemanticTurn:
                 )
                 if not self.owner.reserve(
                     int(self.host.elapsedMillis()),
-                    json.loads(str(self.host.readResources())),
+                    self.trace.sample(self.host),
                     permitted=self.host.metabolicPermit() is True,
                     foreground_pending=False,
                 ):
                     raise RuntimeError("metabolic_recovery")
                 self.reserved = True
-            if not self.owner.healthy(json.loads(str(self.host.readResources()))):
+            if not self.owner.healthy(self.trace.sample(self.host), active=True):
                 raise RuntimeError("metabolic_pressure")
             self._check()
             self.calls += 1
             raw = str(method(*args))
             self._check()
             if not self.owner.healthy(
-                json.loads(str(self.host.readResources())), active=True
+                self.trace.sample(self.host), active=True
             ):
                 raise RuntimeError("metabolic_pressure")
             if json.loads(raw).get("status") != "PASS":
                 self.failed = True
             return raw
-        except BaseException:
+        except BaseException as exc:
+            self.trace.fail(exc)
             self.failed = True
             raise
 
@@ -134,7 +136,7 @@ def dispatch(root, token, op, raw, transport, host):
     finally:
         accepted = turn.finish(accepted)
     if not accepted:
-        reason = result.get("reason")
+        reason = turn.trace.failure_reason or result.get("reason")
         if reason not in {
             "metabolic_recovery",
             "metabolic_pressure",
@@ -145,10 +147,17 @@ def dispatch(root, token, op, raw, transport, host):
             "unexpected_answer",
             "resource_or_inference_guard",
             "native_transport_unavailable",
+            "native transport reported failure",
+            "native model identity mismatch",
+            "native runtime resource contract mismatch",
+            "native response invalid",
+            "metabolic_final_check",
         }:
             reason = "metabolic_diagnostic"
-        return json.dumps({"status": "BLOCKED", "reason": reason})
-    return json.dumps(result)
+        return json.dumps(
+            {"status": "BLOCKED", "reason": reason, "metabolic_trace": turn.trace.evidence()}
+        )
+    return json.dumps({**result, "metabolic_trace": turn.trace.evidence()})
 
 
 def resident_step(root, token, transport, host):
