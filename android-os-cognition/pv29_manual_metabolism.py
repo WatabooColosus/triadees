@@ -99,9 +99,7 @@ def dispatch(root, token, op, raw, transport, host):
     if host is None or host.metabolicPermit() is not True:
         return json.dumps({"status": "BLOCKED", "reason": "metabolic_authority"})
     reading = json.loads(str(host.readResources()))
-    resource_reason = inference_resources(
-        reading, minimum_ram_mib=MANUAL_START_RAM_MIB
-    )
+    resource_reason = inference_resources(reading, minimum_ram_mib=MANUAL_START_RAM_MIB)
     if resource_reason is not None:
         return json.dumps(
             {
