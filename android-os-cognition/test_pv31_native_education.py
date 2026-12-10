@@ -935,6 +935,44 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                 owner.close()
         print("PV36_DISPATCH_PASS central=true recovery_fenced=true budget=1")
 
+    def test_central_governed_recovery_without_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            host = Host(root / "rest.json")
+            host.permit = host.present = True
+            with (
+                patch(
+                    "pv31_native_curriculum.probe",
+                    side_effect=RuntimeError("interrupted"),
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                step(root, host)
+            self.assertEqual(dispatch(root, host)["reason"], "central_review_required")
+            with patch.object(host, "recoveryAllowed", return_value=True, create=True):
+                host.foreground = True
+                self.assertFalse(dispatch(root, host)["education_dispatched"])
+                host.foreground = False
+                reviewed = dispatch(root, host)
+                self.assertEqual(reviewed["status"], "RETRY_REVIEWED")
+                self.assertFalse(reviewed["education_dispatched"])
+                self.assertFalse(reviewed["recovery"]["prior_execution_known"])
+                self.assertEqual(reviewed["model_calls"], 0)
+                self.assertEqual(host.calls, 0)
+                with (
+                    patch(
+                        "pv31_native_curriculum.probe",
+                        side_effect=RuntimeError("interrupted_again"),
+                    ),
+                    self.assertRaises(RuntimeError),
+                ):
+                    step(root, host)
+                exhausted = dispatch(root, host)
+                self.assertEqual(exhausted["reason"], "retry_budget_exhausted")
+                self.assertFalse(exhausted["education_dispatched"])
+                self.assertEqual(host.calls, 0)
+        print("PV46_CENTRAL_RECOVERY_PASS review_only=true retry_budget=1")
+
     def test_curriculum_rejects_oversized_receipt_and_database(self):
         from pv31_native_curriculum import MAX_CURRICULUM_DB_BYTES, MAX_RECEIPT_BYTES
 

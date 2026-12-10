@@ -80,7 +80,8 @@ edit(
      .put("feedback",result.optJSONObject("feedback"))
      .put("diagnosticReused",result.optBoolean("diagnostic_reused",false))
      .put("transfer",result.optJSONObject("transfer"))
-     .put("candidateAdmission",result.optJSONObject("candidate_admission"));""",
+     .put("candidateAdmission",result.optJSONObject("candidate_admission"))
+     .put("recovery",result.optJSONObject("recovery"));""",
 )
 edit(
     """    lastEducationTurn=elapsed;
@@ -160,6 +161,8 @@ edit(
  {fresh&&turn?.feedback&&<p>Qualia · {turn.feedback.need}{turn.diagnosticReused?' · diagnóstico reutilizado':''}</p>}
  {fresh&&turn?.feedback?.crystal_sha256&&<p>Cristal · experiencia candidata consolidada o recuperada. Memoria estable no modificada.</p>}
  {fresh&&turn?.transfer&&<p>Transferencia · {turn.transfer.completed}/{turn.transfer.total} · {turn.transfer.status}</p>}
- {fresh&&turn?.candidateAdmission&&<p>Bodega · {turn.candidateAdmission.status} · capacidad candidata</p>}""",
+ {fresh&&turn?.candidateAdmission&&<p>Bodega · {turn.candidateAdmission.status} · capacidad candidata</p>}
+ {fresh&&turn?.recovery?.status==='RETRY_REVIEWED'&&<p>Gobernanza · revisión registrada; próxima medición bajo una nueva reserva metabólica.</p>}
+ {fresh&&turn?.reason==='retry_budget_exhausted'&&<p>Gobernanza · límite de reintentos alcanzado; requiere diagnóstico, sin borrar el progreso.</p>}""",
 )
 ui.write_text(source)

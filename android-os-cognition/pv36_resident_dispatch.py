@@ -4,6 +4,7 @@ import json
 
 from pv33_activity_gate import assess
 from pv33_resident_education_turn import ResidentEducationTurn
+from pv34_curriculum_recovery import ACKNOWLEDGMENT, resolve
 from pv35_resident_central import direct
 from pv35_resident_crystal import consolidate
 from pv36_resident_feedback import evidence_key, interpret, reusable
@@ -46,7 +47,25 @@ def dispatch(directory, host, previous_feedback=None, source_commit=None):
                 "objective": selected["objective"],
             }
             if decision["recovery_required"]:
-                return paused("central_review_required", mission)
+                # Explicit session authorization, exact durable intent, and one
+                # recovery receipt per index. Never generate in the review turn.
+                if (
+                    selected["owner"] != "governance"
+                    or selected["objective"] != "review_uncertain_turn"
+                    or not getattr(host, "recoveryAllowed", lambda: False)()
+                    or int(host.getCalls()) != 0
+                    or direct(directory, host) != decision
+                    or assess(host, "symbolic")["status"] != "REVIEW_READY"
+                ):
+                    return paused("central_review_required", mission)
+                receipt = resolve(
+                    directory, host, decision["pending_intent_sha256"], ACKNOWLEDGMENT
+                )
+                return {
+                    **paused(receipt.get("reason", "retry_reviewed"), mission),
+                    "status": receipt["status"],
+                    "recovery": receipt,
+                }
             if selected["owner"] in ("trainer", "independent_verification"):
                 key = evidence_key(directory, decision)
                 if reusable(previous_feedback, key):

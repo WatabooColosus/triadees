@@ -86,6 +86,7 @@ def direct(directory, host):
             "deferred_missions": missions[1:],
             "curriculum_completed": observation["completed"],
             "recovery_required": observation["pending_intent_sha256"] is not None,
+            "pending_intent_sha256": observation["pending_intent_sha256"],
         }
         return {**result, "mission_sha256": digest(result)}
     except Exception:  # noqa: BLE001 - no proposal from uncertain evidence

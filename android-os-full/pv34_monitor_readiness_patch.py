@@ -206,7 +206,7 @@ edit(
      }
      new android.app.AlertDialog.Builder(MainActivity.this)
       .setTitle("Educación experimental")
-      .setMessage("Autorizar un currículo sintético local durante esta sesión, con la interfaz abierta o en modo residente. Usa recursos del dispositivo; no aprende de tus conversaciones. Puedes detenerlo en cualquier momento.")
+      .setMessage("Autorizar un currículo sintético local durante esta sesión, con la interfaz abierta o en modo residente. Usa recursos del dispositivo; no aprende de tus conversaciones. Autorizas también revisar y reintentar una sola vez cada medición sintética incierta, sin borrar mediciones verificadas. Puedes detenerlo en cualquier momento.")
       .setNegativeButton("Cancelar",null)
       .setPositiveButton("Autorizar",(dialog,which)->{
        if(closed||!session.equals(localToken)||!ResidentOverlay.appVisible||
@@ -228,7 +228,7 @@ edit(
  const fresh=s.running&&Number.isFinite(s.checks?.timestamp)&&Date.now()-s.checks.timestamp>=0&&Date.now()-s.checks.timestamp<=90000;
  const observed=fresh&&(turn?.completed!=null?turn.completed:ready?.completed);
  const completed=Number.isInteger(observed)&&observed>=0&&observed<=24?observed:null;
- const labels={OBSERVED:'Preparación observada',MEASURED:'Turno medido',COMPLETE:'Currículo completado',PAUSED:'Pausado',DEFERRED:'Aplazado',BLOCKED:'Bloqueado',NOT_VERIFIED:'Sin verificar'};
+ const labels={OBSERVED:'Preparación observada',MEASURED:'Turno medido',COMPLETE:'Currículo completado',PAUSED:'Pausado',DEFERRED:'Aplazado',BLOCKED:'Bloqueado',NOT_VERIFIED:'Sin verificar',RETRY_REVIEWED:'Recuperación revisada'};
  const current=fresh?(turn?.status||ready?.status):null;
  if(!s.educationAvailable)return null;
  return <article className="organism-panel"><h3>Educadora · laboratorio residente</h3>

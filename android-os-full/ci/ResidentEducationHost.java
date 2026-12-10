@@ -19,6 +19,8 @@ public final class ResidentEducationHost implements AutoCloseable {
  }
  public boolean allowed(){return authority.allowed();}
  public boolean foregroundPending(){return Monitor.interactiveWorkPending();}
+ // The session fence is created only after the user accepts the education/retry dialog.
+ public boolean recoveryAllowed(){return allowed()&&!foregroundPending()&&getCalls()==0;}
  public int getCalls(){return transport.getCalls();}
  public long elapsedMillis(){return SystemClock.elapsedRealtime();}
  public boolean modelPresent()throws Exception{
