@@ -148,7 +148,8 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         return_value=json.dumps({**reading, "ramMiB": 2047}),
                     ):
                         self.assertEqual(
-                            json.loads(probe(host))["reason"], "education_resource_floor"
+                            json.loads(probe(host))["reason"],
+                            "education_resource_floor",
                         )
                     with patch.object(
                         host,
