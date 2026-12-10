@@ -1,0 +1,3 @@
+# V137 signed candidate — not published
+
+Pinned source: 80c4336e983cfde34c8ed90588ab8f46b21ff8be. Published baseline V136: 0938e781bd8530a119b2ff551ec2a8e124b3b83f. All four exact source checks passed. The signing workflow reproduces the certified experimental source composition using the official configuration and permanent signer, with versionCode 137 and no bundled GGUF. It validates in-place upgrade from published V136 and the unauthenticated gate. Artifacts only; no release creation or update. Physical authenticated session, memory migration, model cache reuse and metabolic fairness remain unverified. Do not distribute until reviewing the signed candidate evidence. The signing environment may require approval. No production branch changes.
