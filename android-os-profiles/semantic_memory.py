@@ -153,7 +153,7 @@ def lookup_declared_name(con, owner, *, conversation=None):
             (owner, conversation),
         )
         local = _collect_declared_names(
-            ({**dict(row), "text_sha": digest(row["question"])} for row in rows)
+            {**dict(row), "text_sha": digest(row["question"])} for row in rows
         )
         if local[0] != "no_candidate":
             return local
