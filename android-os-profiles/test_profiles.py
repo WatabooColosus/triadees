@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 
-from local_profiles import dispatch
+from local_profiles import _stale_response, dispatch
 from triade.models.android_native_provider import MODEL_SHA
 
 
@@ -29,6 +29,22 @@ class Transport:
 
 
 class ProfileTests(unittest.TestCase):
+    def test_repeated_greeting_after_different_question(self):
+        history = [{"question": "Hola", "answer": "Hola. ¿Cómo estás?"}]
+        self.assertTrue(
+            _stale_response(
+                "Muy bien y vos cómo te sientes?", "¡Hola! ¿Cómo estás?", history
+            )
+        )
+        self.assertFalse(_stale_response("Hola", "Hola. ¿Cómo estás?", history))
+        self.assertFalse(
+            _stale_response(
+                "Cuánto es seis más seis",
+                "12",
+                [{"question": "Siete más cinco", "answer": "12"}],
+            )
+        )
+
     def test_account_and_history(self):
         with tempfile.TemporaryDirectory() as root:
 

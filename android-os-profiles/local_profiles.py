@@ -375,10 +375,15 @@ def _stale_response(question, answer, history):
     import semantic_memory
 
     words = semantic_memory._tokens(str(answer))
-    # Very short answers, including numbers and greetings, may legitimately recur.
-    if len(words) < 4:
-        return False
+    # Short factual answers may legitimately recur. A recycled greeting to a
+    # different, non-greeting question is not a useful conversational answer.
     current = semantic_memory._tokens(question)
+    greetings = {"hola", "buenas", "buenos dias", "buenas tardes", "buenas noches"}
+    greeting_reply = words[:1] == ["hola"] or " ".join(words[:2]) in greetings
+    if len(words) < 4 and not greeting_reply:
+        return False
+    if greeting_reply and " ".join(current) in greetings:
+        return False
     for previous in history[-4:]:
         if (
             semantic_memory._tokens(previous["question"]) != current
