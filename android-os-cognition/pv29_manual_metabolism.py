@@ -52,9 +52,7 @@ class SemanticTurn:
             self.calls += 1
             raw = str(method(*args))
             self._check()
-            if not self.owner.healthy(
-                self.trace.sample(self.host), active=True
-            ):
+            if not self.owner.healthy(self.trace.sample(self.host), active=True):
                 raise RuntimeError("metabolic_pressure")
             if json.loads(raw).get("status") != "PASS":
                 self.failed = True
@@ -155,7 +153,11 @@ def dispatch(root, token, op, raw, transport, host):
         }:
             reason = "metabolic_diagnostic"
         return json.dumps(
-            {"status": "BLOCKED", "reason": reason, "metabolic_trace": turn.trace.evidence()}
+            {
+                "status": "BLOCKED",
+                "reason": reason,
+                "metabolic_trace": turn.trace.evidence(),
+            }
         )
     return json.dumps({**result, "metabolic_trace": turn.trace.evidence()})
 

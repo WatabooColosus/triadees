@@ -98,9 +98,7 @@ class ChatMetabolicTurn:
             raw = str(self.transport.generate(system, prompt, limit))
             if self.host.metabolicPermit() is not True:
                 raise RuntimeError("metabolic_revoked")
-            if not self.owner.healthy(
-                self.trace.sample(self.host), active=True
-            ):
+            if not self.owner.healthy(self.trace.sample(self.host), active=True):
                 raise RuntimeError("metabolic_pressure")
             return raw
         except BaseException as exc:
@@ -123,9 +121,7 @@ class ChatMetabolicTurn:
                 successful is True
                 and not self.failed
                 and self.host.metabolicPermit() is True
-                and self.owner.healthy(
-                    self.trace.sample(self.host), active=True
-                )
+                and self.owner.healthy(self.trace.sample(self.host), active=True)
             )
         finally:
             if not success and self.trace.failure_reason is None and successful:
