@@ -96,6 +96,70 @@ class ChatMetabolismTests(unittest.TestCase):
             finally:
                 owner.close()
 
+    def test_ten_foreground_turns_without_background_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "runner-rest.json"
+            host = Host(path)
+            owner = MetabolicOwner(path, 0)
+            try:
+                with patch("pv29_chat_metabolism.open_owner", return_value=owner):
+                    for _ in range(10):
+                        turn = ChatMetabolicTurn(host, host, interactive=True)
+                        turn.generate("system", "prompt", 32)
+                        turn.generate("system", "prompt", 64)
+                        self.assertTrue(turn.finish(True))
+                        self.assertFalse(owner.maintenance_allowed())
+                        self.assertFalse(host.scope)
+                    self.assertEqual(host.calls, 20)
+                    self.assertTrue(
+                        owner.snapshot(host.now)["foreground_continuation_candidate"]
+                    )
+                    failing = ChatMetabolicTurn(host, host, interactive=True)
+                    failing.generate("system", "prompt", 32)
+                    self.assertFalse(failing.finish(False))
+                    blocked = ChatMetabolicTurn(host, host, interactive=True)
+                    with self.assertRaisesRegex(RuntimeError, "metabolic_recovery"):
+                        blocked.generate("system", "prompt", 32)
+                    self.assertFalse(blocked.finish(False))
+                    self.assertEqual(host.calls, 21)
+            finally:
+                owner.close()
+
+    def test_foreground_continuation_revoked_by_pressure_and_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "runner-rest.json"
+            host = Host(path)
+            owner = MetabolicOwner(path, 0)
+            try:
+                with patch("pv29_chat_metabolism.open_owner", return_value=owner):
+                    turn = ChatMetabolicTurn(host, host, interactive=True)
+                    turn.generate("system", "prompt", 32)
+                    self.assertTrue(turn.finish(True))
+                    host.now += 1000
+                    owner.observe(
+                        host.now, {**resources(), "lowMemory": True}, permitted=True
+                    )
+                    next_turn = ChatMetabolicTurn(host, host, interactive=True)
+                    with self.assertRaisesRegex(RuntimeError, "metabolic_recovery"):
+                        next_turn.generate("system", "prompt", 32)
+                    self.assertFalse(next_turn.finish(False))
+                    self.assertEqual(host.calls, 1)
+            finally:
+                owner.close()
+            reopened = MetabolicOwner(path, 0)
+            try:
+                self.assertFalse(
+                    reopened.reserve(
+                        1,
+                        resources(),
+                        permitted=True,
+                        foreground_pending=False,
+                        interactive=True,
+                    )
+                )
+            finally:
+                reopened.close()
+
     def test_lazy_scope_recovery_and_revocation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / "runner-rest.json"

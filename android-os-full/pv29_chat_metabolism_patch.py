@@ -96,7 +96,7 @@ edit(
     """    from pv29_chat_metabolism import ChatMetabolicTurn
 
     metabolic_turn = (
-        ChatMetabolicTurn(symbolic_route, transport)
+        ChatMetabolicTurn(symbolic_route, transport, interactive=True)
         if symbolic_route is not None and hasattr(symbolic_route, "metabolicPermit")
         else None
     )

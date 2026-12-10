@@ -21,6 +21,8 @@ class MetabolicOwner:
             max_gap_seconds=35.0, minimum_ram_mib=MANUAL_START_RAM_MIB
         )
         self._active = None
+        self._active_interactive = False
+        self._foreground_ready = False
         self._closed = False
         self._last_ms = -1
         try:
@@ -40,7 +42,9 @@ class MetabolicOwner:
         minimum = MANUAL_ACTIVE_RAM_MIB if active else MANUAL_START_RAM_MIB
         return inference_resources(reading, minimum_ram_mib=minimum) is None
 
-    def reserve(self, now_ms, reading, *, permitted, foreground_pending):
+    def reserve(
+        self, now_ms, reading, *, permitted, foreground_pending, interactive=False
+    ):
         with self._gate:
             now = self._time(now_ms)
             if self._closed or self._ledger.failed or self._active is not None:
@@ -50,14 +54,23 @@ class MetabolicOwner:
                 and foreground_pending is False
                 and self.healthy(reading)
             )
-            if self._rest.pending and not self._rest.review(
-                now, reading if healthy else {}
-            ):
-                return False
+            # Only a successful authenticated foreground turn in this process
+            # can continue without waiting for background recovery. Every new
+            # turn still needs fresh admission and the exclusive durable lease.
+            if not healthy:
+                self._foreground_ready = False
+            continuation = (
+                interactive is True and self._foreground_ready and healthy
+            )
+            if self._rest.pending and not continuation:
+                if not self._rest.review(now, reading if healthy else {}):
+                    return False
             if not healthy:
                 return False
             self._ledger.begin()
             self._active = now
+            self._active_interactive = interactive is True
+            self._foreground_ready = False
             return True
 
     def finish(self, now_ms, *, successful):
@@ -71,7 +84,11 @@ class MetabolicOwner:
                 )
                 delay = min(120, max(15, ceil(self._rest.deadline - now)))
                 self._ledger.finish(delay)
+                self._foreground_ready = (
+                    self._active_interactive and successful is True
+                )
                 self._active = None
+                self._active_interactive = False
             except BaseException:
                 self._ledger.failed = True
                 raise
@@ -85,6 +102,8 @@ class MetabolicOwner:
                 and self._active is None
                 and self._rest.pending
             ):
+                if permitted is not True or not self.healthy(reading):
+                    self._foreground_ready = False
                 self._rest.review(now, reading if permitted is True else {})
 
     def maintenance_allowed(self):
@@ -120,6 +139,9 @@ class MetabolicOwner:
                 ),
                 "remaining_rest_known": known,
                 "healthy_samples": self._rest.samples,
+                "foreground_continuation_candidate": (
+                    available and not active and self._foreground_ready
+                ),
                 "sample_elapsed_ms": now_ms,
                 "recovery_verified": False,
                 "execution_authorized": False,

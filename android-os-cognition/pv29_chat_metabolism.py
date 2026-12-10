@@ -56,7 +56,7 @@ class MetabolicTrace:
 
 
 class ChatMetabolicTurn:
-    def __init__(self, host, transport):
+    def __init__(self, host, transport, *, interactive=False):
         self.host = host
         self.transport = transport
         self.owner = None
@@ -66,6 +66,7 @@ class ChatMetabolicTurn:
         self.failed = False
         self.closed = False
         self.trace = MetabolicTrace("qwen")
+        self.interactive = interactive is True
 
     def generate(self, system, prompt, limit):
         if self.closed or self.failed:
@@ -82,6 +83,7 @@ class ChatMetabolicTurn:
                     self.trace.sample(self.host),
                     permitted=self.host.metabolicPermit() is True,
                     foreground_pending=False,
+                    interactive=self.interactive,
                 ):
                     raise RuntimeError("metabolic_recovery")
                 self.reserved = True
