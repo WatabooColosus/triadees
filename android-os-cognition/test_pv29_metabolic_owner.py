@@ -22,7 +22,7 @@ class OwnerTests(unittest.TestCase):
         self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 2559}))
         self.assertTrue(MetabolicOwner.healthy({**good, "ramMiB": 2048}, active=True))
         self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 2047}, active=True))
-        for patch in (
+        for override in (
             {"thermal": 1},
             {"lowMemory": True},
             {"powerSave": True},
@@ -30,7 +30,7 @@ class OwnerTests(unittest.TestCase):
             {"ageMillis": 5001},
             {"diskGiB": 1},
         ):
-            self.assertFalse(MetabolicOwner.healthy({**good, **patch}))
+            self.assertFalse(MetabolicOwner.healthy({**good, **override}))
         with tempfile.TemporaryDirectory() as tmp:
             owner = MetabolicOwner(Path(tmp) / "runner-rest.json", 0)
             try:
