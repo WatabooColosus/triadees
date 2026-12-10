@@ -127,6 +127,34 @@ public final class ModelAcquisition {
   }
   throw new IOException("redirect limit");
  }
+ /** A document URI is granted by the Android system picker; no filesystem bypass. */
+ public static String importLocal(Context context,String id,android.net.Uri uri,Cancellation cancel)throws Exception{
+  if(uri==null||!"content".equals(uri.getScheme())||cancel==null||cancel.cancelled())throw new IOException("authorization_required");
+  VerifiedModelStore.Model model;
+  if("qwen".equals(id))model=VerifiedModelStore.Model.QWEN;
+  else if("nomic".equals(id))model=VerifiedModelStore.Model.NOMIC;
+  else throw new IOException("unknown_model");
+  if(!ACTIVE.compareAndSet(false,true))throw new IOException("acquisition_busy");
+  try{
+   Context c=context.getApplicationContext();
+   publish("checking",id,"local_import");
+   String result=VerifiedModelStore.importLocal(c.getFilesDir(),model.filename,model.size,model.sha,
+    ()->c.getContentResolver().openInputStream(uri),cancel::cancelled);
+   publish("stored_verified",id,result);return result;
+  }catch(Exception|LinkageError e){publish("interrupted",id,"local_import_failed");throw e;}
+  finally{ACTIVE.set(false);}
+ }
+ public static void certifyLocalImport(Context context)throws Exception{VerifiedModelStore.certifyImport(context);}
+ public static String diagnosticReason(){
+  Observation o=last;
+  if(o==null)return "not_observed";
+  switch(o.reason){
+   case "memory":case "disk":case "thermal":case "energy":case "network":
+   case "canonical_denied":case "canonical_unavailable":case "telemetry_unavailable":
+   case "transfer_interrupted":case "acquisition_failed":return o.reason;
+   default:return "not_observed";
+  }
+ }
  /** Caller must supply explicit consent and a session-bound cancellation check. */
  public static String acquire(Context context,String id,boolean consent,Cancellation cancel)throws Exception{
   if(!consent||cancel==null||cancel.cancelled())throw new IOException("authorization required");

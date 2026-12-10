@@ -413,6 +413,7 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
    Context context=getTargetContext().getApplicationContext();
    if(!Python.isStarted())Python.start(new AndroidPlatform(context));
    if(sourceProbe){
+    co.wataboo.triade.standalone.ModelAcquisition.certifyLocalImport(context);
     java.lang.reflect.Method opportunity=Monitor.class.getDeclaredMethod("educationOpportunity",JSONObject.class);
     JSONObject noLedger=new JSONObject().put("status","UNAVAILABLE").put("reason","no_recovery_record");
     JSONObject idle=new JSONObject().put("status","OBSERVE_ONLY").put("owner_observation",new JSONObject().put("status","IDLE"));
@@ -424,7 +425,7 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
      throw new AssertionError("education opportunity policy");
     String hash=Python.getInstance().getModule("pv32_specialized_creator").callAttr("_implementation_digest").toString();
     if(!hash.matches("[0-9a-f]{64}"))throw new AssertionError("source digest unavailable");
-    out.putString("stream","PV37_ANDROID_SOURCE_PASS sha256="+hash+" production=false\nPV37_METABOLIC_OPPORTUNITY_PASS idle=true rest_denied=true\n");
+    out.putString("stream","PV37_ANDROID_SOURCE_PASS sha256="+hash+" production=false\nPV37_METABOLIC_OPPORTUNITY_PASS idle=true rest_denied=true\nPV38_LOCAL_IMPORT_PASS integrity=true cancellation=true reuse=true\n");
     finish(Activity.RESULT_OK,out);
     return;
    }

@@ -155,13 +155,47 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
        String result=co.wataboo.triade.standalone.ModelAcquisition.acquire(getApplicationContext(),id,true,
         ()->modelCancelled||closed||!ResidentOverlay.appVisible||!session.equals(localToken));
        modelNotice="Modelo verificado: "+result;
-      }catch(Exception|LinkageError e){modelNotice="Adquisición aplazada o interrumpida; puedes reanudarla.";}
+      }catch(Exception|LinkageError e){modelNotice="Adquisición aplazada: "+co.wataboo.triade.standalone.ModelAcquisition.diagnosticReason()+". Puedes reanudarla o importar un GGUF local.";}
       finally{modelBusy.set(false);}
      },"triade-model-acquisition").start();
     }).show();
   });
  }
 
+ private static final int MODEL_PICK=4312;
+ private String modelPickerToken="",modelPickerId="";
+ private void selectModel(String id){
+  if(!"qwen".equals(id)&&!"nomic".equals(id))return;
+  runOnUiThread(()->{
+   if(closed||localToken.isEmpty()||localBusy||modelBusy.get()||!modelPickerToken.isEmpty()||!ResidentOverlay.appVisible)return;
+   modelPickerToken=localToken;modelPickerId=id;
+   try{
+    Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    startActivityForResult(intent,MODEL_PICK);
+   }catch(RuntimeException e){modelPickerToken="";modelPickerId="";modelNotice="Selector de modelos no disponible";}
+  });
+ }
+ private void acceptModel(int resultCode,Intent data){
+  String session=modelPickerToken,id=modelPickerId;modelPickerToken="";modelPickerId="";
+  if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
+  if(session.isEmpty()||!session.equals(localToken)||closed||localBusy||!modelBusy.compareAndSet(false,true))return;
+  Uri uri=data.getData();
+  modelCancelled=false;modelNotice="Importando y verificando "+id+"…";
+  new Thread(()->{
+   boolean locked=false;
+   try{
+    locked=Monitor.profileLock.tryLock();
+    if(!locked){modelNotice="Importación aplazada: perfil ocupado. Reintenta.";return;}
+    String result=co.wataboo.triade.standalone.ModelAcquisition.importLocal(getApplicationContext(),id,uri,
+     ()->modelCancelled||closed||!session.equals(localToken));
+    modelNotice="Modelo local verificado: "+id+" · "+result;
+   }catch(Exception|LinkageError e){
+    String reason=e.getMessage();
+    if(reason==null||!java.util.Arrays.asList("cancelled","integrity","invalid_length","disk_reserve","download_busy","acquisition_busy","source_unavailable","authorization_required").contains(reason))reason="archivo inaccesible o error de almacenamiento";
+    modelNotice="Importación bloqueada: "+reason;
+   }finally{if(locked)Monitor.profileLock.unlock();modelBusy.set(false);}
+  },"triade-model-import").start();
+ }
  private static final int DOCUMENT_PICK=4311;
  private String documentPickerToken="";
  private volatile String documentNotice="";
@@ -177,6 +211,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
  }
  @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
   super.onActivityResult(requestCode,resultCode,data);
+  if(requestCode==MODEL_PICK){acceptModel(resultCode,data);return;}
   if(requestCode!=DOCUMENT_PICK)return;
   String session=documentPickerToken;documentPickerToken="";
   if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
@@ -316,6 +351,8 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
    if("ontologyLab:revoke".equals(action)){ontologyLab(2);return;}
    if("ontologyLab:query".equals(action)){ontologyLab(3);return;}
    if("ontologyLab:control".equals(action)){ontologyLab(4);return;}
+   if("modelImport:qwen".equals(action)){selectModel("qwen");return;}
+   if("modelImport:nomic".equals(action)){selectModel("nomic");return;}
    if("modelAcquire:qwen".equals(action)){requestModel("qwen");return;}
    if("modelAcquire:nomic".equals(action)){requestModel("nomic");return;}
    if("modelAcquire:cancel".equals(action)){modelCancelled=true;return;}

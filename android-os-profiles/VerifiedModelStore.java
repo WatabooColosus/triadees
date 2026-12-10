@@ -145,6 +145,71 @@ final class VerifiedModelStore {
    }
   }finally{DOWNLOAD.unlock();}
  }
+ /** Explicit local import: bounded streaming, exact identity, shared acquisition lock. */
+ static String importLocal(File root,String name,long size,String sha,Source source,Cancellation cancel)throws Exception{
+  if(!name.matches("qwen\\.gguf|nomic-v2\\.gguf")||size<4||size>600L*1048576||
+     !sha.matches("[a-f0-9]{64}")||source==null||cancel==null)throw new IOException("invalid_contract");
+  if(cancel.cancelled())throw new IOException("cancelled");
+  if(DOWNLOAD.isHeldByCurrentThread()||!DOWNLOAD.tryLock())throw new IOException("download_busy");
+  try{
+   File dir=folder(root),target=new File(dir,name),lock=new File(dir,"acquisition.lock");
+   if(Files.isSymbolicLink(lock.toPath()))throw new IOException("invalid_staging");
+   try(RandomAccessFile lf=new RandomAccessFile(lock,"rw")){
+    java.nio.channels.FileLock lease;
+    try{lease=lf.getChannel().tryLock();}catch(java.nio.channels.OverlappingFileLockException e){throw new IOException("download_busy");}
+    if(lease==null)throw new IOException("download_busy");
+    try(java.nio.channels.FileLock held=lease){
+     if(cancel.cancelled())throw new IOException("cancelled");
+     if(verified(target,size,sha))return "already_verified";
+     if(dir.getUsableSpace()<size+128L*1048576)throw new IOException("disk_reserve");
+     File stage=File.createTempFile(name+"-import-",".part",dir);
+     try{
+      MessageDigest md=MessageDigest.getInstance("SHA-256");
+      long count=0;
+      try(InputStream in=source.open();FileOutputStream out=new FileOutputStream(stage)){
+       if(in==null)throw new IOException("source_unavailable");
+       byte[] buf=new byte[65536];
+       while(count<size){
+        if(cancel.cancelled())throw new IOException("cancelled");
+        int n=in.read(buf,0,(int)Math.min(buf.length,size-count));
+        if(n<=0)throw new IOException("invalid_length");
+        out.write(buf,0,n);md.update(buf,0,n);count+=n;
+       }
+       if(in.read()!=-1)throw new IOException("invalid_length");
+       out.getFD().sync();
+      }
+      if(!sha.equals(hex(md.digest()))||!verified(stage,size,sha))throw new IOException("integrity");
+      synchronized(VerifiedModelStore.class){
+       if(cancel.cancelled())throw new IOException("cancelled");
+       if(verified(target,size,sha))return "already_verified";
+       Files.move(stage.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+      }
+      return "import_verified";
+     }finally{Files.deleteIfExists(stage.toPath());}
+    }
+   }
+  }finally{DOWNLOAD.unlock();}
+ }
+ static void certifyImport(Context c)throws Exception{
+  File root=Files.createTempDirectory(c.getCacheDir().toPath(),"local-model-import-").toFile();
+  byte[] good=new byte[]{'G','G','U','F',1,2,3,4};
+  String sha=hex(MessageDigest.getInstance("SHA-256").digest(good));
+  try{
+   boolean invalid=false,cancelled=false,oversize=false;
+   try{importLocal(root,"qwen.gguf",good.length,sha,()->new ByteArrayInputStream(new byte[good.length]),()->false);}catch(IOException e){invalid="integrity".equals(e.getMessage());}
+   try{importLocal(root,"qwen.gguf",good.length,sha,()->new ByteArrayInputStream(new byte[good.length+1]),()->false);}catch(IOException e){oversize="invalid_length".equals(e.getMessage());}
+   java.util.concurrent.atomic.AtomicBoolean stop=new java.util.concurrent.atomic.AtomicBoolean();
+   try{importLocal(root,"qwen.gguf",good.length,sha,()->{stop.set(true);return new ByteArrayInputStream(good);},stop::get);}catch(IOException e){cancelled="cancelled".equals(e.getMessage());}
+   File target=new File(new File(root,"models"),"qwen.gguf");
+   if(!invalid||!cancelled||!oversize||target.exists())throw new AssertionError("import rejection");
+   if(!"import_verified".equals(importLocal(root,"qwen.gguf",good.length,sha,()->new ByteArrayInputStream(good),()->false))||!verified(target,good.length,sha))throw new AssertionError("import identity");
+   if(!"already_verified".equals(importLocal(root,"qwen.gguf",good.length,sha,()->{throw new AssertionError("unnecessary import");},()->false)))throw new AssertionError("import reuse");
+   String[] files=target.getParentFile().list();
+   if(files==null||files.length!=2)throw new AssertionError("staging cleanup");
+  }finally{
+   File dir=new File(root,"models");File[] files=dir.listFiles();if(files!=null)for(File f:files)f.delete();dir.delete();root.delete();
+  }
+ }
  static void certify(Context c)throws Exception{
   File folder=new File(c.getCacheDir(),"model-store-"+UUID.randomUUID());
   if(!folder.mkdir())throw new IOException("fixture directory");

@@ -339,6 +339,7 @@ jobs:
             timeout 120 adb shell am instrument -w -r -e pv37SourceProbe 1 co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee pv37-source-probe.txt
             grep -F 'INSTRUMENTATION_CODE: -1' pv37-source-probe.txt
             grep -F 'PV37_METABOLIC_OPPORTUNITY_PASS idle=true rest_denied=true' pv37-source-probe.txt
+            grep -F 'PV38_LOCAL_IMPORT_PASS integrity=true cancellation=true reuse=true' pv37-source-probe.txt
             python3 - <<'PY'
           import ast,hashlib,pathlib,re
           source=pathlib.Path("android-os-cognition/mobile_cycle.py").read_text()
