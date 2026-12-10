@@ -12,7 +12,7 @@ COMMANDS = frozenset(
 
 
 class SemanticTurn:
-    def __init__(self, host, transport):
+    def __init__(self, host, transport, *, interactive=False):
         self.host = host
         self.transport = transport
         self.owner = None
@@ -21,6 +21,7 @@ class SemanticTurn:
         self.calls = 0
         self.closed = False
         self.trace = MetabolicTrace("nomic")
+        self.interactive = interactive is True
 
     def metabolicSensors(self):
         return self.transport.metabolicSensors()
@@ -43,6 +44,7 @@ class SemanticTurn:
                     self.trace.sample(self.host),
                     permitted=self.host.metabolicPermit() is True,
                     foreground_pending=False,
+                    interactive=self.interactive,
                 ):
                     raise RuntimeError("metabolic_recovery")
                 self.reserved = True
@@ -110,9 +112,9 @@ def dispatch(root, token, op, raw, transport, host):
             }
         )
     turn = (
-        ChatMetabolicTurn(host, transport)
+        ChatMetabolicTurn(host, transport, interactive=True)
         if command == "model.test"
-        else SemanticTurn(host, transport)
+        else SemanticTurn(host, transport, interactive=command == "lab.nomic")
     )
     accepted = False
     result = {}

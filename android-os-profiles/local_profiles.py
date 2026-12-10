@@ -469,7 +469,9 @@ def _send(
         else:
             try:
                 with closing(_connect(root)) as con:
-                    recall_state, hit = semantic_memory.lookup_declared_name(con, owner)
+                    recall_state, hit = semantic_memory.lookup_declared_name(
+                        con, owner, conversation=ident
+                    )
                 if hit:
                     recall = [hit]
                     memory_reply = "Me dijiste que te llamas " + hit["name"] + "."

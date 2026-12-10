@@ -104,6 +104,9 @@ def is_name_query(text):
         "como te dije que me llamo",
         "como te dije que me llamaba",
         "como me llamo",
+        "dime como me llamo",
+        "dime mi nombre",
+        "dime cual es mi nombre",
         "cual es mi nombre",
         "recuerdas mi nombre",
         "recuerdas como me llamo",
@@ -121,7 +124,7 @@ def is_name_query(text):
 def _declared_name(text):
     # Narrow first-person introduction, not a quotation or question.
     match = re.fullmatch(
-        r"\s*(?i:me llamo|mi nombre es)\s+"
+        r"\s*(?i:(?:yo\s*)?me llamo|mi nombre es)\s+"
         r"([^\W\d_]+(?: [^\W\d_]+){0,2}?)"
         r"(?:[, .!]*\s+(?i:mucho gusto|un gusto|encantado|encantada))?"
         r"[.! ]*",
@@ -137,7 +140,27 @@ def _declared_name(text):
     return name if len(name.encode("utf-8")) <= 80 else None
 
 
-def lookup_declared_name(con, owner):
+def lookup_declared_name(con, owner, *, conversation=None):
+    # The current conversation can use completed, non-excluded declarations
+    # directly. Cross-conversation recall still requires the authorized index.
+    if conversation is not None:
+        rows = con.execute(
+            "SELECT t.id AS turn,t.question,c.id FROM turns t "
+            "JOIN conversations c ON c.id=t.conversation "
+            "WHERE c.owner=? AND c.id=? AND t.status='completed' "
+            "AND NOT EXISTS (SELECT 1 FROM memory_excluded e WHERE e.turn=t.id) "
+            "ORDER BY t.rowid DESC LIMIT 32",
+            (owner, conversation),
+        )
+        local = _collect_declared_names(
+            ({**dict(row), "text_sha": digest(row["question"])} for row in rows)
+        )
+        if local[0] != "no_candidate":
+            return local
+    return _lookup_indexed_name(con, owner)
+
+
+def _lookup_indexed_name(con, owner):
     rows = con.execute(
         "SELECT s.turn,s.text_sha,t.question,c.id FROM semantic_turns s "
         "JOIN turns t ON t.id=s.turn JOIN conversations c ON c.id=t.conversation "
@@ -146,6 +169,10 @@ def lookup_declared_name(con, owner):
         "ORDER BY t.rowid DESC",
         (owner, owner, MODEL_SHA),
     )
+    return _collect_declared_names(rows)
+
+
+def _collect_declared_names(rows):
     found = {}
     for row in rows:
         text = row["question"]

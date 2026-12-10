@@ -19,6 +19,37 @@ class SemanticHost(Host):
 
 
 class ManualMetabolismTests(unittest.TestCase):
+    def test_explicit_semantic_test_after_healthy_chat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "runner-rest.json"
+            host = SemanticHost(path)
+            owner = MetabolicOwner(path, 0)
+            try:
+                self.assertTrue(
+                    owner.reserve(
+                        0,
+                        json.loads(host.readResources()),
+                        permitted=True,
+                        foreground_pending=False,
+                        interactive=True,
+                    )
+                )
+                host.now = 1000
+                owner.finish(host.now, successful=True)
+                self.assertFalse(owner.maintenance_allowed())
+                with patch("pv29_manual_metabolism.open_owner", return_value=owner):
+                    test = SemanticTurn(host, host, interactive=True)
+                    test.nomicVector("query", "Hola")
+                    self.assertTrue(test.finish(True))
+                    self.assertFalse(owner.maintenance_allowed())
+                    resident = SemanticTurn(host, host)
+                    with self.assertRaisesRegex(RuntimeError, "metabolic_recovery"):
+                        resident.nomicVector("query", "Hola")
+                    self.assertFalse(resident.finish(False))
+                    self.assertEqual(host.calls, 1)
+            finally:
+                owner.close()
+
     def test_semantic_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / "runner-rest.json"

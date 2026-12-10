@@ -97,6 +97,35 @@ class SemanticMemoryTests(unittest.TestCase):
             )
             self.assertEqual(unrelated["last"]["recall"]["state"], "no_candidate")
 
+    def test_current_chat_name_without_embedding(self):
+        with tempfile.TemporaryDirectory() as root:
+            transport = Transport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            token = op(
+                "", "localRegister", username="localname", password="test-only-pass"
+            )["token"]
+            cid = op(token, "localNew")["id"]
+            with closing(_connect(root)) as con, con:
+                con.execute(
+                    "INSERT INTO turns(id,conversation,question,status) "
+                    "VALUES (?,?,?,'completed')",
+                    ("name", cid, "Yome llamo Santiago mucho gusto"),
+                )
+            answer = op(token, "localSend", id=cid, text="Dime cómo me llamo")
+            self.assertEqual(answer["last"]["recall"]["state"], "source_answered")
+            self.assertEqual(
+                answer["turns"][-1]["answer"], "Me dijiste que te llamas Santiago."
+            )
+            self.assertFalse(hasattr(transport, "prompt"))
+            other = op(token, "localNew")["id"]
+            answer = op(token, "localSend", id=other, text="Dime cómo me llamo")
+            self.assertEqual(answer["last"]["recall"]["state"], "no_candidate")
+
     def test_name_recall_without_model_or_false_claim(self):
         with tempfile.TemporaryDirectory() as root:
             transport = Transport()
