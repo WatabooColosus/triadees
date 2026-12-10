@@ -85,9 +85,7 @@ class MetabolicOwner:
                 )
                 delay = min(120, max(15, ceil(self._rest.deadline - now)))
                 self._ledger.finish(delay)
-                self._foreground_ready = (
-                    self._active_interactive and successful is True
-                )
+                self._foreground_ready = self._active_interactive and successful is True
                 self._active = None
                 self._active_interactive = False
             except BaseException:
