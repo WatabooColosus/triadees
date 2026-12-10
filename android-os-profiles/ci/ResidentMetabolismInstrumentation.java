@@ -51,8 +51,36 @@ public final class ResidentMetabolismInstrumentation {
    con.callAttr("commit");
   }finally{con.callAttr("close");}
   try{
+   // PV46: verify a real persisted vector while visible, without residency.
    Monitor.authorizeBodega(token);
+   test.runOnMainSync(()->ResidentOverlay.setRequested(activity,false));
+   long visibleDeadline=SystemClock.elapsedRealtime()+120000;
+   boolean visibleIndexed=false;
+   while(SystemClock.elapsedRealtime()<visibleDeadline){
+    JSONObject evidence=new JSONObject(Monitor.snapshot).optJSONObject("bodega");
+    if(ResidentOverlay.appVisible&&evidence!=null&&"PASS".equals(evidence.optString("status"))
+      &&"foreground_supervisor".equals(evidence.optString("source"))){
+     con=profiles.callAttr("_connect",root);
+     try{
+      visibleIndexed=con.callAttr("execute","SELECT count(*) FROM semantic_turns WHERE turn=?",new String[]{id}).callAttr("fetchone").callAttr("__getitem__",0).toInt()==1;
+     }finally{con.callAttr("close");}
+     if(visibleIndexed)break;
+    }
+    SystemClock.sleep(250);
+   }
+   if(!visibleIndexed)throw new IllegalStateException("Visible idle Bodega did not persist evidence: "+new JSONObject(Monitor.snapshot).optJSONObject("bodega"));
+   android.util.Log.i("TriadeNomicCI","VISIBLE_IDLE_BODEGA_PASS");
    test.runOnMainSync(()->{ResidentOverlay.setRequested(activity,true);activity.moveTaskToBack(true);});
+   long hiddenDeadline=SystemClock.elapsedRealtime()+10000;
+   while(ResidentOverlay.appVisible&&SystemClock.elapsedRealtime()<hiddenDeadline)SystemClock.sleep(100);
+   if(ResidentOverlay.appVisible)throw new IllegalStateException("Activity did not minimize");
+   // A fresh turn inserted after minimization excludes a stale foreground receipt.
+   id="resident-ci-"+java.util.UUID.randomUUID();
+   con=profiles.callAttr("_connect",root);
+   try{
+    con.callAttr("execute","INSERT INTO turns(id,conversation,question,status) VALUES (?,?,?,'completed')",new String[]{id,cid,"Recursos durante minimización de prueba"});
+    con.callAttr("commit");
+   }finally{con.callAttr("close");}
    long deadline=SystemClock.elapsedRealtime()+120000;
    boolean indexed=false;
    while(SystemClock.elapsedRealtime()<deadline){
@@ -60,7 +88,11 @@ public final class ResidentMetabolismInstrumentation {
     if(!ResidentOverlay.appVisible&&evidence!=null&&"PASS".equals(evidence.optString("status"))
       &&"authenticated_resident_idle".equals(evidence.optString("scope"))
       &&"foreground_supervisor".equals(evidence.optString("source"))&&evidence.optInt("indexed")==1){
-     indexed=true;break;
+     con=profiles.callAttr("_connect",root);
+     try{
+      indexed=con.callAttr("execute","SELECT count(*) FROM semantic_turns WHERE turn=?",new String[]{id}).callAttr("fetchone").callAttr("__getitem__",0).toInt()==1;
+     }finally{con.callAttr("close");}
+     if(indexed)break;
     }
     SystemClock.sleep(250);
    }
