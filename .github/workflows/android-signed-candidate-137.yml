@@ -2,7 +2,7 @@ name: V137 signed Full Light candidate (no publication)
 on:
   push:
     branches: [experiment/v137-signed-candidate]
-    paths: ['.github/workflows/android-signed-candidate-136.yml']
+    paths: ['.github/workflows/android-signed-candidate-137.yml']
   workflow_dispatch:
 permissions:
   contents: read
