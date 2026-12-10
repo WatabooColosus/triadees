@@ -2,15 +2,18 @@
 
 from math import isfinite
 
-from mobile_governor import admission
+from mobile_governor import inference_resources
 
 
 class AdaptiveRest:
-    """Never shorten the existing 15-second floor or lower inference RAM limits."""
+    """Preserve the 15-second floor and the configured recovery RAM budget."""
 
-    def __init__(self, max_gap_seconds=5.0):
+    def __init__(self, max_gap_seconds=5.0, *, minimum_ram_mib=3072):
         if type(max_gap_seconds) not in (int, float) or not 5 <= max_gap_seconds <= 35:
             raise ValueError("invalid recovery sample cadence")
+        if minimum_ram_mib not in (2560, 3072):
+            raise ValueError("invalid recovery memory budget")
+        self.minimum_ram_mib = minimum_ram_mib
         self.max_gap_seconds = max_gap_seconds
         self.deadline = 0.0
         self.last = None
@@ -44,13 +47,8 @@ class AdaptiveRest:
             return False
         gap = now - self.last
         self.last = now
-        age = reading.get("ageMillis") if isinstance(reading, dict) else None
         healthy = (
-            type(age) is int
-            and 0 <= age <= 5000
-            and admission(reading)["status"] == "PASS"
-            and reading["ramMiB"] >= 3072
-            and reading["thermal"] == 0
+            inference_resources(reading, minimum_ram_mib=self.minimum_ram_mib) is None
         )
         if not healthy:
             self.deadline = max(self.deadline, now + 15.0)

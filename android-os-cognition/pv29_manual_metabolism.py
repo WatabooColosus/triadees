@@ -2,6 +2,7 @@
 
 import json
 
+from mobile_governor import MANUAL_START_RAM_MIB, inference_resources
 from pv29_chat_metabolism import ChatMetabolicTurn
 from pv29_metabolic_owner import open_owner
 
@@ -50,7 +51,9 @@ class SemanticTurn:
             self.calls += 1
             raw = str(method(*args))
             self._check()
-            if not self.owner.healthy(json.loads(str(self.host.readResources()))):
+            if not self.owner.healthy(
+                json.loads(str(self.host.readResources())), active=True
+            ):
                 raise RuntimeError("metabolic_pressure")
             if json.loads(raw).get("status") != "PASS":
                 self.failed = True
@@ -95,19 +98,58 @@ def dispatch(root, token, op, raw, transport, host):
     _owner(root, token)
     if host is None or host.metabolicPermit() is not True:
         return json.dumps({"status": "BLOCKED", "reason": "metabolic_authority"})
+    reading = json.loads(str(host.readResources()))
+    resource_reason = inference_resources(
+        reading, minimum_ram_mib=MANUAL_START_RAM_MIB
+    )
+    if resource_reason is not None:
+        return json.dumps(
+            {
+                "status": "BLOCKED",
+                "reason": resource_reason,
+                "required_ram_mib": MANUAL_START_RAM_MIB,
+                "available_ram_mib": reading.get("ramMiB"),
+            }
+        )
     turn = (
         ChatMetabolicTurn(host, transport)
         if command == "model.test"
         else SemanticTurn(host, transport)
     )
     accepted = False
+    result = {}
     try:
         result = json.loads(local_dispatch(root, token, op, raw, turn))
         accepted = result.get("status") == "PASS"
+    except RuntimeError as exc:
+        reason = str(exc)
+        if reason not in {
+            "metabolic_recovery",
+            "metabolic_pressure",
+            "metabolic_authority",
+            "metabolic_revoked",
+            "semantic_budget",
+            "metabolic_resource_or_call_budget",
+        }:
+            raise
+        result = {"status": "BLOCKED", "reason": reason}
     finally:
         accepted = turn.finish(accepted)
     if not accepted:
-        return json.dumps({"status": "BLOCKED", "reason": "metabolic_diagnostic"})
+        reason = result.get("reason")
+        if reason not in {
+            "metabolic_recovery",
+            "metabolic_pressure",
+            "metabolic_authority",
+            "metabolic_revoked",
+            "semantic_budget",
+            "metabolic_resource_or_call_budget",
+            "unexpected_answer",
+            "resource_or_inference_guard",
+            "native_transport_unavailable",
+        }:
+            reason = "metabolic_diagnostic"
+        return json.dumps({"status": "BLOCKED", "reason": reason})
     return json.dumps(result)
 
 

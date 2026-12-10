@@ -38,7 +38,7 @@ class ChatMetabolicTurn:
                 self.scope = True
             reading = json.loads(str(self.host.readResources()))
             if (
-                not self.owner.healthy(reading)
+                not self.owner.healthy(reading, active=True)
                 or self.host.metabolicPermit() is not True
                 or self.calls >= 3
             ):
@@ -47,7 +47,9 @@ class ChatMetabolicTurn:
             raw = str(self.transport.generate(system, prompt, limit))
             if self.host.metabolicPermit() is not True:
                 raise RuntimeError("metabolic_revoked")
-            if not self.owner.healthy(json.loads(str(self.host.readResources()))):
+            if not self.owner.healthy(
+                json.loads(str(self.host.readResources())), active=True
+            ):
                 raise RuntimeError("metabolic_pressure")
             return raw
         except BaseException:
@@ -69,7 +71,9 @@ class ChatMetabolicTurn:
                 successful is True
                 and not self.failed
                 and self.host.metabolicPermit() is True
-                and self.owner.healthy(json.loads(str(self.host.readResources())))
+                and self.owner.healthy(
+                    json.loads(str(self.host.readResources())), active=True
+                )
             )
         finally:
             self.owner.finish(int(self.host.elapsedMillis()), successful=success)

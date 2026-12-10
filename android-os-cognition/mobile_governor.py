@@ -70,6 +70,29 @@ def admission(reading):
     }
 
 
+# Experimental manual-turn budgets, pending physical calibration.
+# Leave the canonical maintenance and isolated education gates unchanged.
+MANUAL_START_RAM_MIB = 2560
+MANUAL_ACTIVE_RAM_MIB = 2048
+
+
+def inference_resources(reading, *, minimum_ram_mib):
+    """Resource observation only; never grants native execution authority."""
+    if not isinstance(reading, dict):
+        return "telemetry_unavailable"
+    age = reading.get("ageMillis")
+    if type(age) is not int or not 0 <= age <= 5000:
+        return "telemetry_unavailable"
+    decision = admission(reading)
+    if decision["status"] != "PASS":
+        return decision["reason"]
+    if reading["thermal"] != 0:
+        return "thermal"
+    if reading["ramMiB"] < minimum_ram_mib:
+        return "memory"
+    return None
+
+
 def admission_json(raw):
     return json.dumps(admission(json.loads(str(raw))))
 

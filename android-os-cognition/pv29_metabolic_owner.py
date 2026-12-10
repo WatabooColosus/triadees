@@ -4,7 +4,11 @@ from math import ceil
 from pathlib import Path
 from threading import Lock
 
-from mobile_governor import admission
+from mobile_governor import (
+    MANUAL_ACTIVE_RAM_MIB,
+    MANUAL_START_RAM_MIB,
+    inference_resources,
+)
 from pv29_adaptive_rest import AdaptiveRest
 from pv29_rest_ledger import RestLedger
 
@@ -13,7 +17,9 @@ class MetabolicOwner:
     def __init__(self, path, now_ms):
         self._gate = Lock()
         self._ledger = RestLedger(path)
-        self._rest = AdaptiveRest(max_gap_seconds=35.0)
+        self._rest = AdaptiveRest(
+            max_gap_seconds=35.0, minimum_ram_mib=MANUAL_START_RAM_MIB
+        )
         self._active = None
         self._closed = False
         self._last_ms = -1
@@ -30,17 +36,9 @@ class MetabolicOwner:
         return now_ms / 1000
 
     @staticmethod
-    def healthy(reading):
-        if not isinstance(reading, dict):
-            return False
-        age = reading.get("ageMillis")
-        return (
-            type(age) is int
-            and 0 <= age <= 5000
-            and admission(reading)["status"] == "PASS"
-            and reading["ramMiB"] >= 3072
-            and reading["thermal"] == 0
-        )
+    def healthy(reading, *, active=False):
+        minimum = MANUAL_ACTIVE_RAM_MIB if active else MANUAL_START_RAM_MIB
+        return inference_resources(reading, minimum_ram_mib=minimum) is None
 
     def reserve(self, now_ms, reading, *, permitted, foreground_pending):
         with self._gate:

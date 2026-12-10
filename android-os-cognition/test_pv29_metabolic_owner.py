@@ -16,6 +16,34 @@ from test_pv29_adaptive_rest import resources
 
 
 class OwnerTests(unittest.TestCase):
+    def test_manual_memory_budget_and_recovery(self):
+        good = {**resources(), "ramMiB": 2787}
+        self.assertTrue(MetabolicOwner.healthy(good))
+        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 2559}))
+        self.assertTrue(MetabolicOwner.healthy({**good, "ramMiB": 2048}, active=True))
+        self.assertFalse(MetabolicOwner.healthy({**good, "ramMiB": 2047}, active=True))
+        for patch in (
+            {"thermal": 1},
+            {"lowMemory": True},
+            {"powerSave": True},
+            {"batteryPercent": 20},
+            {"ageMillis": 5001},
+            {"diskGiB": 1},
+        ):
+            self.assertFalse(MetabolicOwner.healthy({**good, **patch}))
+        with tempfile.TemporaryDirectory() as tmp:
+            owner = MetabolicOwner(Path(tmp) / "runner-rest.json", 0)
+            try:
+                self.assertTrue(
+                    owner.reserve(0, good, permitted=True, foreground_pending=False)
+                )
+                owner.finish(1000, successful=True)
+                for now in (6000, 11000, 16000, 21000):
+                    owner.observe(now, good, permitted=True)
+                self.assertTrue(owner.maintenance_allowed())
+            finally:
+                owner.close()
+
     def test_reservation_recovery_and_restart(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / "runner-rest.json"
