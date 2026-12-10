@@ -18,7 +18,7 @@ public final class ResidentEducationHost implements AutoCloseable {
   this.transport=new ProviderTransport(this.context);
  }
  public boolean allowed(){return authority.allowed();}
- public boolean foregroundPending(){return Monitor.profileLock.hasQueuedThreads()||ResidentOverlay.appVisible;}
+ public boolean foregroundPending(){return Monitor.interactiveWorkPending();}
  public int getCalls(){return transport.getCalls();}
  public long elapsedMillis(){return SystemClock.elapsedRealtime();}
  public boolean modelPresent()throws Exception{

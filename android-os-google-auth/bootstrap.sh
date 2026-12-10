@@ -252,7 +252,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
  }
  private void startLocalSupervisor(){
   runOnUiThread(()->{try{
-   if(closed||isFinishing()||isDestroyed()||localToken.isEmpty())return;
+   if(closed||isFinishing()||isDestroyed()||localToken.isEmpty()||!Monitor.automaticWorkAllowed(this))return;
    Monitor.authorizeBodega(localToken);
    Monitor.setRequested(this,true);
    startForegroundService(new Intent(this,Monitor.class));
@@ -261,7 +261,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
  private void rememberAdmin() throws Exception {
   String raw=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("remember_admin_json",profileRoot(),localToken,googleProject(),adminHash()).toString();
   AdminSessionVault.save(this,new JSONObject(raw));
-  if(Monitor.requested(this))startLocalSupervisor();
+  startLocalSupervisor();
  }
  private void restoreAdmin(){
   localBusy=true;
@@ -271,7 +271,7 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
    if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(getApplicationContext()));
    String raw=com.chaquo.python.Python.getInstance().getModule("google_profiles").callAttr("resume_admin_json",profileRoot(),saved.getString("ticket"),googleProject(),adminHash()).toString();
    JSONObject out=new JSONObject(raw);
-   if(!closed){localToken=out.getString("token");localUser=out.getString("user");if(Monitor.requested(this))startLocalSupervisor();}
+   if(!closed){localToken=out.getString("token");localUser=out.getString("user");startLocalSupervisor();}
   }catch(Exception|LinkageError e){AdminSessionVault.clear(this);ResidentOverlay.setRequested(this,false);Monitor.setRequested(this,false);stopService(new Intent(this,Monitor.class));}
   finally{localBusy=false;}});
  }
@@ -333,8 +333,8 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     dialog.show();
  }'''),
     ('  stopService(new Intent(this,Monitor.class));\n  try { Updates.schedule', '  restoreAdmin();\n  try { Updates.schedule'),
-    (' @Override protected void onResume(){super.onResume();if(device!=null)device.resume();}', ''' @Override protected void onResume(){super.onResume();ResidentOverlay.appVisible=true;if(device!=null)device.resume();}
- @Override protected void onStop(){modelCancelled=true;ResidentOverlay.appVisible=false;super.onStop();}
+    (' @Override protected void onResume(){super.onResume();if(device!=null)device.resume();}', ''' @Override protected void onResume(){super.onResume();ResidentOverlay.appVisible=true;if(device!=null)device.resume();if(!localToken.isEmpty()&&(!Monitor.running||!Monitor.requested(this)))startLocalSupervisor();}
+ @Override protected void onStop(){modelCancelled=true;ResidentOverlay.appVisible=false;if(!ResidentOverlay.requested(this)&&Monitor.requested(this)){Monitor.setRequested(this,false);stopService(new Intent(this,Monitor.class));}super.onStop();}
  @Override public void onBackPressed(){
   if(ResidentOverlay.requested(this)&&Monitor.running&&Settings.canDrawOverlays(this)){moveTaskToBack(true);return;}
   super.onBackPressed();
@@ -368,7 +368,6 @@ edit("app/src/main/java/co/wataboo/triade/MainActivity.java",[
     settings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));return;
    }
    if("residentEnable".equals(action)){
-    if(!Settings.canDrawOverlays(MainActivity.this)){reply("notice",error("Autoriza Mostrar sobre otras aplicaciones antes de activar."));return;}
     ResidentOverlay.setRequested(MainActivity.this,true);startLocalSupervisor();return;
    }
    if("residentDisable".equals(action)){ResidentOverlay.setRequested(MainActivity.this,false);return;}

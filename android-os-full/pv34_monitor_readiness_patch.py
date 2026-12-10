@@ -51,14 +51,14 @@ edit(
   if(!tryResidentProfileTurn())return base.put("status","PAUSED").put("reason","interactive_priority");
   try{
    MaintenanceHost host=new MaintenanceHost(this,token,epoch,reading);
-   if(!host.allowed()||host.foregroundPending()||ResidentOverlay.appVisible)
+   if(!host.allowed()||host.foregroundPending()||!automaticWorkAllowed(this))
     return base.put("status","PAUSED").put("reason","authorization_or_foreground");
    java.io.File root=new java.io.File(getFilesDir().getCanonicalFile(),"pv33-education-v1");
    if(java.nio.file.Files.isSymbolicLink(root.toPath()))
     return base.put("status","BLOCKED").put("reason","invalid_path");
    String raw=com.chaquo.python.Python.getInstance().getModule("pv34_education_readiness")
     .callAttr("observe_json",root.getAbsolutePath(),host).toString();
-   if(!host.allowed()||host.foregroundPending()||ResidentOverlay.appVisible)
+   if(!host.allowed()||host.foregroundPending()||!automaticWorkAllowed(this))
     return base.put("status","PAUSED").put("reason","authorization_changed");
    return new JSONObject(raw);
   }catch(Exception|LinkageError e){
@@ -91,7 +91,7 @@ edit(
   java.util.function.BooleanSupplier session=()->service!=null&&instance==service&&running&&
    authorizedInProcess&&requested(service)&&token!=null&&!token.isEmpty()&&token.equals(bodegaToken)&&
    epoch==sessionEpoch&&profileLock.isHeldByCurrentThread()&&!profileLock.hasQueuedThreads()&&
-   !ResidentOverlay.appVisible&&educationEnabled(service)&&consentGeneration==educationConsentGeneration;
+   automaticWorkAllowed(service)&&educationEnabled(service)&&consentGeneration==educationConsentGeneration;
   if(!session.getAsBoolean())return null;
   ResidentEducationAuthority authority=new ResidentEducationAuthority(session,SystemClock::elapsedRealtime);
   if(!authority.allowed()){authority.close();return null;}
@@ -206,7 +206,7 @@ edit(
      }
      new android.app.AlertDialog.Builder(MainActivity.this)
       .setTitle("Educación experimental")
-      .setMessage("Autorizar un currículo sintético local en segundo plano durante esta sesión. Usa recursos del dispositivo; no aprende de tus conversaciones. Puedes detenerlo en cualquier momento.")
+      .setMessage("Autorizar un currículo sintético local durante esta sesión, con la interfaz abierta o en modo residente. Usa recursos del dispositivo; no aprende de tus conversaciones. Puedes detenerlo en cualquier momento.")
       .setNegativeButton("Cancelar",null)
       .setPositiveButton("Autorizar",(dialog,which)->{
        if(closed||!session.equals(localToken)||!ResidentOverlay.appVisible||
@@ -237,7 +237,7 @@ edit(
  <p>{completed===null?'Progreso sin comprobar':completed+' / 24 mediciones'}</p>
  {completed!==null&&<progress max={24} value={completed}/>}
  <small>{s.educationEnabled&&turn?.reason==='opt_in_required'?'Autorización concedida; falta observar el siguiente turno':fresh?(turn?.reason||ready?.reason||''):''}</small>
- <p>Currículo sintético residente. Requiere 2.048 MiB disponibles, batería ≥ 50 % o carga y temperatura normal. No modifica tus conversaciones ni acredita aprendizaje autónomo. Se pausa al volver a la aplicación; una inferencia iniciada puede tardar en terminar.</p>
+ <p>Currículo sintético residente. Requiere 2.048 MiB disponibles, batería ≥ 50 % o carga y temperatura normal. No modifica tus conversaciones ni acredita aprendizaje autónomo. Funciona con la interfaz abierta; el modo residente permite continuar fuera de ella. Las solicitudes del usuario tienen prioridad; una inferencia iniciada puede tardar en terminar.</p>
  <button disabled={busy||!s.running||s.localBusy} onClick={()=>action(s.educationEnabled?'educationDisable':'educationEnable')}>{s.educationEnabled?'Detener educación':'Autorizar educación experimental'}</button>
  <small>La autorización se pierde al cambiar la sesión o detener el supervisor.</small></article>
 }

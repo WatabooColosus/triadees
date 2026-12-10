@@ -198,7 +198,7 @@ edit(
 edit(
     JAVA + "Monitor.java",
     "public boolean allowed(){return !token.isEmpty()&&token.equals(bodegaToken)&&authorizedInProcess&&running&&requested(service)&&!ResidentOverlay.appVisible&&!Thread.currentThread().isInterrupted();}",
-    "public boolean allowed(){return epoch==sessionEpoch&&instance==service&&!token.isEmpty()&&token.equals(bodegaToken)&&authorizedInProcess&&running&&requested(service)&&!ResidentOverlay.appVisible&&!Thread.currentThread().isInterrupted();}",
+    "public boolean allowed(){return epoch==sessionEpoch&&instance==service&&!token.isEmpty()&&token.equals(bodegaToken)&&authorizedInProcess&&running&&requested(service)&&automaticWorkAllowed(service)&&!interactiveWorkPending()&&!Thread.currentThread().isInterrupted();}",
 )
 edit(
     JAVA + "Monitor.java",
@@ -218,7 +218,7 @@ edit(
     JAVA + "Monitor.java",
     "  heartbeatTask=executor.scheduleWithFixedDelay(()->{try{",
     """   recoveryTask=executor.scheduleWithFixedDelay(()->{
-    if(!running||!authorizedInProcess||!requested(this)||bodegaToken.isEmpty())return;
+    if(!running||!authorizedInProcess||!requested(this)||!automaticWorkAllowed(this)||bodegaToken.isEmpty())return;
     if(!new java.io.File(getFilesDir(),"resident-metabolism-v1/runner-rest.json").isFile())return;
     try{
      final long epoch;final String token;

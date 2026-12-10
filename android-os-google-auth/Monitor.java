@@ -213,8 +213,8 @@ public final class Monitor extends Service {
  private JSONObject bodegaTick(JSONObject reading)throws JSONException{
   String token=bodegaToken;
   BodegaPermit permit=new BodegaPermit(this,token);
-  if(!permit.allowed())return new JSONObject().put("status","PAUSED").put("reason","foreground_or_session_unavailable");
-  if(profileLock.hasQueuedThreads()||!profileLock.tryLock())return new JSONObject().put("status","PAUSED").put("reason","interactive_priority");
+  if(!permit.allowed())return new JSONObject().put("status","PAUSED").put("reason","continuity_or_session_unavailable");
+  if(!tryResidentProfileTurn())return new JSONObject().put("status","PAUSED").put("reason","interactive_priority");
   try{
    if(!permit.allowed())return new JSONObject().put("status","PAUSED").put("reason","authorization_changed");
    if(!"PASS".equals(governorDecision(reading).optString("status")))
@@ -271,6 +271,12 @@ public final class Monitor extends Service {
  private final ResourceTrend resourceTrend=new ResourceTrend();
  private long lastMissionAttempt=-300000L;
  private long lastMetabolicAttempt=-60000L;
+ // Visibility chooses lifecycle, never priority over an actual queued user task.
+ static boolean cyclePolicy(boolean visible,boolean resident){return visible||resident;}
+ static boolean automaticWorkAllowed(Context c){
+  return cyclePolicy(ResidentOverlay.appVisible,ResidentOverlay.requested(c));
+ }
+ static boolean interactiveWorkPending(){return profileLock.hasQueuedThreads();}
  static boolean requested(Context c){return c.getSharedPreferences("local_supervisor",0).getBoolean("enabled",false);}
  static void setRequested(Context c,boolean enabled){
   synchronized(SESSION_LOCK){
@@ -317,7 +323,7 @@ public final class Monitor extends Service {
     profileLock.isHeldByCurrentThread()&&!Thread.currentThread().isInterrupted()&&
     reading.optLong("elapsed",-1)>=0&&age>=0&&age<=5000;
   }
-  public boolean foregroundPending(){return profileLock.hasQueuedThreads();}
+  public boolean foregroundPending(){return interactiveWorkPending();}
   public long elapsedMillis(){return SystemClock.elapsedRealtime();}
   // Only publish fixed technical observation formats from sibling staging
   // directories. No arbitrary file operations and no Python callback under lock.
@@ -444,6 +450,7 @@ public final class Monitor extends Service {
   synchronized(SESSION_LOCK){instance=this;}
   heartbeatTask=executor.scheduleWithFixedDelay(()->{try{
    if(!requested(this)){stopSelf();return;}
+   if(!automaticWorkAllowed(this))return;
    final long sampleEpoch;
    final String sampleToken;
    synchronized(SESSION_LOCK){sampleEpoch=sessionEpoch;sampleToken=bodegaToken;}

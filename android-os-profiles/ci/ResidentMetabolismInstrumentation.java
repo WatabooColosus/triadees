@@ -52,7 +52,7 @@ public final class ResidentMetabolismInstrumentation {
   }finally{con.callAttr("close");}
   try{
    Monitor.authorizeBodega(token);
-   test.runOnMainSync(()->activity.moveTaskToBack(true));
+   test.runOnMainSync(()->{ResidentOverlay.setRequested(activity,true);activity.moveTaskToBack(true);});
    long deadline=SystemClock.elapsedRealtime()+120000;
    boolean indexed=false;
    while(SystemClock.elapsedRealtime()<deadline){
@@ -87,6 +87,7 @@ public final class ResidentMetabolismInstrumentation {
   }
  }
  public static void check(Instrumentation test,Activity activity)throws Exception{
+  if(!Monitor.cyclePolicy(true,false)||!Monitor.cyclePolicy(false,true)||!Monitor.cyclePolicy(true,true)||Monitor.cyclePolicy(false,false))throw new AssertionError("Cycle visibility/residency policy");
   // Wait for the existing asynchronous restore to finish before the CI fixture.
   // Reflection is confined to androidTest, not exposed to the app or WebView.
   Field busy=MainActivity.class.getDeclaredField("localBusy");
@@ -156,7 +157,7 @@ public final class ResidentMetabolismInstrumentation {
    int third=await("PASS",second,30000).getInt("cycle_id");
    if(third<=second)throw new IllegalStateException("Persistent cycle lost");
    checkBodega(test,activity);
-  }finally{stop(test,activity);}
+  }finally{ResidentOverlay.setRequested(activity,false);stop(test,activity);}
   if(Monitor.running||Monitor.requested(context))throw new IllegalStateException("Supervisor retained authorization");
  }
 }
