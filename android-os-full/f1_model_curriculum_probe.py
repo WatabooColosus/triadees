@@ -9,8 +9,11 @@ from echo_metabolic_lab import EchoMetabolicLab
 from f1_central_inline_probe import PublicationFixture
 from f1_neuron_curriculum_probe import FEATURES, digest, specimen, teach
 from pv29_metabolic_owner import MetabolicOwner
-
-from triade.models.android_native_provider import MODEL, MODEL_SHA, AndroidNativeProvider
+from triade.models.android_native_provider import (
+    MODEL,
+    MODEL_SHA,
+    AndroidNativeProvider,
+)
 
 
 def measure(host, owner, features, phase, rule):
