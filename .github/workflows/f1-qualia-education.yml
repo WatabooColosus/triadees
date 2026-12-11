@@ -1,0 +1,71 @@
+name: F1 education Qualia and Crystal observation
+on:
+  push:
+    branches: [experiment/f1-qualia-education]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: integrated-nomic-android-evidence
+          run-id: 48897437686
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: native-evidence
+      - name: Verify exact source and archive candidate observation
+        run: |
+          set -euo pipefail
+          python android-os-cognition/package_mobile.py . /tmp/f1-qualia-package
+          cp android-os-cognition/{pv31_independent_review,echo_evaluation}.py /tmp/f1-qualia-package/
+          cd /tmp
+          PYTHONPATH="$GITHUB_WORKSPACE/android-os-full:/tmp/f1-qualia-package" python -S - <<'PY'
+          import json,os
+          from copy import deepcopy
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from f1_education_qualia_probe import archive
+          root=Path(os.environ["GITHUB_WORKSPACE"])
+          source=json.loads((root/"android-os-full/evidence/f1-cohort-48888674770.json").read_text())
+          native=json.loads((root/"native-evidence/f1-remediation-native-evidence.json").read_text())
+          with TemporaryDirectory() as folder:
+              db=Path(folder)/"qualia.sqlite3"
+              invalid=deepcopy(native)
+              invalid["records"][0]["report"]["observed"]=None
+              try:
+                  archive(db,source,invalid)
+              except ValueError:
+                  assert not db.exists()
+              else:
+                  raise AssertionError("tampered evidence admitted")
+              report=archive(db,source,native)
+              assert report["status"]=="PASS" and report["archive_reopened"]
+              assert report["bodega_connected"] is False
+              assert report["stable_memory_written"] is False
+              try:
+                  archive(db,source,native)
+              except FileExistsError:
+                  pass
+              else:
+                  raise AssertionError("duplicate archive admitted")
+          (root/"f1-education-qualia.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-education-qualia-${{ matrix.python }}
+          path: f1-education-qualia.json
+          if-no-files-found: error
