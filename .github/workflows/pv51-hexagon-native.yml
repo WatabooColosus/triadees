@@ -1,0 +1,53 @@
+name: PV51 isolated Hexagon native bridge
+on:
+  push:
+    branches: [experiment/pv51-heterogeneous-admission]
+    paths:
+      - 'rust-core/blood-lab/native/htp/**'
+      - 'rust-core/blood-lab/native/bridge.cpp'
+      - 'rust-core/blood-lab/native/benchmark.cpp'
+      - '.github/workflows/pv51-hexagon-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pin upstream source and toolchain
+        run: |
+          set -euo pipefail
+          PIN=eb9a01750ceb53e86ed8e4faaff5b85e238062fc
+          vendor=rust-core/blood-lab/vendor/llama.cpp
+          git init -q "$vendor"
+          git -C "$vendor" remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C "$vendor" fetch --depth=1 origin "$PIN"
+          git -C "$vendor" checkout --detach FETCH_HEAD
+          test "$(git -C "$vendor" rev-parse HEAD)" = "$PIN"
+          docker pull ghcr.io/snapdragon-toolchain/arm64-android:v0.8
+          mkdir -p pv51-dist
+          docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/snapdragon-toolchain/arm64-android:v0.8 > pv51-dist/toolchain.txt
+          printf '%s\n' "$PIN" > pv51-dist/upstream.txt
+      - name: Cross build isolated native correctness bridge
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/workspace" -w /workspace ghcr.io/snapdragon-toolchain/arm64-android:v0.8 bash -ec '
+            cmake -S rust-core/blood-lab/native/htp -B pv51-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-34 -DANDROID_STL=c++_static -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" -DHEXAGON_SDK_ROOT="$HEXAGON_SDK_ROOT" -DHEXAGON_TOOLS_ROOT="$HEXAGON_TOOLS_ROOT" -DPREBUILT_LIB_DIR=android_aarch64
+            cmake --build pv51-build --target triade_htp_bench --parallel 2
+            cp pv51-build/triade_htp_bench pv51-dist/
+            cp pv51-build/llama-build/ggml/src/ggml-hexagon/libggml-htp-v73.so pv51-dist/
+            readelf -h -d pv51-dist/triade_htp_bench > pv51-dist/host-elf.txt
+            readelf -h pv51-dist/libggml-htp-v73.so > pv51-dist/dsp-elf.txt
+            grep -F AArch64 pv51-dist/host-elf.txt
+          '
+          (cd pv51-dist && sha256sum triade_htp_bench libggml-htp-v73.so > SHA256SUMS.txt)
+          printf '%s\n' 'Cross-build only. No physical inference, no APK admission. Explicit CPU/HTP routes; OpenCL disabled.' > pv51-dist/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv51-htp-native-arm64
+          path: pv51-dist/
+          if-no-files-found: error

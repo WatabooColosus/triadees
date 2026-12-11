@@ -27,10 +27,14 @@ int main(int argc,char** argv){
     const std::string mode=argv[2];
     int32_t layers=0,compatibility=0;
     if(mode=="cpu"){}
+#ifdef TRIADE_HTP_BENCH
+    else if(mode=="htp"){layers=-1;compatibility=1;}
+#else
     else if(mode=="vulkan")layers=-1;
     else if(mode=="safe-all"){layers=-1;compatibility=1;}
     else if(mode=="safe-4"){layers=4;compatibility=1;}
     else if(mode=="safe-12"){layers=12;compatibility=1;}
+#endif
     else if(mode=="cpu-no-fa"){compatibility=1;}
     else return 2;
     std::array<uint8_t,65536> out{};
