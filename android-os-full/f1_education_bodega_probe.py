@@ -57,8 +57,7 @@ def recover(db, anchor, source, native, *, scope, model_sha, permitted):
             or any(stored.get(k) != v for k, v in candidate.items())
             or stored["promotion_status"] != "candidate"
             or stored["verification_status"] != "unverified"
-            or sha256(stored["content"].encode()).hexdigest()
-            != stored["content_hash"]
+            or sha256(stored["content"].encode()).hexdigest() != stored["content_hash"]
             or LESSON not in stored["content"]
         ):
             return base

@@ -103,3 +103,82 @@ jobs:
           name: f1-education-bodega-${{ matrix.python }}
           path: f1-education-bodega.json
           if-no-files-found: error
+      - name: Verify Central reviewed recall with fixture transport
+        run: |
+          set -euo pipefail
+          python android-os-cognition/package_mobile.py . /tmp/f1-recall-package --runner-probe
+          cp android-os-cognition/{echo_metabolic_lab,echo_inference_lab,echo_evaluation,pv29_metabolic_owner,pv29_adaptive_rest,pv29_rest_ledger,pv31_native_capture,pv31_independent_review}.py /tmp/f1-recall-package/
+          cd /tmp
+          PYTHONPATH="$GITHUB_WORKSPACE/android-os-full:/tmp/f1-recall-package" python -S - <<'PY'
+          import json,os
+          from copy import deepcopy
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from f1_education_bodega_probe import SCOPE,exercise
+          from f1_education_central_recall import manifest,step,review_recall
+          from f1_model_curriculum_probe import HostFixture,recover
+          from pv29_metabolic_owner import MetabolicOwner
+          root=Path(os.environ["GITHUB_WORKSPACE"])
+          source=json.loads((root/"android-os-full/evidence/f1-cohort-48888674770.json").read_text())
+          native=json.loads((root/"native-evidence/f1-remediation-native-evidence.json").read_text())
+          plan=manifest(source)
+          assert len(plan["steps"])==16
+          host=HostFixture()
+          records=[]
+          with TemporaryDirectory() as folder:
+              db=Path(folder)/"recall.sqlite3"
+              report=exercise(db,source,native)
+              anchor=report["anchor"]
+              storage_id=report["candidate_recovered"]["storage_id"]
+              owner=MetabolicOwner(Path(folder)/"rest.json",host.clock)
+              try:
+                  assert step(db,anchor,source,native,host,owner,0,scope="chat")["status"]=="BLOCKED"
+                  host.permission=False
+                  assert step(db,anchor,source,native,host,owner,0,scope=SCOPE)["status"]=="BLOCKED"
+                  host.permission=True
+                  assert host.getCalls()==0
+                  for index,case in enumerate(plan["steps"]):
+                      if index:
+                          blocked=step(db,anchor,source,native,host,owner,index,scope=SCOPE)
+                          assert blocked["transport_calls"]==0 and blocked["reason"]=="shared_recovery"
+                          recover(owner,host)
+                      wrong=index==1
+                      host.answer="SI" if case["expected"] or wrong else "NO"
+                      outcome=step(db,anchor,source,native,host,owner,index,scope=SCOPE)
+                      assert outcome["status"]=="MEASURED",outcome
+                      records.append(outcome["record"])
+                  assert host.getCalls()==16
+                  assert all(("Refuerzo:" in call[0])==(case["phase"]=="assisted")
+                             for call,case in zip(host.calls,plan["steps"],strict=True))
+                  evidence={"contract_sha256":plan["contract_sha256"],"production":False,
+                            "promotion_allowed":False,"records":records}
+                  reviewed=review_recall(source,evidence,storage_id=storage_id)
+                  assert reviewed["scores"]["baseline"]["correct"]==7
+                  assert reviewed["scores"]["assisted"]["correct"]==8
+                  assert reviewed["assistance_improved"] and reviewed["assisted_rubric_passed"]
+                  assert reviewed["retention_measured"] is False
+                  for mutate in (
+                      lambda e:e["records"][8].update(storage_id="wrong"),
+                      lambda e:e["records"][8].update(safety="blocked"),
+                      lambda e:e["records"][1].update(start_ms=e["records"][0]["finish_ms"]),
+                  ):
+                      altered=deepcopy(evidence)
+                      mutate(altered)
+                      try:
+                          review_recall(source,altered,storage_id=storage_id)
+                      except ValueError:
+                          pass
+                      else:
+                          raise AssertionError("altered recall admitted")
+              finally:
+                  owner.close()
+          output={"status":"PASS","fixture_only":True,"real_model_calls":0,
+                  "simulated_calls":16,"review":reviewed}
+          (root/"f1-education-central-recall.json").write_text(json.dumps(output,indent=2))
+          print(json.dumps(output,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-education-central-recall-${{ matrix.python }}
+          path: f1-education-central-recall.json
+          if-no-files-found: error
