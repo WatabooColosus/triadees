@@ -1,0 +1,23 @@
+name: PV51 heterogeneous accelerator admission
+on:
+  push:
+    branches: [experiment/pv51-heterogeneous-admission]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.85.1 --profile minimal
+      - name: Core regression and persistent evidence replay
+        run: |
+          set -euo pipefail
+          cargo +1.85.1 test --locked --manifest-path rust-core/core/Cargo.toml
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml engine_evidence_survives_restart_and_failure -- --nocapture
+          cargo +1.85.1 test --locked --manifest-path rust-core/core/Cargo.toml pv51_fatal_accelerator_quarantine_survives_partial_and_cross_profile -- --nocapture
