@@ -96,3 +96,13 @@ jobs:
           name: f1-effect-probe
           path: f1-effect-probe.json
           if-no-files-found: error
+      - name: F1 original worker concurrency and mobile admission fixture
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f0-runner-probe python3 -S "$GITHUB_WORKSPACE/android-os-full/f1_worker_admission_probe.py" /tmp/f0-runner-probe | tee "$GITHUB_WORKSPACE/f1-worker-admission.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-worker-admission
+          path: f1-worker-admission.json
+          if-no-files-found: error

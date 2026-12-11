@@ -8,8 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field, model_validator
 
 from triade.runtime.effect_receipt import EffectReceipt
-from triade.runtime.effect_rules import ExecutionStatus as ExecutionStatus
-from triade.runtime.effect_rules import require_execution_truth
+from triade.runtime.effect_rules import ExecutionStatus, require_execution_truth
 
 
 def utc_now() -> str:

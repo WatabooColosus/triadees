@@ -8,7 +8,6 @@ from typing import Any, Literal, get_args
 
 from triade.runtime.task_status import TERMINAL_FAILURE
 
-
 ExecutionStatus = Literal[
     "completed",
     "blocked",

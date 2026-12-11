@@ -153,6 +153,8 @@ def package(source, target, *, runner_probe=False):
         "triade/runtime/atomic_completion.py",
         "triade/runtime/task_artifacts.py",
         "triade/runtime/effect_rules.py",
+        "triade/workers/__init__.py",
+        "triade/workers/concurrency.py",
         "triade/core/runner_isolated_cycle.py",
         "triade/core/runner_isolated_inference.py",
         "triade/runtime/cancellation.py",
@@ -203,6 +205,15 @@ def package(source, target, *, runner_probe=False):
         "packaged_sha256": sha(target / "triade/runtime/__init__.py"),
         "profile": "metabolism_queue_scheduler",
     }
+    if runner_probe:
+        # Avoid eager desktop service imports in this opt-in package.
+        relative = "triade/workers/__init__.py"
+        p = target / relative
+        p.write_text(
+            '"""Mobile probe: original concurrency registry, no WorkerLoop."""\n',
+            encoding="utf-8",
+        )
+        manifest[relative]["packaged_sha256"] = sha(p)
     # The curriculum is available, not the desktop education worker.
     p = target / "triade/neurons/__init__.py"
     p.write_text(
