@@ -23,7 +23,8 @@ def cpu_receipt_valid(call):
     """Legacy fixed CPU profile; optional backend claims must not contradict it."""
     return (
         all(
-            type(call.get(key)) is int for key in ("cpu_threads", "gpu_layers", "context")
+            type(call.get(key)) is int
+            for key in ("cpu_threads", "gpu_layers", "context")
         )
         and (call["cpu_threads"], call["gpu_layers"], call["context"]) == (2, 0, 1024)
         and call.get("execution_backend", "cpu") == "cpu"

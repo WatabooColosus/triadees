@@ -63,10 +63,20 @@ pub fn build(history:&IntegratedHistory,lived:&[LivedQuery],answers:Vec<Answer>,
         if !refs.insert(&q.reference){return None;}
         let key=format!("query:{}",q.reference);
         let e=index.get(key.as_str())?;
-        if e.kind!=EpisodeKind::Query||e.reference!=q.reference{return None;}
+        let expected=match q.outcome{
+            ExperiencedOutcome::Supported=>EpisodeOutcome::Supported,
+            ExperiencedOutcome::Refuted=>EpisodeOutcome::Refuted,
+            ExperiencedOutcome::Unknown=>EpisodeOutcome::Unknown,
+            ExperiencedOutcome::Conflict=>EpisodeOutcome::Conflict,
+            ExperiencedOutcome::BudgetExceeded=>EpisodeOutcome::Budget,
+            ExperiencedOutcome::Unrecorded=>EpisodeOutcome::Unrecorded,
+        };
+        if e.kind!=EpisodeKind::Query||e.reference!=q.reference||e.outcome!=expected
+            ||e.topics!=[q.query.subject.clone(),q.query.object.clone()]||e.mission.is_some(){return None;}
         comparisons.push(Comparison{reference:q.reference.clone(),query:q.query.clone(),
             previous:q.outcome,change:change(q.outcome,current_outcome(&current)),current});
     }
+    if history.episodes.iter().filter(|e|e.kind==EpisodeKind::Query).count()!=lived.len(){return None;}
     let mut edges=Vec::new();
     let mut selected=BTreeSet::new();
     let mut runs=BTreeSet::new();
@@ -125,6 +135,24 @@ mod tests{
         assert_eq!(o.focus_keys,vec!["assessment".to_owned(),"delivery".to_owned(),"memory".to_owned()]);
         assert!(o.edges.iter().any(|e|e.association==Association::RecalledTopic("a".into())));
         assert!(o.edges.iter().any(|e|e.association==Association::ObservedTopic(Topic::Neuron("a".into()))));
+    }
+    #[test]
+    fn pv58_query_history_requires_matching_provenance(){
+        let query=Triple{subject:"a".into(),relation:Relation::IsA,object:"b".into()};
+        let lived=vec![LivedQuery{reference:"r1".into(),query:query.clone(),outcome:ExperiencedOutcome::Unknown}];
+        let entry=Episode{key:"query:r1".into(),reference:"r1".into(),kind:EpisodeKind::Query,
+            outcome:EpisodeOutcome::Unknown,topics:vec!["a".into(),"b".into()],mission:None};
+        let h=fuse_history(vec![entry.clone()],Some(&query)).unwrap();
+        assert!(build(&h,&lived,vec![Answer::Unknown],Some(&query)).is_some());
+        let mut wrong=entry.clone();wrong.outcome=EpisodeOutcome::Supported;
+        let h=fuse_history(vec![wrong],Some(&query)).unwrap();
+        assert!(build(&h,&lived,vec![Answer::Unknown],Some(&query)).is_none());
+        let mut wrong=entry.clone();wrong.topics[1]="c".into();
+        let h=fuse_history(vec![wrong],Some(&query)).unwrap();
+        assert!(build(&h,&lived,vec![Answer::Unknown],Some(&query)).is_none());
+        let mut extra=entry.clone();extra.key="query:r2".into();extra.reference="r2".into();
+        let h=fuse_history(vec![entry,extra],Some(&query)).unwrap();
+        assert!(build(&h,&lived,vec![Answer::Unknown],Some(&query)).is_none());
     }
     #[test]
     fn historical_answer_is_not_current_truth(){
