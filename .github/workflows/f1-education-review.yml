@@ -1,0 +1,93 @@
+name: F1 Independent education evidence review
+on:
+  push:
+    branches: [experiment/f1-education-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reviewer:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify offline cohort reviewer and negative controls
+        env:
+          PYTHONPATH: android-os-full:android-os-cognition
+        run: |
+          python - <<'PY'
+          from copy import deepcopy
+          import json
+          from pathlib import Path
+          from f1_education_cohort_review import contract, digest, verify, SYSTEM, FEATURES
+          m=contract()
+          records=[]
+          for step in m["steps"]:
+              phase=step["phase"]
+              system=SYSTEM
+              if phase=="assisted":
+                  system+=" Lección: exige todos estos campos verdaderos: "+", ".join(FEATURES)+"."
+              observed=step["expected"]
+              if step["case_id"]=="valid" and phase in ("baseline","unassisted_repeat"):
+                  observed=False
+              raw="SI" if observed else "NO"
+              records.append({
+                  "case_id":step["case_id"],"phase":phase,
+                  "system_sha256":digest(system),
+                  "prompt_sha256":digest(json.dumps(step["features"],sort_keys=True)),
+                  "recovery_status":"REST","transport_calls":1,
+                  "native_call":{"status":"PASS","role":"educator",
+                      "model_sha256":m["model_sha256"],"cpu_threads":2,"gpu_layers":0,
+                      "context":1024,"generated_tokens":1,"prompt_tokens":64,
+                      "synthetic_answer":raw},
+                  "report":{"status":"MEASURED","phase":phase,"observed":observed,
+                      "transport_calls":1,"generated_tokens":1,
+                      "lesson_sha256":digest(list(FEATURES)) if phase=="assisted" else None,
+                      "answer_sha256":digest(raw),"native_execution_attested":False,
+                      "weights_updated":False,"learning_demonstrated":False,
+                      "promotion_allowed":False,"production":False}})
+          evidence={"contract_sha256":m["contract_sha256"],"production":False,
+                    "promotion_allowed":False,"records":records}
+          review=verify(evidence)
+          assert review["scores"]["baseline"]["correct"]==1
+          assert review["scores"]["assisted"]["correct"]==2
+          assert review["scores"]["unassisted_repeat"]["correct"]==1
+          assert review["scores"]["transfer"]["correct"]==4
+          assert review["transient_assistance_ids"]==["valid"]
+          assert not review["rubric_passed"] and not review["learning_demonstrated"]
+          rejected=0
+          for mutate in (
+              lambda r: r["records"].pop(),
+              lambda r: r["records"][0]["native_call"].update(synthetic_answer="SI"),
+              lambda r: r["records"][0]["native_call"].update(gpu_layers=1),
+              lambda r: r["records"][0]["report"].update(lesson_sha256=digest(list(FEATURES))),
+              lambda r: r["records"][0].update(recovery_status="IDLE"),
+              lambda r: r["records"][0].update(system_sha256="invalid"),
+              lambda r: r["records"][0].update(prompt_sha256="invalid"),
+              lambda r: r["records"][0]["report"].update(learning_demonstrated=True),
+          ):
+              altered=deepcopy(evidence)
+              mutate(altered)
+              try:
+                  verify(altered)
+              except ValueError:
+                  rejected+=1
+              else:
+                  raise AssertionError("invalid receipt accepted")
+          result={"status":"PASS","fixture_only":True,"rejected_mutations":rejected,
+                  "real_model_calls":0,"review":review}
+          assert rejected==8
+          Path("f1-education-review.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: education-review-${{ matrix.python }}
+          path: f1-education-review.json
+          if-no-files-found: error
