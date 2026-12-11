@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from dataclasses import asdict
+from hashlib import sha256
 from pathlib import Path
 
 from triade.core.bodega import Bodega
@@ -16,6 +17,43 @@ from triade.qualia.contracts import NeuronExperience
 
 
 class QualiaArchiveTests(unittest.TestCase):
+    def test_pv56_parent_run_mismatch_with_valid_checksum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "archive.sqlite3"
+            bodega = Bodega(db_path=db)
+            bus = QualiaBus(db_path=db, allow_learning=False, archive_packets=True)
+            first = InputPacket("first", source="synthetic_lab")
+            second = InputPacket("second", source="synthetic_lab")
+            bodega.create_run(first)
+            bodega.create_run(second)
+            parent = bus.publish_qualia_packet(
+                NeuronExperience(run_id=first.run_id, observation="first"),
+                ingest_learning=False,
+            )
+            child = bus.publish_qualia_packet(
+                NeuronExperience(run_id=second.run_id, observation="second"),
+                parent_packet_id=parent.id,
+                parent_run_id=first.run_id,
+                ingest_learning=False,
+            )
+            payload = asdict(child)
+            payload["continuity"]["parent_run_id"] = second.run_id
+            encoded = json.dumps(
+                payload, ensure_ascii=False, sort_keys=True, allow_nan=False
+            )
+            with sqlite3.connect(db) as conn:
+                conn.execute(
+                    "UPDATE experience_packet_archive "
+                    "SET payload_json=?,payload_sha256=? WHERE packet_id=?",
+                    (encoded, sha256(encoded.encode("utf-8")).hexdigest(), child.id),
+                )
+            reopened = QualiaBus(db_path=db, allow_learning=False, archive_packets=True)
+            with self.assertRaisesRegex(ValueError, "ancestry integrity"):
+                reopened.continuity.restore_packet(child.id)
+            with self.assertRaisesRegex(ValueError, "ancestry integrity"):
+                reopened.continuity.restore_window(child.id)
+            self.assertEqual(reopened.continuity.restore_packet(parent.id), parent)
+
     def test_restart_and_corruption(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "archive.sqlite3"

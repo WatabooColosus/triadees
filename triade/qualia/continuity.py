@@ -350,6 +350,28 @@ class ContinuityEngine:
             raise ValueError("Qualia archive integrity mismatch")
         packet = QualiaPacket.from_archive(json.loads(payload))
         self._validate_archive_anchor(packet, anchor)
+        parent = (
+            self._find_anchor(anchor.parent_packet_id)
+            if anchor.parent_packet_id
+            else None
+        )
+        if anchor.parent_packet_id:
+            if (
+                parent is None
+                or parent.packet_id == anchor.packet_id
+                or parent.chain_id != anchor.chain_id
+                or parent.run_id != packet.continuity.parent_run_id
+                or anchor.depth != parent.depth + 1
+                or anchor.bridged_sessions
+                != parent.bridged_sessions + int(parent.run_id != anchor.run_id)
+            ):
+                raise ValueError("Qualia archive ancestry integrity mismatch")
+        elif (
+            packet.continuity.parent_run_id
+            or anchor.depth != 1
+            or anchor.bridged_sessions != 0
+        ):
+            raise ValueError("Qualia archive root integrity mismatch")
         return packet
 
     def restore_window(

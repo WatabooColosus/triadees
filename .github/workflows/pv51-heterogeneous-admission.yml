@@ -40,3 +40,9 @@ jobs:
         run: |
           cd /tmp
           PYTHONPATH=/tmp/pv52-mobile python3 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p 'test_*.py' -v
+      - name: Canonical Qualia archive and Crystal continuity
+        run: |
+          cd /tmp
+          for suite in test_pv27_qualia_bus.py test_pv27_crystal.py test_pv27_archive.py; do
+            PYTHONPATH=/tmp/pv52-mobile python3 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p "$suite" -v
+          done
