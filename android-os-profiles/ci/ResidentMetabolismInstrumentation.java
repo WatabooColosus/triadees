@@ -38,6 +38,75 @@ public final class ResidentMetabolismInstrumentation {
   while(Monitor.running&&SystemClock.elapsedRealtime()<end)SystemClock.sleep(100);
   if(Monitor.running)throw new IllegalStateException("Supervisor did not stop");
  }
+ // Native publication contract only: synthetic bundle contents, genuine local
+ // session token and actual Android filesystem. No production worker dispatch.
+ private static java.io.File workerStage(java.io.File root)throws Exception{
+  java.io.File stage=new java.io.File(root,"."+java.util.UUID.randomUUID().toString().replace("-","")+".staging");
+  if(!stage.mkdir())throw new IllegalStateException("Cannot create isolated stage");
+  String[] names={"input.json","execution.json","result.json","evidence.json","resource_usage.json",
+   "postconditions.json","rollback.json","stdout.log","stderr.log","manifest.json"};
+  for(String name:names)java.nio.file.Files.write(new java.io.File(stage,name).toPath(),new byte[]{123,125});
+  return stage;
+ }
+ private static java.io.File workerTarget(java.io.File root){
+  return new java.io.File(root,"task-"+java.util.UUID.randomUUID().toString().replace("-",""));
+ }
+ private static void deleteWorkerFixture(java.io.File directory)throws Exception{
+  java.io.File[] files=directory.listFiles();
+  if(files!=null)for(java.io.File file:files)java.nio.file.Files.deleteIfExists(file.toPath());
+  java.nio.file.Files.deleteIfExists(directory.toPath());
+ }
+ private static void checkWorkerPublication(Activity activity,String token)throws Exception{
+  Field current=Monitor.class.getDeclaredField("instance");
+  Field session=Monitor.class.getDeclaredField("sessionEpoch");
+  current.setAccessible(true);session.setAccessible(true);
+  java.io.File root=new java.io.File(activity.getFilesDir(),"worker-probe-v1/tasks").getCanonicalFile();
+  if(!root.isDirectory()&&!root.mkdirs())throw new IllegalStateException("Cannot create worker probe directory");
+  java.io.File valid=workerStage(root),target=workerTarget(root);
+  java.io.File denied=workerStage(root),deniedTarget=workerTarget(root);
+  java.io.File invalid=workerStage(root),invalidTarget=workerTarget(root);
+  try{
+   java.nio.file.Files.delete(new java.io.File(invalid,"manifest.json").toPath());
+   if(!Monitor.profileLock.tryLock(15,java.util.concurrent.TimeUnit.SECONDS))
+    throw new IllegalStateException("Profile lock unavailable");
+   try{
+    Monitor service=(Monitor)current.get(null);
+    if(service==null)throw new IllegalStateException("Monitor not running");
+    long epoch=session.getLong(null);
+    JSONObject reading=new JSONObject().put("elapsed",SystemClock.elapsedRealtime());
+    Monitor.MaintenanceHost host=new Monitor.MaintenanceHost(service,token,epoch,reading);
+    if(!host.allowed()||host.foregroundPending())throw new IllegalStateException("Native fixture lacks admission");
+    Monitor.MaintenanceHost stale=new Monitor.MaintenanceHost(service,token,epoch,
+     new JSONObject().put("elapsed",SystemClock.elapsedRealtime()-6000));
+    if(stale.allowed()||stale.publishWorkerProbeBundle(denied.getPath(),deniedTarget.getPath()))
+     throw new IllegalStateException("Stale reading published");
+    if(host.publishWorkerProbeBundle(invalid.getPath(),invalidTarget.getPath())||invalidTarget.exists())
+     throw new IllegalStateException("Incomplete bundle published");
+    if(!host.publishWorkerProbeBundle(valid.getPath(),target.getPath())||valid.exists()||!target.isDirectory())
+     throw new IllegalStateException("Native authorized rename failed");
+    if(host.publishWorkerProbeBundle(denied.getPath(),target.getPath()))
+     throw new IllegalStateException("Existing target overwritten");
+    Thread revoke=new Thread(Monitor::revokeBodega,"f1-native-revoke");
+    revoke.start();revoke.join(2000);
+    if(revoke.isAlive())throw new IllegalStateException("Revocation blocked");
+    if(host.allowed()||host.publishWorkerProbeBundle(denied.getPath(),deniedTarget.getPath())||
+       deniedTarget.exists()||!denied.isDirectory())
+     throw new IllegalStateException("Revoked host published");
+    Monitor.authorizeBodega(token);
+    if(host.allowed()||host.publishWorkerProbeBundle(denied.getPath(),deniedTarget.getPath()))
+     throw new IllegalStateException("Old epoch restored");
+    Monitor.MaintenanceHost renewed=new Monitor.MaintenanceHost(service,token,session.getLong(null),
+     new JSONObject().put("elapsed",SystemClock.elapsedRealtime()));
+    if(!renewed.allowed()||!renewed.publishWorkerProbeBundle(denied.getPath(),deniedTarget.getPath())||
+       !deniedTarget.isDirectory()||denied.exists())
+     throw new IllegalStateException("Renewed session did not publish");
+   }finally{Monitor.profileLock.unlock();}
+   android.util.Log.i("TriadeNomicCI","F1_NATIVE_PUBLICATION_PASS authorized=verified revoked=denied stale_epoch=denied stale_reading=denied incomplete=denied overwrite=denied");
+  }finally{
+   for(java.io.File fixture:new java.io.File[]{valid,target,denied,deniedTarget,invalid,invalidTarget})
+    deleteWorkerFixture(fixture);
+  }
+ }
  private static void checkBodega(Instrumentation test,Activity activity)throws Exception{
   String root=new java.io.File(activity.getFilesDir(),"local-profiles-v1").getAbsolutePath();
   com.chaquo.python.PyObject profiles=com.chaquo.python.Python.getInstance().getModule("local_profiles");
@@ -52,6 +121,7 @@ public final class ResidentMetabolismInstrumentation {
   }finally{con.callAttr("close");}
   try{
    Monitor.authorizeBodega(token);
+   checkWorkerPublication(activity,token);
    test.runOnMainSync(()->{ResidentOverlay.setRequested(activity,true);activity.moveTaskToBack(true);});
    long deadline=SystemClock.elapsedRealtime()+120000;
    boolean indexed=false;
