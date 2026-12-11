@@ -22,6 +22,7 @@ class AtomicCompletionCoordinator:
         artifacts: CanonicalTaskArtifacts,
         staging_path: Path,
         event_recorder: Callable[[], None] | None = None,
+        publisher: Callable[[Path, Path], bool] | None = None,
     ) -> bool:
         task = self.store.get(task_id)
         if (
@@ -40,7 +41,12 @@ class AtomicCompletionCoordinator:
         ):
             return False
         try:
-            artifacts.publish(staging_path)
+            if publisher is None:
+                artifacts.publish(staging_path)
+            elif publisher(staging_path, artifacts.path) is not True:
+                # Do not fall back to an unguarded rename on authority denial.
+                # Recovery resolves the prepared state without repeating effects.
+                return False
             artifacts.verify_completion(
                 artifacts.path, task, worker_id, lease_generation
             )
