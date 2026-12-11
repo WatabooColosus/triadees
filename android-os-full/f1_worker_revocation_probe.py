@@ -35,9 +35,7 @@ def reserve(store, registry, label):
     lease = store.claim_task(ident, WORKER)
     assert lease is not None
     generation = lease["lease_generation"]
-    decision = registry.try_admit(
-        ident, "pulse_check", lease_generation=generation
-    )
+    decision = registry.try_admit(ident, "pulse_check", lease_generation=generation)
     assert decision.admitted
     return lease
 
@@ -54,9 +52,7 @@ def run(package):
         for label in ("revoked", "foreground", "bridge_error", "low_energy", "local"):
             host = FixtureHost()
             reading = dict(READING)
-            token = cancellation.CancellationToken(
-                lambda: not eligible(host, reading)
-            )
+            token = cancellation.CancellationToken(lambda: not eligible(host, reading))
             token.checkpoint()
             lease = reserve(store, registry, label)
             ident = lease["task_id"]
