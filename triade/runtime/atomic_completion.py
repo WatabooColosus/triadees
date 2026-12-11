@@ -23,8 +23,16 @@ class AtomicCompletionCoordinator:
         staging_path: Path,
         event_recorder: Callable[[], None] | None = None,
     ) -> bool:
-        staged_result = staging_path / "result.json"
-        if not staged_result.is_file():
+        task = self.store.get(task_id)
+        if (
+            task is None
+            or task.get("worker_id") != worker_id
+            or task.get("lease_generation") != lease_generation
+        ):
+            return False
+        try:
+            artifacts.verify_completion(staging_path, task, worker_id, lease_generation)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return False
         final_ref = str(artifacts.path / "result.json")
         if not self.store.prepare_completion(
@@ -33,7 +41,10 @@ class AtomicCompletionCoordinator:
             return False
         try:
             artifacts.publish(staging_path)
-        except OSError:
+            artifacts.verify_completion(
+                artifacts.path, task, worker_id, lease_generation
+            )
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return False
         if event_recorder is not None:
             try:

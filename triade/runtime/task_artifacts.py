@@ -150,12 +150,41 @@ class CanonicalTaskArtifacts:
         if not manifest_path.is_file():
             raise FileNotFoundError("missing_manifest")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for name, expected in manifest["artifact_hashes"].items():
+        hashes = manifest["artifact_hashes"]
+        if not isinstance(hashes, dict) or set(hashes) != {
+            *REQUIRED_JSON,
+            *REQUIRED_LOGS,
+        }:
+            raise ValueError("incomplete_artifact_manifest")
+        if manifest.get("task_id") != self.task_id:
+            raise ValueError("artifact_task_identity_mismatch")
+        if manifest.get("result_hash") != hashes["result.json"]:
+            raise ValueError("artifact_result_hash_mismatch")
+        for name, expected in hashes.items():
             target = target_root / name
             if not target.is_file():
                 raise FileNotFoundError(f"missing_artifact:{name}")
             if self.sha256(target) != expected:
                 raise ValueError(f"artifact_hash_mismatch:{name}")
+
+    def verify_completion(
+        self, target_path: Path, task: dict[str, Any], worker_id: str, generation: int
+    ) -> None:
+        """Validate the canonical completion bundle against the claimed task."""
+        self.verify(target_path)
+        manifest = json.loads(
+            (_io_path(target_path) / "manifest.json").read_text(encoding="utf-8")
+        )
+        if (
+            manifest.get("task_id") != task["task_id"]
+            or manifest.get("task_type") != task["task_type"]
+            or manifest.get("payload_hash") != task["payload_hash"]
+            or manifest.get("worker_id") != worker_id
+            or type(manifest.get("lease_generation")) is not int
+            or manifest["lease_generation"] != generation
+            or manifest.get("status") != "completed"
+        ):
+            raise ValueError("completion_manifest_identity_mismatch")
 
     def staging_path(self) -> Path:
         # Task identity is retained in the manifest and canonical destination.

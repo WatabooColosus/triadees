@@ -1,0 +1,5 @@
+# F1.3 — Canonical atomic completion admission
+
+F1.2 cumulative run 48847063539 and Concurrency Matrix passed; general CI and Android still pending at cut. Reuse original AtomicCompletionCoordinator and CanonicalTaskArtifacts. Require complete canonical manifest (all nine expected files, no arbitrary manifest paths), matching result hash, task ID, type, payload digest, worker and exact generation, completed manifest status. Check staging before preparing the DB transition and check again after publication. Add original modules only to opt-in Runner probe package; default mobile remains unchanged. Update F0 boundary gate and exercise generated host package with -S. Add desktop regression rejecting incomplete or mismatched manifests, then accepting a valid one.
+
+Scope: structural integrity and task identity, not proof of external effects or cryptographic authenticity. Direct legacy store.complete and reconcile_uncertain_completions still use existence checks; recovery integrity, missing event receipts and concurrent publication need separate review before production admission. No WorkerLoop activation, new model, or APK publication. V149 unchanged.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from triade.runtime.atomic_completion import AtomicCompletionCoordinator
@@ -112,3 +113,37 @@ def test_db_failure_does_not_create_false_success(tmp_path: Path, monkeypatch) -
     )
     assert store.get(task["task_id"])["status"] == "completion_uncertain"
     assert artifacts.path.exists()
+
+
+def test_incomplete_or_foreign_bundle_never_prepares_completion(tmp_path: Path) -> None:
+    store, task, claimed, artifacts, staging = _prepared(tmp_path)
+    manifest_path = staging / "manifest.json"
+    original = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for changes in (
+        {"artifact_hashes": {"result.json": original["result_hash"]}},
+        {"task_id": "foreign"},
+        {"worker_id": "foreign"},
+        {"lease_generation": True},
+        {"payload_hash": "foreign"},
+        {"status": "observed"},
+        {"result_hash": "foreign"},
+    ):
+        manifest_path.write_text(json.dumps({**original, **changes}), encoding="utf-8")
+        assert not AtomicCompletionCoordinator(store).complete(
+            task_id=task["task_id"],
+            worker_id="worker",
+            lease_generation=claimed["lease_generation"],
+            artifacts=artifacts,
+            staging_path=staging,
+        )
+        assert store.get(task["task_id"])["status"] == "leased"
+        assert not artifacts.path.exists()
+    manifest_path.write_text(json.dumps(original), encoding="utf-8")
+    assert AtomicCompletionCoordinator(store).complete(
+        task_id=task["task_id"],
+        worker_id="worker",
+        lease_generation=claimed["lease_generation"],
+        artifacts=artifacts,
+        staging_path=staging,
+    )
+    assert store.get(task["task_id"])["status"] == "completed"

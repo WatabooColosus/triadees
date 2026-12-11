@@ -150,6 +150,8 @@ def package(source, target, *, runner_probe=False):
     manifest = {}
     probe_files = (
         "triade/core/runner.py",
+        "triade/runtime/atomic_completion.py",
+        "triade/runtime/task_artifacts.py",
         "triade/core/runner_isolated_cycle.py",
         "triade/core/runner_isolated_inference.py",
         "triade/runtime/cancellation.py",
