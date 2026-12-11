@@ -13,7 +13,9 @@ from pv37_candidate_admission import admit
 from pv37_resident_transfer import acquire, progress
 
 
-def dispatch(directory, host, previous_feedback=None, source_commit=None):
+def dispatch(
+    directory, host, previous_feedback=None, source_commit=None, *, prospective=False
+):
     base = {
         "scope": "pv36_resident_dispatch",
         "director": "central",
@@ -69,6 +71,23 @@ def dispatch(directory, host, previous_feedback=None, source_commit=None):
             if selected["owner"] in ("trainer", "independent_verification"):
                 key = evidence_key(directory, decision)
                 if reusable(previous_feedback, key):
+                    if (
+                        prospective is True
+                        and selected["owner"] == "independent_verification"
+                        and previous_feedback["need"]
+                        == "prospective_comparison_and_retention"
+                    ):
+                        from pv48_prospective_review import resident_review
+
+                        feedback, reused = resident_review(
+                            directory, host, decision, previous_feedback, key
+                        )
+                        return {
+                            **paused("prospective_symbolic_review_complete", mission),
+                            "status": "OBSERVED",
+                            "feedback": feedback,
+                            "diagnostic_reused": reused,
+                        }
                     return {
                         **paused("feedback_waiting_review", mission),
                         "feedback": previous_feedback,
@@ -176,10 +195,14 @@ def dispatch(directory, host, previous_feedback=None, source_commit=None):
         }
 
 
-def dispatch_json(directory, host, previous_feedback="null", source_commit=None):
+def dispatch_json(
+    directory, host, previous_feedback="null", source_commit=None, prospective=False
+):
     previous = json.loads(str(previous_feedback))
     return json.dumps(
-        dispatch(str(directory), host, previous, source_commit),
+        dispatch(
+            str(directory), host, previous, source_commit, prospective=prospective
+        ),
         sort_keys=True,
         allow_nan=False,
     )

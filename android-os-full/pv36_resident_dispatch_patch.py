@@ -2,11 +2,19 @@
 
 import os
 import re
+import shutil
 from pathlib import Path
 
 source_commit = os.environ.get("GITHUB_SHA", "")
 if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
     raise ValueError("exact build source commit required")
+
+# The prospective module is needed only by this opt-in resident dispatcher.
+shutil.copy2(
+    Path(__file__).resolve().parents[1]
+    / "android-os-cognition/pv48_prospective_review.py",
+    Path("app/src/main/python/pv48_prospective_review.py"),
+)
 
 path = Path("app/src/main/java/co/wataboo/triade/Monitor.java")
 source = path.read_text()
@@ -39,7 +47,7 @@ edit(
     JSONObject result=new JSONObject(turn.callAttr("worker_turn_json",host).toString());""",
     """    JSONObject result=new JSONObject(com.chaquo.python.Python.getInstance()
      .getModule("pv36_resident_dispatch").callAttr("dispatch_json",root.getPath(),host,
-      educationFeedback==null?"null":educationFeedback.toString(),"SOURCE_COMMIT").toString());""".replace(
+      educationFeedback==null?"null":educationFeedback.toString(),"SOURCE_COMMIT",true).toString());""".replace(
         "SOURCE_COMMIT", source_commit
     ),
 )
@@ -159,6 +167,7 @@ edit(
  {fresh&&turn?.centralMission&&<p>Central · {turn.centralMission.owner} · {turn.centralMission.objective}</p>}
  {fresh&&turn?.specialist?.status==='OBSERVED'&&<p>Formadora · diagnóstico retrospectivo: {turn.specialist.symbolic_correct}/{turn.specialist.total}. Pendiente evaluación prospectiva.</p>}
  {fresh&&turn?.feedback&&<p>Qualia · {turn.feedback.need}{turn.diagnosticReused?' · diagnóstico reutilizado':''}</p>}
+ {fresh&&turn?.feedback?.prospective&&<p>Verificación simbólica prospectiva · {turn.feedback.prospective.candidate_correct}/{turn.feedback.prospective.total} · referencia exacta {turn.feedback.prospective.reference_correct}/{turn.feedback.prospective.total} · sin promoción ni prueba Qwen.</p>}
  {fresh&&turn?.feedback?.crystal_sha256&&<p>Cristal · experiencia candidata consolidada o recuperada. Memoria estable no modificada.</p>}
  {fresh&&turn?.transfer&&<p>Transferencia · {turn.transfer.completed}/{turn.transfer.total} · {turn.transfer.status}</p>}
  {fresh&&turn?.candidateAdmission&&<p>Bodega · {turn.candidateAdmission.status} · capacidad candidata</p>}

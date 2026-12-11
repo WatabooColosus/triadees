@@ -1,0 +1,7 @@
+# PV63.0 — Prospective symbolic formation convergence
+
+Selectively recover the previously certified PV48 prospective comparator from 102c7d599cec676cafd8276829023baf63503ea5. Port only the optional resident-dispatch path and comparison module, with no unrelated CPU policy, Runner or memory changes from that divergent branch. The generated resident Android host explicitly enables it under its existing education authorization, resource fence and Central independent-review decision. The module is packaged only by the resident integration patch; the default mobile package and public V148 are unchanged.
+
+The existing retained response-echo procedure is compared on 16 fixed disjoint pairs against literal string equality. Report both counts, zero model calls, and no promotion. The exact string reference is not a Qwen baseline. Reuse an advisory session cache only within the existing evidence and authority fences. Display the comparison separately from the retrospective score.
+
+Host regressions extend existing curriculum fixtures to exercise the resident comparison, duplicate suppression, revoked authority, real second-process recovery and rejection of altered measurement flags. This does not demonstrate generalized autonomous learning, parameter training, independent hardware attestation, or performance improvement over Qwen. A new native model baseline and broader sourced technical curriculum remain separate tasks. V149 is not yet built.
