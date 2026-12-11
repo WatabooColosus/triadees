@@ -32,7 +32,7 @@ class BridgeFixture:
         self.ident = ident
         self.calls = 0
 
-    def publishWorkerProbeBundle(self, staged, target):  # noqa: N802
+    def publishWorkerProbeBundle(self, staged, target):
         self.calls += 1
         assert self.store.get(self.ident)["status"] == "completion_uncertain"
         assert Path(target) == self.artifacts.path
