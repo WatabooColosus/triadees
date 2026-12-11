@@ -71,7 +71,9 @@ def run(package):
             assert not eligible(host, reading)
             assert store.get(ident)["status"] == "pending"
         assert eligible(FixtureHost(), READING)
-        registry = concurrency.RunningTaskRegistry(concurrency.ConcurrencySettings.serial())
+        registry = concurrency.RunningTaskRegistry(
+            concurrency.ConcurrencySettings.serial()
+        )
         lease = store.claim_task(ident, WORKER)
         assert lease is not None
         generation = lease["lease_generation"]
@@ -145,7 +147,9 @@ def run(package):
             persisted = reopened.get(ident)
             assert persisted["status"] == "completed"
             assert reopened.claim_task(ident, WORKER) is None
-            saved = json.loads(Path(persisted["result_ref"]).read_text(encoding="utf-8"))
+            saved = json.loads(
+                Path(persisted["result_ref"]).read_text(encoding="utf-8")
+            )
             assert saved == result
             assert json.loads(target.read_bytes()) == saved["observation"]
             assert effect_rules.observe_file_effect(target, digest)["verified"]
