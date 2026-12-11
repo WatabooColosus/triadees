@@ -230,7 +230,21 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
           test ! -e app/src/main/assets/qwen.gguf
-          gradle --no-daemon --max-workers=2 :app:assembleRelease :app:lintRelease > "$GITHUB_WORKSPACE/full-light-gradle.log" 2>&1 || { tail -n 100 "$GITHUB_WORKSPACE/full-light-gradle.log"; exit 1; }
+          # Retry only the previously observed pinned-plugin resolution failure.
+          # Other build failures remain fatal; never change dependencies or skip lint.
+          for attempt in 1 2 3; do
+            log="$GITHUB_WORKSPACE/full-light-gradle-$attempt.log"
+            if gradle --no-daemon --max-workers=2 :app:assembleRelease :app:lintRelease > "$log" 2>&1; then
+              cp "$log" "$GITHUB_WORKSPACE/full-light-gradle.log"
+              break
+            fi
+            cp "$log" "$GITHUB_WORKSPACE/full-light-gradle.log"
+            tail -n 100 "$log"
+            if [ "$attempt" -eq 3 ] || ! grep -Fq "could not resolve plugin artifact 'com.chaquo.python:com.chaquo.python.gradle.plugin:17.2.0'" "$log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 20))"
+          done
           echo 'OFFICIAL_IDENTITY_CONFIG_BUILD: PASS'
           echo 'GOOGLE_LIVE_SIGN_IN: NOT_TESTED'
           echo 'PUBLICATION: HOLD_UNTIL_SIGNED_UPGRADE_TEST'
@@ -277,7 +291,7 @@ jobs:
           name: pv47-v147-build-evidence
           path: |
             evidence/
-            full-light-gradle.log
+            full-light-gradle*.log
           if-no-files-found: warn
 
 
