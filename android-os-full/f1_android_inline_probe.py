@@ -88,9 +88,10 @@ def certify(root, host):
         token.checkpoint()
 
         def publish(source, target):
-            return allowed() and host.publishWorkerProbeBundle(
-                str(source), str(target)
-            ) is True
+            return (
+                allowed()
+                and host.publishWorkerProbeBundle(str(source), str(target)) is True
+            )
 
         completed = AtomicCompletionCoordinator(store).complete(
             task_id=ident,
