@@ -569,6 +569,30 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertFalse(feedback["execution_authorized"])
                     self.assertEqual(host.calls, 36)
                     print("PV36_FEEDBACK_PASS reuse=true execution=false")
+                    prospective = dispatch(root, host, feedback, prospective=True)
+                    self.assertEqual(prospective["status"], "OBSERVED", prospective)
+                    report = prospective["feedback"]["prospective"]
+                    self.assertEqual(report["candidate_correct"], 16)
+                    self.assertEqual(report["reference_correct"], 8)
+                    self.assertFalse(report["promotion_allowed"])
+                    self.assertFalse(report["independent_restart_verified"])
+                    with patch(
+                        "pv48_prospective_review.review",
+                        side_effect=AssertionError("duplicate comparison"),
+                    ):
+                        reused = dispatch(
+                            root, host, prospective["feedback"], prospective=True
+                        )
+                    self.assertTrue(reused["diagnostic_reused"])
+                    self.assertEqual(reused["feedback"]["prospective"], report)
+                    self.assertEqual(host.calls, 36)
+                    host.foreground = True
+                    self.assertEqual(
+                        dispatch(root, host, feedback, prospective=True)["status"],
+                        "DEFERRED",
+                    )
+                    host.foreground = False
+                    print("PV48_RESIDENT_REVIEW_PASS symbolic=true model_calls=0")
                     print("PV36_SPECIALISTS_PASS candidate=true native_calls=0")
                     linked = consolidate(root, root, host, stored["candidate_id"])
                     self.assertEqual(linked["status"], "candidate_reused")

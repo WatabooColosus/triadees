@@ -45,3 +45,46 @@ def compare(measurement):
 
 def review(directory, candidate_id):
     return compare(measure(directory, candidate_id))
+
+
+def resident_review(directory, host, decision, feedback, key):
+    """Read-only session observation under existing authority, never promotion."""
+    from pv33_activity_gate import assess
+    from pv35_resident_central import direct
+    from pv35_resident_crystal import restore
+    from pv36_resident_feedback import evidence_key, reusable
+
+    def ready():
+        return (
+            assess(host, "symbolic")["status"] == "REVIEW_READY"
+            and direct(directory, host) == decision
+            and evidence_key(directory, decision) == key
+        )
+
+    if not reusable(feedback, key) or not ready():
+        raise ValueError("prospective authority or evidence changed")
+    prior = feedback.get("prospective")
+    if isinstance(prior, dict):
+        body = {k: v for k, v in prior.items() if k != "comparison_sha256"}
+        if (
+            digest(body) == prior.get("comparison_sha256")
+            and body.get("scope") == "pv48_symbolic_reference_comparison"
+            and body.get("candidate_id") == feedback["candidate_id"]
+            and body.get("model_calls") == 0
+            and all(
+                body.get(flag) is False
+                for flag in ("learning_admitted", "promotion_allowed", "production")
+            )
+        ):
+            return feedback, True
+        raise ValueError("invalid advisory comparison cache")
+    calls = int(host.getCalls())
+    crystal = restore(directory, directory, host, feedback["candidate_id"])
+    if crystal["crystal_sha256"] != feedback["crystal_sha256"]:
+        raise ValueError("prospective crystal identity mismatch")
+    report = review(directory, feedback["candidate_id"])
+    if not ready() or int(host.getCalls()) != calls:
+        raise ValueError("prospective authority or evidence changed")
+    body = {k: v for k, v in feedback.items() if k != "feedback_sha256"}
+    body["prospective"] = report
+    return {**body, "feedback_sha256": digest(body)}, False
