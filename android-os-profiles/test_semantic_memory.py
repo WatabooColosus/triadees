@@ -121,6 +121,24 @@ class SemanticMemoryTests(unittest.TestCase):
             self.assertEqual(
                 answer["turns"][-1]["answer"], "Me dijiste que te llamas Santiago."
             )
+            used = op(
+                token, "localSend", id=cid, text="Usa mi nombre en una frase"
+            )
+            self.assertEqual(used["last"]["recall"]["state"], "source_answered")
+            self.assertEqual(
+                used["turns"][-1]["answer"], "Hola, Santiago, podemos trabajar juntos."
+            )
+            disabled = op(
+                token,
+                "localSend",
+                id=cid,
+                text="Usa mi nombre en una frase",
+                use_memory=False,
+            )
+            self.assertNotIn("Santiago", disabled["turns"][-1]["answer"])
+            self.assertEqual(disabled["last"]["recall"]["sources"], [])
+            learning = op(token, "localSend", id=cid, text="¿Qué has aprendido?")
+            self.assertIn("No puedo confirmar", learning["turns"][-1]["answer"])
             self.assertFalse(hasattr(transport, "prompt"))
             other = op(token, "localNew")["id"]
             answer = op(token, "localSend", id=other, text="Dime cómo me llamo")

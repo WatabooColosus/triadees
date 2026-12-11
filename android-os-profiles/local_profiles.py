@@ -435,7 +435,13 @@ def _send(
     recall_state = "not_requested"
     memory_reply = None
     symbolic_result = None
-    name_query = semantic_memory.is_name_query(question)
+    name_use = " ".join(semantic_memory._tokens(question)) in {
+        "usa mi nombre en una frase",
+        "utiliza mi nombre en una frase",
+        "escribe una frase con mi nombre",
+        "haz una frase con mi nombre",
+    }
+    name_query = name_use or semantic_memory.is_name_query(question)
     overview_query = " ".join(semantic_memory._tokens(question)) in {
         "dame un resumen completo de todo lo que hemos hablado",
         "resume todo lo que hemos hablado",
@@ -474,7 +480,11 @@ def _send(
                     )
                 if hit:
                     recall = [hit]
-                    memory_reply = "Me dijiste que te llamas " + hit["name"] + "."
+                    memory_reply = (
+                        "Hola, " + hit["name"] + ", podemos trabajar juntos."
+                        if name_use
+                        else "Me dijiste que te llamas " + hit["name"] + "."
+                    )
                 elif recall_state == "ambiguous":
                     memory_reply = (
                         "Encontré declaraciones de nombres diferentes. "

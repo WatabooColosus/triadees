@@ -200,6 +200,26 @@ def run_slice(
         }
         if safety.status != "approved" or plan.tools:
             return dict(base, status="blocked", reason="plan_not_approved")
+        normalized = unicodedata.normalize("NFKD", text.casefold())
+        normalized = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+        learning_query = " ".join(re.findall(r"[^\W_]+", normalized)) in {
+            "que has aprendido",
+            "has aprendido algo",
+            "has aprendido algo nuevo",
+            "que aprendiste",
+            "que has aprendido hoy",
+        }
+        if learning_query:
+            return dict(
+                base,
+                status="policy",
+                response=(
+                    "No puedo confirmar aprendizaje nuevo desde esta conversación. "
+                    "Consulta Formación para ver mediciones y capacidades candidatas."
+                ),
+                native_generation=False,
+                reason="learning_evidence_not_consulted",
+            )
         if memory_reply is not None:
             # Explicit ledger lookup, not model inference. Safety still applies.
             if (
