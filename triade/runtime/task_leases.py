@@ -325,18 +325,15 @@ class AutonomousTaskStore:
             result_ref=result_ref,
         )
 
-    def _verified_completion_bundle(
-        self, task_id: str, worker_id: str, lease_generation: int, result_ref: str
+    @staticmethod
+    def _verify_published_bundle(
+        task: dict[str, Any], worker_id: str, lease_generation: int, result_ref: str
     ) -> bool:
-        # The default mobile profile has no atomic publisher. Do not pretend
-        # that a result file alone can certify an interrupted atomic closure.
         try:
             from triade.runtime.task_artifacts import CanonicalTaskArtifacts
 
-            task = self.get(task_id)
             if (
-                task is None
-                or task["status"] != "completion_uncertain"
+                not worker_id
                 or task["worker_id"] != worker_id
                 or task["lease_generation"] != lease_generation
                 or task["result_ref"] != result_ref
@@ -344,7 +341,7 @@ class AutonomousTaskStore:
                 return False
             result = Path(result_ref)
             artifacts = CanonicalTaskArtifacts(
-                result.parent.parent.parent, task_id, attempt=int(task["attempt"])
+                result.parent.parent.parent, task["task_id"], attempt=int(task["attempt"])
             )
             if result.resolve() != (artifacts.path / "result.json").resolve():
                 return False
@@ -354,6 +351,16 @@ class AutonomousTaskStore:
             return True
         except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError):
             return False
+
+    def _verified_completion_bundle(
+        self, task_id: str, worker_id: str, lease_generation: int, result_ref: str
+    ) -> bool:
+        task = self.get(task_id)
+        return (
+            task is not None
+            and task["status"] == "completion_uncertain"
+            and self._verify_published_bundle(task, worker_id, lease_generation, result_ref)
+        )
 
     def finalize_completion(
         self, task_id: str, worker_id: str, lease_generation: int, result_ref: str
@@ -1045,7 +1052,7 @@ class AutonomousTaskStore:
 
         Tratamiento por estado:
         - leased: → recovered si lock stale/inexistente o lease expirado
-        - running: completed con artefacto; dead_letter sin evidencia de finalización
+        - running: completed con conjunto canónico verificado; dead_letter sin evidencia
         - retry_wait: preserva status, attempt, retry_after, last_error
         - deferred: preserva status, retry_after
         - completion_uncertain: reconcilia artifacts existentes; mantiene si ambiguo
@@ -1150,9 +1157,7 @@ class AutonomousTaskStore:
 
             # ── 4. running ─────────────────────────────────────────
             for row in conn.execute(
-                """SELECT task_id,worker_id,lease_generation,lease_expires_at,attempt,
-                         last_error,result_ref,payload_hash
-                 FROM autonomous_tasks WHERE status='running'"""
+                """SELECT * FROM autonomous_tasks WHERE status='running'"""
             ).fetchall():
                 tid = str(row["task_id"])
                 wid = str(row["worker_id"]) if row["worker_id"] else None
@@ -1169,9 +1174,12 @@ class AutonomousTaskStore:
                     }
 
                 ref = str(row["result_ref"] or "")
-                has_artifact = ref and Path(ref).is_file()
+                has_artifact = bool(ref and Path(ref).is_file())
+                verified = has_artifact and self._verify_published_bundle(
+                    self._decode(row), wid or "", lgen, ref
+                )
 
-                if has_artifact:
+                if verified:
                     conn.execute(
                         """UPDATE autonomous_tasks SET status='completed',
                         lease_expires_at=NULL,updated_at=?
@@ -1184,25 +1192,23 @@ class AutonomousTaskStore:
                         lgen,
                         "running",
                         "completed",
-                        "artifact_found_during_recovery",
+                        "canonical_bundle_verified_during_recovery",
                     )
                     result["running_recovered"] += 1
                 else:
+                    reason = (
+                        "recovery:invalid_completion_bundle"
+                        if has_artifact
+                        else "recovery:no_artifact_found"
+                    )
                     conn.execute(
                         """UPDATE autonomous_tasks SET status='dead_letter',
-                        last_error=COALESCE(last_error||'; ','')||'recovery:no_artifact_found',
+                        last_error=COALESCE(last_error||'; ','')||?,
                         lease_expires_at=NULL,updated_at=?
                         WHERE task_id=? AND status='running'""",
-                        (now_iso, tid),
+                        (reason, now_iso, tid),
                     )
-                    _record(
-                        tid,
-                        wid,
-                        lgen,
-                        "running",
-                        "dead_letter",
-                        "recovery_no_artifact",
-                    )
+                    _record(tid, wid, lgen, "running", "dead_letter", reason)
                     result["running_uncertain"] += 1
                     result["uncertain_quarantined"] += 1
                 result["fencing_invalidated"] += 1

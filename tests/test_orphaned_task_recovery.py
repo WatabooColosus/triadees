@@ -111,12 +111,12 @@ def test_running_readonly_orphan_is_recovered(tmp_path: Path):
     assert result["running_uncertain"] >= 1
 
 
-def test_running_with_artifact_completes(tmp_path: Path):
+def test_running_with_unverified_artifact_is_quarantined(tmp_path: Path):
     store = AutonomousTaskStore(tmp_path / "tasks.db")
     task = store.enqueue("pulse_check", {}, idempotency_key="running-artifact")
     claimed = store.claim("dead-worker", lease_seconds=30)
     assert claimed
-    store.start(task["task_id"], "dead-worker", claimed["lease_generation"])
+    assert store.start(task["task_id"], "dead-worker", claimed["lease_generation"])
     ref = tmp_path / "result.json"
     ref.write_text('{"status":"completed"}', encoding="utf-8")
     with sqlite3.connect(tmp_path / "tasks.db") as conn:
@@ -126,8 +126,47 @@ def test_running_with_artifact_completes(tmp_path: Path):
         )
     _expire_lease(tmp_path / "tasks.db", task["task_id"])
     result = store.recover_orphaned_tasks()
+    assert result["running_recovered"] == 0
+    assert result["uncertain_quarantined"] == 1
+    recovered = store.get(task["task_id"])
+    assert recovered["status"] == "dead_letter"
+    assert "invalid_completion_bundle" in recovered["last_error"]
+    assert ref.read_text(encoding="utf-8") == '{"status":"completed"}'
+    assert store.claim_task(task["task_id"], "new-worker") is None
+
+
+def test_running_with_verified_bundle_completes(tmp_path: Path):
+    from triade.runtime.task_artifacts import CanonicalTaskArtifacts
+
+    store = AutonomousTaskStore(tmp_path / "tasks.db")
+    task = store.enqueue("pulse_check", {}, idempotency_key="running-valid")
+    claimed = store.claim("dead-worker", lease_seconds=30)
+    assert claimed
+    generation = claimed["lease_generation"]
+    assert store.start(task["task_id"], "dead-worker", generation)
+    artifacts = CanonicalTaskArtifacts(tmp_path / "run", task["task_id"])
+    staging = artifacts.staging_path()
+    artifacts.finalize(
+        task=task,
+        execution={},
+        result={"status": "completed"},
+        worker_id="dead-worker",
+        lease_generation=generation,
+        payload_hash=task["payload_hash"],
+        status="completed",
+        target_path=staging,
+    )
+    artifacts.publish(staging)
+    with sqlite3.connect(tmp_path / "tasks.db") as conn:
+        conn.execute(
+            "UPDATE autonomous_tasks SET result_ref=? WHERE task_id=?",
+            (str(artifacts.path / "result.json"), task["task_id"]),
+        )
+    _expire_lease(tmp_path / "tasks.db", task["task_id"])
+    result = store.recover_orphaned_tasks()
     assert result["running_recovered"] == 1
     assert store.get(task["task_id"])["status"] == "completed"
+    assert store.recover_orphaned_tasks()["running_recovered"] == 0
 
 
 def test_running_without_artifact_is_quarantined_in_same_recovery(tmp_path: Path):
