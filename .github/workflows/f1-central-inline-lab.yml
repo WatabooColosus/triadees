@@ -1,0 +1,33 @@
+name: F1 Central governed inline dispatch laboratory
+on:
+  push:
+    branches: [experiment/f1-central-dispatch]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  central-dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build isolated original-component package
+        run: python android-os-cognition/package_mobile.py . /tmp/f1-central-package --runner-probe
+      - name: Verify Central review and canonical mission closure
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f1-central-package python -S "$GITHUB_WORKSPACE/android-os-full/f1_central_inline_probe.py" /tmp/f1-central-package | tee "$GITHUB_WORKSPACE/f1-central-inline.json"
+          python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["status"]=="PASS" and r["production"] is False and r["native_authority_authenticated"] is False' "$GITHUB_WORKSPACE/f1-central-inline.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-central-inline-${{ matrix.python }}
+          path: f1-central-inline.json
+          if-no-files-found: error
