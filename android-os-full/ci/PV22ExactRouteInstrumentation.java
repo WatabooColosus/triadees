@@ -410,6 +410,13 @@ public final class PV22ExactRouteInstrumentation extends Instrumentation {
  @Override public void onStart(){
   Bundle out=new Bundle();
   try{
+   if(co.wataboo.triade.standalone.CpuMetabolism.select(8,2800,0,90,true,false,false)!=4||
+      co.wataboo.triade.standalone.CpuMetabolism.select(8,2333,0,90,false,false,false)!=3||
+      co.wataboo.triade.standalone.CpuMetabolism.select(8,1800,0,90,false,false,false)!=2||
+      co.wataboo.triade.standalone.CpuMetabolism.select(8,2800,2,90,true,false,false)!=1||
+      co.wataboo.triade.standalone.CpuMetabolism.select(1,2800,0,90,true,false,false)!=1||
+      co.wataboo.triade.standalone.CpuMetabolism.select(8,2800,0,90,true,true,false)!=1)
+    throw new AssertionError("CPU metabolic thread policy");
    Context context=getTargetContext().getApplicationContext();
    if(!Python.isStarted())Python.start(new AndroidPlatform(context));
    if(sourceProbe){

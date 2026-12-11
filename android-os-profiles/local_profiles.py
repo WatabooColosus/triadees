@@ -691,6 +691,9 @@ def _send(
             evidence["prompt_tokens"] = observed[0].get("prompt_tokens")
             evidence["elapsed_ms"] = observed[0].get("elapsed_ms")
             evidence["model_sha256"] = observed[0].get("model_sha256")
+            evidence["cpu_threads"] = observed[0].get("cpu_threads")
+            evidence["cpu_policy"] = observed[0].get("cpu_policy")
+            evidence["gpu_layers"] = observed[0].get("gpu_layers")
     except Exception as exc:  # noqa: BLE001 - persist failure, never fake response
         answer, provenance, status = None, "", "blocked"
         evidence = {"reason": type(exc).__name__}

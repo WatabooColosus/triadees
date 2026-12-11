@@ -143,11 +143,16 @@ class AndroidNativeProvider(ModelProvider):
                 return fail("native transport reported failure")
             if result.get("model_sha256") != MODEL_SHA:
                 return fail("native model identity mismatch")
+            threads = result.get("cpu_threads")
+            adaptive = result.get("cpu_policy") == "adaptive_v147"
             if (
-                result.get("cpu_threads"),
-                result.get("gpu_layers"),
-                result.get("context"),
-            ) != (2, 0, 1024):
+                type(threads) is not int
+                or not 1 <= threads <= 4
+                or (not adaptive and threads != 2)
+                or ("num_thread" in opts and threads != opts["num_thread"])
+                or result.get("gpu_layers") != 0
+                or result.get("context") != 1024
+            ):
                 return fail("native runtime resource contract mismatch")
             answer = result.get("response")
             count = result.get("generated_tokens")

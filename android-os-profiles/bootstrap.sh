@@ -90,7 +90,7 @@ edit(java,[
    io.execute(()->{localBusy=true;try{
     if(!com.chaquo.python.Python.isStarted())com.chaquo.python.Python.start(new com.chaquo.python.android.AndroidPlatform(getApplicationContext()));
     String root=new java.io.File(getFilesDir(),"local-profiles-v1").getAbsolutePath();
-    Object transport=new co.wataboo.triade.standalone.ProviderTransport(getApplicationContext());
+    Object transport=new co.wataboo.triade.standalone.ProviderTransport(getApplicationContext(),"localSend".equals(op));
     String result=com.chaquo.python.Python.getInstance().getModule("local_profiles").callAttr("dispatch",root,localToken,op,raw,transport).toString();
     JSONObject output=new JSONObject(result);
     if(output.has("token")){
