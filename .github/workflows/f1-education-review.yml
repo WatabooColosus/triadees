@@ -91,3 +91,61 @@ jobs:
           name: education-review-${{ matrix.python }}
           path: f1-education-review.json
           if-no-files-found: error
+      - name: Verify capture through actual provider and metabolic owner using fixture transport
+        run: |
+          set -euo pipefail
+          python android-os-cognition/package_mobile.py . /tmp/f1-education-capture --runner-probe
+          cp android-os-cognition/{echo_metabolic_lab,echo_inference_lab,echo_evaluation,pv29_metabolic_owner,pv29_adaptive_rest,pv29_rest_ledger,pv31_native_capture,pv31_independent_review}.py /tmp/f1-education-capture/
+          cd /tmp
+          PYTHONPATH="$GITHUB_WORKSPACE/android-os-full:/tmp/f1-education-capture" python -S - <<'PY'
+          import json
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from f1_education_cohort_capture import capture_step
+          from f1_education_cohort_review import contract, verify
+          from f1_model_curriculum_probe import HostFixture, recover
+          from pv29_metabolic_owner import MetabolicOwner
+          manifest=contract()
+          host=HostFixture()
+          records=[]
+          with TemporaryDirectory() as root:
+              owner=MetabolicOwner(Path(root)/"recovery.json",host.clock)
+              try:
+                  for i,step in enumerate(manifest["steps"]):
+                      host.answer="SI" if step["expected"] else "NO"
+                      if i==0:
+                          host.answer="respuesta ambigua"
+                      if i:
+                          blocked=capture_step(host,owner,i)
+                          assert blocked["status"]=="NOT_VERIFIED"
+                          assert blocked["transport_calls"]==0
+                          recover(owner,host)
+                      outcome=capture_step(host,owner,i)
+                      assert outcome["status"]=="MEASURED",outcome
+                      records.append(outcome["record"])
+                  evidence={"contract_sha256":manifest["contract_sha256"],
+                            "production":False,"promotion_allowed":False,
+                            "records":records}
+                  report=verify(evidence)
+                  assert host.getCalls()==10
+                  assert report["scores"]["baseline"]["unscorable"]==1
+                  assert not report["rubric_passed"]
+                  assert not report["learning_demonstrated"]
+                  recover(owner,host)
+                  host.revoke=True
+                  denied=capture_step(host,owner,0)
+                  assert denied["status"]=="NOT_VERIFIED" and "record" not in denied
+              finally:
+                  owner.close()
+          result={"status":"PASS","fixture_only":True,"real_model_calls":0,
+                  "cohort_records":len(records),"recovery_denials":9,
+                  "revoked_output_discarded":True,"review":report}
+          print(json.dumps(result,sort_keys=True))
+          import os
+          Path(os.environ["GITHUB_WORKSPACE"],"f1-education-capture.json").write_text(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: education-capture-${{ matrix.python }}
+          path: f1-education-capture.json
+          if-no-files-found: error
