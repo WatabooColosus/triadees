@@ -1,0 +1,3 @@
+# PV60 — V148 update channel
+
+The V148 signed candidate completed all six jobs in run 48724582050; exact-source Android and general CI are successful. Publish only the exact signed candidate artifact 16493260074. The APK and ZIP SHA256 were independently verified after download. The existing updater requires a non-draft prerelease with tag android-native-v148, Triade-Android.apk and SHA256SUMS. Stage both assets in draft; verify digest and tag before exposing. No signing key, rebuild, automatic installation, or production data migration. Physical authenticated history, Keystore, model cache and resident operation remain untested. Publication succeeds only when the workflow reports success and the public release exists.
