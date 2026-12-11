@@ -28,6 +28,7 @@ def digest(value):
 
 def observe(root, ident, receipt):
     """Read-only feature extraction; not a permission or a worker."""
+    root = Path(root).resolve()
     queue = root / "worker-probe-v1"
     result = dict.fromkeys(FEATURES, False)
     with closing(sqlite3.connect(queue / "queue.db")) as con:
@@ -81,7 +82,7 @@ def teach(examples):
         for rule in combinations(FEATURES, size):
             if all(predict(rule, values) is label for values, label in examples):
                 return list(rule)
-    raise ValueError("inconsistent curriculum")
+    raise ValueError("inconsistent curriculum: " + json.dumps(examples, sort_keys=True))
 
 
 def rehash_result(bundle, patch):
@@ -97,6 +98,7 @@ def rehash_result(bundle, patch):
 
 def specimen(root, fault, *, later=False):
     """Generate a fresh canonical mission and apply a predefined mutation."""
+    root = Path(root).resolve()
     host = PublicationFixture()
     cycle = tick(root, SensorFixture())["cycle_id"]
     if later:
@@ -180,6 +182,14 @@ def run(package):
         ]
         rule = teach(examples)
         assert set(rule) == set(FEATURES)
+        # Android app-private storage can be reached through equivalent aliases.
+        # Keep the persisted result_ref comparison strict against canonical paths.
+        alias = root / "cache-alias"
+        alias.symlink_to(root, target_is_directory=True)
+        alias_valid = specimen(alias / "alias-valid", "valid", later=True)
+        assert alias_valid == dict.fromkeys(FEATURES, True)
+        alias_invalid = specimen(alias / "alias-invalid", "wrong_result_ref")
+        assert alias_invalid["bundle_verified"] is False
         lesson = {
             "candidate_id": candidate["candidate_id"],
             "origin": candidate["evidence"],
@@ -214,6 +224,8 @@ def run(package):
             "status": "PASS",
             "scope": "isolated_rule_induction_transfer_benchmark",
             "training_cases": len(training),
+            "canonical_alias_verified": True,
+            "incorrect_result_ref_denied": True,
             "transfer_cases": len(transfer),
             "baseline_correct": before,
             "trained_correct": after,

@@ -95,12 +95,16 @@ jobs:
           package = Path(os.environ["PYTHONPATH"]).resolve()
           assert Path(education.__file__).resolve().parent == package
           with tempfile.TemporaryDirectory() as root:
-              report = json.loads(education.probe(root, HostFixture()))
+              real = Path(root) / "actual-cache"
+              real.mkdir()
+              alias = Path(root) / "cache-alias"
+              alias.symlink_to(real, target_is_directory=True)
+              report = json.loads(education.probe(alias, HostFixture()))
               assert report["status"] == "MEASURED", report
               assert report["transport_calls"] == 1
               assert report["production"] is False
               assert report["learning_demonstrated"] is False
-          print("F1_ANDROID_EDUCATION_PACKAGE_PASS synthetic_transport=true native=false")
+          print("F1_ANDROID_EDUCATION_PACKAGE_PASS synthetic_transport=true path_alias=true native=false")
           PY
             )
           fi

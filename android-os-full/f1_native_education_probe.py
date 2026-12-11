@@ -10,8 +10,9 @@ from pv29_metabolic_owner import MetabolicOwner
 
 
 def probe(cache, host):
-    with TemporaryDirectory(prefix="f1-native-education-", dir=str(cache)) as folder:
-        root = Path(folder)
+    cache = Path(str(cache)).resolve(strict=True)
+    with TemporaryDirectory(prefix="f1-native-education-", dir=cache) as folder:
+        root = Path(folder).resolve()
         examples = [
             (specimen(root / name, name), label)
             for name, label in (
@@ -23,7 +24,11 @@ def probe(cache, host):
             )
         ]
         rule = teach(examples)
+        if len(rule) != 4 or not all(examples[0][0].values()):
+            raise ValueError("incomplete education rule: " + json.dumps(examples))
         features = specimen(root / "held-out", "wrong_generation", later=True)
+        if features["bundle_verified"] is not False:
+            raise ValueError("invalid negative control: " + json.dumps(features))
         if int(host.getCalls()) != 0:
             raise ValueError("fresh instrumentation transport required")
         owner = MetabolicOwner(root / "recovery.json", int(host.elapsedMillis()))
