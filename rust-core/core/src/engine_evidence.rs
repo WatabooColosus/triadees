@@ -46,7 +46,16 @@ pub struct Advice{
     pub key:Key,pub median_ms:u64,pub peak_rss_mib:u64,
 }
 #[derive(Default)]
-pub struct EvidenceRegistry{latest:Vec<Batch>}
+pub struct EvidenceRegistry{latest:Vec<Batch>, quarantined:Vec<Key>}
+fn fatal_inference(b:&Batch)->bool{
+    b.stage==Stage::Inference&&b.key.engine!=Engine::Cpu&&
+    b.key.context.environment==Environment::PhysicalDevice&&
+    b.trials.iter().any(|t|matches!(t.outcome,Outcome::Crash|Outcome::Timeout))
+}
+fn same_accelerator(a:&Key,b:&Key)->bool{
+    a.engine==b.engine&&a.driver==b.driver&&a.context.environment==b.context.environment&&
+    a.context.device==b.context.device&&a.context.engine_revision==b.context.engine_revision
+}
 fn label(s:&str)->bool{!s.is_empty()&&s.len()<=128&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._:-".contains(&b))}
 fn sha(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))}
 fn valid_key(k:&Key)->bool{
@@ -79,12 +88,20 @@ impl EvidenceRegistry{
     pub fn record(&mut self,batch:Batch)->Result<(),Reject>{
         if !valid_key(&batch.key)||batch.observed_at_ms==0||batch.trials.is_empty()||
            batch.trials.len()>12{return Err(Reject::Invalid);}
-        if let Some(old)=self.latest.iter_mut().find(|b|b.key==batch.key&&b.stage==batch.stage){
-            if batch.observed_at_ms<=old.observed_at_ms{return Err(Reject::Older);}
-            *old=batch;return Ok(());
+        let slot=self.latest.iter().position(|b|b.key==batch.key&&b.stage==batch.stage);
+        if let Some(i)=slot{
+            if batch.observed_at_ms<=self.latest[i].observed_at_ms{return Err(Reject::Older);}
+        }else if self.latest.len()>=MAX_PROFILES{return Err(Reject::Capacity);}
+        // Fatal inference is sticky across partial receipts. Only a newer,
+        // complete correctness batch for the exact failing key clears it.
+        // The marker is rebuilt deterministically when the journal replays.
+        if fatal_inference(&batch){
+            if !self.quarantined.contains(&batch.key){self.quarantined.push(batch.key.clone());}
+        }else if inference_batch_complete(&batch){
+            self.quarantined.retain(|k|k!=&batch.key);
         }
-        if self.latest.len()>=MAX_PROFILES{return Err(Reject::Capacity);}
-        self.latest.push(batch);Ok(())
+        if let Some(i)=slot{self.latest[i]=batch;}else{self.latest.push(batch);}
+        Ok(())
     }
     /// Recommendations only; Central must independently authorize execution.
     /// Exact context and currently observed keys are required, so a driver,
@@ -97,6 +114,7 @@ impl EvidenceRegistry{
            (sample.power==Power::Battery&&sample.battery_percent<30){return Err(Reject::Resources);}
         if context.environment!=Environment::PhysicalDevice||current.len()>MAX_PROFILES{return Err(Reject::NoBaseline);}
         let candidates:Vec<_>=self.latest.iter().filter(|b|&b.key.context==context&&current.contains(&b.key))
+            .filter(|b|!self.quarantined.iter().any(|k|same_accelerator(k,&b.key)))
             .filter_map(|b|summarize(b,now))
             .filter(|a|a.peak_rss_mib.checked_add(1536).is_some_and(|n|n<=sample.available_mib)).collect();
         let cpu=candidates.iter().filter(|a|a.key.engine==Engine::Cpu).min_by_key(|a|a.median_ms)
@@ -142,6 +160,31 @@ mod tests{
         r.record(failed).unwrap();
         assert_eq!(select(&r,sample()),Engine::Cpu);
         assert_eq!(r.record(batch(gpu,500,20)),Err(Reject::Older));
+    }
+    #[test]
+    fn pv51_fatal_accelerator_quarantine_survives_partial_and_cross_profile(){
+        let cpu=key(Engine::Cpu,Environment::PhysicalDevice);
+        let gpu=key(Engine::OpenCl,Environment::PhysicalDevice);
+        let mut failing=gpu.clone();failing.profile="partial".into();
+        let npu=key(Engine::Npu,Environment::PhysicalDevice);
+        let mut r=EvidenceRegistry::default();
+        r.record(batch(cpu.clone(),1000,10)).unwrap();
+        r.record(batch(gpu.clone(),500,10)).unwrap();
+        r.record(batch(npu.clone(),700,10)).unwrap();
+        let keys=[cpu.clone(),gpu.clone(),npu.clone()];
+        let select=|r:&EvidenceRegistry|r.recommend(&cpu.context,&keys,100,sample(),true,false).unwrap().key.engine;
+        assert_eq!(select(&r),Engine::OpenCl);
+        let mut failed=batch(failing.clone(),500,20);
+        failed.trials[0].outcome=Outcome::Crash;
+        r.record(failed).unwrap();
+        assert_eq!(select(&r),Engine::Npu);
+        let mut partial=batch(failing.clone(),500,30);partial.trials.truncate(1);
+        r.record(partial).unwrap();
+        assert_eq!(select(&r),Engine::Npu);
+        r.record(batch(gpu.clone(),400,40)).unwrap();
+        assert_eq!(select(&r),Engine::Npu);
+        r.record(batch(failing,500,50)).unwrap();
+        assert_eq!(select(&r),Engine::OpenCl);
     }
     #[test]
     fn mismatch_duplicates_and_resources(){
