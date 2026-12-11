@@ -139,3 +139,14 @@ jobs:
           name: f1-native-publication
           path: f1-native-publication.json
           if-no-files-found: error
+      - name: F1.5.4a original governed pool host dispatch
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f0-runner-probe python3 -S "$GITHUB_WORKSPACE/android-os-full/f1_worker_pool_probe.py" /tmp/f0-runner-probe | tee "$GITHUB_WORKSPACE/f1-worker-pool.json"
+          python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"]=="PASS"' "$GITHUB_WORKSPACE/f1-worker-pool.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-worker-pool
+          path: f1-worker-pool.json
+          if-no-files-found: error
