@@ -1,0 +1,117 @@
+name: PV47 isolated GPU and NPU diagnostics
+on:
+  push:
+    branches: [experiment/pv36-resident-dispatch]
+    paths: ['.github/workflows/pv47-hardware-diagnostics.yml', 'rust-core/android/accelerator/nnapi_probe.cpp']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Acquire pinned engine and model
+        id: acquire
+        run: |
+          set -euo pipefail
+          mkdir -p evidence physical
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libvulkan-dev mesa-vulkan-drivers vulkan-tools glslc spirv-headers
+          sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1'
+          PIN=8b8de44c287ae2390adbb7a6d7e251f514602c43
+          vendor=rust-core/blood-lab/vendor/llama.cpp
+          git init -q "$vendor"
+          git -C "$vendor" remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C "$vendor" fetch --depth=1 origin "$PIN"
+          git -C "$vendor" checkout --detach FETCH_HEAD
+          test "$(git -C "$vendor" rev-parse HEAD)" = "$PIN"
+          curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf -o qwen.gguf
+          printf '%s  %s\n' 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db qwen.gguf | sha256sum -c -
+      - name: Validate persistent evidence policy
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          cargo +1.85.1 test --locked --manifest-path rust-core/core/Cargo.toml engine_evidence -- --nocapture | tee evidence/core-policy.txt
+          cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml engine_evidence_survives_restart_and_failure -- --nocapture | tee evidence/persistence.txt
+          grep -E 'test result: ok\. [1-9][0-9]* passed' evidence/core-policy.txt
+          grep -E 'test result: ok\. [1-9][0-9]* passed' evidence/persistence.txt
+      - name: Build software Vulkan benchmark
+        run: |
+          set -euo pipefail
+          cmake -S rust-core/blood-lab/native -B software-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTRIADE_VULKAN_BENCH=ON
+          cmake --build software-build --target triade_backend_bench --parallel 2
+          ICD="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -1)"
+          test -n "$ICD"
+          echo "VK_ICD_FILENAMES=$ICD" >> "$GITHUB_ENV"
+          VK_ICD_FILENAMES="$ICD" vulkaninfo --summary > evidence/vulkan-inventory.txt
+          grep -Ei 'llvmpipe|lavapipe' evidence/vulkan-inventory.txt
+      - name: Measure correctness and offload in isolated processes
+        run: |
+          set -euo pipefail
+          python3 rust-core/blood-lab/native/h1387_compare.py software-build/triade_backend_bench qwen.gguf evidence
+      - name: Cross build ARM64 standalone Vulkan diagnostic
+        id: arm64
+        if: ${{ !cancelled() && steps.acquire.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          CMAKE="$ANDROID_HOME/cmake/3.22.1/bin/cmake"
+          # Header-only dependencies must be discoverable for the Android target,
+          # without injecting /usr/include or Linux libraries into the NDK build.
+          headers="$PWD/android-header-only"
+          mkdir -p "$headers/include"
+          cp -a /usr/include/spirv /usr/include/vulkan "$headers/include/"
+          if [ -d /usr/include/vk_video ]; then cp -a /usr/include/vk_video "$headers/include/"; fi
+          config="$(dpkg -L spirv-headers | grep -Ei '/(SPIRV-HeadersConfig|spirv-headers-config)\.cmake$' | head -1)"
+          test -f "$config"
+          configdir="$(dirname "$config")"
+          relocated="$headers/${configdir#/usr/}"
+          mkdir -p "$relocated"
+          cp -a "$configdir/." "$relocated/"
+          test -f "$relocated/$(basename "$config")"
+          test -f "$headers/include/spirv/unified1/spirv.hpp"
+          test -f "$headers/include/vulkan/vulkan.h"
+          "$CMAKE" -S rust-core/blood-lab/native -B physical-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DTRIADE_VULKAN_BENCH=ON -DTRIADE_ANDROID_BENCH_ONLY=ON -DSPIRV-Headers_DIR="$relocated" -DGGML_VULKAN_SPIRV_INCLUDE_DIR="$headers/include" -DVulkan_INCLUDE_DIR="$headers/include" -DVulkan_LIBRARY="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so" -DVulkan_GLSLC_EXECUTABLE="$(command -v glslc)"
+          "$CMAKE" --build physical-build --target triade_backend_bench --parallel 2
+          cp physical-build/triade_backend_bench physical-build/libtriade_llama_bridge.so physical/
+          cp rust-core/blood-lab/native/run_android_benchmark.sh physical/
+          python3 rust-core/blood-lab/native/audit_android_benchmark.py "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" physical | tee evidence/arm64-elf.txt
+          (cd physical && sha256sum triade_backend_bench libtriade_llama_bridge.so run_android_benchmark.sh > SHA256SUMS.txt)
+          printf '%s\n' 'ARM64 diagnostic only; requires explicit operator approval and a verified model; no physical GPU certified.' > physical/README.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pv47-gpu-evidence
+          path: evidence/
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.arm64.outcome == 'success' }}
+        with:
+          name: pv47-gpu-arm64-manual
+          path: physical/
+  nnapi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Cross compile explicitly assigned accelerator diagnostic
+        run: |
+          set -euo pipefail
+          sdkmanager 'ndk;28.2.13676358'
+          TOOL="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p physical-nnapi
+          "$TOOL/aarch64-linux-android29-clang++" -std=c++17 -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations -static-libstdc++ rust-core/android/accelerator/nnapi_probe.cpp -lneuralnetworks -o physical-nnapi/triade_nnapi_probe
+          "$TOOL/llvm-readelf" -h -d physical-nnapi/triade_nnapi_probe > physical-nnapi/ELF.txt
+          (cd physical-nnapi && sha256sum triade_nnapi_probe > SHA256SUMS.txt)
+          printf '%s\n' 'Diagnostic only. Run on a physical Android device with explicit operator approval. No Qwen/Nomic inference attested.' > physical-nnapi/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv47-nnapi-arm64-manual
+          path: physical-nnapi/
