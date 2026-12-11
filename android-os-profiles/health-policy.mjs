@@ -90,7 +90,21 @@ export function healthSummary(device, ledger, now=Date.now()) {
  add('residentRust','Núcleo Rust residente',view.observed?'ok':'unknown',view.observed?'Ciclo nativo '+view.cycle+' observado; no equivale a Runner Full':'Sin observación nativa reciente','Ver organismo','Inicio');
  add('residentQualia','Qualia · necesidades',view.qualia?'ok':'unknown',view.qualia?'Ocho contadores observados en el núcleo curricular; no representa todo el conocimiento':'Sin contadores nativos verificados','Ver Qualia','Qualia');
  add('formation','Creadora y Formadora',view.lessons>0?'ok':'unknown',view.lessons>0?view.lessons+' lecciones revisadas en currículo residente; sin aprendizaje general autónomo':formationValid?'Candidata evaluada en laboratorio; sin lecciones residentes confirmadas':'Sin formación residente comprobada','Ver formación','Formación');
- if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner original no conectado en este perfil','Consultar misiones','Misiones');
+ const rr=device.checks?.runnerObservation,w=device.checks?.workerObservation;
+ const runnerObserved=heartbeat&&fresh(rr?.observed_at_ms,150000)&&fresh(w?.observed_at_ms,150000)
+  &&rr.source==='foreground_supervisor'&&w.source==='foreground_supervisor'
+  &&rr.scope==='resident_canonical_runner_rules_v147'&&w.scope==='resident_worker_observation_only'
+  &&rr.status==='PASS'&&w.status==='PASS'&&rr.canonical_runner===true&&rr.trace_verified===true
+  &&rr.database_consistency===true&&rr.model_calls===0&&w.model_calls===0
+  &&rr.full_runner===false&&rr.full_worker_loop===false&&w.full_worker_loop===false
+  &&rr.learning_admitted===false&&w.learning_admitted===false
+  &&rr.personal_memory_connected===false&&w.personal_memory_connected===false&&rr.production===false
+  &&/^task-[0-9a-f]{32}$/.test(rr.task_id||'')&&rr.task_id===w.task_id
+  &&Number.isSafeInteger(rr.cycle_id)&&rr.cycle_id>0&&rr.cycle_id===w.cycle_id
+  &&/^sha256:[0-9a-f]{64}$/.test(rr.evidence_ref||'')&&rr.evidence_ref===w.evidence_ref
+  &&/^output[.]json#sha256:[0-9a-f]{64}$/.test(rr.output_reference||'');
+ add('runnerSymbolic','Runner original / simbólico',runnerObserved?'ok':'unknown',runnerObserved?'Ciclo acotado verificado, ligado al Worker; sin modelo ni memoria personal':'Sin recibo reciente y coherente del ciclo simbólico','Consultar Supervisor','Supervisor');
+ if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner integral y WorkerLoop Full aún no conectados','Consultar misiones','Misiones');
  else add('runner','Runner Full','unknown','Conexión informada; falta certificación integral','Consultar misiones','Misiones');
  const nomic=ledger?.nomic_diagnostic;
  const nomicPass=nomic?.status==='PASS'&&nomic.model_sha256==='b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22'&&nomic.dimension===768&&Array.isArray(nomic.cases)&&nomic.cases.length===14&&nomic.cases.every(c=>c?.pass===true);

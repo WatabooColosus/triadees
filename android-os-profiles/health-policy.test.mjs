@@ -119,3 +119,18 @@ test('symbolic chat success is scoped, never fabricates a Qwen inference',()=>{
  assert.equal(item(healthSummary({...device,localAuthenticated:false},make(receipt),now),'central').level,'unknown');
  assert.equal(item(healthSummary(device,make({...receipt,status:10,proof_steps:0}),now),'central').level,'ok');
 });
+
+test('PV65 scoped resident Runner requires a fresh linked Worker receipt',()=>{
+ const common={status:'PASS',source:'foreground_supervisor',observed_at_ms:now-1000,task_id:'task-'+'a'.repeat(32),cycle_id:3,evidence_ref:'sha256:'+'b'.repeat(64),model_calls:0,full_worker_loop:false,learning_admitted:false,personal_memory_connected:false};
+ const rr={...common,scope:'resident_canonical_runner_rules_v147',canonical_runner:true,trace_verified:true,database_consistency:true,full_runner:false,production:false,output_reference:'output.json#sha256:'+'c'.repeat(64)};
+ const w={...common,scope:'resident_worker_observation_only'};
+ const d={...device,checks:{...device.checks,runnerObservation:rr,workerObservation:w}};
+ assert.equal(item(healthSummary(d,ledger,now),'runnerSymbolic').level,'ok');
+ assert.equal(item(healthSummary(d,ledger,now),'runner').level,'degraded');
+ for(const patch of [{observed_at_ms:now-150001},{observed_at_ms:now+1},{trace_verified:false},{database_consistency:false},{full_runner:true},{model_calls:1},{personal_memory_connected:true},{cycle_id:4},{task_id:'task-'+'d'.repeat(32)},{output_reference:'invalid'},{evidence_ref:'sha256:'+'d'.repeat(64)}]){
+  assert.equal(item(healthSummary({...d,checks:{...d.checks,runnerObservation:{...rr,...patch}}},ledger,now),'runnerSymbolic').level,'unknown');
+ }
+ for(const invalid of [{...d,running:false},{...d,localAuthenticated:false},{...d,checks:{...d.checks,workerObservation:null}},{...d,checks:{...d.checks,workerObservation:{...w,observed_at_ms:now-150001}}}]){
+  assert.equal(item(healthSummary(invalid,ledger,now),'runnerSymbolic').level,'unknown');
+ }
+});
