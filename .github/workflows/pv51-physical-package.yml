@@ -1,0 +1,39 @@
+name: PV51 physical laboratory package
+on:
+  push:
+    branches: [experiment/pv51-heterogeneous-admission]
+    paths:
+      - 'rust-core/blood-lab/physical_htp_suite.py'
+      - '.github/workflows/pv51-physical-package.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: pv51-htp-native-arm64
+          path: package
+          run-id: 48713410841
+          github-token: ${{ github.token }}
+      - name: Verify exact previously compiled binaries and suite
+        run: |
+          set -euo pipefail
+          (cd package && sha256sum -c SHA256SUMS.txt)
+          printf '%s\n' 'df3db5ae52d7ddf55124d699fea0c04effbaa16f4656994ce37360a3b8f766fe  package/triade_htp_bench' 'c4f0c72095c3cdf0b636bfa1a69ffd207d0cd3b41b35b84526d44372902d321e  package/libggml-htp-v73.so' | sha256sum -c -
+          python3 rust-core/blood-lab/physical_htp_suite.py --self-test
+          cp rust-core/blood-lab/physical_htp_suite.py package/
+          (cd package && sha256sum physical_htp_suite.py > SUITE_SHA256.txt)
+          printf '%s\n' 'ADB laboratory only, not an APK. Run python physical_htp_suite.py --artifact . --output results from Termux with ADB connected and external power.' > package/OPERATOR.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv51-physical-complete
+          path: package/
+          if-no-files-found: error
