@@ -42,3 +42,14 @@ jobs:
           name: f1-metabolic-direction-${{ matrix.python }}
           path: f1-metabolic-direction.json
           if-no-files-found: error
+      - name: F1.6.2b durable receipt-bound mission dispatch
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f1-central-package python -S "$GITHUB_WORKSPACE/android-os-full/f1_metabolic_dispatch_probe.py" /tmp/f1-central-package | tee "$GITHUB_WORKSPACE/f1-metabolic-dispatch.json"
+          python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["status"]=="PASS" and r["execution_attempts"]==0 and r["execution_authorized"] is False and r["production"] is False' "$GITHUB_WORKSPACE/f1-metabolic-dispatch.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-metabolic-dispatch-${{ matrix.python }}
+          path: f1-metabolic-dispatch.json
+          if-no-files-found: error
