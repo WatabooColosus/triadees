@@ -72,8 +72,7 @@ def execute(directory, cycle_id, host):
         payload = task["payload"]
         if (
             task["task_type"] != "pulse_check"
-            or set(payload)
-            != {"scope", "cycle_id", "receipt_id", "central_run_id"}
+            or set(payload) != {"scope", "cycle_id", "receipt_id", "central_run_id"}
             or payload["scope"] != "isolated_metabolic_mission"
             or payload["cycle_id"] != cycle_id
             or payload["receipt_id"] != candidate["receipt_id"]
