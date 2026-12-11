@@ -21,3 +21,5 @@ jobs:
           cargo +1.85.1 test --locked --manifest-path rust-core/core/Cargo.toml
           cargo +1.85.1 test --locked --manifest-path rust-core/storage-lab/Cargo.toml engine_evidence_survives_restart_and_failure -- --nocapture
           cargo +1.85.1 test --locked --manifest-path rust-core/core/Cargo.toml pv51_fatal_accelerator_quarantine_survives_partial_and_cross_profile -- --nocapture
+      - name: Physical HTP receipt parser fixture tests
+        run: python3 rust-core/blood-lab/physical_htp_suite.py --self-test
