@@ -137,7 +137,11 @@ def run(args):
     manifest = {}
     for line in (root / "SHA256SUMS.txt").read_text().splitlines():
         sha, name = line.split()
-        if name not in FILES or name in manifest or not re.fullmatch("[0-9a-f]{64}", sha):
+        if (
+            name not in FILES
+            or name in manifest
+            or not re.fullmatch("[0-9a-f]{64}", sha)
+        ):
             raise ValueError("Unexpected checksum entry")
         manifest[name] = sha
     if set(manifest) != set(FILES) or any(
@@ -207,7 +211,9 @@ def run(args):
                     save()
                     return 3
                 save()
-                print(mode, case, rep, "PASS" if trial["passed"] else "FAIL", flush=True)
+                print(
+                    mode, case, rep, "PASS" if trial["passed"] else "FAIL", flush=True
+                )
                 if not trial["passed"] or not admit(trial["after"]):
                     report["stopped"] = "failed_trial_or_resource_gate"
                     save()
