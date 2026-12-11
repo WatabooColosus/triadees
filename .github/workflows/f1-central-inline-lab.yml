@@ -53,3 +53,14 @@ jobs:
           name: f1-metabolic-dispatch-${{ matrix.python }}
           path: f1-metabolic-dispatch.json
           if-no-files-found: error
+      - name: F1.6.2c execute existing receipt-bound mission
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f1-central-package python -S "$GITHUB_WORKSPACE/android-os-full/f1_metabolic_execution_probe.py" /tmp/f1-central-package | tee "$GITHUB_WORKSPACE/f1-metabolic-execution.json"
+          python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["status"]=="PASS" and r["same_task_and_central_identity"] is True and r["production"] is False' "$GITHUB_WORKSPACE/f1-metabolic-execution.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-metabolic-execution-${{ matrix.python }}
+          path: f1-metabolic-execution.json
+          if-no-files-found: error
