@@ -52,7 +52,10 @@ def run(package):
         for label in ("revoked", "foreground", "bridge_error", "low_energy", "local"):
             host = FixtureHost()
             reading = dict(READING)
-            token = cancellation.CancellationToken(lambda: not eligible(host, reading))
+            state = {"host": host, "reading": reading}
+            token = cancellation.CancellationToken(
+                lambda state=state: not eligible(state["host"], state["reading"])
+            )
             token.checkpoint()
             lease = reserve(store, registry, label)
             ident = lease["task_id"]
@@ -87,7 +90,7 @@ def run(package):
                 if label == "revoked":
                     host.permission = False
                 elif label == "bridge_error":
-                    host = BrokenHost()
+                    state["host"] = BrokenHost()
                 elif label == "low_energy":
                     reading["batteryPercent"] = 20
                 else:
