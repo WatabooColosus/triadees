@@ -17,11 +17,15 @@ from triade.runtime.task_leases import AutonomousTaskStore
 from triade.workers.concurrency import ConcurrencySettings, RunningTaskRegistry
 
 
-def certify(root, host):
+def certify(root, host, *, central_run_id=None):
     """Only a fixed lab observation. No model, user data or generic dispatch."""
     root = Path(str(root)).resolve()
     if root.name != "worker-probe-v1":
         raise ValueError("unexpected_probe_root")
+    if central_run_id is not None and (
+        not isinstance(central_run_id, str) or not central_run_id.startswith("run-")
+    ):
+        raise ValueError("invalid_central_run_id")
     owner = threading.get_ident()
 
     def allowed():
@@ -45,7 +49,8 @@ def certify(root, host):
     db = root / "queue.db"
     store = AutonomousTaskStore(db)
     worker = "android-ci-" + uuid4().hex
-    task = store.enqueue("pulse_check", {}, idempotency_key=worker)
+    payload = {"central_run_id": central_run_id} if central_run_id else {}
+    task = store.enqueue("pulse_check", payload, idempotency_key=worker)
     ident = task["task_id"]
     lease = store.claim_task(ident, worker)
     assert lease is not None
@@ -74,6 +79,7 @@ def certify(root, host):
             "scope": "android_ci_inline_sqlite_observation",
             "quick_check": "ok",
             "foreign_keys_ok": True,
+            "central_run_id": central_run_id,
         }
         bundle.finalize(
             task=lease,
@@ -109,6 +115,7 @@ def certify(root, host):
         bundle.verify()
         persisted = AutonomousTaskStore(db).get(ident)
         assert persisted["status"] == "completed"
+        assert persisted["payload"] == payload
         assert json.loads(Path(persisted["result_ref"]).read_text()) == result
     except CancellationRequested:
         assert store.cancel(ident, worker, generation, "native_admission_changed")
@@ -122,6 +129,7 @@ def certify(root, host):
         {
             "status": "PASS",
             "task_id": ident,
+            "central_run_id": central_run_id,
             "native_publication": True,
             "canonical_completion": True,
             "same_thread": True,
