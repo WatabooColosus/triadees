@@ -23,3 +23,8 @@ jobs:
           cargo +1.85.1 test --locked --manifest-path rust-core/core/Cargo.toml pv51_fatal_accelerator_quarantine_survives_partial_and_cross_profile -- --nocapture
       - name: Physical HTP receipt parser fixture tests
         run: python3 rust-core/blood-lab/physical_htp_suite.py --self-test
+      - name: Generated Android mobile CPU-only provider contract
+        run: |
+          python3 android-os-cognition/package_mobile.py . /tmp/pv52-mobile
+          cd /tmp
+          PYTHONPATH=/tmp/pv52-mobile python3 -S "$GITHUB_WORKSPACE/android-os-cognition/test_pv52_cpu_boundary.py" -v

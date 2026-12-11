@@ -73,6 +73,8 @@ class AndroidNativeProvider(ModelProvider):
             "provider": self.provider,
             "model": MODEL,
             "native_generation_observed": self._observed,
+            "execution_policy": "cpu_only",
+            "accelerator_admitted": False,
             "embeddings_supported": False,
             "peft_supported": False,
             "structured_output_supported": False,
@@ -126,7 +128,11 @@ class AndroidNativeProvider(ModelProvider):
             "num_gpu": 0,
             "temperature": 0,
         }.items():
-            if k in opts and opts[k] != v:
+            if k in opts and (
+                isinstance(opts[k], bool)
+                or opts[k] != v
+                or (k != "temperature" and type(opts[k]) is not int)
+            ):
                 return fail("unsupported native resource or sampling option")
         limit = opts.get("num_predict", 64)
         if type(limit) is not int or not 1 <= limit <= 96:
@@ -150,8 +156,12 @@ class AndroidNativeProvider(ModelProvider):
                 or not 1 <= threads <= 4
                 or (not adaptive and threads != 2)
                 or ("num_thread" in opts and threads != opts["num_thread"])
-                or result.get("gpu_layers") != 0
-                or result.get("context") != 1024
+                or type(result.get("gpu_layers")) is not int
+                or result["gpu_layers"] != 0
+                or type(result.get("context")) is not int
+                or result["context"] != 1024
+                or result.get("execution_backend", "cpu") != "cpu"
+                or result.get("offload_observed", False) is not False
             ):
                 return fail("native runtime resource contract mismatch")
             answer = result.get("response")
