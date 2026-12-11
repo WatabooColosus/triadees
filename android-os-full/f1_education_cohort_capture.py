@@ -27,9 +27,7 @@ def capture_step(host, owner, index):
     step = manifest["steps"][index]
     capture = CohortCapture(host)
     before = int(host.getCalls())
-    report = measure(
-        capture, owner, step["features"], step["phase"], manifest["rule"]
-    )
+    report = measure(capture, owner, step["features"], step["phase"], manifest["rule"])
     calls = int(host.getCalls()) - before
     base = {
         "status": "NOT_VERIFIED",

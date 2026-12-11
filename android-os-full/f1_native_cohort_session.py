@@ -56,9 +56,7 @@ class CohortSession:
             ):
                 self.failed = True
                 raise ValueError("recovery floor violated")
-            outcome["record"].update(
-                index=self.index, start_ms=start, finish_ms=finish
-            )
+            outcome["record"].update(index=self.index, start_ms=start, finish_ms=finish)
             self.previous_finish = finish
             self.index += 1
         elif (

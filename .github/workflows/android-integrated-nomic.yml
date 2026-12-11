@@ -284,9 +284,9 @@ jobs:
             adb shell am force-stop co.wataboo.triade
             adb logcat -c
             timeout 2400 adb shell am instrument -w -r -e f1_cohort 1 co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee f1-native-cohort-instrumentation.txt
-            grep -Fx 'F1_COHORT_COMPLETE cases=10 production=false' <(tr -d '\r' < f1-native-cohort-instrumentation.txt)
-            grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < f1-native-cohort-instrumentation.txt)
             adb logcat -d -s TriadeNomicCI:I > f1-native-cohort-log.txt
+            grep -Fx 'INSTRUMENTATION_RESULT: stream=F1_COHORT_COMPLETE cases=10 production=false' <(tr -d '\r' < f1-native-cohort-instrumentation.txt)
+            grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < f1-native-cohort-instrumentation.txt)
             PYTHONPATH=android-os-full:android-os-cognition python3 - <<'PY'
           import json
           from pathlib import Path
@@ -296,6 +296,7 @@ jobs:
           records=[json.loads(s.split("F1_COHORT_RECORD ",1)[1]) for s in lines if "F1_COHORT_RECORD " in s]
           assert manifests==[contract()["contract_sha256"]]
           assert len(records)==10
+          assert sum(s.endswith("F1_COHORT_COMPLETE cases=10 production=false") for s in lines)==1
           for i, record in enumerate(records):
               assert record["index"]==i
               assert record["finish_ms"]>=record["start_ms"]
