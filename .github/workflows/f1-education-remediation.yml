@@ -59,3 +59,76 @@ jobs:
           name: f1-remediation-proposal-${{ matrix.python }}
           path: f1-remediation-proposal.json
           if-no-files-found: error
+      - name: Verify paired remediation capture using simulated transport
+        run: |
+          set -euo pipefail
+          python android-os-cognition/package_mobile.py . /tmp/f1-remediation-package --runner-probe
+          cp android-os-cognition/{echo_metabolic_lab,echo_inference_lab,echo_evaluation,pv29_metabolic_owner,pv29_adaptive_rest,pv29_rest_ledger,pv31_native_capture,pv31_independent_review}.py /tmp/f1-remediation-package/
+          cd /tmp
+          PYTHONPATH="$GITHUB_WORKSPACE/android-os-full:/tmp/f1-remediation-package" python -S - <<'PY'
+          import json,os
+          from copy import deepcopy
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from f1_education_cohort_capture import capture_manifest_step
+          from f1_education_remediation import LESSON
+          from f1_remediation_pilot import manifest,review
+          from f1_model_curriculum_probe import HostFixture,recover
+          from pv29_metabolic_owner import MetabolicOwner
+          root=Path(os.environ["GITHUB_WORKSPACE"])
+          source=json.loads((root/"android-os-full/evidence/f1-cohort-48888674770.json").read_text())
+          plan=manifest(source)
+          assert len(plan["steps"])==18 and plan["remaining_new_cases"]==7
+          host=HostFixture()
+          records=[]
+          with TemporaryDirectory() as folder:
+              owner=MetabolicOwner(Path(folder)/"rest.json",host.clock)
+              try:
+                  for index,step in enumerate(plan["steps"]):
+                      if index:
+                          denied=capture_manifest_step(host,owner,index,plan,lesson_text=LESSON)
+                          assert denied["transport_calls"]==0 and denied["reason"]=="shared_recovery"
+                          recover(owner,host)
+                      expected=step["expected"]
+                      # A simulated correction confined to the assisted phase.
+                      wrong=step["case_id"]=="transfer-receipt" and step["phase"]!="assisted"
+                      host.answer="SI" if expected or wrong else "NO"
+                      start=host.clock
+                      outcome=capture_manifest_step(host,owner,index,plan,lesson_text=LESSON)
+                      assert outcome["status"]=="MEASURED",outcome
+                      record=outcome["record"]
+                      record.update(index=index,start_ms=start,finish_ms=host.clock)
+                      records.append(record)
+              finally:
+                  owner.close()
+          evidence={"contract_sha256":plan["contract_sha256"],"production":False,
+                    "promotion_allowed":False,"records":records}
+          result=review(source,evidence)
+          assert result["assistance_improved"] and result["assisted_rubric_passed"]
+          assert not result["retention_rubric_passed"] and not result["permanent_learning_demonstrated"]
+          assert result["false_acceptances"]=={"baseline":1,"assisted":0,"unassisted_repeat":1}
+          assert all(("Refuerzo:" in call[0])==(step["phase"]=="assisted")
+                     for call,step in zip(host.calls,plan["steps"],strict=True))
+          for mutate in (
+              lambda e:e["records"][0].update(system_sha256=e["records"][6]["system_sha256"]),
+              lambda e:e["records"][1].update(start_ms=e["records"][0]["finish_ms"]),
+              lambda e:e["records"][6]["report"].update(lesson_sha256=None),
+          ):
+              altered=deepcopy(evidence)
+              mutate(altered)
+              try:
+                  review(source,altered)
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("tampered pilot accepted")
+          output={"status":"PASS","fixture_only":True,"real_model_calls":0,
+                  "simulated_calls":host.getCalls(),"report":result}
+          (root/"f1-remediation-pilot.json").write_text(json.dumps(output,indent=2))
+          print(json.dumps(output,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remediation-pilot-${{ matrix.python }}
+          path: f1-remediation-pilot.json
+          if-no-files-found: error

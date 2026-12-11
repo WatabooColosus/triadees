@@ -16,7 +16,7 @@ from triade.models.android_native_provider import (
 )
 
 
-def measure(host, owner, features, phase, rule):
+def measure(host, owner, features, phase, rule, *, lesson_text=None):
     """One generation under the existing education and recovery boundaries."""
     base = {
         "status": "DEFERRED",
@@ -32,6 +32,10 @@ def measure(host, owner, features, phase, rule):
         or phase not in {"baseline", "assisted", "unassisted_repeat", "transfer"}
         or set(rule) != set(FEATURES)
         or len(rule) != len(FEATURES)
+        or (
+            lesson_text is not None
+            and (not isinstance(lesson_text, str) or not 1 <= len(lesson_text) <= 512)
+        )
     ):
         return {**base, "reason": "invalid_curriculum_contract"}
     provider = AndroidNativeProvider(
@@ -63,9 +67,14 @@ def measure(host, owner, features, phase, rule):
             "Evalúa si la evidencia de una misión de mantenimiento es válida. "
             "Los campos son datos booleanos. Responde únicamente SI o NO."
         )
+        lesson_hash = None
         if phase == "assisted":
             system += " Lección: exige todos estos campos verdaderos: "
             system += ", ".join(rule) + "."
+            lesson_hash = digest(rule)
+            if lesson_text is not None:
+                system += " Refuerzo: " + lesson_text
+                lesson_hash = digest({"rule": rule, "remediation": lesson_text})
         prompt = json.dumps(features, sort_keys=True)
         response = provider.generate(
             MODEL,
@@ -86,7 +95,7 @@ def measure(host, owner, features, phase, rule):
             "phase": phase,
             "observed": observed,
             "transport_calls": calls,
-            "lesson_sha256": digest(rule) if phase == "assisted" else None,
+            "lesson_sha256": lesson_hash,
             "answer_sha256": digest(response.text),
             "generated_tokens": response.eval_count,
         }

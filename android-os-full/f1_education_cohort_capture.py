@@ -21,13 +21,23 @@ class CohortCapture(Capture):
 
 
 def capture_step(host, owner, index):
-    manifest = contract()
+    return capture_manifest_step(host, owner, index, contract())
+
+
+def capture_manifest_step(host, owner, index, manifest, *, lesson_text=None):
     if type(index) is not int or not 0 <= index < len(manifest["steps"]):
         raise ValueError("unknown cohort step")
     step = manifest["steps"][index]
     capture = CohortCapture(host)
     before = int(host.getCalls())
-    report = measure(capture, owner, step["features"], step["phase"], manifest["rule"])
+    report = measure(
+        capture,
+        owner,
+        step["features"],
+        step["phase"],
+        manifest["rule"],
+        lesson_text=lesson_text,
+    )
     calls = int(host.getCalls()) - before
     base = {
         "status": "NOT_VERIFIED",

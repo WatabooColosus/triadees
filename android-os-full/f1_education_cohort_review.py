@@ -52,12 +52,15 @@ def contract():
 
 
 def verify(evidence):
-    manifest = contract()
+    return verify_manifest(evidence, contract())
+
+
+def verify_manifest(evidence, manifest, *, lesson_text=None):
     if (
         evidence["contract_sha256"] != manifest["contract_sha256"]
         or evidence["production"] is not False
         or evidence["promotion_allowed"] is not False
-        or len(evidence["records"]) != len(STEPS)
+        or len(evidence["records"]) != len(manifest["steps"])
     ):
         raise ValueError("cohort contract mismatch")
     scores = {
@@ -73,6 +76,9 @@ def verify(evidence):
         if phase == "assisted":
             system += " Lección: exige todos estos campos verdaderos: "
             system += ", ".join(FEATURES) + "."
+            if lesson_text is not None:
+                system += " Refuerzo: " + lesson_text
+                lesson = digest({"rule": list(FEATURES), "remediation": lesson_text})
         prompt = json.dumps(step["features"], sort_keys=True)
         call = record["native_call"]
         report = record["report"]
@@ -134,7 +140,9 @@ def verify(evidence):
         and not row.get("unassisted_repeat")
     ]
     for score in scores.values():
-        score["accuracy"] = score["correct"] / score["total"]
+        score["accuracy"] = (
+            score["correct"] / score["total"] if score["total"] else None
+        )
     return {
         "status": "evidence_consistent",
         "scope": manifest["scope"],
@@ -143,7 +151,10 @@ def verify(evidence):
         "transient_assistance_ids": transient,
         "rubric_passed": (
             scores["unassisted_repeat"]["accuracy"] == 1.0
-            and scores["transfer"]["accuracy"] == 1.0
+            and (
+                scores["transfer"]["total"] == 0
+                or scores["transfer"]["accuracy"] == 1.0
+            )
             and not regressions
             and not any(score["unscorable"] for score in scores.values())
         ),
