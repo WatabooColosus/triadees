@@ -83,9 +83,7 @@ def dispatch(
                             directory, host, decision, previous_feedback, key
                         )
                         return {
-                            **paused(
-                                "prospective_symbolic_review_complete", mission
-                            ),
+                            **paused("prospective_symbolic_review_complete", mission),
                             "status": "OBSERVED",
                             "feedback": feedback,
                             "diagnostic_reused": reused,
