@@ -19,9 +19,7 @@ class CentralInlineTurn:
         self.run_id = run_id
 
     def step(self):
-        result = json.loads(
-            certify(self.root, self.host, central_run_id=self.run_id)
-        )
+        result = json.loads(certify(self.root, self.host, central_run_id=self.run_id))
         verified = (
             result.get("status") == "PASS"
             and result.get("canonical_completion") is True
