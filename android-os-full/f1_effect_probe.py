@@ -46,7 +46,10 @@ def run(package):
         rejected = (
             ({"receipt_verified": False}, "completed_requires_verified_effect_receipt"),
             ({"executed": False}, "completed_requires_executed_true"),
-            ({"effect_applied": False}, "completed_effect_requires_effect_applied_true"),
+            (
+                {"effect_applied": False},
+                "completed_effect_requires_effect_applied_true",
+            ),
             ({"artifacts": []}, "completed_requires_artifact"),
             ({"status": "unknown"}, "unknown_execution_status"),
             ({"executed": 1}, "execution_flags_require_boolean"),
