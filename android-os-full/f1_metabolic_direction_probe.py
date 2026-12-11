@@ -134,7 +134,9 @@ def run(package):
         proposed = select_need(root, cycle, healthy)
         assert proposed["status"] == "PROPOSED", proposed
         candidate = proposed["candidate"]
-        assert candidate["cycle_id"] == cycle and candidate["task_type"] == "pulse_check"
+        assert (
+            candidate["cycle_id"] == cycle and candidate["task_type"] == "pulse_check"
+        )
         again = select_need(root, cycle, healthy)
         assert again["candidate"]["idempotency_key"] == candidate["idempotency_key"]
         assert not proposed["execution_authorized"] and not proposed["mission_verified"]
