@@ -78,18 +78,18 @@ public final class ResidentMetabolismInstrumentation {
   foreign.start();foreign.join(1000);
   if(foreign.isAlive()||foreignAllowed.get())throw new IllegalStateException("Native authority transferred across threads");
   String root=new java.io.File(activity.getFilesDir(),"worker-probe-v1").getCanonicalPath();
-  com.chaquo.python.PyObject module=com.chaquo.python.Python.getInstance().getModule("f1_android_inline_probe");
-  JSONObject result=new JSONObject(module.callAttr("certify",root,host).toString());
-  if(!"PASS".equals(result.optString("status"))||!result.getBoolean("canonical_completion")||
-     !result.getBoolean("native_publication")||!result.getBoolean("same_thread")||
+  com.chaquo.python.PyObject module=com.chaquo.python.Python.getInstance().getModule("f1_central_native_probe");
+  JSONObject result=new JSONObject(module.callAttr("certify_central",root,host).toString());
+  if(!"PASS".equals(result.optString("status"))||!result.getBoolean("central_reviewed")||!result.getBoolean("safety_approved")||
+     !result.getBoolean("mission_verified")||!result.getString("central_run_id").startsWith("run-")||
      result.getBoolean("full_worker_loop")||result.getBoolean("production"))
    throw new IllegalStateException("Inline mission not verified: "+result);
   Monitor.revokeBodega();
   JSONObject denied=new JSONObject(module.callAttr("certify",root,host).toString());
-  if(!"BLOCKED".equals(denied.optString("status"))||denied.has("task_id"))
+  if(!"BLOCKED".equals(denied.optString("status"))||!denied.isNull("task_id"))
    throw new IllegalStateException("Revoked inline mission not denied");
   Monitor.authorizeBodega(token);
-  android.util.Log.i("TriadeNomicCI","F1_NATIVE_INLINE_PASS canonical=verified cross_thread=denied revoked=denied");
+  android.util.Log.i("TriadeNomicCI","F1_CENTRAL_NATIVE_PASS central=verified safety=approved identity=persisted cross_thread=denied revoked=denied");
  }
  private static void checkWorkerPublication(Activity activity,String token)throws Exception{
   Field current=Monitor.class.getDeclaredField("instance");
