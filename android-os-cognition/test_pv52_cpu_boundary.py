@@ -3,7 +3,11 @@
 import json
 import unittest
 
-from triade.models.android_native_provider import MODEL, MODEL_SHA, AndroidNativeProvider
+from triade.models.android_native_provider import (
+    MODEL,
+    MODEL_SHA,
+    AndroidNativeProvider,
+)
 
 
 class CpuBoundaryTests(unittest.TestCase):

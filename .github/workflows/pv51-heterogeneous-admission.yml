@@ -28,3 +28,7 @@ jobs:
           python3 android-os-cognition/package_mobile.py . /tmp/pv52-mobile
           cd /tmp
           PYTHONPATH=/tmp/pv52-mobile python3 -S "$GITHUB_WORKSPACE/android-os-cognition/test_pv52_cpu_boundary.py" -v
+      - name: Canonical mobile cognitive slice and CPU rejection propagation
+        run: |
+          cd /tmp
+          PYTHONPATH=/tmp/pv52-mobile python3 -S "$GITHUB_WORKSPACE/android-os-cognition/test_mobile_cycle.py" -v

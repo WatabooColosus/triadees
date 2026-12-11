@@ -83,6 +83,61 @@ class MobileCycleTests(unittest.TestCase):
         )
         self.assertTrue(routes["coder"]["fallback_used"])
 
+    def test_pv53_rejected_hypothalamus_advice_keeps_rules(self):
+        def transport(system, prompt, limit):
+            raw = json.loads(self.transport(system, prompt, limit))
+            if len(self.calls) == 1:
+                raw.update(
+                    execution_backend="htp",
+                    offload_observed=True,
+                    response='{"intent":"analyze","tone":"friendly"}',
+                )
+            else:
+                raw.update(execution_backend="cpu", offload_observed=False)
+            return json.dumps(raw)
+
+        r = run_slice(
+            self.root,
+            "Analiza el cielo.",
+            AndroidNativeProvider(transport),
+            model_hypothalamus=True,
+        )
+        self.assertEqual(r["status"], "ok", r)
+        self.assertEqual(r["hypothalamus_mode"], "rules_fallback")
+        self.assertFalse(r["hypothalamus_model_result"]["ok"])
+        self.assertEqual(r["trace_integrity"], "verified")
+        self.assertEqual(len(self.calls), 2)
+        self.assertFalse(r["memory_persisted"])
+        self.assertFalse(
+            r["knowledge_verification"]["eligible_for_knowledge_promotion"]
+        )
+
+    def test_pv53_rejected_central_inference_never_publishes(self):
+        def transport(system, prompt, limit):
+            raw = json.loads(self.transport(system, prompt, limit))
+            if len(self.calls) == 1:
+                raw.update(
+                    execution_backend="cpu",
+                    offload_observed=False,
+                    response='{"intent":"analyze","tone":"neutral"}',
+                )
+            else:
+                raw.update(execution_backend="htp", offload_observed=True)
+            return json.dumps(raw)
+
+        r = run_slice(
+            self.root,
+            "Analiza el cielo.",
+            AndroidNativeProvider(transport),
+            model_hypothalamus=True,
+        )
+        self.assertEqual(r["status"], "blocked", r)
+        self.assertEqual(r["reason"], "native_generation_unverified")
+        self.assertNotIn("response", r)
+        self.assertFalse(r["memory_persisted"])
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(list(self.root.iterdir()), [])
+
     def test_explicit_recall_in_prompt(self):
         r = run_slice(
             self.root,
