@@ -1,0 +1,127 @@
+name: PV68 publish verified V149 Android candidate
+on:
+  push:
+    branches: [android-native-v0.1]
+    paths: ['.github/workflows/android-publish-149.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: triade-android-publish-149
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD_SHA: 7e2ba816d8124759cd309bc4ec0e51036cae8745
+      CORE_SHA: c53e3b8932224aafc313294019d98a25b35ef9d6
+      APK_SHA: 8de9441a2ddb3e3ac4e5fe1bc62c3f3aec1497ffad345830edc91dd5fdb077cf
+      ZIP_SHA: 53091e197fdc130f5bf341c63d35fd95a7d9b76a926c3f490cf9e96cdd657efb
+      TAG: android-native-v149
+    steps:
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Verify immutable candidate, signed bytes and release channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/48835362231" | jq -e --arg sha "$BUILD_SHA" '.head_sha==$sha and .head_branch=="android-native-v0.1" and .name=="V149 signed Full Light candidate (no publication)" and .status=="completed" and .conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/artifacts/16555157490" | jq -e --arg digest "sha256:$ZIP_SHA" '.name=="pv67-v149-v137-v146-v147-v148-upgrade-tested" and .digest==$digest and .expired==false and .workflow_run.id==48835362231'
+          for entry in '48834793436:PV22 Central exact route Android laboratory' '48834793593:Runtime Truth CI' '48834793543:Tríade Tests' '48834793483:PV30.1 Central mission laboratory' '48834793596:PV51 heterogeneous accelerator admission'; do
+            RUN="${entry%%:*}"
+            NAME="${entry#*:}"
+            gh api "repos/$GH_REPO/actions/runs/$RUN" | jq -e --arg sha "$CORE_SHA" --arg name "$NAME" '.head_sha==$sha and .name==$name and .status=="completed" and .conclusion=="success"'
+          done
+          for entry in '48835362268:Tríade Tests' '48835362399:Runtime Truth CI'; do
+            RUN="${entry%%:*}"
+            NAME="${entry#*:}"
+            gh api "repos/$GH_REPO/actions/runs/$RUN" | jq -e --arg sha "$BUILD_SHA" --arg name "$NAME" '.head_sha==$sha and .name==$name and .status=="completed" and .conclusion=="success"'
+          done
+          gh api "repos/$GH_REPO/actions/artifacts/16555157490/zip" > candidate.zip
+          printf '%s  candidate.zip\n' "$ZIP_SHA" | sha256sum -c -
+          mkdir dist
+          unzip -p candidate.zip Triade-Android.apk > dist/Triade-Android.apk
+          unzip -p candidate.zip SHA256SUMS > dist/SHA256SUMS
+          unzip -p candidate.zip CORE_SOURCE_SHA | grep -Fx "$CORE_SHA"
+          test "$(stat -c %s dist/Triade-Android.apk)" = 63669014
+          test "$(cat dist/SHA256SUMS)" = "$APK_SHA  Triade-Android.apk"
+          (cd dist && sha256sum -c SHA256SUMS)
+          sdkmanager 'build-tools;35.0.0'
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" verify --verbose --print-certs dist/Triade-Android.apk > signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: f1ba92e67931feae6d993ebe8ef0b80be6fe249518bdbe04e7a589dc4fa55bdb' signature.txt
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' signature.txt)" = 1
+          "$BT/aapt" dump badging dist/Triade-Android.apk > badging.txt
+          grep -F "package: name='co.wataboo.triade' versionCode='149' versionName='0.3.os.49'" badging.txt
+          "$BT/zipalign" -c -P 16 4 dist/Triade-Android.apk
+          unzip -Z1 dist/Triade-Android.apk > contents.txt
+          if grep -Ei '\.gguf$' contents.txt; then exit 1; fi
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | [.tag_name,.draft,.id] | @tsv' > releases.tsv
+          python3 - <<'PY'
+          import os,re
+          versions=[]
+          for line in open("releases.tsv"):
+              tag,draft,release_id=line.rstrip("\n").split("\t")
+              match=re.fullmatch(r"android-native-v(\d+)",tag)
+              if not match:
+                  continue
+              assert int(match[1])<149, "Unexpected equal/newer Android release or draft; inspect by ID before recovery"
+              if draft=="false":
+                  versions.append(int(match[1]))
+          assert versions and max(versions)==148, "Public channel changed"
+          PY
+      - name: Stage verified candidate and publish by numeric release ID
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/commits/android-native-v148" --jq '.sha' | grep -Fx '689468a0ed3bf4aeadcb5baffd627a08003fb4d3'
+          gh api "repos/$GH_REPO/releases/tags/android-native-v148" | jq -e '.draft==false and .prerelease==true and any(.assets[];.name=="Triade-Android.apk" and .digest=="sha256:8292f26173453839e218867336021a07f9d8828a4c0bdfb60f06ce85679f4865")'
+          gh release create "$TAG" dist/Triade-Android.apk dist/SHA256SUMS --repo "$GH_REPO" --draft --prerelease --target "$BUILD_SHA" --title "Tríade OS V149 · Full Light" --notes "PV67 signed candidate; exact source c53e3b8932224aafc313294019d98a25b35ef9d6. CPU only. Four emulator upgrade routes passed. Native temporal routing, symbolic prospective review, cross-chat recall, scoped Runner evidence and grouped Supervisor. Full Runner, physical authenticated migration and general learning remain unverified. Models acquired separately."
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[]' | jq -s --arg tag "$TAG" '[.[]|select(.tag_name==$tag)]' > draft-matches.json
+          DRAFT_ID="$(jq -er 'if length==1 and .[0].draft==true then .[0].id|tostring else error("unique draft required") end' draft-matches.json)"
+          gh api "repos/$GH_REPO/releases/$DRAFT_ID" > staged.json
+          SUM_SHA="$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)"
+          jq -e --arg tag "$TAG" --arg build "$BUILD_SHA" --arg id "$DRAFT_ID" --arg hash "sha256:$APK_SHA" --arg sum "sha256:$SUM_SHA" '
+            (.id|tostring)==$id and .tag_name==$tag and .target_commitish==$build
+            and .draft==true and .prerelease==true and (.assets|length)==2
+            and any(.assets[];.name=="Triade-Android.apk" and .state=="uploaded" and .size==63669014 and .digest==$hash)
+            and any(.assets[];.name=="SHA256SUMS" and .state=="uploaded" and .size==85 and .digest==$sum)
+          ' staged.json
+          # A draft may not yet have a Git ref. Create only the missing exact tag.
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" > refs.json
+          COUNT="$(jq --arg ref "refs/tags/$TAG" '[.[]|select(.ref==$ref)]|length' refs.json)"
+          if [ "$COUNT" = 0 ]; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$BUILD_SHA" > created-tag.json
+          elif [ "$COUNT" != 1 ]; then
+            exit 1
+          fi
+          gh api "repos/$GH_REPO/commits/$TAG" --jq '.sha' | grep -Fx "$BUILD_SHA"
+          gh api --method PATCH "repos/$GH_REPO/releases/$DRAFT_ID" -F draft=false -F prerelease=true > published.json
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > public.json
+          jq -e --arg tag "$TAG" --arg id "$DRAFT_ID" --arg hash "sha256:$APK_SHA" --arg sum "sha256:$SUM_SHA" '
+            (.id|tostring)==$id and .tag_name==$tag and .draft==false and .prerelease==true
+            and (.assets|length)==2
+            and any(.assets[];.name=="Triade-Android.apk" and .state=="uploaded" and .size==63669014 and .digest==$hash)
+            and any(.assets[];.name=="SHA256SUMS" and .state=="uploaded" and .size==85 and .digest==$sum)
+          ' public.json
+          echo V149_UPDATE_CHANNEL_PUBLISHED
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pv68-v149-publication-evidence
+          path: |
+            signature.txt
+            badging.txt
+            draft-matches.json
+            staged.json
+            refs.json
+            created-tag.json
+            published.json
+            public.json
+            dist/SHA256SUMS
+          if-no-files-found: warn
