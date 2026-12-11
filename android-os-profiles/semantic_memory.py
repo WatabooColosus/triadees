@@ -199,14 +199,15 @@ def _collect_declared_names(rows):
     return ("ambiguous" if found else "no_candidate"), None
 
 
-def search(con, owner, text, transport):
+def search(con, owner, text, transport, *, exclude_conversation=None):
     query = embed(transport, "query", text)
     rows = con.execute(
         "SELECT s.turn,s.text_sha,s.vector,t.question,c.id,c.title FROM semantic_turns s "
         "JOIN turns t ON t.id=s.turn JOIN conversations c ON c.id=t.conversation "
         "WHERE s.owner=? AND c.owner=? AND s.model_sha=? AND t.status='completed' "
-        "AND NOT EXISTS (SELECT 1 FROM memory_excluded e WHERE e.turn=t.id)",
-        (owner, owner, MODEL_SHA),
+        "AND NOT EXISTS (SELECT 1 FROM memory_excluded e WHERE e.turn=t.id) "
+        "AND (? IS NULL OR c.id<>?)",
+        (owner, owner, MODEL_SHA, exclude_conversation, exclude_conversation),
     )
     hits = []
     for row in rows:

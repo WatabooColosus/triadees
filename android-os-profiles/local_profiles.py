@@ -530,8 +530,10 @@ def _send(
                 if semantic_memory.count(con, owner) == 0:
                     recall_state = "empty_index"
                 else:
+                    # Exclude the active conversation before the top-five cut.
+                    # Otherwise local repeats can hide every external source.
                     candidates = semantic_memory.search(
-                        con, owner, question, transport
+                        con, owner, question, transport, exclude_conversation=ident
                     )["hits"]
                     for hit in candidates:
                         text = hit["question"]

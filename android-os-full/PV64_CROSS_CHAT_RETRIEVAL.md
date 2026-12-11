@@ -1,0 +1,5 @@
+# PV64.0 — Cross-conversation retrieval before ranking cutoff
+
+Existing account-scoped semantic search streams a bounded top five. Chat previously discarded same-conversation hits only after this cutoff, so repeated local topics could hide every eligible cross-chat source even with a valid matching indexed declaration. Apply the exclusion inside the SQL query before ranking, retaining account ownership, completed status, memory exclusions, source digests and the existing similarity/phrase admission. Diagnostic search is unchanged; current conversation context remains on its existing independent history path.
+
+Regression inserts six equal-ranked local records and one eligible external source, verifies the unchanged diagnostic top five contains only local records, then verifies chat actually includes the external source and records its provenance. No new vector model, schema, permissions or promotion authority. Generated model answers remain outside the semantic index. This fixes retrieval starvation, not semantic truth assessment, supersession of conflicting declarations or general cross-chat recall correctness. V149 not built.

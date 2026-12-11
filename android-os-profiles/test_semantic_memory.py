@@ -469,6 +469,47 @@ class SemanticMemoryTests(unittest.TestCase):
             result = json.loads(resident_step_json(root, token, transport, permit))
             self.assertEqual(result["added"], 0)
 
+    def test_pv64_cross_chat_recall_survives_local_top_five(self):
+        with tempfile.TemporaryDirectory() as root:
+            transport = Transport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            token = op(
+                "", "localRegister", username="crosschat", password="test-only-pass"
+            )["token"]
+            source = op(token, "localNew")["id"]
+            active = op(token, "localNew")["id"]
+            with closing(_connect(root)) as con, con:
+                for i in range(6):
+                    con.execute(
+                        "INSERT INTO turns(id,conversation,question,status) "
+                        "VALUES (?,?,?,'completed')",
+                        (f"a-{i}", active, "Consulta batería"),
+                    )
+                con.execute(
+                    "INSERT INTO turns(id,conversation,question,status) "
+                    "VALUES (?,?,?,'completed')",
+                    ("z-source", source, "Mi batería es electrónica"),
+                )
+            for cid in (source, active):
+                op(token, "localDiagnostic", command="memory.index", id=cid)
+            diagnostic = op(
+                token, "localDiagnostic", command="memory.search", text="batería"
+            )
+            self.assertEqual(len(diagnostic["hits"]), 5)
+            self.assertTrue(
+                all(hit["conversation"] == active for hit in diagnostic["hits"])
+            )
+            result = op(token, "localSend", id=active, text="batería", use_memory=True)
+            self.assertEqual(result["status"], "completed", result)
+            self.assertEqual(result["last"]["recall"]["state"], "included")
+            self.assertEqual(result["last"]["recall"]["sources"][0]["turn"], "z-source")
+            self.assertIn("Mi batería es electrónica", transport.prompt)
+
     def test_retrieval_beyond_legacy_capacity(self):
         import struct
 
