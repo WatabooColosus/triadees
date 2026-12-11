@@ -86,3 +86,15 @@ jobs:
           name: f1-neuron-curriculum-${{ matrix.python }}
           path: f1-neuron-curriculum.json
           if-no-files-found: error
+      - name: F1.6.3b2a model assistance and recovery contract
+        run: |
+          set -euo pipefail
+          cp android-os-cognition/{echo_metabolic_lab,echo_inference_lab,echo_evaluation,pv29_metabolic_owner,pv29_adaptive_rest,pv29_rest_ledger}.py /tmp/f1-central-package/
+          cd /tmp
+          PYTHONPATH=/tmp/f1-central-package python -S "$GITHUB_WORKSPACE/android-os-full/f1_model_curriculum_probe.py" /tmp/f1-central-package | tee "$GITHUB_WORKSPACE/f1-model-curriculum.json"
+          python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["status"]=="PASS" and r["real_model_calls"]==0 and r["native_execution_attested"] is False and r["production"] is False' "$GITHUB_WORKSPACE/f1-model-curriculum.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-model-curriculum-${{ matrix.python }}
+          path: f1-model-curriculum.json
+          if-no-files-found: error
