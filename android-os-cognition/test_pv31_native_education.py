@@ -683,8 +683,10 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                         sys.executable,
                         "-S",
                         "-c",
-                        "import json,sys; from pv32_retention import measure; "
-                        "print(json.dumps(measure(sys.argv[1], sys.argv[2])))",
+                        (
+                            "import json,sys; from pv32_retention import measure; "
+                            "print(json.dumps(measure(sys.argv[1], sys.argv[2])))"
+                        ),
                         str(root),
                         stored["candidate_id"],
                     ]
