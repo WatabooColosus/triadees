@@ -56,6 +56,41 @@ public final class ResidentMetabolismInstrumentation {
   if(files!=null)for(java.io.File file:files)java.nio.file.Files.deleteIfExists(file.toPath());
   java.nio.file.Files.deleteIfExists(directory.toPath());
  }
+ private static void checkInlineMission(Activity activity,Monitor service,String token,Field session)throws Exception{
+  android.app.ActivityManager.MemoryInfo memory=new android.app.ActivityManager.MemoryInfo();
+  activity.getSystemService(android.app.ActivityManager.class).getMemoryInfo(memory);
+  android.os.PowerManager power=activity.getSystemService(android.os.PowerManager.class);
+  Intent battery=activity.registerReceiver(null,new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+  if(battery==null)throw new IllegalStateException("Missing native battery telemetry");
+  int level=battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL,-1);
+  int scale=battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE,-1);
+  int plugged=battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED,-1);
+  if(level<0||scale<=0||plugged<0)throw new IllegalStateException("Invalid native battery telemetry");
+  JSONObject reading=new JSONObject().put("ramMiB",memory.availMem/1048576)
+   .put("diskGiB",activity.getFilesDir().getUsableSpace()/1073741824.0)
+   .put("thermal",power.getCurrentThermalStatus()).put("batteryPercent",100.0*level/scale)
+   .put("charging",plugged>0).put("cpuCount",Runtime.getRuntime().availableProcessors())
+   .put("lowMemory",memory.lowMemory).put("powerSave",power.isPowerSaveMode())
+   .put("elapsed",SystemClock.elapsedRealtime());
+  Monitor.MaintenanceHost host=new Monitor.MaintenanceHost(service,token,session.getLong(null),reading);
+  java.util.concurrent.atomic.AtomicBoolean foreignAllowed=new java.util.concurrent.atomic.AtomicBoolean(true);
+  Thread foreign=new Thread(()->foreignAllowed.set(host.allowed()),"f1-foreign-thread");
+  foreign.start();foreign.join(1000);
+  if(foreign.isAlive()||foreignAllowed.get())throw new IllegalStateException("Native authority transferred across threads");
+  String root=new java.io.File(activity.getFilesDir(),"worker-probe-v1").getCanonicalPath();
+  com.chaquo.python.PyObject module=com.chaquo.python.Python.getInstance().getModule("f1_android_inline_probe");
+  JSONObject result=new JSONObject(module.callAttr("certify",root,host).toString());
+  if(!"PASS".equals(result.optString("status"))||!result.getBoolean("canonical_completion")||
+     !result.getBoolean("native_publication")||!result.getBoolean("same_thread")||
+     result.getBoolean("full_worker_loop")||result.getBoolean("production"))
+   throw new IllegalStateException("Inline mission not verified: "+result);
+  Monitor.revokeBodega();
+  JSONObject denied=new JSONObject(module.callAttr("certify",root,host).toString());
+  if(!"BLOCKED".equals(denied.optString("status"))||denied.has("task_id"))
+   throw new IllegalStateException("Revoked inline mission not denied");
+  Monitor.authorizeBodega(token);
+  android.util.Log.i("TriadeNomicCI","F1_NATIVE_INLINE_PASS canonical=verified cross_thread=denied revoked=denied");
+ }
  private static void checkWorkerPublication(Activity activity,String token)throws Exception{
   Field current=Monitor.class.getDeclaredField("instance");
   Field session=Monitor.class.getDeclaredField("sessionEpoch");
@@ -100,6 +135,7 @@ public final class ResidentMetabolismInstrumentation {
     if(!renewed.allowed()||!renewed.publishWorkerProbeBundle(denied.getPath(),deniedTarget.getPath())||
        !deniedTarget.isDirectory()||denied.exists())
      throw new IllegalStateException("Renewed session did not publish");
+    // F1_INLINE_CI_HOOK
    }finally{Monitor.profileLock.unlock();}
    android.util.Log.i("TriadeNomicCI","F1_NATIVE_PUBLICATION_PASS authorized=verified revoked=denied stale_epoch=denied stale_reading=denied incomplete=denied overwrite=denied");
   }finally{
