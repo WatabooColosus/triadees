@@ -222,6 +222,68 @@ class ProfileTests(unittest.TestCase):
         self.assertNotIn("2026", reply)
         self.assertEqual(_device_answer("Explica la memoria", None), (None, None))
 
+    def test_pv61_clock_followup_bypasses_generation(self):
+        from local_profiles import _device_answer
+
+        class ClockTransport(Transport):
+            def __init__(self):
+                super().__init__()
+                self.clock_calls = 0
+                self.fail_clock = False
+
+            def deviceClock(self):
+                self.clock_calls += 1
+                if self.fail_clock:
+                    raise RuntimeError("native clock unavailable")
+                return json.dumps(
+                    {
+                        "year": 2026,
+                        "month": 12,
+                        "day": 11,
+                        "hour": 11,
+                        "minute": 56,
+                        "timezone": "America/Bogota",
+                    }
+                )
+
+        with tempfile.TemporaryDirectory() as root:
+            transport = ClockTransport()
+
+            def op(token, name, **values):
+                return json.loads(
+                    dispatch(root, token, name, json.dumps(values), transport)
+                )
+
+            token = op(
+                "", "localRegister", username="clock", password="test-only-pass"
+            )["token"]
+            cid = op(token, "localNew")["id"]
+            first = op(token, "localSend", id=cid, text="¿Cómo está el clima hoy?")
+            self.assertEqual(first["status"], "completed")
+            self.assertEqual(transport.prompts, [])
+            result = op(token, "localSend", id=cid, text="¿Y la hora y fecha?")
+            self.assertEqual(result["status"], "completed", result)
+            self.assertIn("viernes 11/12/2026, 11:56", result["turns"][-1]["answer"])
+            self.assertEqual(
+                result["last"]["device_context"],
+                {"source": "android_device_clock", "native_generation": False},
+            )
+            self.assertEqual(result["last"]["hypothalamus"]["native_calls"], 0)
+            self.assertEqual(transport.clock_calls, 1)
+            self.assertEqual(transport.prompts, [])
+            transport.fail_clock = True
+            result = op(token, "localSend", id=cid, text="¿Y la hora y fecha?")
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(
+                result["last"]["device_context"]["source"], "device_clock_unavailable"
+            )
+            self.assertNotIn("11:56", result["turns"][-1]["answer"])
+            self.assertEqual(transport.prompts, [])
+            self.assertEqual(
+                _device_answer("Explica la hora y fecha en una base de datos", transport),
+                (None, None),
+            )
+
     def test_device_resources_are_measured(self):
         from local_profiles import _device_answer
 

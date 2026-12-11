@@ -196,7 +196,29 @@ def _device_answer(question, transport):
     import semantic_memory
 
     normalized = " ".join(semantic_memory._tokens(question))
-    date_request = any(
+    # Short conversational follow-ups must not be answered from stale model
+    # context. Match whole utterances, not arbitrary mentions of time.
+    short_clock = normalized.removeprefix("y ").removeprefix("ahora ")
+    date_request = short_clock in {
+        "la hora",
+        "la fecha",
+        "hora",
+        "fecha",
+        "hora y fecha",
+        "la hora y fecha",
+        "la hora y la fecha",
+        "fecha y hora",
+        "la fecha y hora",
+        "la fecha y la hora",
+        "que horas son",
+        "que hora tienes",
+        "dime la hora",
+        "dime la fecha",
+        "dime la hora y fecha",
+        "dime la hora y la fecha",
+        "dime la fecha y hora",
+        "dime la fecha y la hora",
+    } or any(
         phrase in normalized
         for phrase in (
             "que dia es",
@@ -307,7 +329,7 @@ def _device_answer(question, transport):
                 f"{dt:%d/%m/%Y}, {dt:%H:%M} ({zone})."
             )
             source = "android_device_clock"
-        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        except Exception:  # noqa: BLE001 - native clock unavailable; never guess
             parts.append("No pude verificar la fecha y hora del dispositivo.")
             source = "device_clock_unavailable"
     if weather:
