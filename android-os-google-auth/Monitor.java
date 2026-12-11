@@ -354,6 +354,31 @@ public final class Monitor extends Service {
     return true;
    }
   }
+  // Opt-in F1 host bridge boundary. No resident dispatch currently calls it.
+  // The only commit point is the native rename, serialized against revocation.
+  public boolean publishWorkerProbeBundle(String staged,String target)throws java.io.IOException{
+   synchronized(SESSION_LOCK){
+    if(!allowed()||foregroundPending())return false;
+    java.io.File root=new java.io.File(service.getFilesDir(),"worker-probe-v1/tasks").getCanonicalFile();
+    java.io.File src=new java.io.File(staged),dst=new java.io.File(target);
+    if(!src.isAbsolute()||!dst.isAbsolute()||!src.equals(src.getCanonicalFile())||
+       !dst.equals(dst.getCanonicalFile())||!root.equals(src.getParentFile())||
+       !root.equals(dst.getParentFile())||!src.isDirectory()||dst.exists()||
+       !src.getName().matches("[.][0-9a-f]{32}[.]staging")||
+       !dst.getName().matches("task-[0-9a-f]{32}([.]attempt-[2-9][0-9]*|[.]attempt-1[0-9]+)?"))return false;
+    String[] names={"input.json","execution.json","result.json","evidence.json","resource_usage.json",
+     "postconditions.json","rollback.json","stdout.log","stderr.log","manifest.json"};
+    java.io.File[] entries=src.listFiles();
+    if(entries==null||entries.length!=names.length)return false;
+    for(String name:names){
+     java.io.File entry=new java.io.File(src,name);
+     if(!entry.equals(entry.getCanonicalFile())||!entry.isFile()||entry.length()>1048576)return false;
+    }
+    if(!allowed()||foregroundPending()||dst.exists())return false;
+    java.nio.file.Files.move(src.toPath(),dst.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    return true;
+   }
+  }
   public String readResources()throws JSONException{
    return new JSONObject(reading.toString()).put("ageMillis",ageMillis()).toString();
   }
