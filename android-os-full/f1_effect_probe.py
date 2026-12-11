@@ -31,6 +31,33 @@ def run(package):
             assert str(exc) == "reversible_effect_requires_rollback_ref"
         else:
             raise AssertionError("missing rollback reference accepted")
+        receipt = effect_rules.observe_file_effect(target, digest)
+        arguments = {
+            "status": "completed",
+            "executed": True,
+            "effect_applied": True,
+            "evidence": receipt["evidence_refs"],
+            "observation_justification": None,
+            "postconditions": {"effect_expected": True, "artifact_required": True},
+            "receipt_verified": receipt["verified"],
+            "artifacts": [str(target)],
+        }
+        effect_rules.require_execution_truth(**arguments)
+        rejected = (
+            ({"receipt_verified": False}, "completed_requires_verified_effect_receipt"),
+            ({"executed": False}, "completed_requires_executed_true"),
+            ({"effect_applied": False}, "completed_effect_requires_effect_applied_true"),
+            ({"artifacts": []}, "completed_requires_artifact"),
+            ({"status": "unknown"}, "unknown_execution_status"),
+            ({"executed": 1}, "execution_flags_require_boolean"),
+        )
+        for changes, reason in rejected:
+            try:
+                effect_rules.require_execution_truth(**{**arguments, **changes})
+            except ValueError as exc:
+                assert str(exc) == reason
+            else:
+                raise AssertionError(reason)
         return {
             "status": "PASS",
             "scope": "canonical_file_postcondition_host_fixture",
@@ -38,6 +65,8 @@ def run(package):
             "changed_bytes_rejected": True,
             "missing_file_rejected": True,
             "missing_rollback_reference_rejected": True,
+            "execution_truth_rules_exercised": True,
+            "execution_negative_cases": len(rejected),
             "full_effect_receipt_ported": False,
             "production": False,
         }

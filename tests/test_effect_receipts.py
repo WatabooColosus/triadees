@@ -120,3 +120,30 @@ def test_file_receipt_matches_shared_observation(tmp_path: Path) -> None:
         assert all(receipt.model_dump()[key] == value for key, value in fields.items())
     target.unlink()
     assert not EffectReceipt.verify_file(target, digest).verified
+
+
+def test_execution_accepts_shared_verified_file_receipt(tmp_path: Path) -> None:
+    target = tmp_path / "effect.txt"
+    target.write_bytes(b"actual")
+    digest = hashlib.sha256(b"actual").hexdigest()
+    receipt = EffectReceipt.verify_file(target, digest)
+    result = ExecutionResult(
+        status="completed",
+        executed=True,
+        effect_applied=True,
+        evidence=[str(target)],
+        artifacts=[str(target)],
+        postconditions={"effect_expected": True, "artifact_required": True},
+        effect_receipt=receipt,
+    )
+    assert result.status == "completed"
+    target.write_bytes(b"changed")
+    with pytest.raises(
+        ValidationError, match="completed_requires_verified_effect_receipt"
+    ):
+        ExecutionResult(
+            status="completed",
+            executed=True,
+            evidence=[str(target)],
+            effect_receipt=EffectReceipt.verify_file(target, digest),
+        )

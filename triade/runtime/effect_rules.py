@@ -4,7 +4,24 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
+
+from triade.runtime.task_status import TERMINAL_FAILURE
+
+
+ExecutionStatus = Literal[
+    "completed",
+    "blocked",
+    "skipped",
+    "dry_run",
+    "observed",
+    "cancelled",
+    "failed",
+    "dead_letter",
+    "timeout",
+    "lease_lost",
+    "deferred",
+]
 
 
 def require_verification_evidence(
@@ -48,7 +65,7 @@ def observe_file_effect(
                 digest.update(chunk)
         actual = digest.hexdigest()
     passed = exists and actual == expected_sha256
-    fields = {
+    fields: dict[str, Any] = {
         "action": "write_file",
         "target": str(target),
         "execution": {"expected_sha256": expected_sha256},
@@ -69,3 +86,41 @@ def observe_file_effect(
         irreversible=False,
     )
     return fields
+
+
+def require_execution_truth(
+    *,
+    status: str,
+    executed: bool,
+    effect_applied: bool,
+    evidence: list[str],
+    observation_justification: str | None,
+    postconditions: dict[str, Any],
+    receipt_verified: bool,
+    artifacts: list[str],
+) -> None:
+    """Shared semantic gate; receipt authenticity and authority are separate."""
+    if status not in get_args(ExecutionStatus):
+        raise ValueError("unknown_execution_status")
+    if any(
+        type(flag) is not bool for flag in (executed, effect_applied, receipt_verified)
+    ):
+        raise ValueError("execution_flags_require_boolean")
+    non_executed = {"blocked", "skipped", "dry_run", "observed", "deferred"}
+    if status == "completed":
+        if not executed:
+            raise ValueError("completed_requires_executed_true")
+        if not evidence and not observation_justification:
+            raise ValueError("completed_requires_evidence_or_observation_justification")
+        if postconditions.get("effect_expected") and not effect_applied:
+            raise ValueError("completed_effect_requires_effect_applied_true")
+        if not receipt_verified:
+            raise ValueError("completed_requires_verified_effect_receipt")
+        if postconditions.get("artifact_required") and not artifacts:
+            raise ValueError("completed_requires_artifact")
+    if status in non_executed and executed:
+        raise ValueError(f"{status}_requires_executed_false")
+    if status in TERMINAL_FAILURE and postconditions.get("passed") is True:
+        raise ValueError("failed_result_cannot_claim_passing_postcondition")
+    if status == "dry_run" and effect_applied:
+        raise ValueError("dry_run_cannot_apply_effect")

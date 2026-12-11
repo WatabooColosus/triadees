@@ -3,26 +3,13 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
 from triade.runtime.effect_receipt import EffectReceipt
-from triade.runtime.task_status import TERMINAL_FAILURE
-
-ExecutionStatus = Literal[
-    "completed",
-    "blocked",
-    "skipped",
-    "dry_run",
-    "observed",
-    "cancelled",
-    "failed",
-    "dead_letter",
-    "timeout",
-    "lease_lost",
-    "deferred",
-]
+from triade.runtime.effect_rules import ExecutionStatus as ExecutionStatus
+from triade.runtime.effect_rules import require_execution_truth
 
 
 def utc_now() -> str:
@@ -48,25 +35,16 @@ class ExecutionResult(BaseModel):
 
     @model_validator(mode="after")
     def enforce_truth(self) -> ExecutionResult:
-        non_executed = {"blocked", "skipped", "dry_run", "observed", "deferred"}
-        failures = TERMINAL_FAILURE
-        if self.status == "completed":
-            if not self.executed:
-                raise ValueError("completed_requires_executed_true")
-            if not self.evidence and not self.observation_justification:
-                raise ValueError(
-                    "completed_requires_evidence_or_observation_justification"
-                )
-            if self.postconditions.get("effect_expected") and not self.effect_applied:
-                raise ValueError("completed_effect_requires_effect_applied_true")
-            if self.effect_receipt is None or not self.effect_receipt.verified:
-                raise ValueError("completed_requires_verified_effect_receipt")
-            if self.postconditions.get("artifact_required") and not self.artifacts:
-                raise ValueError("completed_requires_artifact")
-        if self.status in non_executed and self.executed:
-            raise ValueError(f"{self.status}_requires_executed_false")
-        if self.status in failures and self.postconditions.get("passed") is True:
-            raise ValueError("failed_result_cannot_claim_passing_postcondition")
-        if self.status == "dry_run" and self.effect_applied:
-            raise ValueError("dry_run_cannot_apply_effect")
+        require_execution_truth(
+            status=self.status,
+            executed=self.executed,
+            effect_applied=self.effect_applied,
+            evidence=self.evidence,
+            observation_justification=self.observation_justification,
+            postconditions=self.postconditions,
+            receipt_verified=(
+                self.effect_receipt.verified if self.effect_receipt else False
+            ),
+            artifacts=self.artifacts,
+        )
         return self
