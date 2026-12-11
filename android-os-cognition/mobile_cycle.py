@@ -327,11 +327,19 @@ def run_slice(
                 and parsed.get("tone")
                 in {"neutral", "friendly", "serious", "concerned"}
             )
+            if not result.ok:
+                signal_error = "model_transport_failed"
+            elif not isinstance(parsed, dict):
+                signal_error = "invalid_json"
+            elif not valid:
+                signal_error = "invalid_signal_enum"
+            else:
+                signal_error = None
             hypo_evidence = {
                 "ok": valid,
                 "provider": result.provider,
                 "name": selected_model,
-                "error": None if valid else "invalid_or_unavailable_model_signals",
+                "error": signal_error,
             }
             if valid:
                 # Model advice never reduces the original rules' risk or

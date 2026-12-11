@@ -46,7 +46,11 @@ export function healthSummary(device, ledger, now=Date.now()) {
  else add('qwen','Qwen / generación','unknown','Sin generación nativa verificada en el registro; una respuesta simbólica no es prueba de Qwen','Probar modelo','Laboratorio','model');
  if(!current||!native.hypothalamus)add('hypothalamus','Hipotálamo / Qwen','unknown','Sin evidencia de inferencia compartida','Probar conversación','Conversar');
  else if(native.hypothalamus.ok===true&&native.hypothalamus.native_calls===1&&native.model_sha256&&native.model_sha256===native.hypothalamus.model_sha256)add('hypothalamus','Hipotálamo / Qwen','ok','Señales del mismo modelo verificadas; no demuestra exactitud afectiva','Ver neuronas','Neuronas');
- else add('hypothalamus','Hipotálamo / Qwen','degraded','Reglas de respaldo; señales del modelo no verificadas','Probar conversación','Conversar');
+ else {
+  const h=native.hypothalamus;
+  const why={model_transport_failed:'transporte del modelo no aprobado',invalid_json:'JSON no válido',invalid_signal_enum:'intención o tono fuera del contrato'};
+  add('hypothalamus','Hipotálamo / Qwen','degraded','Reglas de respaldo; '+(why[h.error]||(h.native_calls===0?'sin llamada registrada':'señales o identidad del modelo no verificadas')),'Probar conversación','Conversar');
+ }
  if(heartbeat)add('supervisor','Continuidad Android','ok','Latido reciente del servicio','Ver permisos','Permisos');
  else if(device.running===true)add('supervisor','Continuidad Android','degraded','Servicio sin latido reciente','Revisar continuidad','Supervisor');
  else add('supervisor','Continuidad Android','degraded','Servicio de vigilancia detenido','Activar continuidad','Supervisor');
@@ -90,7 +94,10 @@ export function healthSummary(device, ledger, now=Date.now()) {
  add('residentRust','Núcleo Rust residente',view.observed?'ok':'unknown',view.observed?'Ciclo nativo '+view.cycle+' observado; no equivale a Runner Full':'Sin observación nativa reciente','Ver organismo','Inicio');
  add('residentQualia','Qualia · necesidades',view.qualia?'ok':'unknown',view.qualia?'Ocho contadores observados en el núcleo curricular; no representa todo el conocimiento':'Sin contadores nativos verificados','Ver Qualia','Qualia');
  add('formation','Creadora y Formadora',view.lessons>0?'ok':'unknown',view.lessons>0?view.lessons+' lecciones revisadas en currículo residente; sin aprendizaje general autónomo':formationValid?'Candidata evaluada en laboratorio; sin lecciones residentes confirmadas':'Sin formación residente comprobada','Ver formación','Formación');
- if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner original no conectado en este perfil','Consultar misiones','Misiones');
+ const rr=device.checks?.runnerObservation;
+ const runnerObserved=heartbeat&&rr?.scope==='resident_canonical_runner_rules_v147'&&rr.status==='PASS'&&rr.canonical_runner===true&&rr.trace_verified===true&&rr.database_consistency===true&&rr.model_calls===0&&rr.full_runner===false;
+ add('runnerSymbolic','Runner original / simbólico',runnerObserved?'ok':'unknown',runnerObserved?'Último ciclo acotado verificado; sin modelo ni memoria personal':'Sin ciclo simbólico verificado en el latido actual','Consultar continuidad','Supervisor');
+ if(ledger?.runner_connected!==true)add('runner','Runner Full','degraded','Runner integral y WorkerLoop aún no conectados','Consultar misiones','Misiones');
  else add('runner','Runner Full','unknown','Conexión informada; falta certificación integral','Consultar misiones','Misiones');
  const nomic=ledger?.nomic_diagnostic;
  const nomicPass=nomic?.status==='PASS'&&nomic.model_sha256==='b5fb2811647b8ef461519a68a3bf67014a84a66a130c8a2af9413ff9f06d3f22'&&nomic.dimension===768&&Array.isArray(nomic.cases)&&nomic.cases.length===14&&nomic.cases.every(c=>c?.pass===true);
