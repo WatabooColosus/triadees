@@ -22,7 +22,7 @@ jobs:
       - name: Require exact-source Android and general certifications
         run: |
           set -euo pipefail
-          for entry in '48685042916:PV22 Central exact route Android laboratory' '48685042835:Runtime Truth CI' '48685042858:Tríade Tests' '48685042850:PV30.1 Central mission laboratory' 48685042851; do
+          for entry in '48685042916:PV22 Central exact route Android laboratory' '48685042835:Runtime Truth CI' '48685042858:Tríade Tests' '48685042850:PV30.1 Central mission laboratory' '48685042851:Python Tests'; do
             RUN="${entry%%:*}"
             NAME="${entry#*:}"
             gh api "repos/$GH_REPO/actions/runs/$RUN" | jq -e --arg sha "$SOURCE_SHA" --arg name "$NAME" '.head_sha==$sha and .head_branch=="experiment/pv36-resident-dispatch" and .name==$name and .status=="completed" and .conclusion=="success"' >/dev/null
