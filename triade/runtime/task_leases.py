@@ -643,14 +643,16 @@ class AutonomousTaskStore:
         importa más cuanto más concurrencia hay: con varios carriles compitiendo,
         los rechazos por turno son normales y no deben parecer fracasos.
         """
-        now = _iso()
-        retry_after = _iso(_now() + timedelta(seconds=max(0, delay_seconds)))
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
+            clock = _now()
+            now = _iso(clock)
+            retry_after = _iso(clock + timedelta(seconds=max(0, delay_seconds)))
             current = conn.execute(
                 """SELECT status,attempt FROM autonomous_tasks
-                WHERE task_id=? AND worker_id=? AND lease_generation=?""",
-                (task_id, worker_id, lease_generation),
+                WHERE task_id=? AND worker_id=? AND lease_generation=?
+                AND lease_expires_at>?""",
+                (task_id, worker_id, lease_generation, now),
             ).fetchone()
             if current is None or str(current["status"]) != "leased":
                 # Si ya está 'running' es que alguien la arrancó: no se toca.
@@ -876,13 +878,14 @@ class AutonomousTaskStore:
     ) -> bool:
         if status not in ALL_STATES:
             raise ValueError(f"unknown_status:{status}")
-        now = _iso()
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
+            now = _iso()
             current = conn.execute(
                 """SELECT status FROM autonomous_tasks
-                WHERE task_id=? AND worker_id=? AND lease_generation=?""",
-                (task_id, worker_id, lease_generation),
+                WHERE task_id=? AND worker_id=? AND lease_generation=?
+                AND lease_expires_at>?""",
+                (task_id, worker_id, lease_generation, now),
             ).fetchone()
             if current is None or str(current["status"]) not in {"leased", "running"}:
                 conn.commit()
@@ -1248,10 +1251,12 @@ class AutonomousTaskStore:
         values: tuple[Any, ...],
     ) -> bool:
         with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
             changed = conn.execute(
-                f"UPDATE autonomous_tasks SET {assignment} WHERE task_id=? AND worker_id=? AND lease_generation=? AND status IN ('leased','running')",
-                (*values, task_id, worker_id, lease_generation),
+                f"UPDATE autonomous_tasks SET {assignment} WHERE task_id=? AND worker_id=? AND lease_generation=? AND status IN ('leased','running') AND lease_expires_at>?",
+                (*values, task_id, worker_id, lease_generation, _iso()),
             ).rowcount
+            conn.commit()
         return changed == 1
 
     @staticmethod

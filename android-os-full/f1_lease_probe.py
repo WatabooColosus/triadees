@@ -60,21 +60,27 @@ def run(package):
         assert store.get(ident)["status"] == "running"
         assert store.claim_task(ident, "other") is None
         expire(db, ident)
+        # The expired owner must lose authority even before recovery/reclaim.
+        old = first["lease_generation"]
+        artifact = root / "result.json"
+        artifact.write_text(json.dumps({"task_id": ident}), encoding="utf-8")
+        assert not store.renew(ident, WORKER, old)
+        assert not store.start(ident, WORKER, old)
+        assert not store.complete(ident, WORKER, old, str(artifact))
+        assert not store.prepare_completion(ident, WORKER, old, str(artifact))
+        assert not store.cancel(ident, WORKER, old, "expired")
+        assert store.fail(ident, WORKER, old, "expired") == {"status": "not_owner"}
+        assert store.get(ident)["status"] == "running"
         reopened = Store(db)
         assert reopened.recover_expired() == [ident]
         assert reopened.get(ident)["status"] == "recovered"
         second = child(db, ident, "claim")
-        old = first["lease_generation"]
         current = second["lease_generation"]
         assert current == old + 1
         assert not reopened.renew(ident, WORKER, old)
         assert not reopened.cancel(ident, WORKER, old, "stale")
-        artifact = root / "result.json"
-        artifact.write_text(json.dumps({"task_id": ident}), encoding="utf-8")
         assert not reopened.complete(ident, WORKER, old, str(artifact))
-        assert not reopened.complete(
-            ident, WORKER, current, str(root / "missing.json")
-        )
+        assert not reopened.complete(ident, WORKER, current, str(root / "missing.json"))
         assert reopened.complete(ident, WORKER, current, str(artifact))
         duplicate = reopened.enqueue(
             "pulse_check", payload, idempotency_key="recover", max_attempts=2
@@ -85,9 +91,9 @@ def run(package):
         assert persisted["result_ref"] == str(artifact)
         assert persisted["attempt"] == 2
         assert reopened.claim_task(ident, WORKER) is None
-        cancelled = reopened.enqueue(
-            "pulse_check", payload, idempotency_key="cancel"
-        )["task_id"]
+        cancelled = reopened.enqueue("pulse_check", payload, idempotency_key="cancel")[
+            "task_id"
+        ]
         active = child(db, cancelled, "claim")
         assert reopened.cancel(
             cancelled, WORKER, active["lease_generation"], "fixture_cancel"
@@ -97,8 +103,12 @@ def run(package):
         exhausted = reopened.enqueue(
             "pulse_check", payload, idempotency_key="exhaust", max_attempts=1
         )["task_id"]
-        child(db, exhausted, "claim")
+        leased = reopened.claim_task(exhausted, WORKER)
+        assert leased is not None
         expire(db, exhausted)
+        assert not reopened.defer_unstarted(
+            exhausted, WORKER, leased["lease_generation"], "resources"
+        )
         assert reopened.recover_expired() == [exhausted]
         assert child(db, exhausted, "read")["status"] == "dead_letter"
         assert reopened.claim_task(exhausted, WORKER) is None
@@ -110,6 +120,7 @@ def run(package):
             "scope": "packaged_canonical_lease_host_process_fixture",
             "real_process_reopen": True,
             "expiry_fixture": True,
+            "expired_owner_rejected_before_recovery": True,
             "stale_generation_rejected_after_reclaim": True,
             "missing_artifact_rejected": True,
             "idempotent_enqueue": True,
