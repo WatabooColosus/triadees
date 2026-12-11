@@ -181,16 +181,31 @@ public final class ResidentMetabolismInstrumentation {
    JSONObject firstSnapshot=new JSONObject(Monitor.snapshot);
    if(!"PAUSED".equals(firstSnapshot.getJSONObject("bodega").optString("status")))
     throw new IllegalStateException("Resident Bodega ran without profile token");
-   JSONObject decision=firstSnapshot.getJSONObject("governor");
-   JSONObject mission=firstSnapshot.getJSONObject("mission");
+   JSONObject unauthenticatedMission=firstSnapshot.getJSONObject("mission");
+   if("PASS".equals(unauthenticatedMission.optString("status"))||
+      unauthenticatedMission.has("task_id")||
+      "PASS".equals(firstSnapshot.getJSONObject("qualia").optString("status"))||
+      "PASS".equals(firstSnapshot.getJSONObject("life").optString("status")))
+    throw new IllegalStateException("Resident mission escaped profile authority");
+   String profileRoot=new java.io.File(activity.getFilesDir(),"local-profiles-v1").getAbsolutePath();
+   com.chaquo.python.PyObject profiles=com.chaquo.python.Python.getInstance().getModule("local_profiles");
+   JSONObject account=new JSONObject().put("username","mission-ci-"+java.util.UUID.randomUUID().toString().substring(0,16)).put("password","synthetic-test-only");
+   String missionToken=new JSONObject(profiles.callAttr("dispatch",profileRoot,"","localRegister",account.toString()).toString()).getString("token");
+   int second;
+   try{
+   Monitor.authorizeBodega(missionToken);
+   int authenticatedCycle=await("PASS",first,105000).getInt("cycle_id");
+   JSONObject authenticatedSnapshot=new JSONObject(Monitor.snapshot);
+   JSONObject decision=authenticatedSnapshot.getJSONObject("governor");
+   JSONObject mission=authenticatedSnapshot.getJSONObject("mission");
    if("PASS".equals(decision.optString("status"))){
-    if(!"PASS".equals(mission.optString("status"))||mission.optInt("cycle_id")!=first||
+    if(!"PASS".equals(mission.optString("status"))||mission.optInt("cycle_id")!=authenticatedCycle||
        !mission.optString("artifact_sha256").matches("[0-9a-f]{64}")||
        !"metabolic_ledger_verification".equals(mission.optString("scope")))
      throw new IllegalStateException("Resident maintenance did not produce verified evidence: "+mission);
    }else if(!"BLOCKED".equals(mission.optString("status"))||mission.has("task_id"))
     throw new IllegalStateException("Maintenance ran without governor admission");
-   JSONObject qualia=firstSnapshot.getJSONObject("qualia");
+   JSONObject qualia=authenticatedSnapshot.getJSONObject("qualia");
    if("PASS".equals(mission.optString("status"))){
     if(!"PASS".equals(qualia.optString("status"))||qualia.optInt("persisted_components")!=5||
        !mission.optString("task_id").equals(qualia.optString("task_id"))||
@@ -198,7 +213,7 @@ public final class ResidentMetabolismInstrumentation {
        qualia.getBoolean("learning_ingested")||qualia.getBoolean("full_life_pulse"))
      throw new IllegalStateException("Resident Qualia not verified: "+qualia);
    }else if("PASS".equals(qualia.optString("status")))throw new IllegalStateException("Qualia accepted unverified mission");
-   JSONObject life=firstSnapshot.getJSONObject("life");
+   JSONObject life=authenticatedSnapshot.getJSONObject("life");
    if("PASS".equals(qualia.optString("status"))){
     if(!"PASS".equals(life.optString("status"))||
        !qualia.optString("task_id").equals(life.optString("task_id"))||
@@ -210,7 +225,7 @@ public final class ResidentMetabolismInstrumentation {
    android.util.Log.i("TriadeNomicCI","RESIDENT_LIFE_OBSERVATION "+life.toString());
    android.util.Log.i("TriadeNomicCI","RESIDENT_QUALIA_OBSERVATION "+qualia.toString());
    android.util.Log.i("TriadeNomicCI","GOVERNED_RESIDENT_MISSION "+mission.toString());
-   int second=await("PASS",first,105000).getInt("cycle_id");
+   second=await("PASS",authenticatedCycle,105000).getInt("cycle_id");
    JSONObject nativeDecision=new JSONObject(Monitor.snapshot).getJSONObject("governor");
    if(!"android_native_sensors".equals(nativeDecision.optString("source"))||
       !"bounded_maintenance_only".equals(nativeDecision.optString("scope"))||
@@ -218,6 +233,10 @@ public final class ResidentMetabolismInstrumentation {
       nativeDecision.getBoolean("model_generation_allowed"))
     throw new IllegalStateException("Native governor decision missing");
    android.util.Log.i("TriadeNomicCI","NATIVE_GOVERNOR_DECISION "+nativeDecision.toString());
+   }finally{
+    Monitor.revokeBodega();
+    profiles.callAttr("dispatch",profileRoot,missionToken,"localLogout","{}");
+   }
    stop(test,activity);
    if(Monitor.requested(context))throw new IllegalStateException("Stop did not revoke request");
    test.runOnMainSync(()->{
