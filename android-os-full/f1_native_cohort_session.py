@@ -41,13 +41,16 @@ class CohortSession:
     def manifest_json(self):
         return json.dumps(self.manifest, sort_keys=True)
 
+    def _capture(self, host):
+        return capture_step(host, self.owner, self.index)
+
     def step_json(self, host, index):
         if self.failed or int(index) != self.index:
             raise ValueError("invalid cohort sequence")
         start = int(host.elapsedMillis())
         if int(host.getCalls()) != 0:
             raise ValueError("fresh transport required")
-        outcome = capture_step(host, self.owner, self.index)
+        outcome = self._capture(host)
         finish = int(host.elapsedMillis())
         if outcome["status"] == "MEASURED":
             if (

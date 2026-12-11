@@ -67,14 +67,19 @@ public final class F1NativeEducationCheck {
    return raw;
   }
  }
- public static void checkCohort(Context context)throws Exception{
-  com.chaquo.python.PyObject session=Python.getInstance().getModule("f1_native_cohort_session")
-   .callAttr("CohortSession",context.getCacheDir().getAbsolutePath(),SystemClock.elapsedRealtime());
+ public static void checkCohort(Context context)throws Exception{checkCohort(context,false);}
+ public static void checkRemediation(Context context)throws Exception{checkCohort(context,true);}
+ private static void checkCohort(Context context,boolean remediation)throws Exception{
+  String prefix=remediation?"F1_REMEDIATION":"F1_COHORT";
+  int expected=remediation?18:10;
+  com.chaquo.python.PyObject session=Python.getInstance()
+   .getModule(remediation?"f1_native_remediation_session":"f1_native_cohort_session")
+   .callAttr(remediation?"RemediationSession":"CohortSession",context.getCacheDir().getAbsolutePath(),SystemClock.elapsedRealtime());
   try{
    JSONObject manifest=new JSONObject(session.callAttr("manifest_json").toString());
    int total=manifest.getJSONArray("steps").length();
-   if(total!=10)throw new IllegalStateException("unexpected cohort size");
-   android.util.Log.i("TriadeNomicCI","F1_COHORT_MANIFEST "+manifest.getString("contract_sha256"));
+   if(total!=expected)throw new IllegalStateException("unexpected cohort size");
+   android.util.Log.i("TriadeNomicCI",prefix+"_MANIFEST "+manifest.getString("contract_sha256"));
    for(int i=0;i<total;i++){
     long deadline=SystemClock.elapsedRealtime()+180000L;
     while(true){
@@ -88,7 +93,7 @@ public final class F1NativeEducationCheck {
       calls=host.getCalls();
      }finally{Monitor.profileLock.unlock();}
      if("MEASURED".equals(outcome.optString("status"))&&calls==1){
-      android.util.Log.i("TriadeNomicCI","F1_COHORT_RECORD "+outcome.getJSONObject("record"));
+      android.util.Log.i("TriadeNomicCI",prefix+"_RECORD "+outcome.getJSONObject("record"));
       break;
      }
      if(calls!=0||!"shared_recovery".equals(outcome.optString("reason"))||
@@ -97,7 +102,7 @@ public final class F1NativeEducationCheck {
      Thread.sleep(5000);
     }
    }
-   android.util.Log.i("TriadeNomicCI","F1_COHORT_COMPLETE cases=10 production=false");
+   android.util.Log.i("TriadeNomicCI",prefix+"_COMPLETE cases="+expected+" production=false");
   }finally{session.callAttr("close");}
  }
  public static void check(Context context)throws Exception{

@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab, android-bodega-experience-lab, experiment/f1-central-dispatch]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab, android-bodega-experience-lab, experiment/f1-central-dispatch, experiment/f1-education-remediation]
     paths:
       - 'android-os-profiles/**'
       - 'android-os-cognition/**'
@@ -74,7 +74,7 @@ jobs:
           export TRIADE_VERSION_CODE=20
           cd android-native
           bash ../android-os-cognition/bootstrap.sh
-          if [ "$GITHUB_REF_NAME" = 'experiment/f1-central-dispatch' ]; then
+          if [[ "$GITHUB_REF_NAME" == 'experiment/f1-central-dispatch' || "$GITHUB_REF_NAME" == 'experiment/f1-education-remediation' ]]; then
             probe="$(mktemp -d)"
             python3 ../android-os-cognition/package_mobile.py .. "$probe" --runner-probe
             for relative in triade/runtime/atomic_completion.py triade/runtime/task_artifacts.py triade/runtime/effect_rules.py triade/runtime/cancellation.py triade/workers/__init__.py triade/workers/concurrency.py; do
@@ -82,6 +82,17 @@ jobs:
             done
             cp ../android-os-full/{f1_worker_admission_probe,f1_worker_mission_probe,f1_android_inline_probe,f1_central_native_probe,f1_central_inline_probe,f1_metabolic_direction_probe,f1_metabolic_dispatch_probe,f1_metabolic_execution_probe,f1_neuron_formation_probe,f1_neuron_curriculum_probe,f1_model_curriculum_probe,f1_native_education_probe,f1_education_cohort_review,f1_education_cohort_capture,f1_native_cohort_session}.py app/src/main/python/
             cp ../android-os-cognition/{echo_metabolic_lab,echo_inference_lab,echo_evaluation,pv29_metabolic_owner,pv29_adaptive_rest,pv29_rest_ledger,pv31_native_capture,pv31_independent_review}.py app/src/main/python/
+            if [ "$GITHUB_REF_NAME" = 'experiment/f1-education-remediation' ]; then
+              cp ../android-os-full/{f1_education_remediation,f1_remediation_pilot,f1_native_remediation_session}.py app/src/main/python/
+              python3 - <<'PY'
+          import json
+          from pathlib import Path
+          source=Path("../android-os-full/evidence/f1-cohort-48888674770.json")
+          raw=json.dumps(json.loads(source.read_text()),sort_keys=True)
+          Path("app/src/main/python/f1_remediation_source.py").write_text(
+              "import json\nSOURCE = json.loads("+repr(raw)+")\n")
+          PY
+            fi
             rm -rf "$probe"
             # Exercise the actual packaged import graph and synthetic specimen
             # before spending time compiling or booting an emulator.
@@ -104,6 +115,17 @@ jobs:
               assert report["transport_calls"] == 1
               assert report["production"] is False
               assert report["learning_demonstrated"] is False
+          if os.environ["GITHUB_REF_NAME"]=="experiment/f1-education-remediation":
+              from f1_native_remediation_session import RemediationSession
+              from f1_model_curriculum_probe import HostFixture
+              with tempfile.TemporaryDirectory() as root:
+                  host=HostFixture()
+                  session=RemediationSession(root,host.clock)
+                  try:
+                      assert len(json.loads(session.manifest_json())["steps"])==18
+                      assert json.loads(session.step_json(host,0))["status"]=="MEASURED"
+                  finally:
+                      session.close()
           print("F1_ANDROID_EDUCATION_PACKAGE_PASS synthetic_transport=true path_alias=true native=false")
           PY
             )
@@ -155,7 +177,7 @@ jobs:
           cp ../android-os-profiles/ci/NomicInstrumentation.java ../android-os-profiles/ci/SafeViewportInstrumentation.java app/src/androidTest/java/co/wataboo/triade/standalone/
           mkdir -p app/src/androidTest/java/co/wataboo/triade
           cp ../android-os-profiles/ci/ResidentMetabolismInstrumentation.java app/src/androidTest/java/co/wataboo/triade/
-          if [ "$GITHUB_REF_NAME" = 'experiment/f1-central-dispatch' ]; then
+          if [[ "$GITHUB_REF_NAME" == 'experiment/f1-central-dispatch' || "$GITHUB_REF_NAME" == 'experiment/f1-education-remediation' ]]; then
             sed -i 's@// F1_INLINE_CI_HOOK@checkInlineMission(activity,service,token,session);@' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
             grep -F 'checkInlineMission(activity,service,token,session);' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
             cp ../android-os-full/ci/{F1NativeEducationCheck,ResidentEducationAuthority}.java app/src/androidTest/java/co/wataboo/triade/
@@ -177,6 +199,19 @@ jobs:
               finish(Activity.RESULT_OK,result);return;
              }
           '''+marker)
+          if __import__("os").environ["GITHUB_REF_NAME"]=="experiment/f1-education-remediation":
+              marker="   if(f1Cohort){"
+              assert s.count(marker)==1
+              s=s.replace(marker,'''   if(f1Remediation){
+                 co.wataboo.triade.F1NativeEducationCheck.checkRemediation(context);
+                 result.putString("stream","F1_REMEDIATION_COMPLETE cases=18 production=false\\n");
+                 finish(Activity.RESULT_OK,result);return;
+                }
+          '''+marker)
+              s=s.replace("private boolean f1Cohort;","private boolean f1Cohort,f1Remediation;")
+              marker="  f1Cohort=args!=null&&\"1\".equals(args.getString(\"f1_cohort\"));"
+              assert s.count(marker)==1
+              s=s.replace(marker,marker+"\n  f1Remediation=args!=null&&\"1\".equals(args.getString(\"f1_remediation\"));")
           p.write_text(s)
           PY
           fi
@@ -206,10 +241,10 @@ jobs:
   android-cpu:
     needs: compile
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-        if: github.ref_name == 'experiment/f1-central-dispatch'
+        if: github.ref_name == 'experiment/f1-central-dispatch' || github.ref_name == 'experiment/f1-education-remediation'
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -254,7 +289,7 @@ jobs:
           grep -Fx 'ANDROID_SAFE_VIEWPORT_PASS' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'RESIDENT_METABOLISM_PASS paused_without_session=verified scheduled_cycles=2 restart=verified stop=verified' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'BODEGA_RESIDENT_SERVICE_PASS minimized=verified persisted=verified revoked=verified' <(tr -d '\r' < instrumentation.txt)
-          if [ "$GITHUB_REF_NAME" = 'experiment/f1-central-dispatch' ]; then
+          if [[ "$GITHUB_REF_NAME" == 'experiment/f1-central-dispatch' || "$GITHUB_REF_NAME" == 'experiment/f1-education-remediation' ]]; then
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_NATIVE_PUBLICATION_PASS authorized=verified revoked=denied stale_epoch=denied stale_reading=denied incomplete=denied overwrite=denied'
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CENTRAL_NATIVE_PASS central=verified safety=approved identity=persisted cross_thread=denied revoked=denied'
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_NATIVE_EDUCATION_MEASURED calls=1 production=false'
@@ -280,7 +315,7 @@ jobs:
           grep -Fx 'ORIGINAL_LIFE_OBSERVATION_PASS cycles=2 reflection=2 identity=unchanged runner=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'ORIGINAL_NEURON_FORMATION_PASS candidate=registered assessment=verified activation=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'AUTHENTICATED_COGNITION_LAB_PASS persisted=verified revoked=denied' <(tr -d '\r' < instrumentation.txt)
-          if [ "$GITHUB_REF_NAME" = 'experiment/f1-central-dispatch' ]; then
+          if [[ "$GITHUB_REF_NAME" == 'experiment/f1-central-dispatch' || "$GITHUB_REF_NAME" == 'experiment/f1-education-remediation' ]]; then
             adb shell am force-stop co.wataboo.triade
             adb logcat -c
             timeout 2400 adb shell am instrument -w -r -e f1_cohort 1 co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee f1-native-cohort-instrumentation.txt
@@ -309,8 +344,34 @@ jobs:
           print("F1_NATIVE_COHORT_REVIEW "+json.dumps(result,sort_keys=True))
           PY
           fi
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-education-remediation' ]; then
+            adb shell am force-stop co.wataboo.triade
+            adb logcat -c
+            timeout 2400 adb shell am instrument -w -r -e f1_remediation 1 co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee f1-remediation-instrumentation.txt
+            adb logcat -d -s TriadeNomicCI:I > f1-remediation-log.txt
+            grep -Fx 'INSTRUMENTATION_RESULT: stream=F1_REMEDIATION_COMPLETE cases=18 production=false' <(tr -d '\r' < f1-remediation-instrumentation.txt)
+            grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < f1-remediation-instrumentation.txt)
+            PYTHONPATH=android-os-full:android-os-cognition python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from f1_remediation_pilot import manifest,review
+          source=json.loads(Path("android-os-full/evidence/f1-cohort-48888674770.json").read_text())
+          lines=Path("f1-remediation-log.txt").read_text().splitlines()
+          manifests=[s.split("F1_REMEDIATION_MANIFEST ",1)[1] for s in lines if "F1_REMEDIATION_MANIFEST " in s]
+          records=[json.loads(s.split("F1_REMEDIATION_RECORD ",1)[1]) for s in lines if "F1_REMEDIATION_RECORD " in s]
+          assert manifests==[manifest(source)["contract_sha256"]]
+          assert len(records)==18
+          assert sum(s.endswith("F1_REMEDIATION_COMPLETE cases=18 production=false") for s in lines)==1
+          evidence={"contract_sha256":manifests[0],"production":False,"promotion_allowed":False,"records":records}
+          Path("f1-remediation-native-evidence.json").write_text(json.dumps(evidence,indent=2))
+          result=review(source,evidence)
+          assert result["permanent_learning_demonstrated"] is False
+          Path("f1-remediation-native-review.json").write_text(json.dumps(result,indent=2))
+          print("F1_NATIVE_REMEDIATION_REVIEW "+json.dumps(result,sort_keys=True))
+          PY
+          fi
       - name: Measure and independently review native educational cohort
-        if: github.ref_name == 'experiment/f1-central-dispatch'
+        if: github.ref_name == 'experiment/f1-central-dispatch' || github.ref_name == 'experiment/f1-education-remediation'
         shell: bash
         run: |
           set -euo pipefail
@@ -330,5 +391,9 @@ jobs:
             f1-native-cohort-log.txt
             f1-native-cohort-evidence.json
             f1-native-cohort-review.json
+            f1-remediation-instrumentation.txt
+            f1-remediation-log.txt
+            f1-remediation-native-evidence.json
+            f1-remediation-native-review.json
             crash.txt
             emulator.log
