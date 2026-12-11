@@ -1,0 +1,61 @@
+name: F1 evidence-bound educational remediation
+on:
+  push:
+    branches: [experiment/f1-education-remediation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  remediation:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Reverify original native evidence and propose targeted lesson
+        env:
+          PYTHONPATH: android-os-full:android-os-cognition
+        run: |
+          python - <<'PY'
+          import json
+          from copy import deepcopy
+          from pathlib import Path
+          from f1_education_remediation import propose
+          from f1_education_cohort_review import contract
+          path=Path("android-os-full/evidence/f1-cohort-48888674770.json")
+          evidence=json.loads(path.read_text())
+          report=propose(evidence)
+          assert report["source_review"]["scores"]["transfer"]["correct"]==3
+          assert not report["source_review"]["rubric_passed"]
+          assert len(report["new_combination_cases"])==11
+          original={tuple(s["features"].values()) for s in contract()["steps"]}
+          for case in report["new_combination_cases"]:
+              assert tuple(case["features"].values()) not in original
+              assert case["expected"] is False
+          for mutate in (
+              lambda e:e["records"][7]["report"].update(observed=False),
+              lambda e:e["records"][7]["native_call"].update(synthetic_answer="NO"),
+              lambda e:e["records"][1].update(start_ms=e["records"][0]["finish_ms"]),
+          ):
+              altered=deepcopy(evidence)
+              mutate(altered)
+              try:
+                  propose(altered)
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("altered source accepted")
+          assert not report["learning_demonstrated"] and not report["promotion_allowed"]
+          Path("f1-remediation-proposal.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-remediation-proposal-${{ matrix.python }}
+          path: f1-remediation-proposal.json
+          if-no-files-found: error
