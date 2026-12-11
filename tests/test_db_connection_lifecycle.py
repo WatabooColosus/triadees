@@ -26,23 +26,47 @@ def test_productive_code_uses_canonical_sqlite_contract() -> None:
 
 
 def test_context_commits_and_closes(tmp_path: Path) -> None:
-    database = tmp_path / "commit.db"
-    before = sqlite3.connection_metrics()
+    # Process-global counters include unrelated runtime threads. Isolate the
+    # experiment without relaxing the exact open/close assertions.
+    script = textwrap.dedent(
+        """
+        import sys
+        from pathlib import Path
 
-    with sqlite3.connect(database) as connection:
-        connection.execute("CREATE TABLE events (value INTEGER NOT NULL)")
-        connection.execute("INSERT INTO events VALUES (1)")
+        from triade.db import sqlite3
 
-    with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
-        connection.execute("SELECT 1")
+        database = Path(sys.argv[1])
+        before = sqlite3.connection_metrics()
 
-    with sqlite3.connect(database) as reader:
-        assert reader.execute("SELECT value FROM events").fetchone()[0] == 1
+        with sqlite3.connect(database) as connection:
+            connection.execute("CREATE TABLE events (value INTEGER NOT NULL)")
+            connection.execute("INSERT INTO events VALUES (1)")
 
-    after = sqlite3.connection_metrics()
-    assert after["open_connections"] == before["open_connections"]
-    assert after["opened_total"] - before["opened_total"] == 2
-    assert after["closed_total"] - before["closed_total"] == 2
+        try:
+            connection.execute("SELECT 1")
+        except sqlite3.ProgrammingError as error:
+            assert "closed database" in str(error)
+        else:
+            raise AssertionError("context did not close writer")
+
+        with sqlite3.connect(database) as reader:
+            assert reader.execute("SELECT value FROM events").fetchone()[0] == 1
+
+        after = sqlite3.connection_metrics()
+        assert after["open_connections"] == before["open_connections"]
+        assert after["opened_total"] - before["opened_total"] == 2
+        assert after["closed_total"] - before["closed_total"] == 2
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path / "commit.db")],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_context_rolls_back_and_closes(tmp_path: Path) -> None:
