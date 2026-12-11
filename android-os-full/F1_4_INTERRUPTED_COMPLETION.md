@@ -1,0 +1,5 @@
+# F1.4 — Interrupted canonical completion integrity
+
+F1.3 cumulative 48847712284, mission and concurrency passed. Correct the two exact Ruff formatting differences in f1_atomic_probe.py. Canonical finalize_completion now validates the expected attempt-specific artifact path, task/worker/generation and complete manifest via existing CanonicalTaskArtifacts before changing an uncertain completion to completed. Reconciliation no longer treats any existing file as completion; invalid bundles move to dead_letter with an explicit reason, no automatic replay. Preserve evidence on disk, fence uncertain closure by worker/generation, count remaining uncertain rows. Test valid and tampered publication after reopening SQLite in generated host package, plus desktop regression.
+
+This checks structural integrity, not authenticity, external effect or event-recorder success. Direct legacy complete is intentionally unchanged; concurrency between reconciliation and a still-active publisher, independent effect receipts and Android physical interruption remain open. The original Pydantic EffectReceipt has not been ported. No production activation or APK changes; V149 unchanged.

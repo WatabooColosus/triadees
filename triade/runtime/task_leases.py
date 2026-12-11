@@ -325,10 +325,42 @@ class AutonomousTaskStore:
             result_ref=result_ref,
         )
 
+    def _verified_completion_bundle(
+        self, task_id: str, worker_id: str, lease_generation: int, result_ref: str
+    ) -> bool:
+        # The default mobile profile has no atomic publisher. Do not pretend
+        # that a result file alone can certify an interrupted atomic closure.
+        try:
+            from triade.runtime.task_artifacts import CanonicalTaskArtifacts
+
+            task = self.get(task_id)
+            if (
+                task is None
+                or task["status"] != "completion_uncertain"
+                or task["worker_id"] != worker_id
+                or task["lease_generation"] != lease_generation
+                or task["result_ref"] != result_ref
+            ):
+                return False
+            result = Path(result_ref)
+            artifacts = CanonicalTaskArtifacts(
+                result.parent.parent.parent, task_id, attempt=int(task["attempt"])
+            )
+            if result.resolve() != (artifacts.path / "result.json").resolve():
+                return False
+            artifacts.verify_completion(
+                artifacts.path, task, worker_id, lease_generation
+            )
+            return True
+        except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError):
+            return False
+
     def finalize_completion(
         self, task_id: str, worker_id: str, lease_generation: int, result_ref: str
     ) -> bool:
-        if not Path(result_ref).is_file():
+        if not self._verified_completion_bundle(
+            task_id, worker_id, lease_generation, result_ref
+        ):
             return False
         now = _iso()
         with closing(self._connect()) as conn:
@@ -375,44 +407,52 @@ class AutonomousTaskStore:
         for row in rows:
             ref = str(row["result_ref"] or "")
             task_id = str(row["task_id"])
+            worker_id = str(row["worker_id"] or "")
+            generation = int(row["lease_generation"])
             if ref and Path(ref).is_file():
-                completed += int(
-                    self.finalize_completion(
-                        task_id,
-                        str(row["worker_id"]),
-                        int(row["lease_generation"]),
-                        ref,
-                    )
-                )
+                if self.finalize_completion(task_id, worker_id, generation, ref):
+                    completed += 1
+                    continue
+                # Do not retry an effect whose publication cannot be verified.
+                reason = "uncertain_invalid_artifact:completion_bundle_not_verified"
             else:
-                dead_lettered += int(
-                    self._close_uncertain_without_artifact(
-                        task_id,
-                        str(row["worker_id"] or ""),
-                        int(row["lease_generation"]),
-                    )
+                reason = "uncertain_without_artifact:no_evidence_of_completion"
+            dead_lettered += int(
+                self._close_uncertain_without_artifact(
+                    task_id, worker_id, generation, reason=reason
                 )
+            )
+        with closing(self._connect()) as conn:
+            still_uncertain = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM autonomous_tasks "
+                    "WHERE status='completion_uncertain'"
+                ).fetchone()[0]
+            )
         return {
             "completed": completed,
-            # Se conserva la clave por compatibilidad con quien la lea: ahora
-            # siempre es 0, porque ninguna se queda sin resolver.
-            "still_uncertain": 0,
+            "still_uncertain": still_uncertain,
             "dead_lettered": dead_lettered,
         }
 
     def _close_uncertain_without_artifact(
-        self, task_id: str, worker_id: str, lease_generation: int
+        self,
+        task_id: str,
+        worker_id: str,
+        lease_generation: int,
+        *,
+        reason: str = "uncertain_without_artifact:no_evidence_of_completion",
     ) -> bool:
         now = _iso()
-        reason = "uncertain_without_artifact:no_evidence_of_completion"
         with closing(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             changed = conn.execute(
                 """UPDATE autonomous_tasks SET status='dead_letter',
                 last_error=COALESCE(last_error||'; ','')||?,
                 lease_expires_at=NULL,updated_at=?
-                WHERE task_id=? AND status='completion_uncertain'""",
-                (reason, now, task_id),
+                WHERE task_id=? AND status='completion_uncertain'
+                AND worker_id=? AND lease_generation=?""",
+                (reason, now, task_id, worker_id, lease_generation),
             ).rowcount
             if changed == 1:
                 conn.execute(

@@ -147,3 +147,19 @@ def test_incomplete_or_foreign_bundle_never_prepares_completion(tmp_path: Path) 
         staging_path=staging,
     )
     assert store.get(task["task_id"])["status"] == "completed"
+
+
+def test_recovery_rejects_altered_bundle_without_reexecuting(tmp_path: Path) -> None:
+    store, task, claimed, artifacts, staging = _prepared(tmp_path)
+    ident = task["task_id"]
+    generation = claimed["lease_generation"]
+    result = artifacts.path / "result.json"
+    assert store.prepare_completion(ident, "worker", generation, str(result))
+    artifacts.publish(staging)
+    (artifacts.path / "evidence.json").write_text("{}", encoding="utf-8")
+    assert not store.finalize_completion(ident, "worker", generation, str(result))
+    report = AutonomousTaskStore(tmp_path / "tasks.db").reconcile_uncertain_completions()
+    assert report == {"completed": 0, "still_uncertain": 0, "dead_lettered": 1}
+    assert store.get(ident)["status"] == "dead_letter"
+    assert "uncertain_invalid_artifact" in store.get(ident)["last_error"]
+    assert store.claim_task(ident, "worker") is None
