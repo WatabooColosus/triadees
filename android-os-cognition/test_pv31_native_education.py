@@ -709,7 +709,9 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         compare_prospective(forged)
                     self.assertEqual(host.calls, 36)
-                    print("PV48_PROSPECTIVE_PASS cases=16 separate_process=true fixture=true")
+                    print(
+                        "PV48_PROSPECTIVE_PASS cases=16 separate_process=true fixture=true"
+                    )
 
                     transfer["records"][0]["native_call"]["synthetic_answer"] = "SI"
                     with self.assertRaises(ValueError):
