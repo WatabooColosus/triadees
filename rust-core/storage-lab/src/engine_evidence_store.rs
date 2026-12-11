@@ -138,3 +138,68 @@ impl EvidenceJournal{
         Ok(sqlite=="ok"&&replay(&self.conn).is_ok())
     }
 }
+
+#[cfg(test)]
+mod pv51_tests {
+    use super::*;
+    use triade_core::adaptive::{Power,Sample};
+    fn key(engine:Engine,profile:&str)->Key {
+        Key{context:Context{environment:Environment::PhysicalDevice,
+            device:"pv51-fixture".into(),engine_revision:"a".repeat(40),
+            model_sha256:"b".repeat(64),suite_revision:"four-v2".into(),
+            workload:"generation".into(),context_tokens:128},
+            engine,driver:"fixture-driver".into(),profile:profile.into()}
+    }
+    fn batch(key:Key,time:u64,elapsed:u64)->Batch {
+        let offload=key.engine!=Engine::Cpu;
+        Batch{key,stage:Stage::Inference,observed_at_ms:time,
+            trials:(0..12).map(|i|Trial{case:i/3,repetition:i%3,
+                outcome:Outcome::Correct,elapsed_ms:elapsed,peak_rss_mib:700,
+                offload_observed:offload}).collect()}
+    }
+    #[test]
+    fn engine_evidence_survives_restart_and_failure_pv51_cross_profile() {
+        let dir=std::env::temp_dir().join(format!("triade-pv51-{}-{}",std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&dir).unwrap();
+        let path=dir.join("evidence.db");
+        let cpu=key(Engine::Cpu,"baseline");
+        let gpu=key(Engine::OpenCl,"full");
+        let partial=key(Engine::OpenCl,"partial");
+        let npu=key(Engine::Npu,"safe");
+        let keys=[cpu.clone(),gpu.clone(),npu.clone()];
+        let sample=Sample{sampled_at_ms:100,available_mib:4096,thermal:0,
+            battery_percent:80,power:Power::External,low_memory:false};
+        let select=|j:&EvidenceJournal|j.snapshot().unwrap().recommend(
+            &cpu.context,&keys,100,sample,true,false).unwrap().key.engine;
+        {
+            let mut j=EvidenceJournal::open(&path,"pv51").unwrap();
+            j.append("cpu",batch(cpu.clone(),10,1000)).unwrap();
+            j.append("gpu",batch(gpu.clone(),10,500)).unwrap();
+            j.append("npu",batch(npu.clone(),10,700)).unwrap();
+            assert_eq!(select(&j),Engine::OpenCl);
+            let mut fatal=batch(partial.clone(),20,500);
+            fatal.trials[0].outcome=Outcome::Crash;
+            j.append("fatal",fatal).unwrap();
+            assert_eq!(select(&j),Engine::Npu);
+            let mut incomplete=batch(partial.clone(),30,500);
+            incomplete.trials.truncate(1);
+            j.append("incomplete",incomplete).unwrap();
+            j.append("other-profile",batch(gpu.clone(),40,400)).unwrap();
+        }
+        {
+            let mut j=EvidenceJournal::open(&path,"pv51").unwrap();
+            assert!(j.integrity().unwrap());
+            assert_eq!(j.count().unwrap(),6);
+            assert_eq!(select(&j),Engine::Npu);
+            j.append("recovery",batch(partial,50,500)).unwrap();
+        }
+        {
+            let j=EvidenceJournal::open(&path,"pv51").unwrap();
+            assert_eq!(j.count().unwrap(),7);
+            assert!(j.integrity().unwrap());
+            assert_eq!(select(&j),Engine::OpenCl);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
