@@ -22,6 +22,7 @@ jobs:
       APK_SHA: 8292f26173453839e218867336021a07f9d8828a4c0bdfb60f06ce85679f4865
       ZIP_SHA: fa57547c4110b28667432e458c30408a9c4dd35409aeb2a70bf34f626e8f5f45
       TAG: android-native-v148
+      DRAFT_ID: "478518456"
     steps:
       - uses: android-actions/setup-android@v4
         with:
@@ -61,42 +62,54 @@ jobs:
           "$BT/zipalign" -c -P 16 4 dist/Triade-Android.apk
           unzip -Z1 dist/Triade-Android.apk > contents.txt
           if grep -Ei '\.gguf$' contents.txt; then exit 1; fi
-          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | [.tag_name,.draft] | @tsv' > releases.tsv
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | [.tag_name,.draft,.id] | @tsv' > releases.tsv
           python3 - <<'PY'
-          import re
+          import os,re
           versions=[]
+          drafts=[]
           for line in open("releases.tsv"):
-              tag,draft=line.rstrip("\n").split("\t")
+              tag,draft,release_id=line.rstrip("\n").split("\t")
               match=re.fullmatch(r"android-native-v(\d+)",tag)
-              if match:
-                  assert int(match[1])<148, "Equal/newer Android release or draft already exists"
-                  if draft=="false":
-                      versions.append(int(match[1]))
+              if not match:
+                  continue
+              if int(match[1])==148 and draft=="true" and release_id==os.environ["DRAFT_ID"]:
+                  drafts.append(release_id)
+                  continue
+              assert int(match[1])<148, "Unexpected equal/newer Android release or draft"
+              if draft=="false":
+                  versions.append(int(match[1]))
+          assert len(drafts)==1, "Expected exactly the original V148 draft"
           assert versions and max(versions)==137, "Public channel changed"
           PY
-      - name: Stage exact assets in draft and verify before exposure
+      - name: Recover verified draft by ID and expose exact assets
         shell: bash
         run: |
           set -euo pipefail
-          cat > notes.md <<'EOF'
-          Tríade OS V148 Full Light — candidata firmada de pruebas físicas.
-
-          Actualización directa desde V137, V146 y V147 aprobada en emulador. Identidad de instalación y certificado permanente conservados. APK exacta certificada; sin recompilar y sin modelos GGUF incluidos. Núcleo PV52–PV59: protecciones CPU, ciclo cognitivo, metabolismo, Bodega, continuidad Qualia/Cristal, revisión educativa y ontología experiencial.
-
-          Código núcleo: 819fa768f6abb0325b62473dc099c860e29c9aec
-          Compilación firmada: https://github.com/WatabooColosus/triadees/actions/runs/48724582050
-          Integración Android: https://github.com/WatabooColosus/triadees/actions/runs/48720832669
-
-          Actualizar desde la propia aplicación sin desinstalar ni borrar datos. Conservar copia de seguridad previa. Pendientes de prueba física: autenticación, historial, Keystore, caché de modelos, supervisor residente y recursos. No certifica GPU/NPU para inferencia ni aprendizaje autónomo. Las pruebas educativas usan autorización de laboratorio y no conceden promoción automática.
-          EOF
-          gh release create "$TAG" --repo "$GH_REPO" --target "$BUILD_SHA" --draft --prerelease --title 'Tríade OS V148 Full Light' --notes-file notes.md dist/Triade-Android.apk dist/SHA256SUMS
-          gh api "repos/$GH_REPO/releases/tags/$TAG" > staged.json
-          jq -e --arg tag "$TAG" --arg hash "sha256:$APK_SHA" '.tag_name==$tag and .draft==true and .prerelease==true and (.assets|length)==2 and any(.assets[];.name=="Triade-Android.apk" and .state=="uploaded" and .size==63652630 and .digest==$hash) and any(.assets[];.name=="SHA256SUMS" and .state=="uploaded")' staged.json
+          gh api "repos/$GH_REPO/releases/$DRAFT_ID" > staged.json
           SUM_SHA="$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)"
-          jq -e --arg digest "sha256:$SUM_SHA" 'any(.assets[];.name=="SHA256SUMS" and .digest==$digest)' staged.json
+          jq -e --arg tag "$TAG" --arg build "$BUILD_SHA" --arg id "$DRAFT_ID" --arg hash "sha256:$APK_SHA" --arg sum "sha256:$SUM_SHA" '
+            (.id|tostring)==$id and .tag_name==$tag and .target_commitish==$build
+            and .draft==true and .prerelease==true and (.assets|length)==2
+            and any(.assets[];.name=="Triade-Android.apk" and .state=="uploaded" and .size==63652630 and .digest==$hash)
+            and any(.assets[];.name=="SHA256SUMS" and .state=="uploaded" and .size==85 and .digest==$sum)
+          ' staged.json
+          # A draft may not yet have a Git ref. Create only the missing exact tag.
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" > refs.json
+          COUNT="$(jq --arg ref "refs/tags/$TAG" '[.[]|select(.ref==$ref)]|length' refs.json)"
+          if [ "$COUNT" = 0 ]; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$BUILD_SHA" > created-tag.json
+          elif [ "$COUNT" != 1 ]; then
+            exit 1
+          fi
           gh api "repos/$GH_REPO/commits/$TAG" --jq '.sha' | grep -Fx "$BUILD_SHA"
-          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --prerelease
-          gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -e --arg tag "$TAG" --arg digest "sha256:$APK_SHA" '.tag_name==$tag and .draft==false and .prerelease==true and any(.assets[];.name=="Triade-Android.apk" and .digest==$digest and .state=="uploaded")'
+          gh api --method PATCH "repos/$GH_REPO/releases/$DRAFT_ID" -F draft=false -F prerelease=true > published.json
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > public.json
+          jq -e --arg tag "$TAG" --arg id "$DRAFT_ID" --arg hash "sha256:$APK_SHA" --arg sum "sha256:$SUM_SHA" '
+            (.id|tostring)==$id and .tag_name==$tag and .draft==false and .prerelease==true
+            and (.assets|length)==2
+            and any(.assets[];.name=="Triade-Android.apk" and .state=="uploaded" and .size==63652630 and .digest==$hash)
+            and any(.assets[];.name=="SHA256SUMS" and .state=="uploaded" and .size==85 and .digest==$sum)
+          ' public.json
           echo V148_UPDATE_CHANNEL_PUBLISHED
       - uses: actions/upload-artifact@v4
         if: always()
@@ -106,5 +119,9 @@ jobs:
             signature.txt
             badging.txt
             staged.json
+            refs.json
+            created-tag.json
+            published.json
+            public.json
             dist/SHA256SUMS
           if-no-files-found: warn
