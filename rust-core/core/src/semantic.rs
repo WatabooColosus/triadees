@@ -106,11 +106,22 @@ pub fn interpret(matrix:&Matrix,scope:&str,input:&str)->Result<Interpretation,Gr
         return Ok(Interpretation::NeedsInterpretation{mentions});
     }
     let a=&mentions[0];let b=&mentions[1];
-    if a.concepts==b.concepts || b.end!=words.len() || !article(&words[..a.start]){
+    // Spanish also permits an explicit initial copula: "¿Es el perro
+    // un tipo de animal?". Only accept this order with an explicit relation.
+    let prefix=&words[..a.start];
+    let inverted=prefix.first().is_some_and(|w|w=="es")&&article(&prefix[1..]);
+    if a.concepts==b.concepts || b.end!=words.len() || (!article(prefix)&&!inverted){
         return Ok(Interpretation::NeedsInterpretation{mentions});
     }
     let middle=&words[a.end..b.start];
-    let relation=if [
+    let relation=if inverted{
+        if [&["una","clase","de"][..],&["un","tipo","de"][..],
+            &["una","subclase","de"][..],&["un","subtipo","de"][..]].iter().any(|r|eq(middle,r)){
+            Relation::IsA
+        }else if [&["una","instancia","de"][..],&["un","ejemplar","de"][..]].iter().any(|r|eq(middle,r)){
+            Relation::InstanceOf
+        }else{return Ok(Interpretation::NeedsInterpretation{mentions});}
+    }else if [
         &["es","una","clase","de"][..],&["es","un","tipo","de"][..],
         &["es","una","subclase","de"][..],&["es","un","subtipo","de"][..]
     ].iter().any(|r|eq(middle,r)){
@@ -160,6 +171,20 @@ mod tests{
         }
         assert!(matches!(interpret(&m,"lab","¿Luna pertenece a la clase mamifero?").unwrap(),
             Interpretation::Resolved{query:Triple{relation:Relation::InstanceOf,..},answer:Answer::Supported(p)} if p.len()==2));
+    }
+    #[test]
+    fn pv62_explicit_inverted_questions_use_reviewed_graph(){
+        let m=graph();
+        for q in ["¿Es el perro un tipo de animal?","¿Es perro una clase de animal?","¿Es el perro una subclase de mamífero?"]{
+            assert!(matches!(interpret(&m,"lab",q).unwrap(),Interpretation::Resolved{query:Triple{relation:Relation::IsA,..},answer:Answer::Supported(_)}));
+        }
+        assert!(matches!(interpret(&m,"lab","¿Es Luna una instancia de mamífero?").unwrap(),
+            Interpretation::Resolved{query:Triple{relation:Relation::InstanceOf,..},answer:Answer::Supported(p)} if p.len()==2));
+        assert!(matches!(interpret(&m,"lab","¿Es animal un tipo de perro?").unwrap(),
+            Interpretation::Resolved{answer:Answer::Unknown,..}));
+        for q in ["¿Es perro un animal?","¿No es perro un tipo de animal?","Es perro un tipo de animal","¿Es perro un tipo de animal y mamífero?"]{
+            assert!(!matches!(interpret(&m,"lab",q).unwrap(),Interpretation::Resolved{..}));
+        }
     }
     #[test]
     fn uncertain_and_compound_inputs_never_become_direct_facts(){

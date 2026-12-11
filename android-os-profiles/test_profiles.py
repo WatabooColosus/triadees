@@ -280,7 +280,9 @@ class ProfileTests(unittest.TestCase):
             self.assertNotIn("11:56", result["turns"][-1]["answer"])
             self.assertEqual(transport.prompts, [])
             self.assertEqual(
-                _device_answer("Explica la hora y fecha en una base de datos", transport),
+                _device_answer(
+                    "Explica la hora y fecha en una base de datos", transport
+                ),
                 (None, None),
             )
 
