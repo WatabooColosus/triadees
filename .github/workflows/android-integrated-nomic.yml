@@ -80,8 +80,8 @@ jobs:
             for relative in triade/runtime/atomic_completion.py triade/runtime/task_artifacts.py triade/runtime/effect_rules.py triade/runtime/cancellation.py triade/workers/__init__.py triade/workers/concurrency.py; do
               install -D "$probe/$relative" "app/src/main/python/$relative"
             done
-            cp ../android-os-full/{f1_worker_admission_probe,f1_worker_mission_probe,f1_android_inline_probe,f1_central_native_probe,f1_central_inline_probe,f1_metabolic_direction_probe,f1_metabolic_dispatch_probe,f1_metabolic_execution_probe,f1_neuron_formation_probe,f1_neuron_curriculum_probe,f1_model_curriculum_probe,f1_native_education_probe}.py app/src/main/python/
-            cp ../android-os-cognition/{echo_metabolic_lab,echo_inference_lab,echo_evaluation,pv29_metabolic_owner,pv29_adaptive_rest,pv29_rest_ledger}.py app/src/main/python/
+            cp ../android-os-full/{f1_worker_admission_probe,f1_worker_mission_probe,f1_android_inline_probe,f1_central_native_probe,f1_central_inline_probe,f1_metabolic_direction_probe,f1_metabolic_dispatch_probe,f1_metabolic_execution_probe,f1_neuron_formation_probe,f1_neuron_curriculum_probe,f1_model_curriculum_probe,f1_native_education_probe,f1_education_cohort_review,f1_education_cohort_capture,f1_native_cohort_session}.py app/src/main/python/
+            cp ../android-os-cognition/{echo_metabolic_lab,echo_inference_lab,echo_evaluation,pv29_metabolic_owner,pv29_adaptive_rest,pv29_rest_ledger,pv31_native_capture,pv31_independent_review}.py app/src/main/python/
             rm -rf "$probe"
             # Exercise the actual packaged import graph and synthetic specimen
             # before spending time compiling or booting an emulator.
@@ -165,7 +165,19 @@ jobs:
           s=p.read_text()
           marker="   finish(Activity.RESULT_OK,result);"
           assert s.count(marker)==1
-          p.write_text(s.replace(marker,"   co.wataboo.triade.F1NativeEducationCheck.check(context);\n"+marker))
+          s=s.replace(marker,"   co.wataboo.triade.F1NativeEducationCheck.check(context);\n"+marker)
+          marker=" @Override public void onCreate(Bundle args) {"
+          assert s.count(marker)==1
+          s=s.replace(marker," private boolean f1Cohort;\n"+marker+"\n  f1Cohort=args!=null&&\"1\".equals(args.getString(\"f1_cohort\"));")
+          marker="   PyObject profiles=Python.getInstance().getModule(\"local_profiles\");"
+          assert s.count(marker)==1
+          s=s.replace(marker,'''   if(f1Cohort){
+              co.wataboo.triade.F1NativeEducationCheck.checkCohort(context);
+              result.putString("stream","F1_COHORT_COMPLETE cases=10 production=false\\n");
+              finish(Activity.RESULT_OK,result);return;
+             }
+          '''+marker)
+          p.write_text(s)
           PY
           fi
           printf '\nandroid { defaultConfig { testInstrumentationRunner "co.wataboo.triade.standalone.NomicInstrumentation" } }\n' >> app/build.gradle
@@ -194,8 +206,12 @@ jobs:
   android-cpu:
     needs: compile
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 65
     steps:
+      - uses: actions/checkout@v4
+        if: github.ref_name == 'experiment/f1-central-dispatch'
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: integrated-nomic-ci-only
@@ -264,6 +280,43 @@ jobs:
           grep -Fx 'ORIGINAL_LIFE_OBSERVATION_PASS cycles=2 reflection=2 identity=unchanged runner=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'ORIGINAL_NEURON_FORMATION_PASS candidate=registered assessment=verified activation=false' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'AUTHENTICATED_COGNITION_LAB_PASS persisted=verified revoked=denied' <(tr -d '\r' < instrumentation.txt)
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-central-dispatch' ]; then
+            adb shell am force-stop co.wataboo.triade
+            adb logcat -c
+            timeout 2400 adb shell am instrument -w -r -e f1_cohort 1 co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee f1-native-cohort-instrumentation.txt
+            grep -Fx 'F1_COHORT_COMPLETE cases=10 production=false' <(tr -d '\r' < f1-native-cohort-instrumentation.txt)
+            grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < f1-native-cohort-instrumentation.txt)
+            adb logcat -d -s TriadeNomicCI:I > f1-native-cohort-log.txt
+            PYTHONPATH=android-os-full:android-os-cognition python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from f1_education_cohort_review import contract, verify
+          lines=Path("f1-native-cohort-log.txt").read_text().splitlines()
+          manifests=[s.split("F1_COHORT_MANIFEST ",1)[1] for s in lines if "F1_COHORT_MANIFEST " in s]
+          records=[json.loads(s.split("F1_COHORT_RECORD ",1)[1]) for s in lines if "F1_COHORT_RECORD " in s]
+          assert manifests==[contract()["contract_sha256"]]
+          assert len(records)==10
+          for i, record in enumerate(records):
+              assert record["index"]==i
+              assert record["finish_ms"]>=record["start_ms"]
+              if i:
+                  assert record["start_ms"]-records[i-1]["finish_ms"]>=15000
+          evidence={"contract_sha256":manifests[0],"production":False,"promotion_allowed":False,"records":records}
+          result=verify(evidence)
+          Path("f1-native-cohort-evidence.json").write_text(json.dumps(evidence,indent=2))
+          Path("f1-native-cohort-review.json").write_text(json.dumps(result,indent=2))
+          print("F1_NATIVE_COHORT_REVIEW "+json.dumps(result,sort_keys=True))
+          PY
+          fi
+      - name: Measure and independently review native educational cohort
+        if: github.ref_name == 'experiment/f1-central-dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The main benchmark owns the emulator lifetime; the cohort is
+          # invoked inside that benchmark before its cleanup trap.
+          test -s f1-native-cohort-review.json
+          python3 -c 'import json; r=json.load(open("f1-native-cohort-review.json")); assert r["status"]=="evidence_consistent" and r["learning_demonstrated"] is False'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -272,5 +325,9 @@ jobs:
             instrumentation.txt
             nomic-log.txt
             f1-native-education-report.txt
+            f1-native-cohort-instrumentation.txt
+            f1-native-cohort-log.txt
+            f1-native-cohort-evidence.json
+            f1-native-cohort-review.json
             crash.txt
             emulator.log

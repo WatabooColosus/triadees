@@ -67,6 +67,39 @@ public final class F1NativeEducationCheck {
    return raw;
   }
  }
+ public static void checkCohort(Context context)throws Exception{
+  com.chaquo.python.PyObject session=Python.getInstance().getModule("f1_native_cohort_session")
+   .callAttr("CohortSession",context.getCacheDir().getAbsolutePath(),SystemClock.elapsedRealtime());
+  try{
+   JSONObject manifest=new JSONObject(session.callAttr("manifest_json").toString());
+   int total=manifest.getJSONArray("steps").length();
+   if(total!=10)throw new IllegalStateException("unexpected cohort size");
+   android.util.Log.i("TriadeNomicCI","F1_COHORT_MANIFEST "+manifest.getString("contract_sha256"));
+   for(int i=0;i<total;i++){
+    long deadline=SystemClock.elapsedRealtime()+180000L;
+    while(true){
+     if(!Monitor.profileLock.tryLock(15,TimeUnit.SECONDS))throw new IllegalStateException("profile busy");
+     JSONObject outcome;
+     int calls;
+     try(ResidentEducationAuthority authority=new ResidentEducationAuthority(
+       ()->Monitor.profileLock.isHeldByCurrentThread(),SystemClock::elapsedRealtime)){
+      Host host=new Host(context,authority);
+      outcome=new JSONObject(session.callAttr("step_json",host,i).toString());
+      calls=host.getCalls();
+     }finally{Monitor.profileLock.unlock();}
+     if("MEASURED".equals(outcome.optString("status"))&&calls==1){
+      android.util.Log.i("TriadeNomicCI","F1_COHORT_RECORD "+outcome.getJSONObject("record"));
+      break;
+     }
+     if(calls!=0||!"shared_recovery".equals(outcome.optString("reason"))||
+        SystemClock.elapsedRealtime()>=deadline)
+      throw new IllegalStateException("cohort step blocked "+i+": "+outcome);
+     Thread.sleep(5000);
+    }
+   }
+   android.util.Log.i("TriadeNomicCI","F1_COHORT_COMPLETE cases=10 production=false");
+  }finally{session.callAttr("close");}
+ }
  public static void check(Context context)throws Exception{
   if(!Monitor.profileLock.tryLock(15,TimeUnit.SECONDS))throw new IllegalStateException("profile busy");
   try(ResidentEducationAuthority authority=new ResidentEducationAuthority(
