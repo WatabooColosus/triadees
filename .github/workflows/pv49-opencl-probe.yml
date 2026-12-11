@@ -1,0 +1,36 @@
+name: PV49 physical OpenCL probe
+on:
+  push:
+    branches: [experiment/pv49-physical-accelerators]
+    paths: ['.github/workflows/pv49-opencl-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Build existing public-loader GPU probe
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y opencl-c-headers
+          sdkmanager 'ndk;28.2.13676358'
+          mkdir -p headers dist
+          cp -a /usr/include/CL headers/
+          TOOL="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$TOOL/aarch64-linux-android28-clang++" -std=c++17 -O2 -Wall -Wextra -static-libstdc++ -Wl,-z,max-page-size=16384 -Iheaders rust-core/android/accelerator/opencl_probe.cpp -ldl -o dist/triade_opencl_probe
+          "$TOOL/llvm-readelf" -h -d dist/triade_opencl_probe > dist/ELF.txt
+          grep -F AArch64 dist/ELF.txt
+          (cd dist && sha256sum triade_opencl_probe > SHA256SUMS.txt)
+          printf '%s\n' 'One-shot GPU vector test only; no model inference or NPU claim. Uses public OpenCL loader without changing Android permissions.' > dist/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv49-opencl-arm64-manual
+          path: dist/
+          if-no-files-found: error
