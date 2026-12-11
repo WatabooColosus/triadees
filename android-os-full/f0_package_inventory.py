@@ -99,7 +99,10 @@ def main():
         raise ValueError("unexpected Runner/WorkerLoop package boundary")
     if "triade/runtime/task_leases.py" not in worker["direct_static_present"]:
         raise ValueError("canonical task lease dependency missing")
-    if "triade/runtime/atomic_completion.py" not in worker["direct_static_not_selected"]:
+    if (
+        "triade/runtime/atomic_completion.py"
+        not in worker["direct_static_not_selected"]
+    ):
         raise ValueError("review atomic completion integration before expansion")
     print(json.dumps(result, indent=2, sort_keys=True))
 

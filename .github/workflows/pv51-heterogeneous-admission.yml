@@ -65,3 +65,14 @@ jobs:
           name: f0-package-inventory
           path: f0-package-inventory.json
           if-no-files-found: error
+      - name: F1 canonical lease recovery across host processes
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f0-runner-probe python3 -S "$GITHUB_WORKSPACE/android-os-full/f1_lease_probe.py" /tmp/f0-runner-probe | tee "$GITHUB_WORKSPACE/f1-lease-probe.json"
+          python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"]=="PASS"' "$GITHUB_WORKSPACE/f1-lease-probe.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-lease-probe
+          path: f1-lease-probe.json
+          if-no-files-found: error
