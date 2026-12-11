@@ -16,7 +16,7 @@ def edit(path,pairs):
     p.write_text(s)
 edit("app/src/main/cpp/inference.cpp",[
     ("jbyteArray jprompt,jint max_tokens","jbyteArray jsystem,jbyteArray jprompt,jint max_tokens,jint threads"),
-    ("cp.n_threads=2;cp.n_threads_batch=2;", "if(threads<1||threads>4)throw std::runtime_error(\"CPU policy thread limit\");cp.n_threads=threads;cp.n_threads_batch=threads;"),
+    ("cp.n_threads=2;cp.n_threads_batch=2;", "if(threads<1||threads>64)throw std::runtime_error(\"CPU policy thread limit\");cp.n_threads=threads;cp.n_threads_batch=threads;"),
     ("if(!jpath||!jprompt||!stats","if(!jpath||!jsystem||!jprompt||!stats"),
     ("if(size<1||size>4096)","const auto system_size=env->GetArrayLength(jsystem);\n    if(size<1||system_size<1||size+system_size>4096)"),
     ("    if(env->ExceptionCheck())return nullptr;\n    if(prompt.find", """    if(env->ExceptionCheck())return nullptr;
@@ -43,7 +43,7 @@ edit("app/src/main/java/co/wataboo/triade/standalone/NativeInference.java",[
     ("generate(file.getAbsolutePath(),prompt.getBytes","generate(file.getAbsolutePath(),system.getBytes(StandardCharsets.UTF_8),prompt.getBytes"),
     ("int[] counts=new int[6];long start=", "int threads=adaptive?CpuMetabolism.sample(c):2;\n  int[] counts=new int[6];long start="),
     ("max,counts);","max,threads,counts);"),
-    ('.put("cpu_threads",2)','.put("cpu_threads",threads).put("cpu_policy",adaptive?"adaptive_v147":"fixed_2")')
+    ('.put("cpu_threads",2)','.put("cpu_threads",threads).put("cpu_policy",adaptive?"adaptive_v148":"fixed_2")')
 ])
 edit("app/src/main/java/co/wataboo/triade/standalone/MainActivity.java",[
     ('page.addView(button("Probar modelo local",','page.addView(button("Probar proveedor cognitivo",()->probeProvider()));\n  page.addView(button("Probar modelo local",'),
@@ -95,12 +95,10 @@ import android.os.PowerManager;
 public final class CpuMetabolism {
  private CpuMetabolism(){}
  public static int select(int cores,long ram,int thermal,int battery,boolean charging,boolean saver,boolean low){
-  int cap=Math.max(1,Math.min(4,cores));
-  int count=2;
-  if(low||ram<1536||thermal<0||thermal>=2||saver||battery<0||(!charging&&battery<30))count=1;
-  else if(thermal==0&&ram>=2560&&charging&&battery>=50)count=4;
-  else if(thermal==0&&ram>=2048&&(charging||battery>=50))count=3;
-  return Math.min(cap,count);
+  int cap=Math.max(1,Math.min(64,cores));
+  if(low||ram<1536||thermal<0||thermal>=2||saver||battery<0||(!charging&&battery<30))return 1;
+  if(thermal==0&&ram>=2048&&(charging||battery>=50))return cap;
+  return Math.min(cap,Math.max(1,cap/2));
  }
  static int sample(Context c){
   try{

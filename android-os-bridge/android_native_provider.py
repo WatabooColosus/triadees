@@ -144,10 +144,11 @@ class AndroidNativeProvider(ModelProvider):
             if result.get("model_sha256") != MODEL_SHA:
                 return fail("native model identity mismatch")
             threads = result.get("cpu_threads")
-            adaptive = result.get("cpu_policy") == "adaptive_v147"
+            adaptive = result.get("cpu_policy") in ("adaptive_v147", "adaptive_v148")
+            thread_limit = 64 if result.get("cpu_policy") == "adaptive_v148" else 4
             if (
                 type(threads) is not int
-                or not 1 <= threads <= 4
+                or not 1 <= threads <= thread_limit
                 or (not adaptive and threads != 2)
                 or ("num_thread" in opts and threads != opts["num_thread"])
                 or result.get("gpu_layers") != 0
