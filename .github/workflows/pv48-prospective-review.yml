@@ -1,0 +1,33 @@
+name: PV48 prospective review laboratory
+on:
+  push:
+    branches: [experiment/pv48-prospective-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prospective:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build isolated mobile package
+        run: |
+          set -euo pipefail
+          python android-os-cognition/package_mobile.py . "$RUNNER_TEMP/pv48-package" --runner-probe
+          cp android-os-cognition/pv48_prospective_review.py "$RUNNER_TEMP/pv48-package/"
+      - name: Exercise synthetic candidate and separate process recovery
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          PYTHONPATH="$RUNNER_TEMP/pv48-package" python -S -W error::ResourceWarning -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv31_native_education.py -v 2>&1 | tee "$RUNNER_TEMP/pv48.log"
+          grep -Fx "PV48_PROSPECTIVE_PASS cases=16 separate_process=true fixture=true" "$RUNNER_TEMP/pv48.log"
+          if grep -F 'ResourceWarning:' "$RUNNER_TEMP/pv48.log"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pv48-prospective-evidence
+          path: ${{ runner.temp }}/pv48.log

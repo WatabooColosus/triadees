@@ -1,7 +1,10 @@
 """Host fixtures verify the authority contract, not physical inference."""
 
 import json
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,6 +40,7 @@ from pv36_resident_dispatch import dispatch
 from pv37_candidate_admission import admit
 from pv37_resident_review import reconstruct
 from pv37_resident_transfer import acquire
+from pv48_prospective_review import compare as compare_prospective
 from triade.models.android_native_provider import MODEL_SHA
 
 from triade.db import sqlite3
@@ -671,6 +675,39 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     self.assertFalse(retention["independent_process_attested"])
                     self.assertEqual(host.calls, 36)
                     print("PV32_RETENTION_PASS cases=16 model_calls=0 fixture=true")
+
+                    # Real separate host process, not a fabricated PID.
+                    env = dict(os.environ)
+                    env["PYTHONPATH"] = os.pathsep.join(sys.path)
+                    command = [
+                        sys.executable,
+                        "-S",
+                        "-c",
+                        "import json,sys; from pv32_retention import measure; "
+                        "print(json.dumps(measure(sys.argv[1], sys.argv[2])))",
+                        str(root),
+                        stored["candidate_id"],
+                    ]
+                    second_process = json.loads(
+                        subprocess.check_output(command, env=env, text=True, timeout=60)
+                    )
+                    self.assertNotEqual(first["pid"], second_process["pid"])
+                    actual_retention = verify_retention(first, second_process)
+                    self.assertEqual(actual_retention["correct"], 16)
+                    comparison = compare_prospective(second_process)
+                    self.assertEqual(comparison["reference_correct"], 8)
+                    self.assertEqual(comparison["candidate_correct"], 16)
+                    self.assertEqual(comparison["regressions"], 0)
+                    self.assertFalse(comparison["model_baseline_measured"])
+                    self.assertFalse(comparison["promotion_allowed"])
+                    self.assertFalse(comparison["learning_admitted"])
+                    forged = {**second_process, "production": True}
+                    forged.pop("measurement_sha256")
+                    forged["measurement_sha256"] = digest(forged)
+                    with self.assertRaises(ValueError):
+                        compare_prospective(forged)
+                    self.assertEqual(host.calls, 36)
+                    print("PV48_PROSPECTIVE_PASS cases=16 separate_process=true fixture=true")
 
                     transfer["records"][0]["native_call"]["synthetic_answer"] = "SI"
                     with self.assertRaises(ValueError):
