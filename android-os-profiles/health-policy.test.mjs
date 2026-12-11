@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {healthSummary,residentView,organismNodes} from './health-policy.mjs';
+import {healthSummary,residentView,organismNodes,supervisorGroups} from './health-policy.mjs';
 const now=1700000000000;
 const device={localAuthenticated:true,ram:2618,native:{thermal:0},running:true,checks:{timestamp:now-1000,scope:'resource_heartbeat_only'}};
 const ledger={checked_at_ms:now,sqlite:'ok',foreign_keys_ok:true,last:{status:'completed'},last_native:{status:'completed',evidence:JSON.stringify({trace_integrity:'verified',generated_tokens:32})},runner_connected:false,semantic_recall:false};
@@ -133,4 +133,24 @@ test('PV65 scoped resident Runner requires a fresh linked Worker receipt',()=>{
  for(const invalid of [{...d,running:false},{...d,localAuthenticated:false},{...d,checks:{...d.checks,workerObservation:null}},{...d,checks:{...d.checks,workerObservation:{...w,observed_at_ms:now-150001}}}]){
   assert.equal(item(healthSummary(invalid,ledger,now),'runnerSymbolic').level,'unknown');
  }
+});
+
+test('PV66 supervisor grouping preserves checks and separates local rejection from system block',()=>{
+ const checks=[
+  {id:'sqlite',level:'blocked',scope:'system'},
+  {id:'central',level:'blocked',scope:'turn'},
+  {id:'model',level:'blocked',scope:'model'},
+  {id:'runner',level:'degraded',scope:'system'},
+  {id:'rust',level:'unknown',scope:'system'},
+  {id:'pulse',level:'ok',scope:'system'},
+ ];
+ const groups=supervisorGroups(checks);
+ assert.deepEqual(groups.map(g=>[g.id,g.items.map(c=>c.id)]),[
+  ['system',['sqlite']],['turn',['central','model']],['limited',['runner']],['unknown',['rust']],['ok',['pulse']]
+ ]);
+ assert.equal(groups.flatMap(g=>g.items).length,checks.length);
+ for(const g of groups)for(const c of g.items)assert.ok(checks.includes(c));
+ assert.ok(supervisorGroups([]).every(g=>g.items.length===0));
+ const report=healthSummary(device,ledger,now);
+ assert.equal(supervisorGroups(report.checks).flatMap(g=>g.items).length,report.checks.length);
 });

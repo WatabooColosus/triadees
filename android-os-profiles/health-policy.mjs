@@ -170,3 +170,20 @@ export function organismNodes(device,ledger,now=Date.now()){
   node('pulse','Ω Pulso',v.heartbeat?'observed':v.running?'limited':'unknown',v.heartbeat?'Latido reciente del supervisor':v.running?'Sin latido reciente':'Supervisor detenido o sin sesión','Supervisor')
  ];
 }
+
+// Presentation only: preserve every diagnostic and its existing scope.
+export function supervisorGroups(checks){
+ const groups=[
+  {id:'system',label:'Bloqueos del sistema',items:[]},
+  {id:'turn',label:'Turnos y otras operaciones rechazadas',items:[]},
+  {id:'limited',label:'Limitaciones y funciones pendientes',items:[]},
+  {id:'unknown',label:'Sin comprobar',items:[]},
+  {id:'ok',label:'Evidencia disponible',items:[]},
+ ];
+ for(const check of checks){
+  const id=check.level==='blocked'?(check.scope==='system'?'system':'turn'):
+   check.level==='degraded'?'limited':check.level==='ok'?'ok':'unknown';
+  groups.find(group=>group.id===id).items.push(check);
+ }
+ return groups;
+}
