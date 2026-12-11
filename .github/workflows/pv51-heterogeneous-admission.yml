@@ -106,3 +106,14 @@ jobs:
           name: f1-worker-admission
           path: f1-worker-admission.json
           if-no-files-found: error
+      - name: F1.5.2 bounded host mission through canonical lease and completion
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f0-runner-probe python3 -S "$GITHUB_WORKSPACE/android-os-full/f1_worker_mission_probe.py" /tmp/f0-runner-probe | tee "$GITHUB_WORKSPACE/f1-worker-mission.json"
+          python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"]=="PASS"' "$GITHUB_WORKSPACE/f1-worker-mission.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-worker-mission
+          path: f1-worker-mission.json
+          if-no-files-found: error
