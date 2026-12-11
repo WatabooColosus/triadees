@@ -341,7 +341,9 @@ class AutonomousTaskStore:
                 return False
             result = Path(result_ref)
             artifacts = CanonicalTaskArtifacts(
-                result.parent.parent.parent, task["task_id"], attempt=int(task["attempt"])
+                result.parent.parent.parent,
+                task["task_id"],
+                attempt=int(task["attempt"]),
             )
             if result.resolve() != (artifacts.path / "result.json").resolve():
                 return False
@@ -359,7 +361,9 @@ class AutonomousTaskStore:
         return (
             task is not None
             and task["status"] == "completion_uncertain"
-            and self._verify_published_bundle(task, worker_id, lease_generation, result_ref)
+            and self._verify_published_bundle(
+                task, worker_id, lease_generation, result_ref
+            )
         )
 
     def finalize_completion(

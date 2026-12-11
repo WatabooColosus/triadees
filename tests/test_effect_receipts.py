@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from triade.runtime.effect_receipt import EffectReceipt
+from triade.runtime.effect_rules import observe_file_effect
 from triade.runtime.execution_result import ExecutionResult
 from triade.workers.worker_loop import WorkerLoop
 
@@ -107,3 +108,15 @@ def test_planned_artifact_path_cannot_verify_an_observation(tmp_path: Path) -> N
     assert result.effect_receipt is None
     assert result.evidence == []
     assert not path.exists()
+
+
+def test_file_receipt_matches_shared_observation(tmp_path: Path) -> None:
+    target = tmp_path / "fixture.txt"
+    target.write_bytes(b"expected")
+    digest = hashlib.sha256(b"expected").hexdigest()
+    for expected in (digest, "0" * 64):
+        fields = observe_file_effect(target, expected)
+        receipt = EffectReceipt.verify_file(target, expected)
+        assert all(receipt.model_dump()[key] == value for key, value in fields.items())
+    target.unlink()
+    assert not EffectReceipt.verify_file(target, digest).verified

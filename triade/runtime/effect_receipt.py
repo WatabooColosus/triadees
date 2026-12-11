@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
+
+from triade.runtime.effect_rules import (
+    observe_file_effect,
+    require_verification_evidence,
+)
 
 
 class EffectReceipt(BaseModel):
@@ -26,17 +30,15 @@ class EffectReceipt(BaseModel):
 
     @model_validator(mode="after")
     def require_verification_evidence(self) -> EffectReceipt:
-        if self.verified:
-            if self.postcondition.get("passed") is not True:
-                raise ValueError("verified_effect_requires_passing_postcondition")
-            if not self.evidence_refs:
-                raise ValueError("verified_effect_requires_evidence")
-            if not self.verifier.strip():
-                raise ValueError("verified_effect_requires_verifier")
-            if self.rollback_required and not self.rollback_ref:
-                raise ValueError("reversible_effect_requires_rollback_ref")
-            if self.rollback_required and self.irreversible:
-                raise ValueError("effect_cannot_be_reversible_and_irreversible")
+        require_verification_evidence(
+            verified=self.verified,
+            postcondition=self.postcondition,
+            evidence_refs=self.evidence_refs,
+            verifier=self.verifier,
+            rollback_required=self.rollback_required,
+            rollback_ref=self.rollback_ref,
+            irreversible=self.irreversible,
+        )
         return self
 
     @classmethod
@@ -48,20 +50,13 @@ class EffectReceipt(BaseModel):
         rollback_ref: str | None = None,
         rollback_required: bool = False,
     ) -> EffectReceipt:
-        target = Path(path)
-        exists = target.is_file()
-        actual = hashlib.sha256(target.read_bytes()).hexdigest() if exists else None
-        passed = exists and actual == expected_sha256
         return cls(
-            action="write_file",
-            target=str(target),
-            execution={"expected_sha256": expected_sha256},
-            postcondition={"passed": passed, "exists": exists, "sha256": actual},
-            verified=passed,
-            verifier="sha256_file_verifier",
-            evidence_refs=[str(target)] if exists else [],
-            rollback_ref=rollback_ref,
-            rollback_required=rollback_required,
+            **observe_file_effect(
+                path,
+                expected_sha256,
+                rollback_ref=rollback_ref,
+                rollback_required=rollback_required,
+            )
         )
 
     @classmethod
