@@ -1,0 +1,7 @@
+# PV47 — 2 GiB operating target
+
+Owner requirement: all Tríade organs available with 2048 MiB of reported free device RAM; additional charging power can expand the energy budget, never RAM or thermal limits.
+
+Acceptance is physical evidence, not a declared capability. CPU symbolic tasks and SQLite maintenance remain available independently of model execution; model-dependent work uses one lease and one model at a time. Education, conversation, embedding, independent verification and recovery must make progress without losing receipts. No simultaneous Qwen/Nomic loading. No duplicated GPU/CPU weights unless measured within budget. No root, forced clocks or thermal bypass.
+
+Measure system available RAM and process PSS before, during and after each turn, actual tokens/s, thermal level, battery and charging, rest, pending queues and interruptions. Test unplugged and plugged at about 2048 MiB, without manufacturing memory pressure on the production device. CPU reference first; GPU offload only if correctness, peak memory and performance are verified; NPU requires a compatible model/backend. A synthetic NNAPI ADD or Vulkan software benchmark does not certify physical model inference. Existing resource floors remain until a lower floor is validated. In particular the two-call synthetic native Runner lab still requires 3072 MiB; it is an explicit gap, not a reason to mark the Full target complete.

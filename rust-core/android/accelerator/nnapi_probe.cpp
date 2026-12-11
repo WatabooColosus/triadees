@@ -1,6 +1,6 @@
 // Diagnostic only. A PASS proves one explicitly selected NNAPI operation,
 // not Qwen/Nomic compatibility or physical Hexagon silicon attestation.
-#include <NeuralNetworks.h>
+#include <android/NeuralNetworks.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
