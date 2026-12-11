@@ -158,7 +158,9 @@ def test_recovery_rejects_altered_bundle_without_reexecuting(tmp_path: Path) -> 
     artifacts.publish(staging)
     (artifacts.path / "evidence.json").write_text("{}", encoding="utf-8")
     assert not store.finalize_completion(ident, "worker", generation, str(result))
-    report = AutonomousTaskStore(tmp_path / "tasks.db").reconcile_uncertain_completions()
+    report = AutonomousTaskStore(
+        tmp_path / "tasks.db"
+    ).reconcile_uncertain_completions()
     assert report == {"completed": 0, "still_uncertain": 0, "dead_lettered": 1}
     assert store.get(ident)["status"] == "dead_letter"
     assert "uncertain_invalid_artifact" in store.get(ident)["last_error"]

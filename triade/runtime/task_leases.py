@@ -451,7 +451,7 @@ class AutonomousTaskStore:
                 last_error=COALESCE(last_error||'; ','')||?,
                 lease_expires_at=NULL,updated_at=?
                 WHERE task_id=? AND status='completion_uncertain'
-                AND worker_id=? AND lease_generation=?""",
+                AND COALESCE(worker_id,'')=? AND lease_generation=?""",
                 (reason, now, task_id, worker_id, lease_generation),
             ).rowcount
             if changed == 1:

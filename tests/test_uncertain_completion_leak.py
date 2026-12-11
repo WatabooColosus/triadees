@@ -26,6 +26,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from triade.runtime.task_artifacts import CanonicalTaskArtifacts
 from triade.runtime.task_leases import AutonomousTaskStore
 
 
@@ -57,16 +58,57 @@ def _status(store: AutonomousTaskStore, task_id: str) -> str:
 
 
 def test_uncertain_with_artifact_completes(tmp_path: Path) -> None:
-    """El camino bueno no debe cambiar: si el artefacto está, se completa."""
+    """Solo un conjunto canónico verificable permite completar."""
+    store = AutonomousTaskStore(tmp_path / "triade.db")
+    task = store.enqueue("pulse_check", {}, idempotency_key="valid-bundle")
+    task_id = task["task_id"]
+    lease = store.claim_task(task_id, "worker-muerto")
+    assert lease is not None
+    generation = lease["lease_generation"]
+    artifacts = CanonicalTaskArtifacts(tmp_path / "run", task_id)
+    stage = artifacts.staging_path()
+    artifacts.finalize(
+        task=task,
+        execution={},
+        result={"status": "completed"},
+        worker_id="worker-muerto",
+        lease_generation=generation,
+        payload_hash=task["payload_hash"],
+        status="completed",
+        target_path=stage,
+    )
+    assert store.prepare_completion(
+        task_id, "worker-muerto", generation, str(artifacts.path / "result.json")
+    )
+    artifacts.publish(stage)
+    report = store.reconcile_uncertain_completions()
+    assert report == {"completed": 1, "still_uncertain": 0, "dead_lettered": 0}
+    assert _status(store, task_id) == "completed"
+
+
+def test_uncertain_with_unverified_file_is_quarantined(tmp_path: Path) -> None:
     store = AutonomousTaskStore(tmp_path / "triade.db")
     artifact = tmp_path / "result.json"
     artifact.write_text("{}", encoding="utf-8")
     task_id = _uncertain_task(store, with_artifact=artifact)
-
     report = store.reconcile_uncertain_completions()
+    assert report == {"completed": 0, "still_uncertain": 0, "dead_lettered": 1}
+    assert _status(store, task_id) == "dead_letter"
+    assert artifact.read_text(encoding="utf-8") == "{}"
+    assert store.claim_task(task_id, "worker-nuevo") is None
 
-    assert report["completed"] == 1
-    assert _status(store, task_id) == "completed"
+
+def test_uncertain_without_owner_is_not_left_in_limbo(tmp_path: Path) -> None:
+    store = AutonomousTaskStore(tmp_path / "triade.db")
+    task_id = _uncertain_task(store, with_artifact=None)
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute(
+            "UPDATE autonomous_tasks SET worker_id=NULL WHERE task_id=?",
+            (task_id,),
+        )
+    report = store.reconcile_uncertain_completions()
+    assert report == {"completed": 0, "still_uncertain": 0, "dead_lettered": 1}
+    assert _status(store, task_id) == "dead_letter"
 
 
 def test_uncertain_without_artifact_does_not_stay_forever(tmp_path: Path) -> None:
