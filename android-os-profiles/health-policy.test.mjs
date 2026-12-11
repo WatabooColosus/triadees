@@ -119,3 +119,12 @@ test('symbolic chat success is scoped, never fabricates a Qwen inference',()=>{
  assert.equal(item(healthSummary({...device,localAuthenticated:false},make(receipt),now),'central').level,'unknown');
  assert.equal(item(healthSummary(device,make({...receipt,status:10,proof_steps:0}),now),'central').level,'ok');
 });
+
+test('Runner scoped evidence is not Full and requires authenticated live heartbeat',()=>{
+ const rr={scope:'resident_canonical_runner_rules_v147',status:'PASS',canonical_runner:true,trace_verified:true,database_consistency:true,model_calls:0,full_runner:false};
+ const d={...device,checks:{...device.checks,runnerObservation:rr}};
+ assert.equal(item(healthSummary(d,ledger,now),'runnerSymbolic').level,'ok');
+ assert.equal(item(healthSummary(d,ledger,now),'runner').level,'degraded');
+ assert.equal(item(healthSummary({...d,running:false},ledger,now),'runnerSymbolic').level,'unknown');
+ assert.equal(item(healthSummary({...d,checks:{...d.checks,runnerObservation:{...rr,trace_verified:false}}},ledger,now),'runnerSymbolic').level,'unknown');
+});
