@@ -32,3 +32,7 @@ jobs:
         run: |
           cd /tmp
           PYTHONPATH=/tmp/pv52-mobile python3 -S "$GITHUB_WORKSPACE/android-os-cognition/test_mobile_cycle.py" -v
+      - name: Metabolic turn closure and recovery regressions
+        run: |
+          cd /tmp
+          PYTHONPATH=/tmp/pv52-mobile python3 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv29_chat_metabolism.py -v

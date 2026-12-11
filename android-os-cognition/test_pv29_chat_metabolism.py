@@ -50,6 +50,62 @@ class Host:
 
 
 class ChatMetabolismTests(unittest.TestCase):
+    def test_pv54_repeated_close_cannot_reverse_denial(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "runner-rest.json"
+            host = Host(path)
+            owner = MetabolicOwner(path, 0)
+            try:
+                with patch("pv29_chat_metabolism.open_owner", return_value=owner):
+                    turn = ChatMetabolicTurn(host, host, interactive=True)
+                    turn.generate("system", "prompt", 32)
+                    host.permitted = False
+                    self.assertFalse(turn.finish(True))
+                    host.permitted = True
+                    self.assertFalse(turn.finish(True))
+                    self.assertFalse(turn.finish(False))
+                    self.assertFalse(host.scope)
+                    self.assertFalse(
+                        owner.snapshot(host.now)["foreground_continuation_candidate"]
+                    )
+                    self.assertEqual(host.calls, 1)
+            finally:
+                owner.close()
+
+    def test_pv54_no_model_close_respects_outcome(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "runner-rest.json"
+            host = Host(path)
+            rejected = ChatMetabolicTurn(host, host)
+            self.assertFalse(rejected.finish(False))
+            self.assertFalse(rejected.finish(True))
+            accepted = ChatMetabolicTurn(host, host)
+            self.assertTrue(accepted.finish(True))
+            self.assertTrue(accepted.finish(True))
+            self.assertFalse(path.exists())
+            self.assertEqual(host.calls, 0)
+
+    def test_pv54_failed_durable_finish_remains_denied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "runner-rest.json"
+            host = Host(path)
+            owner = MetabolicOwner(path, 0)
+            try:
+                with patch("pv29_chat_metabolism.open_owner", return_value=owner):
+                    turn = ChatMetabolicTurn(host, host, interactive=True)
+                    turn.generate("system", "prompt", 32)
+                    with (
+                        patch.object(
+                            owner, "finish", side_effect=OSError("ledger unavailable")
+                        ),
+                        self.assertRaises(OSError),
+                    ):
+                        turn.finish(True)
+                    self.assertFalse(turn.finish(True))
+                    self.assertFalse(host.scope)
+            finally:
+                owner.close()
+
     def test_endpoint_observation_is_not_peak(self):
         trace = MetabolicTrace("qwen")
         with tempfile.TemporaryDirectory() as tmp:

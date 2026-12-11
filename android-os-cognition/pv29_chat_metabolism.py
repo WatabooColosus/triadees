@@ -65,6 +65,7 @@ class ChatMetabolicTurn:
         self.calls = 0
         self.failed = False
         self.closed = False
+        self.accepted = False
         self.trace = MetabolicTrace("qwen")
         self.interactive = interactive is True
 
@@ -114,10 +115,11 @@ class ChatMetabolicTurn:
 
     def finish(self, successful):
         if self.closed:
-            return not self.failed
+            return self.accepted
         self.closed = True
         if not self.reserved:
-            return not self.failed
+            self.accepted = successful is True and not self.failed
+            return self.accepted
         success = False
         try:
             if self.scope:
@@ -137,4 +139,5 @@ class ChatMetabolicTurn:
             if not success and self.trace.failure_reason is None and successful:
                 self.trace.failure_reason = "metabolic_final_check"
             self.owner.finish(int(self.host.elapsedMillis()), successful=success)
-        return success
+        self.accepted = success
+        return self.accepted
