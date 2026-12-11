@@ -274,6 +274,28 @@ def auto_status(con, owner):
     }
 
 
+def _index_resource_reason(transport):
+    if not callable(getattr(transport, "metabolicSensors", None)):
+        return "telemetry_unavailable"
+    try:
+        reading = json.loads(str(transport.metabolicSensors()))
+    except (ValueError, TypeError, RuntimeError, OSError):
+        return "telemetry_unavailable"
+    if not isinstance(reading, dict):
+        return "telemetry_unavailable"
+    ram = reading.get("ram_available_mb")
+    thermal = reading.get("thermal")
+    if (
+        type(ram) not in (int, float)
+        or not math.isfinite(ram)
+        or ram < 1536
+        or type(thermal) is not int
+        or not 0 <= thermal < 3
+    ):
+        return "resource_limits"
+    return None
+
+
 def auto_step(root, token, transport, permit=None):
     # No write transaction held during model execution. Revalidate owner,
     # consent and source text after embedding, before committing one vector.
@@ -308,23 +330,18 @@ def auto_step(root, token, transport, permit=None):
         ).fetchone()
     if row is None:
         return {**state, "status": "BLOCKED", "reason": "pending_unavailable"}
-    if not callable(getattr(transport, "metabolicSensors", None)):
-        return {**state, "status": "BLOCKED", "reason": "telemetry_unavailable"}
-    reading = json.loads(str(transport.metabolicSensors()))
-    ram = reading.get("ram_available_mb")
-    thermal = reading.get("thermal")
-    if (
-        not isinstance(ram, (int, float))
-        or not math.isfinite(ram)
-        or ram < 1536
-        or type(thermal) is not int
-        or not 0 <= thermal < 3
-    ):
-        return {**state, "status": "BLOCKED", "reason": "resource_limits"}
+    reason = _index_resource_reason(transport)
+    if reason is not None:
+        return {**state, "status": "BLOCKED", "reason": reason}
     if permit is not None and not permit.allowed():
         return {"status": "PAUSED", "reason": "authorization_changed"}
     text = row["question"]
     vector = struct.pack("<768f", *embed(transport, "document", text))
+    if permit is not None and not permit.allowed():
+        return {"status": "PAUSED", "reason": "authorization_changed"}
+    reason = _index_resource_reason(transport)
+    if reason is not None:
+        return {**state, "status": "PAUSED", "reason": "post_embed_" + reason}
     with closing(_connect(root)) as con, con:
         con.execute("BEGIN IMMEDIATE")
         if (

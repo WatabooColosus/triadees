@@ -409,6 +409,66 @@ class SemanticMemoryTests(unittest.TestCase):
                 "PAUSED",
             )
 
+    def test_pv55_post_embedding_pressure_defers_without_losing_source(self):
+        from semantic_memory import resident_step_json
+
+        class Permit:
+            def allowed(self):
+                return True
+
+        class AutoTransport(Transport):
+            ram = 4096
+            fail_after_embedding = True
+
+            def metabolicSensors(self):
+                return json.dumps({"ram_available_mb": self.ram, "thermal": 0})
+
+            def nomicVector(self, role, text):
+                if self.fail_after_embedding:
+                    self.ram = 1000
+                return super().nomicVector(role, text)
+
+        with tempfile.TemporaryDirectory() as root:
+            transport = AutoTransport()
+            token = json.loads(
+                dispatch(
+                    root,
+                    "",
+                    "localRegister",
+                    json.dumps({"username": "pressure", "password": "test-only-pass"}),
+                    transport,
+                )
+            )["token"]
+            cid = json.loads(dispatch(root, token, "localNew", "{}", transport))["id"]
+            with closing(_connect(root)) as con, con:
+                con.execute(
+                    "INSERT INTO turns(id,conversation,question,status) "
+                    "VALUES (?,?,?,'completed')",
+                    ("pending", cid, "batería"),
+                )
+            permit = Permit()
+            result = json.loads(resident_step_json(root, token, transport, permit))
+            self.assertEqual(result["status"], "PAUSED")
+            self.assertEqual(result["reason"], "post_embed_resource_limits")
+            with closing(_connect(root)) as con:
+                self.assertEqual(
+                    con.execute("SELECT count(*) FROM semantic_turns").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    con.execute(
+                        "SELECT status FROM turns WHERE id='pending'"
+                    ).fetchone()[0],
+                    "completed",
+                )
+            transport.ram = 4096
+            transport.fail_after_embedding = False
+            result = json.loads(resident_step_json(root, token, transport, permit))
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(result["added"], 1)
+            result = json.loads(resident_step_json(root, token, transport, permit))
+            self.assertEqual(result["added"], 0)
+
     def test_retrieval_beyond_legacy_capacity(self):
         import struct
 

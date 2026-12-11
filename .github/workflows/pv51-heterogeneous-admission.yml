@@ -36,3 +36,7 @@ jobs:
         run: |
           cd /tmp
           PYTHONPATH=/tmp/pv52-mobile python3 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv29_chat_metabolism.py -v
+      - name: Account-scoped history and semantic Bodega recovery
+        run: |
+          cd /tmp
+          PYTHONPATH=/tmp/pv52-mobile python3 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p 'test_*.py' -v
