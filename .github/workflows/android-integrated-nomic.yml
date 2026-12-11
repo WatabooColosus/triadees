@@ -80,7 +80,8 @@ jobs:
             for relative in triade/runtime/atomic_completion.py triade/runtime/task_artifacts.py triade/runtime/cancellation.py triade/workers/__init__.py triade/workers/concurrency.py; do
               install -D "$probe/$relative" "app/src/main/python/$relative"
             done
-            cp ../android-os-full/{f1_android_inline_probe,f1_central_native_probe}.py app/src/main/python/
+            cp ../android-os-full/{f1_android_inline_probe,f1_central_native_probe,f1_central_inline_probe,f1_metabolic_direction_probe,f1_metabolic_dispatch_probe,f1_metabolic_execution_probe,f1_neuron_formation_probe,f1_neuron_curriculum_probe,f1_model_curriculum_probe,f1_native_education_probe}.py app/src/main/python/
+            cp ../android-os-cognition/{echo_metabolic_lab,echo_inference_lab,echo_evaluation,pv29_metabolic_owner,pv29_adaptive_rest,pv29_rest_ledger}.py app/src/main/python/
             rm -rf "$probe"
           fi
           bash "$GITHUB_WORKSPACE/updater-source/android-os-updater/progress.sh"
@@ -133,6 +134,15 @@ jobs:
           if [ "$GITHUB_REF_NAME" = 'experiment/f1-central-dispatch' ]; then
             sed -i 's@// F1_INLINE_CI_HOOK@checkInlineMission(activity,service,token,session);@' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
             grep -F 'checkInlineMission(activity,service,token,session);' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
+            cp ../android-os-full/ci/{F1NativeEducationCheck,ResidentEducationAuthority}.java app/src/androidTest/java/co/wataboo/triade/
+            python3 - <<'PY'
+          from pathlib import Path
+          p=Path("app/src/androidTest/java/co/wataboo/triade/standalone/NomicInstrumentation.java")
+          s=p.read_text()
+          marker="   finish(Activity.RESULT_OK,result);"
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,"   co.wataboo.triade.F1NativeEducationCheck.check(context);\n"+marker))
+          PY
           fi
           printf '\nandroid { defaultConfig { testInstrumentationRunner "co.wataboo.triade.standalone.NomicInstrumentation" } }\n' >> app/build.gradle
           gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest
@@ -207,6 +217,8 @@ jobs:
           if [ "$GITHUB_REF_NAME" = 'experiment/f1-central-dispatch' ]; then
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_NATIVE_PUBLICATION_PASS authorized=verified revoked=denied stale_epoch=denied stale_reading=denied incomplete=denied overwrite=denied'
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CENTRAL_NATIVE_PASS central=verified safety=approved identity=persisted cross_thread=denied revoked=denied'
+            adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_NATIVE_EDUCATION_MEASURED calls=1 production=false'
+            adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_NATIVE_EDUCATION_REPORT ' > f1-native-education-report.txt
           fi
           adb logcat -d -s TriadeNomicCI:I | grep -F 'NATIVE_GOVERNOR_DECISION '
           adb logcat -d -s TriadeNomicCI:I | grep -F 'GOVERNED_RESIDENT_MISSION '
@@ -235,5 +247,6 @@ jobs:
           path: |
             instrumentation.txt
             nomic-log.txt
+            f1-native-education-report.txt
             crash.txt
             emulator.log
