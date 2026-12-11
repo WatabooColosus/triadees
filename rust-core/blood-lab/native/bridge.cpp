@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -56,6 +58,7 @@ static void fill(llama_batch_ext *b, const llama_token *tokens, int count, llama
 static int32_t generate_impl(
     const char *path, const char *system, const char *prompt,
     int32_t max_tokens, uint8_t *out, size_t capacity, int32_t *stats, bool retain, int32_t benchmark_layers=0, bool compatibility=false) noexcept {
+    const char* stage = "admission";
     try {
         std::unique_lock<std::mutex> lock(gate, std::try_to_lock);
         if (!lock.owns_lock()) return -2;
@@ -68,6 +71,7 @@ static int32_t generate_impl(
             return -1;
         expire_cache();
         if(cached&&(!retain||cached_path!=path)){clear_cache();return -8;}
+        stage = "backend_init";
         std::call_once(backend, [] { llama_backend_init(); });
         auto mp = llama_model_default_params();
         mp.n_gpu_layers = 0;
@@ -97,6 +101,7 @@ static int32_t generate_impl(
             if(resident_reuses==INT32_MAX)return -8;
             ++resident_reuses;
         }else{
+            stage = "model_load";
             model.reset(llama_model_load_from_file(path,mp));
             if(retain&&model){
                 if(resident_loads==INT32_MAX)return -8;
@@ -104,6 +109,7 @@ static int32_t generate_impl(
             }
         }
         if (!model || llama_model_has_encoder(model.get())) return -3;
+        stage = "tokenize";
         auto vocab = llama_model_get_vocab(model.get());
         const char *tmpl = llama_model_chat_template(model.get(), nullptr);
         if (!tmpl) return -3;
@@ -126,20 +132,25 @@ static int32_t generate_impl(
         cp.n_threads = 2; cp.n_threads_batch = 2;
         auto deadline = Clock::now() + std::chrono::seconds(120);
         cp.abort_callback = expired; cp.abort_callback_data = &deadline;
+        stage = "context_init";
         std::unique_ptr<llama_context, decltype(&llama_free)> ctx(llama_init_from_model(model.get(), cp), llama_free);
         if (!ctx) return -3;
+        stage = "sampler_init";
         std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
             llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
         if (!sampler) return -3;
         llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
+        stage = "batch_init";
         std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
         if (!batch) return -3;
         fill(batch.get(), tokens.data(), n, 0);
         std::string answer;
         int generated = 0, pos = n;
         for (int i = 0; i < max_tokens; i++) {
+            stage = "decode";
             if (expired(&deadline) || llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0)
                 return -5;
+            stage = "sample";
             auto token = llama_sampler_sample(sampler.get(), ctx.get(), -1);
             if (llama_vocab_is_eog(vocab, token)) break;
             char piece[4096];
@@ -157,7 +168,18 @@ static int32_t generate_impl(
         batch.reset();sampler.reset();ctx.reset();
         if(retain){cached_path=path;cached=std::move(model);idle_since=Clock::now();}
         return static_cast<int32_t>(answer.size());
+    } catch (const std::exception& e) {
+#ifdef TRIADE_VULKAN_BENCH
+        std::fprintf(stderr,"BENCH_EXCEPTION stage=%s what=%.512s\n",stage,e.what());
+#else
+        (void)stage;
+        (void)e;
+#endif
+        return -7;
     } catch (...) {
+#ifdef TRIADE_VULKAN_BENCH
+        std::fprintf(stderr,"BENCH_EXCEPTION stage=%s what=unknown\n",stage);
+#endif
         return -7;
     }
 }

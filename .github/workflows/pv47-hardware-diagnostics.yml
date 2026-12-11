@@ -1,8 +1,8 @@
 name: PV47 isolated GPU and NPU diagnostics
 on:
   push:
-    branches: [experiment/pv36-resident-dispatch]
-    paths: ['.github/workflows/pv47-hardware-diagnostics.yml', 'rust-core/android/accelerator/nnapi_probe.cpp']
+    branches: [experiment/pv49-physical-accelerators]
+    paths: ['.github/workflows/pv47-hardware-diagnostics.yml', 'rust-core/android/accelerator/nnapi_probe.cpp', 'rust-core/blood-lab/native/bridge.cpp']
   workflow_dispatch:
 permissions:
   contents: read
