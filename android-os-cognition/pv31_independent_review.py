@@ -19,6 +19,18 @@ def digest(value):
     return sha256(raw.encode("utf-8")).hexdigest()
 
 
+def cpu_receipt_valid(call):
+    """Legacy fixed CPU profile; optional backend claims must not contradict it."""
+    return (
+        all(
+            type(call.get(key)) is int for key in ("cpu_threads", "gpu_layers", "context")
+        )
+        and (call["cpu_threads"], call["gpu_layers"], call["context"]) == (2, 0, 1024)
+        and call.get("execution_backend", "cpu") == "cpu"
+        and call.get("offload_observed", False) is False
+    )
+
+
 def verify(evidence):
     receipts = evidence["receipts"]
     calls = evidence["native_calls"]
@@ -81,8 +93,7 @@ def verify(evidence):
             or call["role"] != "educator"
             or call["status"] != "PASS"
             or call["model_sha256"] != MODEL_SHA
-            or (call["cpu_threads"], call["gpu_layers"], call["context"])
-            != (2, 0, 1024)
+            or not cpu_receipt_valid(call)
             or type(call["generated_tokens"]) is not int
             or not 1 <= call["generated_tokens"] <= 8
             or type(call["prompt_tokens"]) is not int

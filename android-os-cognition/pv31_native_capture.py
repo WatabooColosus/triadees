@@ -30,5 +30,8 @@ class Capture:
                 "prompt_tokens",
             )
         }
+        for key in ("execution_backend", "offload_observed"):
+            if key in native:
+                self.call[key] = native[key]
         self.call.update(role="educator", synthetic_answer=native["response"])
         return raw

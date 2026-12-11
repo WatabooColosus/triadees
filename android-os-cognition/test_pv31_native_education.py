@@ -10,6 +10,7 @@ from unittest.mock import patch
 from pv29_metabolic_owner import MetabolicOwner
 from pv31_independent_review import digest, verify
 from pv31_integral_review import review as integral_review
+from pv31_native_capture import Capture
 from pv31_native_curriculum import STEPS, step
 from pv31_native_education import probe
 from pv31_native_transfer import step_json
@@ -106,6 +107,17 @@ class Host:
 
 
 class NativeEducationAuthorityTest(unittest.TestCase):
+    def test_pv57_capture_preserves_backend_claim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Host(Path(tmp) / "rest.json")
+            raw = json.loads(host.generate("system", "prompt", 8))
+            raw.update(execution_backend="htp", offload_observed=True)
+            with patch.object(host, "generate", return_value=json.dumps(raw)):
+                capture = Capture(host)
+                capture.generate("system", "prompt", 8)
+                self.assertEqual(capture.call["execution_backend"], "htp")
+                self.assertIs(capture.call["offload_observed"], True)
+
     def test_denial_and_shared_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "rest.json"
@@ -361,6 +373,22 @@ class NativeEducationAuthorityTest(unittest.TestCase):
                     finally:
                         transfer_owner.close()
                     print("PV37_TRANSFER_PASS durable=true replay_denied=true")
+                    for change in (
+                        {"gpu_layers": False},
+                        {"cpu_threads": 2.0},
+                        {"context": 1024.0},
+                        {"execution_backend": "htp"},
+                        {"offload_observed": True},
+                    ):
+                        with self.subTest(change=change):
+                            bad = json.loads(json.dumps(evidence))
+                            bad["native_calls"][0]["native_call"].update(change)
+                            with self.assertRaises(ValueError):
+                                verify(bad)
+                            bad_transfer = json.loads(json.dumps(transfer))
+                            bad_transfer["records"][0]["native_call"].update(change)
+                            with self.assertRaises(ValueError):
+                                integral_review(evidence, bad_transfer, "a" * 40)
                     closure = integral_review(evidence, transfer, "a" * 40)
                     self.assertEqual(host.calls, 36)
                     self.assertEqual(closure["measurements_reviewed"], 36)

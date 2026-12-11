@@ -5,7 +5,7 @@ import sys
 from hashlib import sha256
 from pathlib import Path
 
-from pv31_independent_review import MODEL_SHA, digest
+from pv31_independent_review import MODEL_SHA, cpu_receipt_valid, digest
 from pv31_transfer_evaluation import CASES, manifest, score
 
 
@@ -40,7 +40,7 @@ def validate_record(index, record):
         or call["role"] != "educator"
         or call["status"] != "PASS"
         or call["model_sha256"] != MODEL_SHA
-        or (call["cpu_threads"], call["gpu_layers"], call["context"]) != (2, 0, 1024)
+        or not cpu_receipt_valid(call)
         or type(call["generated_tokens"]) is not int
         or not 1 <= call["generated_tokens"] <= 8
         or type(call["prompt_tokens"]) is not int
