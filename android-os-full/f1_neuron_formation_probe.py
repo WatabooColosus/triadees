@@ -120,8 +120,7 @@ def form(directory, cycle_id, host):
         }
         existing = registry.get_neuron(NAME)
         if existing is not None and (
-            existing["contract_json"] != contract
-            or existing["status"] != "candidate"
+            existing["contract_json"] != contract or existing["status"] != "candidate"
         ):
             return {**base, "reason": "candidate_conflict"}
         neuron_id = registry.create_if_missing(spec, contract)
@@ -138,6 +137,8 @@ def form(directory, cycle_id, host):
             registry.store_training(neuron_id, evaluation)
         elif len(training) != 1:
             return {**base, "reason": "duplicate_assessment"}
+        elif training[0]["training_data"] != evaluation.to_dict():
+            return {**base, "reason": "assessment_integrity_mismatch"}
         reopened = NeuronRegistry(db_path=db)
         saved = reopened.get_neuron(NAME)
         if (
@@ -175,6 +176,13 @@ def run(package):
         assert execute(root, cycle, host)["status"] == "PASS"
         denied = form(root, cycle, PublicationFixture(allowed=False))
         assert denied["status"] == "BLOCKED" and not db.exists()
+        NeuronRegistry(db_path=db)
+        with closing(sqlite3.connect(db)) as con:
+            identity = con.execute("SELECT * FROM identity_core ORDER BY id").fetchall()
+            memory = con.execute(
+                "SELECT * FROM semantic_documents ORDER BY id"
+            ).fetchall()
+        assert len(identity) == 6
         result = form(root, cycle, host)
         assert result["status"] == "PASS", result
         assert result["candidate_status"] == "candidate"
@@ -185,9 +193,19 @@ def run(package):
         assert len(registry.list_neurons()) == 1
         assert len(registry.list_training(result["candidate_id"])) == 1
         with closing(sqlite3.connect(db)) as con:
-            for table in ("identity_core", "semantic_documents"):
-                count = con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-                assert count == 0
+            assert (
+                con.execute("SELECT * FROM identity_core ORDER BY id").fetchall()
+                == identity
+            )
+            assert (
+                con.execute("SELECT * FROM semantic_documents ORDER BY id").fetchall()
+                == memory
+            )
+            assert con.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        with closing(sqlite3.connect(db)) as con:
+            con.execute("UPDATE neuron_training SET training_data='{}'")
+            con.commit()
+        assert form(root, cycle, host)["reason"] == "assessment_integrity_mismatch"
         task = AutonomousTaskStore(root / "worker-probe-v1" / "queue.db").get(
             mission["task_id"]
         )
@@ -201,6 +219,7 @@ def run(package):
             "original_trainer": True,
             "original_registry": True,
             "duplicate_assessment_prevented": True,
+            "tampered_assessment_denied": True,
             "unverified_missions_denied": True,
             "stable_memory_unchanged": True,
             "activated": False,
