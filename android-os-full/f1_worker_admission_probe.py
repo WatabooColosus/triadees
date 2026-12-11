@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from mobile_governor import admission
+
 from triade.constitution.mobile_authority import review_mobile_task
 from triade.workers import concurrency
 
