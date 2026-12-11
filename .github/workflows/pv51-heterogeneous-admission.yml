@@ -117,3 +117,14 @@ jobs:
           name: f1-worker-mission
           path: f1-worker-mission.json
           if-no-files-found: error
+      - name: F1.5.3a cooperative cancellation and revocation host boundary
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f0-runner-probe python3 -S "$GITHUB_WORKSPACE/android-os-full/f1_worker_revocation_probe.py" /tmp/f0-runner-probe | tee "$GITHUB_WORKSPACE/f1-worker-revocation.json"
+          python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"]=="PASS"' "$GITHUB_WORKSPACE/f1-worker-revocation.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-worker-revocation
+          path: f1-worker-revocation.json
+          if-no-files-found: error
