@@ -69,3 +69,37 @@ jobs:
           name: f1-education-qualia-${{ matrix.python }}
           path: f1-education-qualia.json
           if-no-files-found: error
+      - name: Verify Bodega candidate recovery and isolation
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH="$GITHUB_WORKSPACE/android-os-full:/tmp/f1-qualia-package" python -S - <<'PY'
+          import json,os,sqlite3
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from f1_education_bodega_probe import exercise,recover,SCOPE
+          from f1_education_cohort_review import MODEL_SHA
+          root=Path(os.environ["GITHUB_WORKSPACE"])
+          source=json.loads((root/"android-os-full/evidence/f1-cohort-48888674770.json").read_text())
+          native=json.loads((root/"native-evidence/f1-remediation-native-evidence.json").read_text())
+          with TemporaryDirectory() as folder:
+              db=Path(folder)/"bodega.sqlite3"
+              report=exercise(db,source,native)
+              assert report["status"]=="PASS"
+              assert report["candidate_recovered"]["semantic_influence_allowed"] is False
+              assert report["stable_memory_written"] is False
+              with sqlite3.connect(db) as con:
+                  assert con.execute("PRAGMA quick_check").fetchone()[0]=="ok"
+                  con.execute("UPDATE qualia_storage_packets SET content='altered'")
+              denied=recover(db,report["anchor"],source,native,
+                             scope=SCOPE,model_sha=MODEL_SHA,permitted=True)
+              assert denied["status"]=="BLOCKED" and "lesson" not in denied
+              report["tampered_storage_denied"]=True
+          (root/"f1-education-bodega.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-education-bodega-${{ matrix.python }}
+          path: f1-education-bodega.json
+          if-no-files-found: error
