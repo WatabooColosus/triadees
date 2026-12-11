@@ -1,0 +1,9 @@
+# F0.1 — Full convergence package inventory
+
+Baseline: V149 release android-native-v149, signed run 48835362231 (7/7), publication 48845496728 successful, core c53e3b8932224aafc313294019d98a25b35ef9d6. Published APK SHA256 8de9441a2ddb3e3ac4e5fe1bc62c3f3aec1497ffad345830edc91dd5fdb077cf. Preserve the public APK and update channel.
+
+The original WorkerLoop imports canonical leases, event scheduling, atomic completion, effect receipts, resource ledger, governed execution, learning, federation and other services. The current Android package includes the canonical task lease and scheduler primitives, but excludes the full WorkerLoop. Its isolated Runner is not the general production route. Do not enable the desktop default scheduler: its fallback enqueues every default worker type, including tasks whose platform authority or dependencies may be unavailable.
+
+Add a read-only inventory of the actual generated Runner probe manifest, verifying packaged byte hashes and enumerating direct static imports of the original Runner, WorkerLoop, WorkerScheduler and WorkerTaskQueue. Report existing canonical Python/SQL selection and omissions. Run in the existing cumulative workflow, retaining the CPU-only release boundary. This is an inventory of direct static references including conditional imports, not a transitive dependency closure, runtime import proof, a recommendation to copy every omitted file, or a security audit. Generated-source adaptations, dynamically loaded modules and platform authority need separate validation.
+
+F1 entry sequence: validate canonical queue/lease persistence on isolated Android, integrate atomic completion and effect receipt dependencies, admit a single safe task through Central under current session and metabolic authority, verify cancellation/restart and no duplicate effects, then incrementally admit other handlers. No production activation or personal database migration in F0.1.

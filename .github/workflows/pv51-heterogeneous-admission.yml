@@ -54,3 +54,14 @@ jobs:
           for suite in test_pv31_native_education.py test_pv31_transfer_evaluation.py; do
             PYTHONPATH=/tmp/pv52-mobile python3 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p "$suite" -v
           done
+      - name: F0 inventory of exact generated Runner probe package
+        run: |
+          set -euo pipefail
+          python3 android-os-cognition/package_mobile.py . /tmp/f0-runner-probe --runner-probe
+          python3 android-os-full/f0_package_inventory.py . /tmp/f0-runner-probe > f0-package-inventory.json
+          python3 -m json.tool f0-package-inventory.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f0-package-inventory
+          path: f0-package-inventory.json
+          if-no-files-found: error
