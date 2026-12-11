@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from f1_android_inline_probe import certify
+from f1_central_native_probe import certify_central
 from f1_worker_admission_probe import FixtureHost
 from f1_worker_mission_probe import READING
 from pv26_central_maintenance import review_and_step
@@ -117,8 +118,24 @@ def run(package):
         stored = AutonomousTaskStore(root / "queue.db").get(ident)
         assert stored["status"] == "completed"
         CanonicalTaskArtifacts(root, ident).verify()
+        native_root = base / "traced" / "worker-probe-v1"
+        traced_host = PublicationFixture()
+        traced = json.loads(certify_central(native_root, traced_host))
+        assert traced["status"] == "PASS" and traced["mission_verified"]
+        traced_task = AutonomousTaskStore(native_root / "queue.db").get(
+            traced["task_id"]
+        )
+        assert traced_task["payload"]["central_run_id"] == traced["central_run_id"]
+        denied = json.loads(
+            certify_central(
+                base / "revoked-trace" / "worker-probe-v1",
+                PublicationFixture(allowed=False),
+            )
+        )
+        assert denied["status"] == "BLOCKED" and denied["task_id"] is None
         return {
             "status": "PASS",
+            "central_run_identity_persisted": True,
             "scope": "isolated_central_review_and_inline_dispatch_fixture",
             "central_reviewed": True,
             "safety_reviewed": True,
