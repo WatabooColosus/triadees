@@ -51,9 +51,7 @@ def run(package):
         assert review_mobile_task("pulse_check", host)["admitted"] is False
     for kind in ("goal_install", "goal_safe_command", "goal_lora_train", "unknown"):
         assert review_mobile_task(kind, FixtureHost())["admitted"] is False
-    registry = concurrency.RunningTaskRegistry(
-        concurrency.ConcurrencySettings.serial()
-    )
+    registry = concurrency.RunningTaskRegistry(concurrency.ConcurrencySettings.serial())
     assert registry.try_admit("one", "pulse_check", lease_generation=1).admitted
     assert registry.try_admit("two", "pulse_check").reason == "global_limit"
     assert registry.release("one").lease_generation == 1
