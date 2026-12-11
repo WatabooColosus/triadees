@@ -187,6 +187,29 @@ mod tests{
         assert_eq!(select(&r),Engine::OpenCl);
     }
     #[test]
+    fn pv52_incorrect_inference_never_earns_admission(){
+        let cpu=key(Engine::Cpu,Environment::PhysicalDevice);
+        let htp=key(Engine::Npu,Environment::PhysicalDevice);
+        let mut r=EvidenceRegistry::default();
+        r.record(batch(cpu.clone(),1000,10)).unwrap();
+        r.record(batch(htp.clone(),500,10)).unwrap();
+        let keys=[cpu.clone(),htp.clone()];
+        let select=|r:&EvidenceRegistry|r.recommend(&cpu.context,&keys,100,sample(),true,false).unwrap().key.engine;
+        assert_eq!(select(&r),Engine::Npu);
+        let mut wrong=batch(htp.clone(),300,20);
+        wrong.trials[0].outcome=Outcome::Incorrect;
+        assert!(wrong.trials[0].offload_observed);
+        assert!(!inference_batch_complete(&wrong));
+        r.record(wrong).unwrap();
+        assert_eq!(select(&r),Engine::Cpu);
+        let mut incomplete=batch(htp.clone(),200,30);
+        incomplete.trials.truncate(1);
+        r.record(incomplete).unwrap();
+        assert_eq!(select(&r),Engine::Cpu);
+        r.record(batch(htp,700,40)).unwrap();
+        assert_eq!(select(&r),Engine::Npu);
+    }
+    #[test]
     fn mismatch_duplicates_and_resources(){
         let cpu=key(Engine::Cpu,Environment::PhysicalDevice);
         let gpu=key(Engine::OpenCl,Environment::PhysicalDevice);
