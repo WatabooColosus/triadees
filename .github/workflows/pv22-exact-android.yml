@@ -1,7 +1,7 @@
 name: PV22 Central exact route Android laboratory
 on:
   push:
-    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene, experiment/pv28-native-convergence, experiment/pv28-native-authority, experiment/pv28-model-residency, experiment/pv28-worker-convergence, experiment/pv28-resident-service, experiment/pv28-integral-stabilization, experiment/pv29-device-calibration, experiment/pv29-adaptive-rest, experiment/pv29-persistent-metabolism, experiment/pv29-metabolic-coordination, experiment/pv29-resident-metabolic-ui, experiment/pv29-resident-metabolic-owner, experiment/pv29-authenticated-metabolism, experiment/pv29-metabolic-closure, experiment/pv29-alternative-routes, experiment/pv29-final-audit, experiment/pv29-type-repair, experiment/pv30-mission-lab, experiment/pv33-resident-integration, experiment/pv34-monitor-readiness, experiment/pv35-cognitive-convergence, experiment/pv36-resident-dispatch]
+    branches: [experiment/v136-pv22-central-symbolic-route, experiment/pv23-integral-validation, experiment/pv23-authority-validation, experiment/pv23-metabolic-validation, experiment/pv23-regression-repair, experiment/pv26-runner-portability, experiment/pv26-epoch-fencing, experiment/pv26-resource-hygiene, experiment/pv28-native-convergence, experiment/pv28-native-authority, experiment/pv28-model-residency, experiment/pv28-worker-convergence, experiment/pv28-resident-service, experiment/pv28-integral-stabilization, experiment/pv29-device-calibration, experiment/pv29-adaptive-rest, experiment/pv29-persistent-metabolism, experiment/pv29-metabolic-coordination, experiment/pv29-resident-metabolic-ui, experiment/pv29-resident-metabolic-owner, experiment/pv29-authenticated-metabolism, experiment/pv29-metabolic-closure, experiment/pv29-alternative-routes, experiment/pv29-final-audit, experiment/pv29-type-repair, experiment/pv30-mission-lab, experiment/pv33-resident-integration, experiment/pv34-monitor-readiness, experiment/pv35-cognitive-convergence, experiment/pv36-resident-dispatch, experiment/pv51-heterogeneous-admission]
     # Every candidate commit needs its own exact-source Android evidence.
   workflow_dispatch:
 permissions:
@@ -139,7 +139,7 @@ jobs:
           cd android-native
           export TRIADE_VERSION_CODE=20
           export TRIADE_MODEL_BUNDLE=0
-          if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
             export TRIADE_RUNNER_PROBE=1
           fi
           bash ../android-os-cognition/bootstrap.sh
@@ -153,7 +153,7 @@ jobs:
           p.write_text(s.replace(old,"LIMIT=1024L*1024*1024;",1))
           PY
           bash ../android-os-profiles/bootstrap.sh
-          if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
             python3 ../android-os-full/pv28_residency_patch.py
             cp ../android-os-full/ci/ResidentModelScope.java app/src/main/java/co/wataboo/triade/standalone/
           else
@@ -165,10 +165,10 @@ jobs:
           TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
           python3 ../android-os-full/pv29_chat_metabolism_patch.py
           cp ../android-os-full/ci/{ResidentEducationAuthority,ResidentEducationHost}.java app/src/main/java/co/wataboo/triade/
-          if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
             cp ../android-os-cognition/{pv34_education_readiness,pv34_curriculum_recovery}.py app/src/main/python/
             python3 ../android-os-full/pv34_monitor_readiness_patch.py
-            if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+            if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
               cp ../android-os-cognition/{pv16_ontology_candidate,pv31_integral_review,pv31_transfer_review,pv32_qualia_needs,pv32_central_mission,pv32_adaptive_formation,pv32_specialized_creator,pv32_ontology_capability,pv32_recoverable_procedure,pv32_candidate_memory,pv32_retention,pv35_resident_qualia,pv35_resident_central,pv35_resident_creator,pv35_resident_formation,pv35_resident_crystal,pv36_resident_specialists,pv36_resident_feedback,pv36_resident_dispatch,pv37_resident_transfer,pv37_resident_review,pv37_candidate_admission}.py app/src/main/python/
               python3 ../android-os-full/pv36_resident_dispatch_patch.py
               # The existing candidate identity hashes inspect.getsource. Keep
@@ -194,6 +194,11 @@ jobs:
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-google-auth" -p test_google_profiles.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_semantic_memory.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_mobile_cycle.py -v)
+          if [[ "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
+            for suite in test_pv52_cpu_boundary.py test_pv27_qualia_bus.py test_pv27_crystal.py test_pv27_archive.py; do
+              (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p "$suite" -v)
+            done
+          fi
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_pv18_formation_observation.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv20_operational_curriculum.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv18_resident_gate.py -v)
@@ -205,7 +210,7 @@ jobs:
           else
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p 'test_pv26_*.py' -v)
           fi
-          if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_runner_constructor.py -v)
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv27_runner_metabolic.py -v)
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-cognition" -p test_pv29_adaptive_rest.py -v) | tee "$GITHUB_WORKSPACE/pv29-adaptive-rest.log"
@@ -332,10 +337,10 @@ jobs:
           adb shell pm list instrumentation | tee instrumentation-registry.txt
           grep -E 'instrumentation:co[.]wataboo[.]triade[.]test/(co[.]wataboo[.]triade[.]PV22ExactRouteInstrumentation|[.]PV22ExactRouteInstrumentation) [(]target=co[.]wataboo[.]triade[)]' instrumentation-registry.txt
           EXTRA=()
-          if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then EXTRA=(-e pv28 1 -e pv28Authority 1); fi
-          if [[ "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then EXTRA+=(-e pv31 1); fi
-          if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then EXTRA+=(-e pv34Fence 1); fi
-          if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then EXTRA=(-e pv28 1 -e pv28Authority 1); fi
+          if [[ "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then EXTRA+=(-e pv31 1); fi
+          if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then EXTRA+=(-e pv34Fence 1); fi
+          if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
             timeout 120 adb shell am instrument -w -r -e pv37SourceProbe 1 co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee pv37-source-probe.txt
             grep -F 'INSTRUMENTATION_CODE: -1' pv37-source-probe.txt
             grep -F 'PV37_METABOLIC_OPPORTUNITY_PASS idle=true rest_denied=true' pv37-source-probe.txt
@@ -351,7 +356,7 @@ jobs:
             adb shell am force-stop co.wataboo.triade
           fi
           timeout 180 adb shell am instrument -w -r "${EXTRA[@]}" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee instrumentation.txt
-          if [[ "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
             grep -F 'PV31_ANDROID_EDUCATION_AUTHORITY_PASS missing_model=true calls=0 production=false' instrumentation.txt
           fi
           grep -F 'PV22_EXACT_ROUTE_PASS cases=4 no_model=true production=false' instrumentation.txt
@@ -359,14 +364,14 @@ jobs:
           grep -F 'PV23_RESOURCE_TREND_PASS fixture=true attribution=false production=false' instrumentation.txt
           grep -F 'PV26_ANDROID_BRIDGE_PASS fixture=true production=false' instrumentation.txt
           grep -F 'PV26_EPOCH_CACHE_PASS detached=true production=false' instrumentation.txt
-          if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv29-type-repair || "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
             grep -F 'PV28_RUNNER_ANDROID_PASS fixture=true native=false production=false' instrumentation.txt
             grep -F 'PV28_NATIVE_AUTHORITY_PASS missing_model=true calls=0 production=false' instrumentation.txt
             grep -F 'PV28_RESIDENT_SCOPE_PASS exclusive=true release=true weights=false production=false' instrumentation.txt
             grep -F 'PV28_WORKER_ANDROID_PASS pulse=true exclusive=true models=0 production=false' instrumentation.txt
             grep -F 'PV29_TELEMETRY_PASS process=true attribution=false physical=false production=false' instrumentation.txt
             grep -F 'PV33_METABOLIC_PATH_PASS alias=true symlinks_denied=true production=false' instrumentation.txt
-            if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+            if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
               grep -F 'PV34_EDUCATION_FENCE_PASS thread=true revoked=true deadline=true calls=0 production=false' instrumentation.txt
               grep -F 'PV34_RESIDENT_HOST_DENIAL_PASS default_off=true calls=0 production=false' instrumentation.txt
             fi
@@ -376,7 +381,7 @@ jobs:
           grep -F 'INSTRUMENTATION_CODE: -1' instrumentation.txt
           adb shell 'run-as co.wataboo.triade test ! -e files/models/qwen.gguf'
           adb shell 'run-as co.wataboo.triade test ! -e files/models/nomic-v2.gguf'
-          if [[ "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+          if [[ "$GITHUB_REF_NAME" == experiment/pv30-mission-lab || "$GITHUB_REF_NAME" == experiment/pv33-resident-integration || "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
             # Separate model-free regression from one real offline measurement.
             curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf -o qwen.gguf
             test "$(wc -c < qwen.gguf)" -eq 491400032
@@ -397,7 +402,7 @@ jobs:
             grep -F 'INSTRUMENTATION_CODE: -1' pv31-real-curriculum.txt
             adb logcat -d -s TriadeRuntime | grep -F 'PV33_NATIVE_TURN_PASS phases=24 calls=24 production=false'
             adb exec-out run-as co.wataboo.triade cat cache/pv31-real-curriculum.json > pv31-real-curriculum.json
-            if [[ "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+            if [[ "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
               mkdir -p "$RUNNER_TEMP/pv35-export"
               adb exec-out run-as co.wataboo.triade cat cache/pv35-exported-curriculum.sqlite3 > "$RUNNER_TEMP/pv35-export/native-curriculum.sqlite3"
               test -s "$RUNNER_TEMP/pv35-export/native-curriculum.sqlite3"
@@ -424,18 +429,18 @@ jobs:
             PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv32_retention.py measure "$RUNNER_TEMP/pv32-memory" pv32-candidate-storage.json | tee pv32-retention-first.json
             PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv32_retention.py measure "$RUNNER_TEMP/pv32-memory" pv32-candidate-storage.json | tee pv32-retention-second.json
             PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv32_retention.py verify pv32-retention-first.json pv32-retention-second.json | tee pv32-retention-review.json
-            if [[ "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+            if [[ "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
               PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv35_integral_certification.py measure "$RUNNER_TEMP/pv35-export" "$RUNNER_TEMP/pv32-memory" pv32-candidate-storage.json | tee pv35-integral-first.json
               PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv35_integral_certification.py restore "$RUNNER_TEMP/pv35-export" "$RUNNER_TEMP/pv32-memory" pv32-candidate-storage.json | tee pv35-integral-second.json
               PYTHONPATH="$RUNNER_TEMP/pv32-package" python3 -S android-os-cognition/pv35_integral_certification.py verify pv35-integral-first.json pv35-integral-second.json | tee pv35-integral-review.json
               cp "$RUNNER_TEMP/pv32-memory/pv32-candidates.sqlite3" pv35-linked-candidates.sqlite3
             fi
-            if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+            if [[ "$GITHUB_REF_NAME" == experiment/pv34-monitor-readiness || "$GITHUB_REF_NAME" == experiment/pv35-cognitive-convergence || "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
               adb shell am force-stop co.wataboo.triade
               CENTRAL_EXTRA=()
-              if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then CENTRAL_EXTRA=(-e pv36Dispatch 1); fi
+              if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then CENTRAL_EXTRA=(-e pv36Dispatch 1); fi
               timeout 300 adb shell am instrument -w -r -e pv34Host 1 "${CENTRAL_EXTRA[@]}" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee pv34-host-measure.txt
-              if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+              if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
                 grep -F 'PV36_ANDROID_CENTRAL_PASS calls=1 fixture_authority=true production=false' pv34-host-measure.txt
               fi
               grep -F 'PV34_HOST_NATIVE_PASS calls=1 scope_released=true fixture_authority=true production=false' pv34-host-measure.txt
@@ -447,7 +452,7 @@ jobs:
               grep -F 'INSTRUMENTATION_CODE: -1' pv34-host-resume.txt
               adb exec-out run-as co.wataboo.triade cat cache/pv34-host-resume.json > pv34-host-resume.json
             fi
-            if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+            if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
               for stage in first second; do
                 adb shell am force-stop co.wataboo.triade
                 timeout 1600 adb shell am instrument -w -r -e pv37Cycle "$stage" -e pv37Source "$GITHUB_SHA" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee "pv37-cycle-$stage.txt"
@@ -457,7 +462,7 @@ jobs:
               done
             fi
             adb shell 'run-as co.wataboo.triade rm files/models/qwen.gguf'
-            if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+            if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
               adb shell am force-stop co.wataboo.triade
               timeout 180 adb shell am instrument -w -r -e pv37Cycle restore -e pv37Source "$GITHUB_SHA" co.wataboo.triade.test/co.wataboo.triade.PV22ExactRouteInstrumentation | tee pv37-cycle-restore.txt
               grep -F 'PV37_ANDROID_CYCLE_PASS stage=restore fixture_authority=true production=false' pv37-cycle-restore.txt
@@ -465,7 +470,7 @@ jobs:
               adb exec-out run-as co.wataboo.triade cat cache/pv37-cycle-restore.json > pv37-cycle-restore.json
               python3 -c 'import json; a,b,c=[json.load(open("pv37-cycle-"+s+".json")) for s in ("first","second","restore")]; assert (a["completed"],b["completed"],c["completed"]) == (18,36,36); assert (a["model_calls"],b["model_calls"],c["model_calls"]) == (18,18,0); assert len({a["pid"],b["pid"],c["pid"]}) == 3; assert b["crystal_sha256"] == c["crystal_sha256"] and b["candidate_id"] == c["candidate_id"]; print("PV37_ANDROID_FRESH_CYCLE_PASS calls=36 restore_calls=0 fixture_authority=true production=false")' | tee pv37-cycle-verification.txt
             fi
-            if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch ]]; then
+            if [[ "$GITHUB_REF_NAME" == experiment/pv36-resident-dispatch || "$GITHUB_REF_NAME" == experiment/pv51-heterogeneous-admission ]]; then
               adb shell am force-stop co.wataboo.triade
               adb shell run-as co.wataboo.triade mkdir cache/pv36-specialist
               adb shell -T 'run-as co.wataboo.triade sh -c "cat > cache/pv36-specialist/native-curriculum.sqlite3"' < pv35-exported-curriculum.sqlite3

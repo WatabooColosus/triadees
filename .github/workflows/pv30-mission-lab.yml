@@ -1,7 +1,7 @@
 name: PV30.1 Central mission laboratory
 on:
   push:
-    branches: [experiment/pv30-mission-lab, experiment/pv33-resident-integration, experiment/pv34-monitor-readiness, experiment/pv35-cognitive-convergence, experiment/pv36-resident-dispatch]
+    branches: [experiment/pv30-mission-lab, experiment/pv33-resident-integration, experiment/pv34-monitor-readiness, experiment/pv35-cognitive-convergence, experiment/pv36-resident-dispatch, experiment/pv51-heterogeneous-admission]
   workflow_dispatch:
 permissions:
   contents: read
