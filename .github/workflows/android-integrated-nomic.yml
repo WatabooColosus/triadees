@@ -77,12 +77,32 @@ jobs:
           if [ "$GITHUB_REF_NAME" = 'experiment/f1-central-dispatch' ]; then
             probe="$(mktemp -d)"
             python3 ../android-os-cognition/package_mobile.py .. "$probe" --runner-probe
-            for relative in triade/runtime/atomic_completion.py triade/runtime/task_artifacts.py triade/runtime/cancellation.py triade/workers/__init__.py triade/workers/concurrency.py; do
+            for relative in triade/runtime/atomic_completion.py triade/runtime/task_artifacts.py triade/runtime/effect_rules.py triade/runtime/cancellation.py triade/workers/__init__.py triade/workers/concurrency.py; do
               install -D "$probe/$relative" "app/src/main/python/$relative"
             done
-            cp ../android-os-full/{f1_android_inline_probe,f1_central_native_probe,f1_central_inline_probe,f1_metabolic_direction_probe,f1_metabolic_dispatch_probe,f1_metabolic_execution_probe,f1_neuron_formation_probe,f1_neuron_curriculum_probe,f1_model_curriculum_probe,f1_native_education_probe}.py app/src/main/python/
+            cp ../android-os-full/{f1_worker_admission_probe,f1_worker_mission_probe,f1_android_inline_probe,f1_central_native_probe,f1_central_inline_probe,f1_metabolic_direction_probe,f1_metabolic_dispatch_probe,f1_metabolic_execution_probe,f1_neuron_formation_probe,f1_neuron_curriculum_probe,f1_model_curriculum_probe,f1_native_education_probe}.py app/src/main/python/
             cp ../android-os-cognition/{echo_metabolic_lab,echo_inference_lab,echo_evaluation,pv29_metabolic_owner,pv29_adaptive_rest,pv29_rest_ledger}.py app/src/main/python/
             rm -rf "$probe"
+            # Exercise the actual packaged import graph and synthetic specimen
+            # before spending time compiling or booting an emulator.
+            (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S - <<'PY'
+          import json
+          import tempfile
+          from pathlib import Path
+          import f1_native_education_probe as education
+          from f1_model_curriculum_probe import HostFixture
+          import os
+          package = Path(os.environ["PYTHONPATH"]).resolve()
+          assert Path(education.__file__).resolve().parent == package
+          with tempfile.TemporaryDirectory() as root:
+              report = json.loads(education.probe(root, HostFixture()))
+              assert report["status"] == "MEASURED", report
+              assert report["transport_calls"] == 1
+              assert report["production"] is False
+              assert report["learning_demonstrated"] is False
+          print("F1_ANDROID_EDUCATION_PACKAGE_PASS synthetic_transport=true native=false")
+          PY
+            )
           fi
           bash "$GITHUB_WORKSPACE/updater-source/android-os-updater/progress.sh"
           bash ../android-os-profiles/bootstrap.sh
