@@ -1,0 +1,7 @@
+# PV59.2 — V148 signed candidate gate (no publication)
+
+Source: 819fa768f6abb0325b62473dc099c860e29c9aec (PV59.1). Four exact-source checks completed successfully; Android exact-source emulator is still in progress when this workflow was prepared. The certified-source job checks immutable source identity, workflow names, branch and success for all five runs, and can wait for the pinned Android run. No signing job executes unless all five pass and the public Android release baseline remains V137.
+
+Reuses the V147 permanent signer identity and model-free Full Light pipeline without changing signing secrets, the existing update client or public release. Builds versionCode 148 using the existing version offset. Tests upgrade from public V137 and signed V146/V147 candidates; V147 artifact 16484097337 was independently downloaded and SHA256 checked (APK c7a7e5161af61e9248486d80912a4d10efb40463f2bc56aa8e0a0c6ef92c4e29, 63652630 bytes). The final artifact is gated on all three upgrade smoke tests. Existing tests preserve package UID and install timestamp and enforce the unauthenticated offline gate. They do not establish authenticated physical history, cache reuse or Keystore restoration. No release publication step. Accelerator admission remains CPU only.
+
+Retains original V147 workflow and branch source pin for rollback/reference. This workflow is preparation of a signed candidate, not a claim that compilation, signing or upgrading has succeeded.
