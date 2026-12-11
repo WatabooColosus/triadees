@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab, android-bodega-experience-lab]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab, android-bodega-experience-lab, experiment/pv51-heterogeneous-admission]
     paths:
       - 'android-os-profiles/**'
       - 'android-os-cognition/**'
@@ -191,6 +191,9 @@ jobs:
           grep -Fx 'ANDROID_SAFE_VIEWPORT_PASS' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'RESIDENT_METABOLISM_PASS paused_without_session=verified scheduled_cycles=2 restart=verified stop=verified' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'BODEGA_RESIDENT_SERVICE_PASS minimized=verified persisted=verified revoked=verified' <(tr -d '\r' < instrumentation.txt)
+          if [ "$GITHUB_REF_NAME" = 'experiment/pv51-heterogeneous-admission' ]; then
+            adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_NATIVE_PUBLICATION_PASS authorized=verified revoked=denied stale_epoch=denied stale_reading=denied incomplete=denied overwrite=denied'
+          fi
           adb logcat -d -s TriadeNomicCI:I | grep -F 'NATIVE_GOVERNOR_DECISION '
           adb logcat -d -s TriadeNomicCI:I | grep -F 'GOVERNED_RESIDENT_MISSION '
           adb logcat -d -s TriadeNomicCI:I | grep -F 'RESIDENT_QUALIA_OBSERVATION '
