@@ -130,6 +130,10 @@ jobs:
           cp ../android-os-profiles/ci/NomicInstrumentation.java ../android-os-profiles/ci/SafeViewportInstrumentation.java app/src/androidTest/java/co/wataboo/triade/standalone/
           mkdir -p app/src/androidTest/java/co/wataboo/triade
           cp ../android-os-profiles/ci/ResidentMetabolismInstrumentation.java app/src/androidTest/java/co/wataboo/triade/
+          if [ "$GITHUB_REF_NAME" = 'experiment/pv51-heterogeneous-admission' ]; then
+            sed -i 's@// F1_INLINE_CI_HOOK@checkInlineMission(activity,service,token,session);@' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
+            grep -F 'checkInlineMission(activity,service,token,session);' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
+          fi
           printf '\nandroid { defaultConfig { testInstrumentationRunner "co.wataboo.triade.standalone.NomicInstrumentation" } }\n' >> app/build.gradle
           gradle --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest
           python3 - <<'PY'
