@@ -8,7 +8,22 @@ from unittest.mock import patch
 
 from pv29_chat_metabolism import ChatMetabolicTurn, MetabolicTrace
 from pv29_metabolic_owner import MetabolicOwner
-from test_pv29_adaptive_rest import resources
+
+
+
+def resources():
+    # Standalone fixture: importing adaptive-rest tests pulls in desktop Runner.
+    return {
+        "ramMiB": 4096,
+        "diskGiB": 10,
+        "thermal": 0,
+        "batteryPercent": 80,
+        "charging": False,
+        "cpuCount": 8,
+        "lowMemory": False,
+        "powerSave": False,
+        "ageMillis": 0,
+    }
 
 
 class Host:
