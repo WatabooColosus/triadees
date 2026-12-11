@@ -10,6 +10,7 @@ from metabolic_continuity import tick
 from pv29_rest_ledger import RestLedger
 from resident_mission import execute
 from resident_qualia import process as observe_qualia
+from resident_runner import process as runner_process
 from resident_worker import process
 
 
@@ -88,6 +89,28 @@ class ResidentWorkerTests(unittest.TestCase):
             self.assertEqual(first["model_calls"], 0)
             again = process(root, mission, host.reading, host)
             self.assertEqual(again, {**first, "reused": True})
+            runner = runner_process(root, mission, host.reading, host)
+            self.assertEqual(runner["status"], "PASS", runner)
+            self.assertTrue(runner["canonical_runner"])
+            self.assertFalse(runner["full_runner"])
+            self.assertEqual(runner["model_calls"], 0)
+            self.assertTrue(runner["database_consistency"])
+            self.assertEqual(
+                runner_process(root, mission, host.reading, host),
+                {**runner, "reused": True},
+            )
+            host.foreground = True
+            self.assertEqual(
+                runner_process(root, mission, host.reading, host)["status"], "PAUSED"
+            )
+            host.foreground = False
+            receipt = next((root / "runner-observations").rglob("*.json"))
+            receipt.write_text("{}")
+            self.assertEqual(
+                runner_process(root, mission, host.reading, host)["reason"],
+                "invalid_receipt",
+            )
+            print("PV47_RESIDENT_RUNNER_PASS rules=true full=false replay_safe=true")
             host.reading["ageMillis"] = 5001
             self.assertEqual(
                 process(root, mission, host.reading, host)["reason"], "resources"
