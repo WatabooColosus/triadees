@@ -10,7 +10,6 @@ from pv29_chat_metabolism import ChatMetabolicTurn, MetabolicTrace
 from pv29_metabolic_owner import MetabolicOwner
 
 
-
 def resources():
     # Standalone fixture: importing adaptive-rest tests pulls in desktop Runner.
     return {
