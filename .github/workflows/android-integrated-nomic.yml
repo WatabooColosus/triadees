@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab, android-bodega-experience-lab, experiment/pv51-heterogeneous-admission]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab, android-bodega-experience-lab, experiment/f1-central-dispatch]
     paths:
       - 'android-os-profiles/**'
       - 'android-os-cognition/**'
@@ -74,13 +74,13 @@ jobs:
           export TRIADE_VERSION_CODE=20
           cd android-native
           bash ../android-os-cognition/bootstrap.sh
-          if [ "$GITHUB_REF_NAME" = 'experiment/pv51-heterogeneous-admission' ]; then
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-central-dispatch' ]; then
             probe="$(mktemp -d)"
             python3 ../android-os-cognition/package_mobile.py .. "$probe" --runner-probe
             for relative in triade/runtime/atomic_completion.py triade/runtime/task_artifacts.py triade/runtime/cancellation.py triade/workers/__init__.py triade/workers/concurrency.py; do
               install -D "$probe/$relative" "app/src/main/python/$relative"
             done
-            cp ../android-os-full/f1_android_inline_probe.py app/src/main/python/
+            cp ../android-os-full/{f1_android_inline_probe,f1_central_native_probe}.py app/src/main/python/
             rm -rf "$probe"
           fi
           bash "$GITHUB_WORKSPACE/updater-source/android-os-updater/progress.sh"
@@ -130,7 +130,7 @@ jobs:
           cp ../android-os-profiles/ci/NomicInstrumentation.java ../android-os-profiles/ci/SafeViewportInstrumentation.java app/src/androidTest/java/co/wataboo/triade/standalone/
           mkdir -p app/src/androidTest/java/co/wataboo/triade
           cp ../android-os-profiles/ci/ResidentMetabolismInstrumentation.java app/src/androidTest/java/co/wataboo/triade/
-          if [ "$GITHUB_REF_NAME" = 'experiment/pv51-heterogeneous-admission' ]; then
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-central-dispatch' ]; then
             sed -i 's@// F1_INLINE_CI_HOOK@checkInlineMission(activity,service,token,session);@' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
             grep -F 'checkInlineMission(activity,service,token,session);' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
           fi
@@ -204,9 +204,9 @@ jobs:
           grep -Fx 'ANDROID_SAFE_VIEWPORT_PASS' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'RESIDENT_METABOLISM_PASS paused_without_session=verified scheduled_cycles=2 restart=verified stop=verified' <(tr -d '\r' < instrumentation.txt)
           grep -Fx 'BODEGA_RESIDENT_SERVICE_PASS minimized=verified persisted=verified revoked=verified' <(tr -d '\r' < instrumentation.txt)
-          if [ "$GITHUB_REF_NAME" = 'experiment/pv51-heterogeneous-admission' ]; then
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-central-dispatch' ]; then
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_NATIVE_PUBLICATION_PASS authorized=verified revoked=denied stale_epoch=denied stale_reading=denied incomplete=denied overwrite=denied'
-            adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_NATIVE_INLINE_PASS canonical=verified cross_thread=denied revoked=denied'
+            adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CENTRAL_NATIVE_PASS central=verified safety=approved identity=persisted cross_thread=denied revoked=denied'
           fi
           adb logcat -d -s TriadeNomicCI:I | grep -F 'NATIVE_GOVERNOR_DECISION '
           adb logcat -d -s TriadeNomicCI:I | grep -F 'GOVERNED_RESIDENT_MISSION '
