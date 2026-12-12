@@ -352,7 +352,7 @@ public final class Monitor extends Service {
     boolean life=rel.matches("life-observations/(segments-v2/[0-9]+/)?task-[0-9a-f]{32}[.]json");
     boolean worker=rel.matches("worker-observations/segments-v2/[0-9]+/task-[0-9a-f]{32}[.]json");
     boolean runner=rel.matches("runner-observations/segments-v2/[0-9]+/task-[0-9a-f]{32}[.]json");
-    boolean formation=CANONICAL_MAINTENANCE_PREVIEW&&rel.equals("formation-observations/candidate-v1.sqlite3");
+    boolean formation=CANONICAL_MAINTENANCE_PREVIEW&&(rel.equals("formation-observations/candidate-v1.sqlite3")||rel.equals("formation-bodega/candidate-v1.sqlite3"));
     if(formation&&(src.length()<=0||src.length()>8388608L))return false;
     if(!qualia&&!life&&!worker&&!runner&&!formation)return false;
     java.io.File stage=src.getParentFile();

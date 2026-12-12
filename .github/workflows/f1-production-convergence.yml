@@ -92,6 +92,7 @@ jobs:
           from canonical_resident_maintenance import step
           from canonical_mission_evidence import verified
           from canonical_resident_formation import form
+          from canonical_formation_bodega import archive,recover,SCOPE
           from resident_qualia import process as qualia
           from resident_life import process as life
           from metabolic_continuity import tick
@@ -174,6 +175,29 @@ jobs:
               repeat_candidate=form(root,first,host)
               assert repeat_candidate["reused"] and repeat_candidate["candidate_sha256"]==candidate["candidate_sha256"]
               assert host.formation_publications==1
+              assert recover(root,first,host,scope=SCOPE)["status"]=="BLOCKED"
+              archived=archive(root,first,host)
+              assert archived["status"]=="PASS",archived
+              assert archived["ordinary_recall_excluded"] and archived["crystal_reopened"]
+              assert not archived["promotion_allowed"] and not archived["learning_demonstrated"]
+              assert archived["candidate_sha256"]==candidate["candidate_sha256"]
+              recovered=recover(root,first,host,scope=SCOPE)
+              assert recovered["status"]=="CANDIDATE_REVIEW",recovered
+              assert recovered["reused"] and recovered["storage_id"]==archived["storage_id"]
+              assert recovered["archive_sha256"]==archived["archive_sha256"]
+              assert recovered["lesson"] and host.formation_publications==2
+              denied=recover(root,first,host,scope="ordinary_chat")
+              assert denied["status"]=="BLOCKED" and "lesson" not in denied
+              host.permission=False
+              denied=recover(root,first,host,scope=SCOPE)
+              assert denied["status"]=="BLOCKED" and "lesson" not in denied
+              host.permission=True
+              assert recover(root,{**first,"receipt_id":"wrong"},host,scope=SCOPE)["status"]=="BLOCKED"
+              import sqlite3
+              with sqlite3.connect(root/"formation-bodega"/"candidate-v1.sqlite3") as con:
+                  con.execute("UPDATE qualia_storage_packets SET promotion_status='stable'")
+              denied=recover(root,first,host,scope=SCOPE)
+              assert denied["status"]=="BLOCKED" and "lesson" not in denied
               host.permission=False
               assert form(root,first,host)["status"]=="BLOCKED"
               host.permission=True
@@ -200,7 +224,8 @@ jobs:
                   "readonly_ledger":True,"duplicate_denied":True,"tamper_denied":True,
                   "revoked_publication_denied":True,"canonical_qualia_life":True,
                   "all_bundle_hashes_checked":True,"resident_formation_candidate":True,
-                  "candidate_activation":False,"production":False}
+                  "candidate_activation":False,"formation_bodega_archive":True,
+                  "ordinary_recall_excluded":True,"production":False}
           (Path(os.environ["GITHUB_WORKSPACE"])/"f1-canonical-resident.json").write_text(json.dumps(result,indent=2))
           print(json.dumps(result))
           PY
