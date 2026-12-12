@@ -1,0 +1,38 @@
+name: F1 resident education evidence corpus
+on:
+  push:
+    branches: [experiment/f1-resident-education-benchmark]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evidence-corpus:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Package canonical runtime without probe fixtures
+        run: python android-os-cognition/package_mobile.py . /tmp/f1-education-default
+      - name: Derive and verify independent mission cases
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f1-education-default python -S "$GITHUB_WORKSPACE/android-os-full/f1_resident_education_corpus.py" > "$GITHUB_WORKSPACE/f1-resident-corpus.json"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          r=json.loads((Path(os.environ["GITHUB_WORKSPACE"])/"f1-resident-corpus.json").read_text())
+          assert r["status"]=="PASS" and len(r["cases"])==8 and len(r["steps"])==24
+          assert sum(c["expected"] for c in r["cases"])==2
+          assert r["model_calls"]==0 and not r["learning_demonstrated"]
+          print("Corpus verified: eight independent mission specimens, 24 planned measurements")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-resident-corpus
+          path: f1-resident-corpus.json
+          if-no-files-found: error
