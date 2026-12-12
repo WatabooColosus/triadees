@@ -24,6 +24,7 @@ public final class Monitor extends Service {
  private JSONObject canonicalQualia=new JSONObject();
  private JSONObject canonicalLife=new JSONObject();
  private JSONObject canonicalFormation=new JSONObject();
+ private JSONObject canonicalFormationBodega=new JSONObject();
  private JSONObject qualia=new JSONObject();
  private JSONObject life=new JSONObject();
  private JSONObject workerObservation=new JSONObject();
@@ -41,6 +42,7 @@ public final class Monitor extends Service {
   canonicalPreview=new JSONObject(paused.toString());
   canonicalQualia=new JSONObject(paused.toString());canonicalLife=new JSONObject(paused.toString());
   canonicalFormation=new JSONObject(paused.toString());
+  canonicalFormationBodega=new JSONObject(paused.toString());
   life=new JSONObject(paused.toString());bodega=new JSONObject(paused.toString());
   workerObservation=new JSONObject(paused.toString());lastWorkerAttempt=-60000L;
   runnerObservation=new JSONObject(paused.toString());lastRunnerAttempt=-60000L;
@@ -457,7 +459,8 @@ public final class Monitor extends Service {
  // Only fixed observers, freshly sampled under their own native admission.
  private JSONObject observeCanonicalPreview(String module,JSONObject verified,long epoch,String token)throws JSONException{
   boolean formation="canonical_resident_formation".equals(module);
-  if(!CANONICAL_MAINTENANCE_PREVIEW||!("resident_qualia".equals(module)||"resident_life".equals(module)||formation))
+  boolean archive="canonical_formation_bodega".equals(module);
+  if(!CANONICAL_MAINTENANCE_PREVIEW||!("resident_qualia".equals(module)||"resident_life".equals(module)||formation||archive))
    return new JSONObject().put("status","PAUSED").put("reason","preview_disabled_or_scope");
   if(!tryResidentProfileTurn())
    return new JSONObject().put("status","PAUSED").put("reason","interactive_priority");
@@ -468,8 +471,9 @@ public final class Monitor extends Service {
     return new JSONObject().put("status","PAUSED").put("reason","authorization_or_priority");
    String root=new java.io.File(getFilesDir(),"resident-metabolism-v1").getCanonicalPath();
    com.chaquo.python.PyObject observer=com.chaquo.python.Python.getInstance().getModule(module);
-   String raw=formation?observer.callAttr("form_json",root,verified.toString(),host).toString():
-    observer.callAttr("process_json",root,verified.toString(),reading.toString(),host).toString();
+   String raw;
+   if(formation||archive)raw=observer.callAttr(formation?"form_json":"archive_json",root,verified.toString(),host).toString();
+   else raw=observer.callAttr("process_json",root,verified.toString(),reading.toString(),host).toString();
    if(!host.allowed()||host.foregroundPending())
     return new JSONObject().put("status","PAUSED").put("reason","authorization_or_priority_changed");
    return new JSONObject(raw).put("source","foreground_supervisor").put("automatic_preview",true)
@@ -614,12 +618,15 @@ public final class Monitor extends Service {
        canonicalQualia=new JSONObject().put("status","PAUSED").put("reason","canonical_mission_unverified");
        canonicalLife=new JSONObject().put("status","PAUSED").put("reason","canonical_qualia_unverified");
        canonicalFormation=new JSONObject().put("status","PAUSED").put("reason","canonical_life_unverified");
+       canonicalFormationBodega=new JSONObject().put("status","PAUSED").put("reason","canonical_formation_unverified");
        if("PASS".equals(canonicalPreview.optString("status"))&&canonicalPreview.optBoolean("mission_verified")){
         canonicalQualia=observeCanonicalPreview("resident_qualia",canonicalPreview,sampleEpoch,sampleToken);
         if("PASS".equals(canonicalQualia.optString("status")))
          canonicalLife=observeCanonicalPreview("resident_life",canonicalPreview,sampleEpoch,sampleToken);
         if("PASS".equals(canonicalLife.optString("status")))
          canonicalFormation=observeCanonicalPreview("canonical_resident_formation",canonicalPreview,sampleEpoch,sampleToken);
+        if("PASS".equals(canonicalFormation.optString("status")))
+         canonicalFormationBodega=observeCanonicalPreview("canonical_formation_bodega",canonicalPreview,sampleEpoch,sampleToken);
        }
       }
      }else{
@@ -668,6 +675,7 @@ public final class Monitor extends Service {
    j.put("canonicalQualia",canonicalVisible?canonicalQualia:new JSONObject().put("status","PAUSED").put("reason","preview_disabled_or_unauthorized"));
    j.put("canonicalLife",canonicalVisible?canonicalLife:new JSONObject().put("status","PAUSED").put("reason","preview_disabled_or_unauthorized"));
    j.put("canonicalFormation",canonicalVisible?canonicalFormation:new JSONObject().put("status","PAUSED").put("reason","preview_disabled_or_unauthorized"));
+   j.put("canonicalFormationBodega",canonicalVisible?canonicalFormationBodega:new JSONObject().put("status","PAUSED").put("reason","preview_disabled_or_unauthorized"));
    j.put("qualia",authorizedInProcess?qualia:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
    j.put("life",authorizedInProcess?life:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
    j.put("workerObservation",authorizedInProcess&&!sampleToken.isEmpty()?workerObservation:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));

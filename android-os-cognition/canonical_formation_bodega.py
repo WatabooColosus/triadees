@@ -1,6 +1,7 @@
 """Quarantined Bodega candidate archive; no ordinary recall or model training."""
 
 import fcntl
+import json
 import os
 import shutil
 import sqlite3
@@ -206,3 +207,12 @@ def recover(directory, mission, host, *, scope):
     if result["status"] != "PASS":
         return result
     return {**result, "status": "CANDIDATE_REVIEW", "lesson": LESSON}
+
+
+def archive_json(directory, mission, host):
+    return json.dumps(archive(directory, json.loads(str(mission)), host), sort_keys=True)
+
+
+def recover_json(directory, mission, host, scope):
+    result = recover(directory, json.loads(str(mission)), host, scope=str(scope))
+    return json.dumps(result, sort_keys=True)

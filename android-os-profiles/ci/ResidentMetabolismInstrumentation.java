@@ -230,6 +230,21 @@ public final class ResidentMetabolismInstrumentation {
       !formation.optString("candidate_sha256").matches("[0-9a-f]{64}")||
       origin.getInt("cycle_id")!=cycle||origin.getInt("pulse_reflection_checks")!=1)
     throw new IllegalStateException("Automatic formation invalid: "+formation);
+   JSONObject archive=canonicalSnapshot.getJSONObject("canonicalFormationBodega");
+   if(!"PASS".equals(archive.optString("status"))||!archive.optBoolean("automatic_preview")||
+      !"foreground_supervisor".equals(archive.optString("source"))||archive.getBoolean("reused")||
+      !archive.getBoolean("ordinary_recall_excluded")||!archive.getBoolean("crystal_reopened")||
+      !archive.getBoolean("requires_independent_evaluation")||archive.getBoolean("promotion_allowed")||
+      archive.getBoolean("semantic_influence_allowed")||archive.getBoolean("learning_demonstrated")||
+      archive.getBoolean("execution_authorized")||archive.getBoolean("production")||archive.has("lesson")||
+      !formation.getString("candidate_sha256").equals(archive.optString("candidate_sha256"))||
+      !first.getString("task_id").equals(archive.getJSONObject("origin").optString("task_id"))||
+      !first.getString("artifact_sha256").equals(archive.getJSONObject("origin").optString("manifest_sha256"))||
+      !archive.optString("archive_sha256").matches("[0-9a-f]{64}")||
+      archive.optString("packet_id").isEmpty()||archive.optString("storage_id").isEmpty())
+    throw new IllegalStateException("Automatic formation Bodega invalid: "+archive);
+   com.chaquo.python.PyObject archiveModule=com.chaquo.python.Python.getInstance().getModule("canonical_formation_bodega");
+   final String reviewScope="resident_formation_candidate_review_v1";
    com.chaquo.python.PyObject formationModule=com.chaquo.python.Python.getInstance().getModule("canonical_resident_formation");
    host=new Monitor.MaintenanceHost(service,token,epoch,canonicalReading(activity));
    JSONObject same=canonicalStep(module,root,cycle,host);
@@ -243,6 +258,9 @@ public final class ResidentMetabolismInstrumentation {
    JSONObject deniedFormation=new JSONObject(formationModule.callAttr("form_json",root,first.toString(),host).toString());
    if(!"BLOCKED".equals(deniedFormation.optString("status"))||deniedFormation.has("candidate_id"))
     throw new IllegalStateException("Revoked formation admitted");
+   JSONObject deniedArchive=new JSONObject(archiveModule.callAttr("recover_json",root,first.toString(),host,reviewScope).toString());
+   if(!"BLOCKED".equals(deniedArchive.optString("status"))||deniedArchive.has("lesson"))
+    throw new IllegalStateException("Revoked Bodega review admitted");
    Monitor.authorizeBodega(token);
    if(host.allowed())throw new IllegalStateException("Old epoch restored");
    Monitor.MaintenanceHost renewed=new Monitor.MaintenanceHost(service,token,session.getLong(null),canonicalReading(activity));
@@ -259,6 +277,19 @@ public final class ResidentMetabolismInstrumentation {
       !formation.getString("candidate_sha256").equals(formationAgain.optString("candidate_sha256"))||
       !origin.getString("manifest_sha256").equals(formationAgain.getJSONObject("origin").optString("manifest_sha256")))
     throw new IllegalStateException("Formation continuity lost: "+formationAgain);
+   renewed=new Monitor.MaintenanceHost(service,token,session.getLong(null),canonicalReading(activity));
+   JSONObject deniedScope=new JSONObject(archiveModule.callAttr("recover_json",root,first.toString(),renewed,"ordinary_chat").toString());
+   if(!"BLOCKED".equals(deniedScope.optString("status"))||deniedScope.has("lesson"))
+    throw new IllegalStateException("Ordinary chat acquired candidate");
+   JSONObject restored=new JSONObject(archiveModule.callAttr("recover_json",root,first.toString(),renewed,reviewScope).toString());
+   if(!"CANDIDATE_REVIEW".equals(restored.optString("status"))||!restored.getBoolean("reused")||
+      restored.optString("lesson").isEmpty()||restored.getBoolean("semantic_influence_allowed")||
+      restored.getBoolean("promotion_allowed")||restored.getBoolean("execution_authorized")||
+      !archive.getString("packet_id").equals(restored.optString("packet_id"))||
+      !archive.getString("storage_id").equals(restored.optString("storage_id"))||
+      !archive.getString("archive_sha256").equals(restored.optString("archive_sha256")))
+    throw new IllegalStateException("Bodega continuity lost: "+restored.optString("status"));
+   android.util.Log.i("TriadeNomicCI","F1_CANONICAL_FORMATION_BODEGA_PASS archive=verified crystal=restored duplicate=denied revoked=denied ordinary_recall=denied promotion=false automatic_preview=true");
    android.util.Log.i("TriadeNomicCI","F1_CANONICAL_FORMATION_PASS origin=verified candidate=persisted duplicate=denied revoked=denied model_calls=0 activated=false automatic_preview=true");
    android.util.Log.i("TriadeNomicCI","F1_CANONICAL_RESIDENT_PASS real_ledger=verified duplicate=denied revoked=denied stale=denied cross_thread=denied automatic_preview=true");
   }finally{Monitor.profileLock.unlock();}
