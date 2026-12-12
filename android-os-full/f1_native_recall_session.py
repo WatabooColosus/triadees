@@ -3,8 +3,7 @@
 import json
 
 from f1_education_bodega_probe import SCOPE, exercise
-from f1_education_central_recall import step
-from f1_education_recall_review import manifest
+from f1_education_central_recall import manifest, step
 from f1_native_cohort_session import CohortSession
 from f1_recall_source import NATIVE
 from f1_remediation_source import SOURCE

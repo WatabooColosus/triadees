@@ -3,8 +3,7 @@
 from hashlib import sha256
 
 from f1_education_cohort_review import MODEL_SHA, digest
-from f1_education_qualia_probe import SOURCE_RUN, archive
-from f1_education_recall_review import NATIVE_SHA
+from f1_education_qualia_probe import NATIVE_SHA, SOURCE_RUN, archive
 from f1_education_remediation import LESSON
 from f1_remediation_pilot import review
 

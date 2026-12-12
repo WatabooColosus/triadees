@@ -121,6 +121,9 @@ FILES = (
     "triade/memory/schemas.sql",
     "triade/runtime/task_status.py",
     "triade/runtime/task_leases.py",
+    "triade/runtime/atomic_completion.py",
+    "triade/runtime/task_artifacts.py",
+    "triade/runtime/effect_rules.py",
     "triade/runtime/event_scheduler.py",
     "triade/runtime/wake_bus.py",
     "triade/memory/migrations/009_runtime_resilience.sql",
@@ -150,9 +153,6 @@ def package(source, target, *, runner_probe=False):
     manifest = {}
     probe_files = (
         "triade/core/runner.py",
-        "triade/runtime/atomic_completion.py",
-        "triade/runtime/task_artifacts.py",
-        "triade/runtime/effect_rules.py",
         "triade/workers/__init__.py",
         "triade/workers/concurrency.py",
         "triade/core/runner_isolated_cycle.py",

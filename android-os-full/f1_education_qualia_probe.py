@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from f1_education_cohort_review import digest
-from f1_education_recall_review import NATIVE_SHA
+from f1_education_recall_review import NATIVE_SHA as NATIVE_SHA
 from f1_education_remediation import LESSON
 from f1_remediation_pilot import review
 

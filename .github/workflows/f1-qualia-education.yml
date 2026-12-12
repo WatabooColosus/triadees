@@ -115,8 +115,7 @@ jobs:
           from pathlib import Path
           from tempfile import TemporaryDirectory
           from f1_education_bodega_probe import SCOPE,exercise
-          from f1_education_central_recall import step
-          from f1_education_recall_review import manifest,review_recall
+          from f1_education_central_recall import manifest,step,review_recall
           from f1_model_curriculum_probe import HostFixture,recover
           from pv29_metabolic_owner import MetabolicOwner
           root=Path(os.environ["GITHUB_WORKSPACE"])

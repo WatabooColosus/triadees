@@ -1,0 +1,83 @@
+name: F1 production-shaped mobile completion boundary
+on:
+  push:
+    branches: [experiment/f1-production-convergence]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  default-mobile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Generate exact default and opt-in packages
+        run: |
+          set -euo pipefail
+          python android-os-cognition/package_mobile.py . /tmp/f1-default
+          python android-os-cognition/package_mobile.py . /tmp/f1-probe --runner-probe
+          python - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          root=Path.cwd()
+          normal=Path("/tmp/f1-default")
+          probe=Path("/tmp/f1-probe")
+          manifest=json.loads((normal/"mobile_sources.json").read_text())
+          other=json.loads((probe/"mobile_sources.json").read_text())
+          for name in ("task_leases","atomic_completion","task_artifacts","effect_rules"):
+              path="triade/runtime/"+name+".py"
+              sha=hashlib.sha256((root/path).read_bytes()).hexdigest()
+              assert manifest[path]["source_sha256"]==manifest[path]["packaged_sha256"]==sha
+              assert manifest[path]==other[path]
+              assert (normal/path).read_bytes()==(probe/path).read_bytes()
+          for path in ("triade/core/runner.py","triade/workers/worker_loop.py",
+                       "triade/workers/concurrency.py","triade/runtime/effect_receipt.py"):
+              assert not (normal/path).exists() and path not in manifest
+          assert not (probe/"triade/workers/worker_loop.py").exists()
+          assert all(not p.name.startswith("f1_") for p in normal.iterdir())
+          output={"status":"PASS","default_completion_primitives":4,
+                  "canonical_bytes_verified":True,"runner_packaged":False,
+                  "worker_loop_packaged":False,"production_dispatch_activated":False,
+                  "fixture_data_packaged":False}
+          (root/"f1-default-package.json").write_text(json.dumps(output,indent=2))
+          PY
+      - name: Exercise normal package without desktop dependencies
+        run: |
+          set -euo pipefail
+          cd /tmp
+          export PYTHONPATH=/tmp/f1-default
+          for probe in f1_lease_probe f1_atomic_probe f1_effect_probe; do
+            python -S "$GITHUB_WORKSPACE/android-os-full/$probe.py" /tmp/f1-default | tee "$GITHUB_WORKSPACE/$probe.json"
+          done
+          python -S - <<'PY'
+          import json,os
+          from pathlib import Path
+          root=Path(os.environ["GITHUB_WORKSPACE"])
+          for name in ("f1_lease_probe","f1_atomic_probe","f1_effect_probe"):
+              assert json.loads((root/(name+".json")).read_text())["status"]=="PASS"
+          PY
+      - name: Refuse contaminated destination
+        run: |
+          set -euo pipefail
+          if python android-os-cognition/package_mobile.py . /tmp/f1-probe; then
+            echo "Default package accepted Runner files" >&2
+            exit 1
+          fi
+          test -f /tmp/f1-probe/triade/core/runner.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-default-completion-${{ matrix.python }}
+          path: |
+            f1-default-package.json
+            f1_lease_probe.json
+            f1_atomic_probe.json
+            f1_effect_probe.json
+          if-no-files-found: error
