@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from f1_education_cohort_review import digest
+from f1_education_recall_review import NATIVE_SHA as NATIVE_SHA
 from f1_education_remediation import LESSON
 from f1_remediation_pilot import review
 
@@ -12,7 +13,6 @@ from triade.qualia.contracts import NeuronExperience
 
 SOURCE_RUN = 48897437686
 SOURCE_ARTIFACT = 16584435536
-NATIVE_SHA = "c9ef63ec36ff8e1812fa84a0d6a214745118affa50240ec08c130e749032f087"
 
 
 def archive(db, source, native):

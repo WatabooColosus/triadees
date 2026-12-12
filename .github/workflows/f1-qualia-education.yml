@@ -182,3 +182,21 @@ jobs:
           name: f1-education-central-recall-${{ matrix.python }}
           path: f1-education-central-recall.json
           if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        with:
+          name: integrated-nomic-android-evidence
+          run-id: 48903132927
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: recall-replay
+      - name: Re-evaluate actual native records without desktop dependencies
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH="$GITHUB_WORKSPACE/android-os-full:$GITHUB_WORKSPACE/android-os-cognition" python -S "$GITHUB_WORKSPACE/android-os-full/f1_recall_offline_cli.py" "$GITHUB_WORKSPACE/android-os-full/evidence/f1-cohort-48888674770.json" "$GITHUB_WORKSPACE/recall-replay/f1-recall-log.txt" "$GITHUB_WORKSPACE/recall-replay/f1-recall-instrumentation.txt" "$GITHUB_WORKSPACE/recall-replay"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-native-recall-replay-${{ matrix.python }}
+          path: |
+            recall-replay/f1-recall-native-evidence.json
+            recall-replay/f1-recall-native-review.json
+          if-no-files-found: error

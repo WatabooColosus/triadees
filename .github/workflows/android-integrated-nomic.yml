@@ -102,7 +102,7 @@ jobs:
           PY
             fi
             if [ "$GITHUB_REF_NAME" = 'experiment/f1-qualia-education' ]; then
-              cp ../android-os-full/{f1_education_qualia_probe,f1_education_bodega_probe,f1_education_central_recall,f1_native_recall_session}.py app/src/main/python/
+              cp ../android-os-full/{f1_education_qualia_probe,f1_education_bodega_probe,f1_education_central_recall,f1_education_recall_review,f1_native_recall_session}.py app/src/main/python/
               python3 - <<'PY'
           import json
           from pathlib import Path
@@ -296,6 +296,19 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
+      - uses: actions/download-artifact@v4
+        if: github.ref_name == 'experiment/f1-qualia-education'
+        with:
+          name: integrated-nomic-android-evidence
+          run-id: 48903132927
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: recall-replay
+      - name: Preflight offline reviewer on captured Android evidence
+        if: github.ref_name == 'experiment/f1-qualia-education'
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH="$GITHUB_WORKSPACE/android-os-full:$GITHUB_WORKSPACE/android-os-cognition" python3 -S "$GITHUB_WORKSPACE/android-os-full/f1_recall_offline_cli.py" "$GITHUB_WORKSPACE/android-os-full/evidence/f1-cohort-48888674770.json" "$GITHUB_WORKSPACE/recall-replay/f1-recall-log.txt" "$GITHUB_WORKSPACE/recall-replay/f1-recall-instrumentation.txt" "$GITHUB_WORKSPACE/recall-replay"
       - name: Enable emulator acceleration
         run: |
           test -e /dev/kvm
@@ -419,28 +432,7 @@ jobs:
             adb logcat -d -s TriadeNomicCI:I > f1-recall-log.txt
             grep -Fx 'INSTRUMENTATION_RESULT: stream=F1_RECALL_COMPLETE cases=16 production=false' <(tr -d '\r' < f1-recall-instrumentation.txt)
             grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < f1-recall-instrumentation.txt)
-            PYTHONPATH=android-os-full:android-os-cognition python3 - <<'PY'
-          import json
-          from pathlib import Path
-          from f1_education_central_recall import manifest,review_recall
-          from f1_education_qualia_probe import NATIVE_SHA
-          source=json.loads(Path("android-os-full/evidence/f1-cohort-48888674770.json").read_text())
-          lines=Path("f1-recall-log.txt").read_text().splitlines()
-          manifests=[s.split("F1_RECALL_MANIFEST ",1)[1] for s in lines if "F1_RECALL_MANIFEST " in s]
-          anchors=[json.loads(s.split("F1_RECALL_PROVENANCE ",1)[1]) for s in lines if "F1_RECALL_PROVENANCE " in s]
-          records=[json.loads(s.split("F1_RECALL_RECORD ",1)[1]) for s in lines if "F1_RECALL_RECORD " in s]
-          assert manifests==[manifest(source)["contract_sha256"]]
-          assert len(anchors)==1 and anchors[0]["source_sha256"]==NATIVE_SHA
-          assert anchors[0]["storage_id"] and anchors[0]["packet_id"]
-          assert len(records)==16
-          assert sum(s.endswith("F1_RECALL_COMPLETE cases=16 production=false") for s in lines)==1
-          evidence={"contract_sha256":manifests[0],"production":False,"promotion_allowed":False,"records":records}
-          Path("f1-recall-native-evidence.json").write_text(json.dumps(evidence,indent=2))
-          result=review_recall(source,evidence,storage_id=anchors[0]["storage_id"])
-          assert result["permanent_learning_demonstrated"] is False
-          Path("f1-recall-native-review.json").write_text(json.dumps(result,indent=2))
-          print("F1_NATIVE_RECALL_REVIEW "+json.dumps(result,sort_keys=True))
-          PY
+            (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-os-full:$GITHUB_WORKSPACE/android-os-cognition" python3 -S "$GITHUB_WORKSPACE/android-os-full/f1_recall_offline_cli.py" "$GITHUB_WORKSPACE/android-os-full/evidence/f1-cohort-48888674770.json" "$GITHUB_WORKSPACE/f1-recall-log.txt" "$GITHUB_WORKSPACE/f1-recall-instrumentation.txt" "$GITHUB_WORKSPACE")
           fi
       - name: Measure and independently review native educational cohort
         if: github.ref_name == 'experiment/f1-central-dispatch' || github.ref_name == 'experiment/f1-education-remediation' || github.ref_name == 'experiment/f1-qualia-education'
