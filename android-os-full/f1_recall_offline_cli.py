@@ -51,7 +51,9 @@ def evaluate(source_path, log_path, instrumentation_path, output):
         "records": records,
     }
     output.mkdir(parents=True, exist_ok=True)
-    (output / "f1-recall-native-evidence.json").write_text(json.dumps(evidence, indent=2))
+    (output / "f1-recall-native-evidence.json").write_text(
+        json.dumps(evidence, indent=2)
+    )
     result = review_recall(source, evidence, storage_id=anchors[0]["storage_id"])
     if result["permanent_learning_demonstrated"] is not False:
         raise ValueError("invalid learning claim")
