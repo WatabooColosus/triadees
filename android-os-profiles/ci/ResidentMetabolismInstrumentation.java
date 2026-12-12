@@ -143,6 +143,74 @@ public final class ResidentMetabolismInstrumentation {
     deleteWorkerFixture(fixture);
   }
  }
+ // CI-only: same real authenticated host, actual resident ledger, separate queue.
+ private static JSONObject canonicalReading(Activity activity)throws Exception{
+  android.app.ActivityManager.MemoryInfo memory=new android.app.ActivityManager.MemoryInfo();
+  activity.getSystemService(android.app.ActivityManager.class).getMemoryInfo(memory);
+  android.os.PowerManager power=activity.getSystemService(android.os.PowerManager.class);
+  Intent battery=activity.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+  if(battery==null)throw new IllegalStateException("Missing battery telemetry");
+  int level=battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL,-1);
+  int scale=battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE,-1);
+  int plugged=battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED,-1);
+  if(level<0||scale<=0||level>scale||plugged<0)throw new IllegalStateException("Invalid battery telemetry");
+  return new JSONObject().put("ramMiB",memory.availMem/1048576)
+    .put("diskGiB",activity.getFilesDir().getUsableSpace()/1073741824.0)
+    .put("thermal",power.getCurrentThermalStatus()).put("batteryPercent",100.0*level/scale)
+    .put("charging",plugged>0).put("cpuCount",Runtime.getRuntime().availableProcessors())
+    .put("lowMemory",memory.lowMemory).put("powerSave",power.isPowerSaveMode())
+    .put("elapsed",SystemClock.elapsedRealtime());
+ }
+ private static JSONObject canonicalStep(com.chaquo.python.PyObject module,String root,int cycle,Monitor.MaintenanceHost host)throws Exception{
+  // Python dict -> JSON; no host fixture or injected Python modules.
+  com.chaquo.python.PyObject result=module.callAttr("step",root,cycle,host);
+  return new JSONObject(com.chaquo.python.Python.getInstance().getModule("json").callAttr("dumps",result).toString());
+ }
+ private static void checkCanonicalResident(Activity activity,String token,int cycle)throws Exception{
+  Field current=Monitor.class.getDeclaredField("instance");
+  Field session=Monitor.class.getDeclaredField("sessionEpoch");
+  current.setAccessible(true);session.setAccessible(true);
+  if(!Monitor.profileLock.tryLock(15,java.util.concurrent.TimeUnit.SECONDS))
+   throw new IllegalStateException("Canonical profile lock unavailable");
+  try{
+   Monitor service=(Monitor)current.get(null);
+   if(service==null)throw new IllegalStateException("Supervisor unavailable");
+   String root=new java.io.File(activity.getFilesDir(),"resident-metabolism-v1").getCanonicalPath();
+   com.chaquo.python.PyObject module=com.chaquo.python.Python.getInstance().getModule("canonical_resident_maintenance");
+   long epoch=session.getLong(null);
+   Monitor.MaintenanceHost host=new Monitor.MaintenanceHost(service,token,epoch,canonicalReading(activity));
+   java.util.concurrent.atomic.AtomicBoolean foreignAllowed=new java.util.concurrent.atomic.AtomicBoolean(true);
+   final Monitor.MaintenanceHost initialHost=host;
+   Thread foreign=new Thread(()->foreignAllowed.set(initialHost.allowed()),"f1-canonical-foreign");
+   foreign.start();foreign.join(1000);
+   if(foreign.isAlive()||foreignAllowed.get())throw new IllegalStateException("Canonical authority transferred");
+   Monitor.MaintenanceHost stale=new Monitor.MaintenanceHost(service,token,epoch,canonicalReading(activity).put("elapsed",SystemClock.elapsedRealtime()-6000));
+   JSONObject denied=canonicalStep(module,root,cycle,stale);
+   if(!"BLOCKED".equals(denied.optString("status"))||denied.has("task_id"))
+    throw new IllegalStateException("Stale canonical mission admitted");
+   host=new Monitor.MaintenanceHost(service,token,epoch,canonicalReading(activity));
+   JSONObject first=canonicalStep(module,root,cycle,host);
+   if(!"PASS".equals(first.optString("status"))||!first.getBoolean("mission_verified")||
+      first.getBoolean("reused")||first.getBoolean("production_activated")||first.getBoolean("full_worker_loop")||
+      !"canonical_resident_ledger_verification".equals(first.optString("scope"))||
+      !first.getString("central_run_id").startsWith("run-"))
+    throw new IllegalStateException("Canonical mission not verified: "+first);
+   Monitor.revokeBodega();
+   denied=canonicalStep(module,root,cycle,host);
+   if(!"BLOCKED".equals(denied.optString("status"))||denied.has("task_id"))
+    throw new IllegalStateException("Revoked canonical mission admitted");
+   Monitor.authorizeBodega(token);
+   if(host.allowed())throw new IllegalStateException("Old epoch restored");
+   Monitor.MaintenanceHost renewed=new Monitor.MaintenanceHost(service,token,session.getLong(null),canonicalReading(activity));
+   JSONObject repeat=canonicalStep(module,root,cycle,renewed);
+   if(!"PASS".equals(repeat.optString("status"))||!repeat.getBoolean("reused")||
+      !first.getString("task_id").equals(repeat.optString("task_id"))||
+      !first.getString("central_run_id").equals(repeat.optString("central_run_id"))||
+      !first.getString("receipt_id").equals(repeat.optString("receipt_id")))
+    throw new IllegalStateException("Canonical mission duplicated or lost: "+repeat);
+   android.util.Log.i("TriadeNomicCI","F1_CANONICAL_RESIDENT_PASS real_ledger=verified duplicate=denied revoked=denied stale=denied cross_thread=denied automatic=false");
+  }finally{Monitor.profileLock.unlock();}
+ }
  private static void checkBodega(Instrumentation test,Activity activity)throws Exception{
   String root=new java.io.File(activity.getFilesDir(),"local-profiles-v1").getAbsolutePath();
   com.chaquo.python.PyObject profiles=com.chaquo.python.Python.getInstance().getModule("local_profiles");
@@ -261,6 +329,7 @@ public final class ResidentMetabolismInstrumentation {
    android.util.Log.i("TriadeNomicCI","RESIDENT_LIFE_OBSERVATION "+life.toString());
    android.util.Log.i("TriadeNomicCI","RESIDENT_QUALIA_OBSERVATION "+qualia.toString());
    android.util.Log.i("TriadeNomicCI","GOVERNED_RESIDENT_MISSION "+mission.toString());
+   // F1_CANONICAL_RESIDENT_CI_HOOK
    second=await("PASS",authenticatedCycle,105000).getInt("cycle_id");
    JSONObject nativeDecision=new JSONObject(Monitor.snapshot).getJSONObject("governor");
    if(!"android_native_sensors".equals(nativeDecision.optString("source"))||

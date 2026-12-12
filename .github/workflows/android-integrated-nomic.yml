@@ -246,6 +246,10 @@ jobs:
           fi
           mkdir -p app/src/androidTest/java/co/wataboo/triade
           cp ../android-os-profiles/ci/ResidentMetabolismInstrumentation.java app/src/androidTest/java/co/wataboo/triade/
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-production-convergence' ]; then
+            sed -i 's@// F1_CANONICAL_RESIDENT_CI_HOOK@checkCanonicalResident(activity,missionToken,authenticatedCycle);@' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
+            grep -F 'checkCanonicalResident(activity,missionToken,authenticatedCycle);' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
+          fi
           if [[ "$GITHUB_REF_NAME" == 'experiment/f1-central-dispatch' || "$GITHUB_REF_NAME" == 'experiment/f1-education-remediation' || "$GITHUB_REF_NAME" == 'experiment/f1-qualia-education' ]]; then
             sed -i 's@// F1_INLINE_CI_HOOK@checkInlineMission(activity,service,token,session);@' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
             grep -F 'checkInlineMission(activity,service,token,session);' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
@@ -392,6 +396,7 @@ jobs:
           fi
           if [ "$GITHUB_REF_NAME" = 'experiment/f1-production-convergence' ]; then
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_DEFAULT_NATIVE_IMPORT_PASS canonical=4 experimental=absent'
+            adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CANONICAL_RESIDENT_PASS real_ledger=verified duplicate=denied revoked=denied stale=denied cross_thread=denied automatic=false'
           fi
           adb logcat -d -s TriadeNomicCI:I | grep -F 'NATIVE_GOVERNOR_DECISION '
           adb logcat -d -s TriadeNomicCI:I | grep -F 'GOVERNED_RESIDENT_MISSION '
