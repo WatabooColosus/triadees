@@ -92,7 +92,7 @@ jobs:
           from canonical_resident_maintenance import step
           from canonical_mission_evidence import verified
           from canonical_resident_formation import form
-          from canonical_formation_bodega import archive,recover,SCOPE
+          from canonical_formation_bodega import archive,recover,recover_origin,SCOPE
           from resident_qualia import process as qualia
           from resident_life import process as life
           from metabolic_continuity import tick
@@ -219,13 +219,54 @@ jobs:
               import sqlite3
               with sqlite3.connect(queue) as con:
                   assert con.execute("SELECT count(*) FROM autonomous_tasks WHERE status='dead_letter'").fetchone()[0]==1
+          with TemporaryDirectory() as folder:
+              root=Path(folder)/"resident-metabolism-v1"
+              host=Host()
+              reading=json.loads(host.readResources())
+              assert recover_origin(root,host,scope=SCOPE)["status"]=="BLOCKED"
+              assert not root.exists()
+              cycle=tick(root,host)["cycle_id"]
+              first=step(root,cycle,host)
+              assert first["status"]=="PASS",first
+              assert qualia(root,first,reading)["status"]=="PASS"
+              assert life(root,first,reading)["status"]=="PASS"
+              candidate=form(root,first,host)
+              assert candidate["status"]=="PASS",candidate
+              archived=archive(root,first,host)
+              assert archived["status"]=="PASS",archived
+              later=tick(root,host)["cycle_id"]
+              assert later>cycle
+              second=step(root,later,host)
+              assert second["status"]=="PASS",second
+              assert second["task_id"]!=first["task_id"]
+              assert qualia(root,second,reading)["status"]=="PASS"
+              assert life(root,second,reading)["status"]=="PASS"
+              assert form(root,second,host)["status"]=="BLOCKED"
+              assert archive(root,second,host)["status"]=="BLOCKED"
+              assert step(root,cycle,host)["reason"]=="receipt_unverified"
+              recovered=recover_origin(root,host,scope=SCOPE)
+              assert recovered["status"]=="CANDIDATE_REVIEW",recovered
+              assert recovered["origin"]==candidate["origin"]
+              assert recovered["archive_sha256"]==archived["archive_sha256"]
+              assert recovered["packet_id"]==archived["packet_id"]
+              assert host.formation_publications==2
+              host.permission=False
+              assert "lesson" not in recover_origin(root,host,scope=SCOPE)
+              host.permission=True
+              assert "lesson" not in recover_origin(root,host,scope="ordinary_chat")
+              db=root/"formation-observations"/"candidate-v1.sqlite3"
+              with sqlite3.connect(db) as con:
+                  con.execute("UPDATE neurons SET status='stable'")
+              denied=recover_origin(root,host,scope=SCOPE)
+              assert denied["status"]=="BLOCKED" and "lesson" not in denied
+              assert host.formation_publications==2
           result={"status":"PASS","scope":"default_package_canonical_maintenance_fixture",
                   "real_native_authority":False,"resident_dispatch_activated":False,
                   "readonly_ledger":True,"duplicate_denied":True,"tamper_denied":True,
                   "revoked_publication_denied":True,"canonical_qualia_life":True,
                   "all_bundle_hashes_checked":True,"resident_formation_candidate":True,
                   "candidate_activation":False,"formation_bodega_archive":True,
-                  "ordinary_recall_excluded":True,"production":False}
+                  "ordinary_recall_excluded":True,"historical_origin_recovery":True,"production":False}
           (Path(os.environ["GITHUB_WORKSPACE"])/"f1-canonical-resident.json").write_text(json.dumps(result,indent=2))
           print(json.dumps(result))
           PY

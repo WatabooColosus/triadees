@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from canonical_mission_evidence import verified
-from canonical_resident_maintenance import admitted
+from canonical_resident_maintenance import SCOPE, admitted
 from resident_life import process as observe_life
 from resident_qualia import DISK_RESERVE, observation_path
 
@@ -93,7 +93,7 @@ def inspect(path, contract, assessment):
         return ident
 
 
-def form(directory, mission, host):
+def form(directory, mission, host, *, recover_only=False):
     base = {
         "status": "BLOCKED",
         "scope": "resident_formation_candidate_v1",
@@ -107,6 +107,9 @@ def form(directory, mission, host):
     root = Path(directory).resolve()
     if root.name != "resident-metabolism-v1":
         return {**base, "reason": "root"}
+    candidate_path = root / "formation-observations" / "candidate-v1.sqlite3"
+    if recover_only and not candidate_path.is_file():
+        return {**base, "reason": "candidate_missing"}
     try:
         reading = json.loads(str(host.readResources()))
         # Formation requires already published Qualia and Pulse, never creates
@@ -158,6 +161,8 @@ def form(directory, mission, host):
             if folder.is_symlink() or target.is_symlink():
                 return {**base, "reason": "path"}
             reused = target.exists()
+            if recover_only and not reused:
+                return {**base, "reason": "candidate_missing"}
             if not reused:
                 if shutil.disk_usage(root).free < DISK_RESERVE or not admitted(host):
                     return {**base, "reason": "resources_or_authority"}
@@ -196,6 +201,52 @@ def form(directory, mission, host):
             }
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
         return {**base, "reason": "formation_invalid"}
+
+
+def origin_mission(directory, host):
+    """Find the historical origin, without accepting a caller-supplied mission."""
+    if not admitted(host):
+        return None
+    root = Path(directory).resolve()
+    folder = root / "formation-observations"
+    path = folder / "candidate-v1.sqlite3"
+    if root.name != "resident-metabolism-v1" or not path.is_file():
+        return None
+    try:
+        with (root / "metabolic.lock").open("ab") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not admitted(host) or folder.is_symlink() or path.is_symlink():
+                return None
+            if path.stat().st_size > 8388608:
+                return None
+            for suffix in ("-wal", "-shm", "-journal"):
+                if path.with_name(path.name + suffix).exists():
+                    return None
+            with closing(
+                sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
+            ) as con:
+                rows = con.execute("SELECT contract_json FROM neurons").fetchall()
+            if len(rows) != 1:
+                return None
+            origin = json.loads(rows[0][0])["origin"]
+            _, assessment, _, contract = specification(origin)
+            if inspect(path, contract, assessment) is None:
+                return None
+            mission = {
+                "status": "PASS",
+                "scope": SCOPE,
+                "mission_verified": True,
+                "task_id": origin["task_id"],
+                "cycle_id": origin["cycle_id"],
+                "receipt_id": origin["receipt_id"],
+                "central_run_id": origin["central_run_id"],
+                "artifact_sha256": origin["manifest_sha256"],
+            }
+            if admitted(host) and verified(root, mission):
+                return mission
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return None
 
 
 def form_json(directory, mission, host):

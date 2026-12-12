@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from canonical_mission_evidence import verified
-from canonical_resident_formation import form
+from canonical_resident_formation import form, origin_mission
 from canonical_resident_maintenance import admitted
 from resident_qualia import DISK_RESERVE
 
@@ -125,7 +125,7 @@ def archive(directory, mission, host, *, scope=SCOPE, recover_only=False):
     if not candidate_path.is_file() or candidate_path.is_symlink():
         return {**base, "reason": "formation_required"}
     try:
-        candidate = form(root, mission, host)
+        candidate = form(root, mission, host, recover_only=True)
         if (
             candidate.get("status") != "PASS"
             or candidate.get("reused") is not True
@@ -218,3 +218,21 @@ def archive_json(directory, mission, host):
 def recover_json(directory, mission, host, scope):
     result = recover(directory, json.loads(str(mission)), host, scope=str(scope))
     return json.dumps(result, sort_keys=True)
+
+
+def recover_origin(directory, host, *, scope):
+    """Recover only the verified original candidate, even after a later pulse."""
+    if scope == SCOPE:
+        mission = origin_mission(directory, host)
+        if mission is not None:
+            return recover(directory, mission, host, scope=scope)
+    return {
+        "status": "BLOCKED",
+        "scope": SCOPE,
+        "reason": "origin_or_scope_unverified",
+        "promotion_allowed": False,
+        "semantic_influence_allowed": False,
+        "learning_demonstrated": False,
+        "execution_authorized": False,
+        "production": False,
+    }
