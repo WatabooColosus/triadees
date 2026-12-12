@@ -210,7 +210,9 @@ def recover(directory, mission, host, *, scope):
 
 
 def archive_json(directory, mission, host):
-    return json.dumps(archive(directory, json.loads(str(mission)), host), sort_keys=True)
+    return json.dumps(
+        archive(directory, json.loads(str(mission)), host), sort_keys=True
+    )
 
 
 def recover_json(directory, mission, host, scope):
