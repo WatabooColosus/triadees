@@ -124,6 +124,7 @@ def project(root, mission, fault):
     payload = json.loads(task["payload_json"])
     manifest = json.loads(manifest_path.read_text())
     result = json.loads(result_path.read_text())
+
     # Avoid exposing app-private paths or long random hashes to the model.
     # These short tokens preserve equality comparisons, not answer labels.
     def token(value):
