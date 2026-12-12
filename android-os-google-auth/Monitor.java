@@ -350,11 +350,12 @@ public final class Monitor extends Service {
     boolean life=rel.matches("life-observations/(segments-v2/[0-9]+/)?task-[0-9a-f]{32}[.]json");
     boolean worker=rel.matches("worker-observations/segments-v2/[0-9]+/task-[0-9a-f]{32}[.]json");
     boolean runner=rel.matches("runner-observations/segments-v2/[0-9]+/task-[0-9a-f]{32}[.]json");
-    if(!qualia&&!life&&!worker&&!runner)return false;
+    boolean formation=rel.equals("formation-observations/candidate-v1.sqlite3");
+    if(!qualia&&!life&&!worker&&!runner&&!formation)return false;
     java.io.File stage=src.getParentFile();
     if(stage==null||!stage.getName().startsWith("staging-")||
        !dst.getParentFile().equals(stage.getParentFile())||
-       !src.getName().equals(qualia?"observation.sqlite3":"report.json"))return false;
+       !src.getName().equals((qualia||formation)?"observation.sqlite3":"report.json"))return false;
     if(!allowed()||foregroundPending())return false;
     java.nio.file.Files.move(src.toPath(),dst.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);
     return true;

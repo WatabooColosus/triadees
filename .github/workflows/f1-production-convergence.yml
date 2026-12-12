@@ -91,6 +91,7 @@ jobs:
           from tempfile import TemporaryDirectory
           from canonical_resident_maintenance import step
           from canonical_mission_evidence import verified
+          from canonical_resident_formation import form
           from resident_qualia import process as qualia
           from resident_life import process as life
           from metabolic_continuity import tick
@@ -101,6 +102,13 @@ jobs:
                   self.foreground=False
                   self.published=0
                   self.deny_publish=False
+                  self.formation_publications=0
+              def publishObservation(self,source,target):
+                  assert self.permission and not self.foreground
+                  assert not Path(target).exists()
+                  os.rename(source,target)
+                  self.formation_publications+=1
+                  return True
               def allowed(self): return self.permission
               def foregroundPending(self): return self.foreground
               def readResources(self):
@@ -146,6 +154,8 @@ jobs:
               assert not verified(root,{**first,"receipt_id":"wrong"})
               assert not verified(root,{**first,"artifact_sha256":"0"*64})
               assert not verified(root,{**first,"cycle_id":cycle+1})
+              assert form(root,first,host)["status"]=="BLOCKED"
+              assert not (root/"formation-observations").exists()
               observation=qualia(root,first,reading,permit=host.allowed)
               assert observation["status"]=="PASS",observation
               pulse=life(root,first,reading,permit=host.allowed)
@@ -155,6 +165,18 @@ jobs:
               assert not observation["learning_ingested"] and not pulse["stable_promotion"]
               assert qualia(root,first,reading,permit=host.allowed)["reused"]
               assert life(root,first,reading,permit=host.allowed)["reused"]
+              candidate=form(root,first,host)
+              assert candidate["status"]=="PASS",candidate
+              assert candidate["candidate_status"]=="candidate" and not candidate["activated"]
+              assert candidate["human_review_required"] and candidate["model_calls"]==0
+              assert candidate["origin"]["task_id"]==first["task_id"]
+              assert candidate["origin"]["manifest_sha256"]==first["artifact_sha256"]
+              repeat_candidate=form(root,first,host)
+              assert repeat_candidate["reused"] and repeat_candidate["candidate_sha256"]==candidate["candidate_sha256"]
+              assert host.formation_publications==1
+              host.permission=False
+              assert form(root,first,host)["status"]=="BLOCKED"
+              host.permission=True
               host.permission=False
               assert qualia(root,first,reading,permit=host.allowed)["status"]=="PAUSED"
               host.permission=True
@@ -162,6 +184,7 @@ jobs:
               log.write_text("tampered")
               assert qualia(root,first,reading)["status"]=="BLOCKED"
               assert life(root,first,reading)["status"]=="BLOCKED"
+              assert form(root,first,host)["status"]=="BLOCKED"
               Path(row["result_ref"]).write_text("{}")
               assert step(root,cycle,host)["reason"]=="completion_unverified"
               later=tick(root,host)["cycle_id"]
@@ -176,7 +199,8 @@ jobs:
                   "real_native_authority":False,"resident_dispatch_activated":False,
                   "readonly_ledger":True,"duplicate_denied":True,"tamper_denied":True,
                   "revoked_publication_denied":True,"canonical_qualia_life":True,
-                  "all_bundle_hashes_checked":True,"production":False}
+                  "all_bundle_hashes_checked":True,"resident_formation_candidate":True,
+                  "candidate_activation":False,"production":False}
           (Path(os.environ["GITHUB_WORKSPACE"])/"f1-canonical-resident.json").write_text(json.dumps(result,indent=2))
           print(json.dumps(result))
           PY
