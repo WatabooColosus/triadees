@@ -1,0 +1,37 @@
+name: F1 frozen procedural transfer
+on:
+  push:
+    branches: [experiment/f1-resident-education-transfer]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Package exact default runtime
+        run: python android-os-cognition/package_mobile.py . /tmp/f1-transfer-default
+      - name: Freeze development rule and evaluate independent transfer
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f1-transfer-default python -S "$GITHUB_WORKSPACE/android-os-full/f1_resident_rule_transfer.py" | tee "$GITHUB_WORKSPACE/f1-rule-transfer.json"
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          r=json.loads((Path(os.environ["GITHUB_WORKSPACE"])/"f1-rule-transfer.json").read_text())
+          assert r["status"]=="PASS" and r["transfer_cases"]==14
+          assert r["scores"]["guarded"]["false_accepts"]==0
+          assert r["promotion_allowed"] is False and r["model_calls"]==0
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-rule-transfer
+          path: f1-rule-transfer.json
+          if-no-files-found: error
