@@ -81,3 +81,81 @@ jobs:
             f1_atomic_probe.json
             f1_effect_probe.json
           if-no-files-found: error
+      - name: Exercise bounded canonical resident candidate in normal package
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f1-default python -S - <<'PY'
+          import json,os,fcntl
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from canonical_resident_maintenance import step
+          from metabolic_continuity import tick
+          from triade.runtime.task_leases import AutonomousTaskStore
+          class Host:
+              def __init__(self):
+                  self.permission=True
+                  self.foreground=False
+                  self.published=0
+                  self.deny_publish=False
+              def allowed(self): return self.permission
+              def foregroundPending(self): return self.foreground
+              def readResources(self):
+                  return json.dumps(dict(ramMiB=3072,diskGiB=10,thermal=0,batteryPercent=80,
+                                         charging=False,cpuCount=8,lowMemory=False,powerSave=False,ageMillis=0))
+              def metabolicSensors(self):
+                  return json.dumps(dict(ram_available_mb=4096,thermal=0))
+              def publishCanonicalMaintenanceBundle(self,source,target):
+                  if self.deny_publish:
+                      self.permission=False
+                      return False
+                  assert self.permission and not self.foreground
+                  os.rename(source,target)
+                  self.published+=1
+                  return True
+          with TemporaryDirectory() as folder:
+              root=Path(folder)/"resident-metabolism-v1"
+              host=Host()
+              cycle=tick(root,host)["cycle_id"]
+              db=root/"metabolic.sqlite3"
+              queue=root/"canonical-maintenance-v1"/"queue.db"
+              before=db.read_bytes()
+              host.permission=False
+              assert step(root,cycle,host)["status"]=="BLOCKED" and not queue.exists()
+              host.permission=True
+              host.foreground=True
+              assert step(root,cycle,host)["status"]=="BLOCKED" and not queue.exists()
+              host.foreground=False
+              with (root/"metabolic.lock").open("ab") as lock:
+                  fcntl.flock(lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+                  assert step(root,cycle,host)["reason"]=="ledger_busy"
+              first=step(root,cycle,host)
+              assert first["status"]=="PASS",first
+              repeat=step(root,cycle,host)
+              assert repeat["reused"] and repeat["task_id"]==first["task_id"]
+              store=AutonomousTaskStore(queue)
+              row=store.get(first["task_id"])
+              assert row["attempt"]==1 and host.published==1
+              assert db.read_bytes()==before
+              Path(row["result_ref"]).write_text("{}")
+              assert step(root,cycle,host)["reason"]=="completion_unverified"
+              later=tick(root,host)["cycle_id"]
+              assert step(root,cycle,host)["reason"]=="receipt_unverified"
+              host.deny_publish=True
+              denied=step(root,later,host)
+              assert denied["status"]=="BLOCKED" and host.published==1
+              import sqlite3
+              with sqlite3.connect(queue) as con:
+                  assert con.execute("SELECT count(*) FROM autonomous_tasks WHERE status='dead_letter'").fetchone()[0]==1
+          result={"status":"PASS","scope":"default_package_canonical_maintenance_fixture",
+                  "real_native_authority":False,"resident_dispatch_activated":False,
+                  "readonly_ledger":True,"duplicate_denied":True,"tamper_denied":True,
+                  "revoked_publication_denied":True,"production":False}
+          (Path(os.environ["GITHUB_WORKSPACE"])/"f1-canonical-resident.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-canonical-resident-${{ matrix.python }}
+          path: f1-canonical-resident.json
+          if-no-files-found: error

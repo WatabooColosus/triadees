@@ -357,9 +357,15 @@ public final class Monitor extends Service {
   // Opt-in F1 host bridge boundary. No resident dispatch currently calls it.
   // The only commit point is the native rename, serialized against revocation.
   public boolean publishWorkerProbeBundle(String staged,String target)throws java.io.IOException{
+   return publishMaintenanceBundle(staged,target,"worker-probe-v1/tasks");
+  }
+  public boolean publishCanonicalMaintenanceBundle(String staged,String target)throws java.io.IOException{
+   return publishMaintenanceBundle(staged,target,"resident-metabolism-v1/canonical-maintenance-v1/tasks");
+  }
+  private boolean publishMaintenanceBundle(String staged,String target,String relative)throws java.io.IOException{
    synchronized(SESSION_LOCK){
     if(!allowed()||foregroundPending())return false;
-    java.io.File root=new java.io.File(service.getFilesDir(),"worker-probe-v1/tasks").getCanonicalFile();
+    java.io.File root=new java.io.File(service.getFilesDir(),relative).getCanonicalFile();
     java.io.File src=new java.io.File(staged),dst=new java.io.File(target);
     if(!src.isAbsolute()||!dst.isAbsolute()||!src.equals(src.getCanonicalFile())||
        !dst.equals(dst.getCanonicalFile())||!root.equals(src.getParentFile())||
