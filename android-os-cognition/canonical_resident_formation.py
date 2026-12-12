@@ -159,9 +159,7 @@ def form(directory, mission, host):
                 return {**base, "reason": "path"}
             reused = target.exists()
             if not reused:
-                if (
-                    shutil.disk_usage(root).free < DISK_RESERVE or not admitted(host)
-                ):
+                if shutil.disk_usage(root).free < DISK_RESERVE or not admitted(host):
                     return {**base, "reason": "resources_or_authority"}
                 folder.mkdir(exist_ok=True)
                 with TemporaryDirectory(prefix="staging-", dir=folder) as tmp:

@@ -214,6 +214,24 @@ public final class ResidentMetabolismInstrumentation {
     throw new IllegalStateException("Canonical observations not verified: "+cq+" / "+cl);
    android.util.Log.i("TriadeNomicCI","F1_CANONICAL_QUALIA_LIFE_PASS identity=verified evidence=verified components=5 reflection=1 promotion=false automatic_preview=true");
    host=new Monitor.MaintenanceHost(service,token,epoch,canonicalReading(activity));
+   JSONObject formation=canonicalSnapshot.getJSONObject("canonicalFormation");
+   JSONObject origin=formation.getJSONObject("origin");
+   if(!"PASS".equals(formation.optString("status"))||!formation.optBoolean("automatic_preview")||
+      !"foreground_supervisor".equals(formation.optString("source"))||
+      !"candidate".equals(formation.optString("candidate_status"))||formation.getBoolean("reused")||
+      formation.getBoolean("activated")||formation.getBoolean("learning_demonstrated")||formation.getBoolean("production")||
+      !formation.getBoolean("human_review_required")||formation.getInt("model_calls")!=0||
+      formation.getInt("candidate_id")<=0||formation.getDouble("structural_score")<0.8||
+      !first.getString("task_id").equals(origin.optString("task_id"))||
+      !first.getString("central_run_id").equals(origin.optString("central_run_id"))||
+      !first.getString("receipt_id").equals(origin.optString("receipt_id"))||
+      !first.getString("artifact_sha256").equals(origin.optString("manifest_sha256"))||
+      !origin.optString("qualia_sha256").matches("[0-9a-f]{64}")||
+      !formation.optString("candidate_sha256").matches("[0-9a-f]{64}")||
+      origin.getInt("cycle_id")!=cycle||origin.getInt("pulse_reflection_checks")!=1)
+    throw new IllegalStateException("Automatic formation invalid: "+formation);
+   com.chaquo.python.PyObject formationModule=com.chaquo.python.Python.getInstance().getModule("canonical_resident_formation");
+   host=new Monitor.MaintenanceHost(service,token,epoch,canonicalReading(activity));
    JSONObject same=canonicalStep(module,root,cycle,host);
    if(!"PASS".equals(same.optString("status"))||!same.getBoolean("reused")||
       !first.getString("task_id").equals(same.optString("task_id")))
@@ -222,6 +240,9 @@ public final class ResidentMetabolismInstrumentation {
    denied=canonicalStep(module,root,cycle,host);
    if(!"BLOCKED".equals(denied.optString("status"))||denied.has("task_id"))
     throw new IllegalStateException("Revoked canonical mission admitted");
+   JSONObject deniedFormation=new JSONObject(formationModule.callAttr("form_json",root,first.toString(),host).toString());
+   if(!"BLOCKED".equals(deniedFormation.optString("status"))||deniedFormation.has("candidate_id"))
+    throw new IllegalStateException("Revoked formation admitted");
    Monitor.authorizeBodega(token);
    if(host.allowed())throw new IllegalStateException("Old epoch restored");
    Monitor.MaintenanceHost renewed=new Monitor.MaintenanceHost(service,token,session.getLong(null),canonicalReading(activity));
@@ -231,6 +252,14 @@ public final class ResidentMetabolismInstrumentation {
       !first.getString("central_run_id").equals(repeat.optString("central_run_id"))||
       !first.getString("receipt_id").equals(repeat.optString("receipt_id")))
     throw new IllegalStateException("Canonical mission duplicated or lost: "+repeat);
+   renewed=new Monitor.MaintenanceHost(service,token,session.getLong(null),canonicalReading(activity));
+   JSONObject formationAgain=new JSONObject(formationModule.callAttr("form_json",root,first.toString(),renewed).toString());
+   if(!"PASS".equals(formationAgain.optString("status"))||!formationAgain.getBoolean("reused")||
+      formationAgain.getInt("candidate_id")!=formation.getInt("candidate_id")||
+      !formation.getString("candidate_sha256").equals(formationAgain.optString("candidate_sha256"))||
+      !origin.getString("manifest_sha256").equals(formationAgain.getJSONObject("origin").optString("manifest_sha256")))
+    throw new IllegalStateException("Formation continuity lost: "+formationAgain);
+   android.util.Log.i("TriadeNomicCI","F1_CANONICAL_FORMATION_PASS origin=verified candidate=persisted duplicate=denied revoked=denied model_calls=0 activated=false automatic_preview=true");
    android.util.Log.i("TriadeNomicCI","F1_CANONICAL_RESIDENT_PASS real_ledger=verified duplicate=denied revoked=denied stale=denied cross_thread=denied automatic_preview=true");
   }finally{Monitor.profileLock.unlock();}
  }
