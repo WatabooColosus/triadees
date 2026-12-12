@@ -102,7 +102,8 @@ def review(plan, records):
             or call["role"] != "educator"
             or call["status"] != "PASS"
             or call["model_sha256"] != MODEL_SHA
-            or (call["cpu_threads"], call["gpu_layers"], call["context"]) != (2, 0, 1024)
+            or (call["cpu_threads"], call["gpu_layers"], call["context"])
+            != (2, 0, 1024)
             or call.get("execution_backend", "cpu") != "cpu"
             or call.get("offload_observed", False) is not False
             or not 1 <= len(raw.encode()) <= 4096
@@ -158,10 +159,13 @@ if __name__ == "__main__":
         for line in lines
         if "F1_RESIDENT_CORPUS_RECORD " in line
     ]
-    if sum(
-        line.endswith("F1_RESIDENT_CORPUS_COMPLETE cases=24 production=false")
-        for line in lines
-    ) != 1:
+    if (
+        sum(
+            line.endswith("F1_RESIDENT_CORPUS_COMPLETE cases=24 production=false")
+            for line in lines
+        )
+        != 1
+    ):
         raise ValueError("native completion missing")
     result = review(plan, records)
     output.write_text(json.dumps(result, indent=2))
