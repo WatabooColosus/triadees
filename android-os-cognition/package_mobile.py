@@ -317,6 +317,10 @@ def package(source, target, *, runner_probe=False):
         ("android-os-cognition/resident_mission.py", "resident_mission.py"),
         ("android-os-cognition/mobile_governor.py", "mobile_governor.py"),
         (
+            "android-os-cognition/canonical_mission_evidence.py",
+            "canonical_mission_evidence.py",
+        ),
+        (
             "android-os-cognition/canonical_resident_maintenance.py",
             "canonical_resident_maintenance.py",
         ),

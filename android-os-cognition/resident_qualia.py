@@ -8,6 +8,8 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from canonical_mission_evidence import SCOPE as CANONICAL_SCOPE
+from canonical_mission_evidence import verified as verify_canonical
 from metabolic_continuity import tick
 from mobile_governor import admission
 from qualia_probe import observe
@@ -73,7 +75,7 @@ def process(directory, mission, reading, *, permit=lambda: True, publish=None):
     digest = mission.get("artifact_sha256", "")
     if (
         mission.get("status") != "PASS"
-        or mission.get("scope") != SCOPE
+        or mission.get("scope") not in (SCOPE, CANONICAL_SCOPE)
         or not re.fullmatch(r"task-[0-9a-f]{32}", task_id)
         or type(cycle) is not int
         or cycle <= 0
@@ -87,35 +89,39 @@ def process(directory, mission, reading, *, permit=lambda: True, publish=None):
             return {"status": "BUSY", "reason": "metabolic_ledger_busy"}
         if permit() is not True:
             return {"status": "PAUSED", "reason": "authorization_changed"}
-        db = root / "metabolic.sqlite3"
-        with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2) as con:
-            row = con.execute(
-                "SELECT payload_json,result_ref FROM autonomous_tasks "
-                "WHERE task_id=? AND task_type='pulse_check' AND status='completed'",
-                (task_id,),
-            ).fetchone()
-            if row is None:
-                return {"status": "BLOCKED", "reason": "missing_completed_task"}
-            payload = json.loads(row[0])
-            receipt = payload.get("receipt_id")
-            valid = con.execute(
-                "SELECT 1 FROM metabolic_receipts r "
-                "JOIN metabolic_needs n ON n.need_id=r.need_id "
-                "JOIN metabolic_cycle c ON c.cycle_id=r.cycle_id "
-                "WHERE r.receipt_id=? AND r.cycle_id=? AND n.cycle_id=c.cycle_id "
-                "AND n.kind='health_check' AND n.status='completed' "
-                "AND r.stage='verify' AND r.status='passed' AND c.status='completed'",
-                (receipt, cycle),
-            ).fetchone()
-        artifact = root / "mission-artifacts" / (task_id + ".json")
-        if (
-            payload.get("scope") != SCOPE
-            or payload.get("cycle_id") != cycle
-            or not valid
-            or row[1] != str(artifact)
-            or _evidence(artifact, task_id, cycle, receipt) != digest
-        ):
-            return {"status": "BLOCKED", "reason": "mission_evidence_invalid"}
+        if mission["scope"] == CANONICAL_SCOPE:
+            if not verify_canonical(root, mission):
+                return {"status": "BLOCKED", "reason": "mission_evidence_invalid"}
+        else:
+            db = root / "metabolic.sqlite3"
+            with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2) as con:
+                row = con.execute(
+                    "SELECT payload_json,result_ref FROM autonomous_tasks "
+                    "WHERE task_id=? AND task_type='pulse_check' AND status='completed'",
+                    (task_id,),
+                ).fetchone()
+                if row is None:
+                    return {"status": "BLOCKED", "reason": "missing_completed_task"}
+                payload = json.loads(row[0])
+                receipt = payload.get("receipt_id")
+                valid = con.execute(
+                    "SELECT 1 FROM metabolic_receipts r "
+                    "JOIN metabolic_needs n ON n.need_id=r.need_id "
+                    "JOIN metabolic_cycle c ON c.cycle_id=r.cycle_id "
+                    "WHERE r.receipt_id=? AND r.cycle_id=? AND n.cycle_id=c.cycle_id "
+                    "AND n.kind='health_check' AND n.status='completed' "
+                    "AND r.stage='verify' AND r.status='passed' AND c.status='completed'",
+                    (receipt, cycle),
+                ).fetchone()
+            artifact = root / "mission-artifacts" / (task_id + ".json")
+            if (
+                payload.get("scope") != SCOPE
+                or payload.get("cycle_id") != cycle
+                or not valid
+                or row[1] != str(artifact)
+                or _evidence(artifact, task_id, cycle, receipt) != digest
+            ):
+                return {"status": "BLOCKED", "reason": "mission_evidence_invalid"}
         try:
             target = observation_path(root, task_id, cycle)
         except ValueError:

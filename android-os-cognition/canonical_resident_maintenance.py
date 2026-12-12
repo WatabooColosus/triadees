@@ -167,6 +167,8 @@ def _execute(store, queue, db, task, host, base):
             "task_id": ident,
             "central_run_id": expected["central_run_id"],
             "receipt_id": expected["receipt_id"],
+            "cycle_id": expected["cycle_id"],
+            "artifact_sha256": bundle.sha256(bundle.path / "manifest.json"),
             "reused": reused,
         }
 

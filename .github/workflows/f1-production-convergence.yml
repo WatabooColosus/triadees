@@ -90,6 +90,9 @@ jobs:
           from pathlib import Path
           from tempfile import TemporaryDirectory
           from canonical_resident_maintenance import step
+          from canonical_mission_evidence import verified
+          from resident_qualia import process as qualia
+          from resident_life import process as life
           from metabolic_continuity import tick
           from triade.runtime.task_leases import AutonomousTaskStore
           class Host:
@@ -137,6 +140,28 @@ jobs:
               row=store.get(first["task_id"])
               assert row["attempt"]==1 and host.published==1
               assert db.read_bytes()==before
+              reading=json.loads(host.readResources())
+              assert verified(root,first)
+              assert not verified(root,{**first,"central_run_id":"run-wrong"})
+              assert not verified(root,{**first,"receipt_id":"wrong"})
+              assert not verified(root,{**first,"artifact_sha256":"0"*64})
+              assert not verified(root,{**first,"cycle_id":cycle+1})
+              observation=qualia(root,first,reading,permit=host.allowed)
+              assert observation["status"]=="PASS",observation
+              pulse=life(root,first,reading,permit=host.allowed)
+              assert pulse["status"]=="PASS",pulse
+              assert observation["evidence_ref"]==pulse["evidence_ref"]=="sha256:"+first["artifact_sha256"]
+              assert observation["task_id"]==pulse["task_id"]==first["task_id"]
+              assert not observation["learning_ingested"] and not pulse["stable_promotion"]
+              assert qualia(root,first,reading,permit=host.allowed)["reused"]
+              assert life(root,first,reading,permit=host.allowed)["reused"]
+              host.permission=False
+              assert qualia(root,first,reading,permit=host.allowed)["status"]=="PAUSED"
+              host.permission=True
+              log=Path(row["result_ref"]).parent/"stdout.log"
+              log.write_text("tampered")
+              assert qualia(root,first,reading)["status"]=="BLOCKED"
+              assert life(root,first,reading)["status"]=="BLOCKED"
               Path(row["result_ref"]).write_text("{}")
               assert step(root,cycle,host)["reason"]=="completion_unverified"
               later=tick(root,host)["cycle_id"]
@@ -150,7 +175,8 @@ jobs:
           result={"status":"PASS","scope":"default_package_canonical_maintenance_fixture",
                   "real_native_authority":False,"resident_dispatch_activated":False,
                   "readonly_ledger":True,"duplicate_denied":True,"tamper_denied":True,
-                  "revoked_publication_denied":True,"production":False}
+                  "revoked_publication_denied":True,"canonical_qualia_life":True,
+                  "all_bundle_hashes_checked":True,"production":False}
           (Path(os.environ["GITHUB_WORKSPACE"])/"f1-canonical-resident.json").write_text(json.dumps(result,indent=2))
           print(json.dumps(result))
           PY
