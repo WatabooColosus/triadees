@@ -70,12 +70,13 @@ public final class F1NativeEducationCheck {
  public static void checkCohort(Context context)throws Exception{checkCohort(context,0);}
  public static void checkRemediation(Context context)throws Exception{checkCohort(context,1);}
  public static void checkRecall(Context context)throws Exception{checkCohort(context,2);}
+ public static void checkResidentCorpus(Context context)throws Exception{checkCohort(context,3);}
  private static void checkCohort(Context context,int mode)throws Exception{
-  String prefix=mode==2?"F1_RECALL":mode==1?"F1_REMEDIATION":"F1_COHORT";
-  int expected=mode==2?16:mode==1?18:10;
+  String prefix=mode==3?"F1_RESIDENT_CORPUS":mode==2?"F1_RECALL":mode==1?"F1_REMEDIATION":"F1_COHORT";
+  int expected=mode==3?24:mode==2?16:mode==1?18:10;
   com.chaquo.python.PyObject session=Python.getInstance()
-   .getModule(mode==2?"f1_native_recall_session":mode==1?"f1_native_remediation_session":"f1_native_cohort_session")
-   .callAttr(mode==2?"RecallSession":mode==1?"RemediationSession":"CohortSession",context.getCacheDir().getAbsolutePath(),SystemClock.elapsedRealtime());
+   .getModule(mode==3?"f1_native_resident_corpus":mode==2?"f1_native_recall_session":mode==1?"f1_native_remediation_session":"f1_native_cohort_session")
+   .callAttr(mode==3?"ResidentCorpusSession":mode==2?"RecallSession":mode==1?"RemediationSession":"CohortSession",context.getCacheDir().getAbsolutePath(),SystemClock.elapsedRealtime());
   try{
    JSONObject manifest=new JSONObject(session.callAttr("manifest_json").toString());
    int total=manifest.getJSONArray("steps").length();
