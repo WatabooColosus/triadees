@@ -236,3 +236,15 @@ def recover_origin(directory, host, *, scope):
         "execution_authorized": False,
         "production": False,
     }
+
+
+def archive_origin_json(directory, host):
+    """Resume only the original candidate archive; never emit the lesson."""
+    mission = origin_mission(directory, host)
+    if mission is None:
+        result = {"status": "BLOCKED", "reason": "origin_unverified"}
+    else:
+        result = archive(directory, mission, host)
+        if result["status"] == "PASS":
+            result["historical_origin"] = True
+    return json.dumps(result, sort_keys=True)

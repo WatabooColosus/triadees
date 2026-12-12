@@ -255,6 +255,8 @@ jobs:
           if [ "$GITHUB_REF_NAME" = 'experiment/f1-production-convergence' ]; then
             sed -i 's@// F1_CANONICAL_RESIDENT_CI_HOOK@checkCanonicalResident(activity,missionToken,authenticatedCycle);@' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
             grep -F 'checkCanonicalResident(activity,missionToken,authenticatedCycle);' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
+            sed -i 's@// F1_HISTORICAL_BODEGA_CI_HOOK@checkHistoricalFormation(authenticatedSnapshot,authenticatedCycle,second);@' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
+            grep -F 'checkHistoricalFormation(authenticatedSnapshot,authenticatedCycle,second);' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
           fi
           if [[ "$GITHUB_REF_NAME" == 'experiment/f1-central-dispatch' || "$GITHUB_REF_NAME" == 'experiment/f1-education-remediation' || "$GITHUB_REF_NAME" == 'experiment/f1-qualia-education' ]]; then
             sed -i 's@// F1_INLINE_CI_HOOK@checkInlineMission(activity,service,token,session);@' app/src/androidTest/java/co/wataboo/triade/ResidentMetabolismInstrumentation.java
@@ -406,6 +408,7 @@ jobs:
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CANONICAL_QUALIA_LIFE_PASS identity=verified evidence=verified components=5 reflection=1 promotion=false automatic_preview=true'
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CANONICAL_FORMATION_PASS origin=verified candidate=persisted duplicate=denied revoked=denied model_calls=0 activated=false automatic_preview=true'
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CANONICAL_FORMATION_BODEGA_PASS archive=verified crystal=restored duplicate=denied revoked=denied ordinary_recall=denied promotion=false automatic_preview=true'
+            adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CANONICAL_HISTORICAL_BODEGA_PASS later_cycle=verified original_identity=preserved archive=unchanged lesson_excluded=true promotion=false'
           fi
           adb logcat -d -s TriadeNomicCI:I | grep -F 'NATIVE_GOVERNOR_DECISION '
           adb logcat -d -s TriadeNomicCI:I | grep -F 'GOVERNED_RESIDENT_MISSION '

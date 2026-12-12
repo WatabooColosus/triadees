@@ -294,6 +294,25 @@ public final class ResidentMetabolismInstrumentation {
    android.util.Log.i("TriadeNomicCI","F1_CANONICAL_RESIDENT_PASS real_ledger=verified duplicate=denied revoked=denied stale=denied cross_thread=denied automatic_preview=true");
   }finally{Monitor.profileLock.unlock();}
  }
+ private static void checkHistoricalFormation(JSONObject initial,int originalCycle,int laterCycle)throws Exception{
+  JSONObject snapshot=new JSONObject(Monitor.snapshot);
+  JSONObject archive=snapshot.getJSONObject("canonicalFormationBodega");
+  JSONObject original=initial.getJSONObject("canonicalFormationBodega");
+  JSONObject mission=snapshot.getJSONObject("canonicalMaintenance");
+  if(!"PASS".equals(mission.optString("status"))||mission.getInt("cycle_id")!=laterCycle||
+     laterCycle<=originalCycle||!"PASS".equals(archive.optString("status"))||
+     !archive.getBoolean("historical_origin")||!archive.getBoolean("automatic_preview")||
+     !archive.getBoolean("reused")||archive.has("lesson")||archive.getBoolean("promotion_allowed")||
+     archive.getBoolean("learning_demonstrated")||archive.getBoolean("semantic_influence_allowed")||
+     archive.getJSONObject("origin").getInt("cycle_id")!=originalCycle||
+     mission.optString("task_id").equals(archive.getJSONObject("origin").optString("task_id"))||
+     !original.getString("archive_sha256").equals(archive.optString("archive_sha256"))||
+     !original.getString("candidate_sha256").equals(archive.optString("candidate_sha256"))||
+     !original.getString("storage_id").equals(archive.optString("storage_id"))||
+     !original.getString("packet_id").equals(archive.optString("packet_id")))
+   throw new IllegalStateException("Historical formation continuity not verified: "+archive.optString("status"));
+  android.util.Log.i("TriadeNomicCI","F1_CANONICAL_HISTORICAL_BODEGA_PASS later_cycle=verified original_identity=preserved archive=unchanged lesson_excluded=true promotion=false");
+ }
  private static void checkBodega(Instrumentation test,Activity activity)throws Exception{
   String root=new java.io.File(activity.getFilesDir(),"local-profiles-v1").getAbsolutePath();
   com.chaquo.python.PyObject profiles=com.chaquo.python.Python.getInstance().getModule("local_profiles");
@@ -416,6 +435,7 @@ public final class ResidentMetabolismInstrumentation {
    android.util.Log.i("TriadeNomicCI","GOVERNED_RESIDENT_MISSION "+mission.toString());
    // F1_CANONICAL_RESIDENT_CI_HOOK
    second=await("PASS",authenticatedCycle,105000).getInt("cycle_id");
+   // F1_HISTORICAL_BODEGA_CI_HOOK
    JSONObject nativeDecision=new JSONObject(Monitor.snapshot).getJSONObject("governor");
    if(!"android_native_sensors".equals(nativeDecision.optString("source"))||
       !"bounded_maintenance_only".equals(nativeDecision.optString("scope"))||

@@ -472,7 +472,8 @@ public final class Monitor extends Service {
    String root=new java.io.File(getFilesDir(),"resident-metabolism-v1").getCanonicalPath();
    com.chaquo.python.PyObject observer=com.chaquo.python.Python.getInstance().getModule(module);
    String raw;
-   if(formation||archive)raw=observer.callAttr(formation?"form_json":"archive_json",root,verified.toString(),host).toString();
+   if(archive&&verified==null)raw=observer.callAttr("archive_origin_json",root,host).toString();
+   else if(formation||archive)raw=observer.callAttr(formation?"form_json":"archive_json",root,verified.toString(),host).toString();
    else raw=observer.callAttr("process_json",root,verified.toString(),reading.toString(),host).toString();
    if(!host.allowed()||host.foregroundPending())
     return new JSONObject().put("status","PAUSED").put("reason","authorization_or_priority_changed");
@@ -627,6 +628,8 @@ public final class Monitor extends Service {
          canonicalFormation=observeCanonicalPreview("canonical_resident_formation",canonicalPreview,sampleEpoch,sampleToken);
         if("PASS".equals(canonicalFormation.optString("status")))
          canonicalFormationBodega=observeCanonicalPreview("canonical_formation_bodega",canonicalPreview,sampleEpoch,sampleToken);
+        else if("PASS".equals(canonicalLife.optString("status")))
+         canonicalFormationBodega=observeCanonicalPreview("canonical_formation_bodega",null,sampleEpoch,sampleToken);
        }
       }
      }else{
