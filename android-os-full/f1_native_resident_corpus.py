@@ -9,12 +9,12 @@ from f1_resident_corpus_review import digest, system_for, validate
 from f1_resident_corpus_source import PLAN
 from pv29_metabolic_owner import MetabolicOwner
 from pv31_native_capture import Capture
+from triade.models.android_native_provider import MODEL, AndroidNativeProvider
 
 from triade.core.central import Central
 from triade.core.contracts import InputPacket, MemoryPacket, SignalPacket
 from triade.core.crystal import Crystal
 from triade.core.safety import Safety
-from triade.models.android_native_provider import MODEL, AndroidNativeProvider
 
 
 class ResidentCorpusSession:
