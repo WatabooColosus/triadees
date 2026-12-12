@@ -1,0 +1,45 @@
+name: F1 governed procedural candidate review
+on:
+  push:
+    branches: [experiment/f1-resident-rule-central]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: f1-rule-transfer
+          run-id: 49004591443
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: transfer-source
+      - uses: actions/download-artifact@v4
+        with:
+          name: f1-rule-bodega-recovery
+          run-id: 49005639913
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: bodega-source
+      - name: Package default runtime
+        run: python android-os-cognition/package_mobile.py . /tmp/f1-central-rule-default
+      - name: Evaluate recovered candidate without execution authority
+        run: |
+          set -euo pipefail
+          mkdir /tmp/f1-central-rule-archive
+          cp bodega-source/f1-rule-candidate.sqlite3 /tmp/f1-central-rule-archive/candidate.sqlite3
+          cp bodega-source/f1-rule-anchor.json /tmp/f1-central-rule-archive/anchor.json
+          cd /tmp
+          PYTHONPATH=/tmp/f1-central-rule-default python -S "$GITHUB_WORKSPACE/android-os-full/f1_resident_rule_central.py" /tmp/f1-central-rule-archive "$GITHUB_WORKSPACE/transfer-source/f1-rule-transfer.json" | tee "$GITHUB_WORKSPACE/f1-central-rule-review.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-central-rule-review
+          path: f1-central-rule-review.json
+          if-no-files-found: error
