@@ -218,7 +218,9 @@ def exercise(root, report):
     assert result["status"] == "CANDIDATE_REVIEW", result
     assert result["candidate"]["false_accepts"] == 3
     assert result["candidate"]["limitations"] == report["unseen_fault_families"]
-    assert "candidate" not in recover(root, report, anchor, scope=SCOPE, permitted=False)
+    assert "candidate" not in recover(
+        root, report, anchor, scope=SCOPE, permitted=False
+    )
     assert "candidate" not in recover(
         root, report, anchor, scope="ordinary_chat", permitted=True
     )
