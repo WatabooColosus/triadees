@@ -190,7 +190,8 @@ public final class ResidentMetabolismInstrumentation {
    if(!"BLOCKED".equals(denied.optString("status"))||denied.has("task_id"))
     throw new IllegalStateException("Stale canonical mission admitted");
    host=new Monitor.MaintenanceHost(service,token,epoch,canonicalReading(activity));
-   JSONObject first=new JSONObject(Monitor.snapshot).getJSONObject("canonicalMaintenance");
+   JSONObject canonicalSnapshot=new JSONObject(Monitor.snapshot);
+   JSONObject first=canonicalSnapshot.getJSONObject("canonicalMaintenance");
    if(!"PASS".equals(first.optString("status"))||!first.getBoolean("mission_verified")||
       !first.getBoolean("automatic_preview")||first.getInt("cycle_id")!=cycle||
       !"foreground_supervisor".equals(first.optString("source"))||
@@ -198,6 +199,21 @@ public final class ResidentMetabolismInstrumentation {
       !"canonical_resident_ledger_verification".equals(first.optString("scope"))||
       !first.getString("central_run_id").startsWith("run-"))
     throw new IllegalStateException("Canonical mission not verified: "+first);
+   JSONObject cq=canonicalSnapshot.getJSONObject("canonicalQualia");
+   JSONObject cl=canonicalSnapshot.getJSONObject("canonicalLife");
+   String evidence="sha256:"+first.getString("artifact_sha256");
+   if(!"PASS".equals(cq.optString("status"))||!"PASS".equals(cl.optString("status"))||
+      !cq.optBoolean("automatic_preview")||!cl.optBoolean("automatic_preview")||
+      cq.getInt("cycle_id")!=cycle||cl.getInt("cycle_id")!=cycle||
+      !first.getString("task_id").equals(cq.optString("task_id"))||
+      !first.getString("task_id").equals(cl.optString("task_id"))||
+      !evidence.equals(cq.optString("evidence_ref"))||!evidence.equals(cl.optString("evidence_ref"))||
+      cq.getInt("persisted_components")!=5||cq.getBoolean("learning_ingested")||
+      cl.getInt("reflection_checks")!=1||cl.getBoolean("stable_promotion")||
+      !cl.getBoolean("protected_tables_unchanged"))
+    throw new IllegalStateException("Canonical observations not verified: "+cq+" / "+cl);
+   android.util.Log.i("TriadeNomicCI","F1_CANONICAL_QUALIA_LIFE_PASS identity=verified evidence=verified components=5 reflection=1 promotion=false automatic_preview=true");
+   host=new Monitor.MaintenanceHost(service,token,epoch,canonicalReading(activity));
    JSONObject same=canonicalStep(module,root,cycle,host);
    if(!"PASS".equals(same.optString("status"))||!same.getBoolean("reused")||
       !first.getString("task_id").equals(same.optString("task_id")))

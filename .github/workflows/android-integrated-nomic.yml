@@ -403,6 +403,7 @@ jobs:
           if [ "$GITHUB_REF_NAME" = 'experiment/f1-production-convergence' ]; then
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_DEFAULT_NATIVE_IMPORT_PASS canonical=4 experimental=absent'
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CANONICAL_RESIDENT_PASS real_ledger=verified duplicate=denied revoked=denied stale=denied cross_thread=denied automatic_preview=true'
+            adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CANONICAL_QUALIA_LIFE_PASS identity=verified evidence=verified components=5 reflection=1 promotion=false automatic_preview=true'
           fi
           adb logcat -d -s TriadeNomicCI:I | grep -F 'NATIVE_GOVERNOR_DECISION '
           adb logcat -d -s TriadeNomicCI:I | grep -F 'GOVERNED_RESIDENT_MISSION '

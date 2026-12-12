@@ -110,16 +110,14 @@ def verified(root, mission):
         bundle.verify_completion(
             folder, task, task["worker_id"], task["lease_generation"]
         )
-        return (
-            bundle.sha256(folder / "manifest.json") == digest
-            and json.loads(result.read_text())
-            == {
-                **payload,
-                "task_id": ident,
-                "status": "completed",
-                "quick_check": "ok",
-                "foreign_keys_ok": True,
-            }
-        )
+        return bundle.sha256(folder / "manifest.json") == digest and json.loads(
+            result.read_text()
+        ) == {
+            **payload,
+            "task_id": ident,
+            "status": "completed",
+            "quick_check": "ok",
+            "foreign_keys_ok": True,
+        }
     except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
