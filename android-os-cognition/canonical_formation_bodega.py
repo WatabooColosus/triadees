@@ -1,7 +1,6 @@
 """Quarantined Bodega candidate archive; no ordinary recall or model training."""
 
 import fcntl
-import json
 import os
 import shutil
 import sqlite3
