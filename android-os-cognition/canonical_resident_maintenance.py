@@ -82,7 +82,9 @@ def step(directory, cycle_id, host):
                 source="trusted_maintenance_host",
                 context={"cycle_id": cycle_id, "receipt_id": receipt},
             )
-            signals = SignalPacket(packet.run_id, "maintenance", "neutral", "low", "low")
+            signals = SignalPacket(
+                packet.run_id, "maintenance", "neutral", "low", "low"
+            )
             memory = MemoryPacket(packet.run_id)
             crystal = Crystal().regulate(signals, memory)
             plan = Central(model_client=None).plan(packet, signals, memory, crystal)
