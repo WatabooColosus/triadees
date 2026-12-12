@@ -1,0 +1,94 @@
+name: F1 education evidence closure
+on:
+  push:
+    branches: [experiment/f1-qualia-education]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence-closure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: integrated-nomic-android-evidence
+          run-id: 48897437686
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: closure/teaching
+      - uses: actions/download-artifact@v4
+        with:
+          name: integrated-nomic-android-evidence
+          run-id: 48903132927
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: closure/first
+      - uses: actions/download-artifact@v4
+        with:
+          name: integrated-nomic-android-evidence
+          run-id: 48907612365
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: closure/second
+      - name: Independently recompute three native experiments
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH="$GITHUB_WORKSPACE/android-os-full:$GITHUB_WORKSPACE/android-os-cognition" python -S - <<'PY'
+          import json, os
+          from pathlib import Path
+          from f1_education_cohort_review import digest
+          from f1_education_recall_review import NATIVE_SHA
+          from f1_remediation_pilot import review
+          from f1_recall_offline_cli import evaluate
+          root=Path(os.environ["GITHUB_WORKSPACE"])
+          source=root/"android-os-full/evidence/f1-cohort-48888674770.json"
+          folder=root/"closure"
+          def load(path):
+              return json.loads(path.read_text())
+          native=load(folder/"teaching/f1-remediation-native-evidence.json")
+          assert digest(native)==NATIVE_SHA
+          teaching=review(load(source),native)
+          assert teaching==load(folder/"teaching/f1-remediation-native-review.json")
+          assert teaching["assistance_improved"] is True
+          assert teaching["retention_rubric_passed"] is False
+          reports=[]
+          for name,run,expected in (
+              ("first",48903132927,"19812ad21b37315dc6760a3cbf1cb4eaeb523cd403c2d26fc1de5e09727ca7d5"),
+              ("second",48907612365,"e959798cb61012dc97d5996b5dd66ab299ea2031110440be111c6599fb6b41ff"),
+          ):
+              d=folder/name
+              result=evaluate(source,d/"f1-recall-log.txt",d/"f1-recall-instrumentation.txt",folder/("review-"+name))
+              assert result["input_sha256"]==expected
+              assert result["assisted_rubric_passed"] is True
+              assert result["assistance_improved"] is False
+              assert result["regressions"]==[]
+              assert result["retention_measured"] is False
+              assert all(result["scores"][phase]["correct"]==8 for phase in ("baseline","assisted"))
+              if name=="second":
+                  assert result==load(d/"f1-recall-native-review.json")
+              reports.append({"run_id":run,"review":result})
+          assert reports[0]["review"]["input_sha256"]!=reports[1]["review"]["input_sha256"]
+          report={"status":"PASS","scope":"isolated_native_education_evidence_closure",
+                  "teaching_run":48897437686,"teaching":teaching,"recall_runs":reports,
+                  "native_recall_measurements":32,"teaching_measurements":18,
+                  "contextual_assistance_demonstrated":True,
+                  "additional_recall_accuracy_gain_demonstrated":False,
+                  "persistent_learning_demonstrated":False,"physical_device_verified":False,
+                  "production_integration_verified":False,"stable_memory_written":False,
+                  "promotion_allowed":False,"release_authorized":False}
+          (folder/"f1-education-closure.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-education-closure
+          path: |
+            closure/f1-education-closure.json
+            closure/review-first/*.json
+            closure/review-second/*.json
+          if-no-files-found: error

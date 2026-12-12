@@ -5,9 +5,7 @@ import json
 from f1_education_bodega_probe import SCOPE, recover
 from f1_education_cohort_capture import capture_manifest_step
 from f1_education_cohort_review import MODEL_SHA
-from f1_education_recall_review import NATIVE_SHA
-from f1_education_recall_review import manifest as manifest
-from f1_education_recall_review import review_recall as review_recall
+from f1_education_recall_review import NATIVE_SHA, manifest
 from mobile_governor import admission
 
 from triade.constitution.autonomy import AutonomyClass, authorize_task
