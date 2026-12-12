@@ -1,0 +1,36 @@
+name: F1 resident hybrid rule experiment
+on:
+  push:
+    branches: [experiment/f1-resident-education-hybrid]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  hybrid:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: f1-resident-corpus
+          run-id: 48936420413
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: resident-corpus-source
+      - name: Package default runtime
+        run: python android-os-cognition/package_mobile.py . /tmp/f1-hybrid-default
+      - name: Measure rule induction and canonical guard
+        run: |
+          set -euo pipefail
+          cd /tmp
+          PYTHONPATH=/tmp/f1-hybrid-default python -S "$GITHUB_WORKSPACE/android-os-full/f1_resident_hybrid_review.py" "$GITHUB_WORKSPACE/resident-corpus-source/f1-resident-corpus.json" | tee "$GITHUB_WORKSPACE/f1-hybrid-review.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f1-hybrid-review
+          path: f1-hybrid-review.json
+          if-no-files-found: error
