@@ -9,7 +9,7 @@ from f1_resident_hybrid_review import predict
 from f1_resident_rule_bodega import SCOPE, digest, file_sha, recover
 from f1_resident_rule_transfer import specimen
 
-from triade.constitution.autonomy import AutonomyClass, authorize_task
+from triade.constitution.autonomy import AutonomyClass, authorize_operation
 from triade.core.central import Central
 from triade.core.contracts import InputPacket, MemoryPacket, SignalPacket
 from triade.core.crystal import Crystal
@@ -33,7 +33,7 @@ def review(root, report, anchor, facts, *, scope, permitted):
         "promotion_allowed": False,
         "production": False,
     }
-    decision = authorize_task("use_knowledge_experimental")
+    decision = authorize_operation("use_knowledge_experimental")
     if (
         scope != SCOPE
         or permitted is not True
@@ -128,9 +128,9 @@ def run(root, report, anchor):
                     )
     assert len({row["central_run_id"] for row in outcomes}) == len(CASES)
     assert all(row["guarded"] is row["reference"] for row in outcomes)
-    assert sum(
-        row["candidate_decision"] and not row["reference"] for row in outcomes
-    ) == 2
+    assert (
+        sum(row["candidate_decision"] and not row["reference"] for row in outcomes) == 2
+    )
     assert before == file_sha(root / "candidate.sqlite3") == anchor["archive_sha256"]
     return {
         "status": "PASS",
