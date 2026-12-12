@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab, android-bodega-experience-lab, experiment/f1-central-dispatch, experiment/f1-education-remediation, experiment/f1-qualia-education]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab, android-bodega-experience-lab, experiment/f1-central-dispatch, experiment/f1-education-remediation, experiment/f1-qualia-education, experiment/f1-production-convergence]
     paths:
       - 'android-os-profiles/**'
       - 'android-os-cognition/**'
@@ -82,6 +82,25 @@ jobs:
           export TRIADE_VERSION_CODE=20
           cd android-native
           bash ../android-os-cognition/bootstrap.sh
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-production-convergence' ]; then
+            (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          root=Path(os.environ['GITHUB_WORKSPACE'])
+          package=Path(os.environ['PYTHONPATH'])
+          manifest=json.loads((package/'mobile_sources.json').read_text())
+          for name in ('task_leases','atomic_completion','task_artifacts','effect_rules'):
+              relative='triade/runtime/'+name+'.py'
+              sha=hashlib.sha256((root/relative).read_bytes()).hexdigest()
+              assert manifest[relative]['packaged_sha256']==sha
+              assert hashlib.sha256((package/relative).read_bytes()).hexdigest()==sha
+          for relative in ('triade/core/runner.py','triade/workers/worker_loop.py','triade/workers/concurrency.py'):
+              assert not (package/relative).exists()
+          assert not list(package.glob('f1_*.py'))
+          print('F1_DEFAULT_PACKAGE_PASS canonical=verified probes=absent')
+          PY
+            )
+          fi
           if [[ "$GITHUB_REF_NAME" == 'experiment/f1-central-dispatch' || "$GITHUB_REF_NAME" == 'experiment/f1-education-remediation' || "$GITHUB_REF_NAME" == 'experiment/f1-qualia-education' ]]; then
             probe="$(mktemp -d)"
             python3 ../android-os-cognition/package_mobile.py .. "$probe" --runner-probe
@@ -204,6 +223,27 @@ jobs:
           npm run build
           mkdir -p app/src/androidTest/java/co/wataboo/triade/standalone
           cp ../android-os-profiles/ci/NomicInstrumentation.java ../android-os-profiles/ci/SafeViewportInstrumentation.java app/src/androidTest/java/co/wataboo/triade/standalone/
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-production-convergence' ]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          p=Path("app/src/androidTest/java/co/wataboo/triade/standalone/NomicInstrumentation.java")
+          s=p.read_text()
+          marker='   PyObject profiles=Python.getInstance().getModule("local_profiles");'
+          assert s.count(marker)==1
+          s=s.replace(marker,'''   Python py=Python.getInstance();
+             for(String name:new String[]{"task_leases","atomic_completion","task_artifacts","effect_rules"}){
+              if(py.getModule("triade.runtime."+name)==null)throw new IllegalStateException("Missing canonical runtime "+name);
+             }
+             for(String name:new String[]{"triade.core.runner","triade.workers.worker_loop","f1_native_recall_session"}){
+              boolean absent=false;
+              try{py.getModule(name);}catch(PyException e){absent=e.toString().contains("ModuleNotFoundError");}
+              if(!absent)throw new IllegalStateException("Unexpected experimental module "+name);
+             }
+             Log.i("TriadeNomicCI","F1_DEFAULT_NATIVE_IMPORT_PASS canonical=4 experimental=absent");
+          '''+marker)
+          p.write_text(s)
+          PY
+          fi
           mkdir -p app/src/androidTest/java/co/wataboo/triade
           cp ../android-os-profiles/ci/ResidentMetabolismInstrumentation.java app/src/androidTest/java/co/wataboo/triade/
           if [[ "$GITHUB_REF_NAME" == 'experiment/f1-central-dispatch' || "$GITHUB_REF_NAME" == 'experiment/f1-education-remediation' || "$GITHUB_REF_NAME" == 'experiment/f1-qualia-education' ]]; then
@@ -286,7 +326,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-        if: github.ref_name == 'experiment/f1-central-dispatch' || github.ref_name == 'experiment/f1-education-remediation' || github.ref_name == 'experiment/f1-qualia-education'
+        if: github.ref_name == 'experiment/f1-central-dispatch' || github.ref_name == 'experiment/f1-education-remediation' || github.ref_name == 'experiment/f1-qualia-education' || github.ref_name == 'experiment/f1-production-convergence'
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -349,6 +389,9 @@ jobs:
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CENTRAL_NATIVE_PASS central=verified safety=approved identity=persisted cross_thread=denied revoked=denied'
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_NATIVE_EDUCATION_MEASURED calls=1 production=false'
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_NATIVE_EDUCATION_REPORT ' > f1-native-education-report.txt
+          fi
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-production-convergence' ]; then
+            adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_DEFAULT_NATIVE_IMPORT_PASS canonical=4 experimental=absent'
           fi
           adb logcat -d -s TriadeNomicCI:I | grep -F 'NATIVE_GOVERNOR_DECISION '
           adb logcat -d -s TriadeNomicCI:I | grep -F 'GOVERNED_RESIDENT_MISSION '
