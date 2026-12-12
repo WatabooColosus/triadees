@@ -56,9 +56,7 @@ def _inspect(db, candidate):
     fields = experience_fields(candidate)
     run = fields["run_id"]
     with closing(sqlite3.connect(db)) as con:
-        ids = con.execute(
-            "SELECT packet_id FROM experience_packet_archive"
-        ).fetchall()
+        ids = con.execute("SELECT packet_id FROM experience_packet_archive").fetchall()
         if len(ids) != 1:
             raise ValueError("archive_count")
         if con.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
