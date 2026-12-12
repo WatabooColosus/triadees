@@ -1,7 +1,7 @@
 name: Integrated Nomic Android preflight
 on:
   push:
-    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab, android-bodega-experience-lab, experiment/f1-central-dispatch, experiment/f1-education-remediation, experiment/f1-qualia-education, experiment/f1-production-convergence, experiment/f1-resident-education-benchmark]
+    branches: [android-integrated-nomic-lab, android-nomic-health-lab, android-bodega-semantic-lab, android-central-recall-lab, android-memory-observatory-lab, android-window-insets-lab, android-grounded-name-recall-lab, android-memory-default-lab, android-shared-router-lab, android-model-store-lab, android-metabolic-core-lab, android-metabolic-continuity-lab, android-metabolic-queue-lab, android-resident-metabolism-lab, android-resident-mission-lab, android-resource-governor-lab, android-governed-mission-lab, android-qualia-observation-lab, android-life-observation-lab, android-cognition-laboratory, android-resident-qualia-lab, android-resident-life-lab, android-bodega-automatic-lab, android-bodega-queue-lab, android-bodega-resident-lab, android-bodega-scale-lab, android-bodega-experience-lab, experiment/f1-central-dispatch, experiment/f1-education-remediation, experiment/f1-qualia-education, experiment/f1-production-convergence, experiment/f1-resident-education-projection]
     paths:
       - 'android-os-profiles/**'
       - 'android-os-cognition/**'
@@ -39,7 +39,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: education-native-source
       - uses: actions/download-artifact@v4
-        if: github.ref_name == 'experiment/f1-resident-education-benchmark'
+        if: github.ref_name == 'experiment/f1-resident-education-projection'
         with:
           name: f1-resident-corpus
           run-id: 48936420413
@@ -89,14 +89,15 @@ jobs:
           export TRIADE_VERSION_CODE=20
           cd android-native
           bash ../android-os-cognition/bootstrap.sh
-          if [ "$GITHUB_REF_NAME" = 'experiment/f1-resident-education-benchmark' ]; then
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-resident-education-projection' ]; then
             cp ../android-os-full/{f1_native_resident_corpus,f1_resident_corpus_review}.py app/src/main/python/
             cp ../android-os-cognition/{echo_metabolic_lab,echo_inference_lab,echo_evaluation,pv29_metabolic_owner,pv29_adaptive_rest,pv29_rest_ledger,pv31_native_capture}.py app/src/main/python/
+            python3 -S ../android-os-full/f1_resident_projection.py ../resident-corpus-source/f1-resident-corpus.json ../resident-corpus-source/projected.json
             PYTHONPATH=../android-os-full python3 - <<'PY'
           import json
           from pathlib import Path
           from f1_resident_corpus_review import validate
-          plan=validate(json.loads(Path("../resident-corpus-source/f1-resident-corpus.json").read_text()))
+          plan=validate(json.loads(Path("../resident-corpus-source/projected.json").read_text()))
           raw=json.dumps(plan,sort_keys=True)
           Path("app/src/main/python/f1_resident_corpus_source.py").write_text("import json\nPLAN = json.loads("+repr(raw)+")\n")
           PY
@@ -326,7 +327,7 @@ jobs:
           p.write_text(s)
           PY
           fi
-          if [ "$GITHUB_REF_NAME" = 'experiment/f1-resident-education-benchmark' ]; then
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-resident-education-projection' ]; then
             cp ../android-os-full/ci/{F1NativeEducationCheck,ResidentEducationAuthority}.java app/src/androidTest/java/co/wataboo/triade/
             python3 - <<'PY'
           from pathlib import Path
@@ -375,7 +376,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-        if: github.ref_name == 'experiment/f1-central-dispatch' || github.ref_name == 'experiment/f1-education-remediation' || github.ref_name == 'experiment/f1-qualia-education' || github.ref_name == 'experiment/f1-production-convergence' || github.ref_name == 'experiment/f1-resident-education-benchmark'
+        if: github.ref_name == 'experiment/f1-central-dispatch' || github.ref_name == 'experiment/f1-education-remediation' || github.ref_name == 'experiment/f1-qualia-education' || github.ref_name == 'experiment/f1-production-convergence' || github.ref_name == 'experiment/f1-resident-education-projection'
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -399,7 +400,7 @@ jobs:
           cd /tmp
           PYTHONPATH="$GITHUB_WORKSPACE/android-os-full:$GITHUB_WORKSPACE/android-os-cognition" python3 -S "$GITHUB_WORKSPACE/android-os-full/f1_recall_offline_cli.py" "$GITHUB_WORKSPACE/android-os-full/evidence/f1-cohort-48888674770.json" "$GITHUB_WORKSPACE/recall-replay/f1-recall-log.txt" "$GITHUB_WORKSPACE/recall-replay/f1-recall-instrumentation.txt" "$GITHUB_WORKSPACE/recall-replay"
       - uses: actions/download-artifact@v4
-        if: github.ref_name == 'experiment/f1-resident-education-benchmark'
+        if: github.ref_name == 'experiment/f1-resident-education-projection'
         with:
           name: f1-resident-corpus
           run-id: 48936420413
@@ -537,14 +538,15 @@ jobs:
             grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < f1-recall-instrumentation.txt)
             (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-os-full:$GITHUB_WORKSPACE/android-os-cognition" python3 -S "$GITHUB_WORKSPACE/android-os-full/f1_recall_offline_cli.py" "$GITHUB_WORKSPACE/android-os-full/evidence/f1-cohort-48888674770.json" "$GITHUB_WORKSPACE/f1-recall-log.txt" "$GITHUB_WORKSPACE/f1-recall-instrumentation.txt" "$GITHUB_WORKSPACE")
           fi
-          if [ "$GITHUB_REF_NAME" = 'experiment/f1-resident-education-benchmark' ]; then
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-resident-education-projection' ]; then
             adb shell am force-stop co.wataboo.triade
             adb logcat -c
             timeout 3000 adb shell am instrument -w -r -e f1_resident_corpus 1 co.wataboo.triade.test/co.wataboo.triade.standalone.NomicInstrumentation | tee f1-resident-corpus-instrumentation.txt
             adb logcat -d -s TriadeNomicCI:I > f1-resident-corpus-log.txt
             grep -Fx 'INSTRUMENTATION_RESULT: stream=F1_RESIDENT_CORPUS_COMPLETE cases=24 production=false' <(tr -d '\r' < f1-resident-corpus-instrumentation.txt)
             grep -Fx 'INSTRUMENTATION_CODE: -1' <(tr -d '\r' < f1-resident-corpus-instrumentation.txt)
-            python3 -S android-os-full/f1_resident_corpus_review.py resident-corpus-source/f1-resident-corpus.json f1-resident-corpus-log.txt f1-resident-corpus-review.json
+            python3 -S android-os-full/f1_resident_projection.py resident-corpus-source/f1-resident-corpus.json f1-resident-projected-plan.json
+            python3 -S android-os-full/f1_resident_corpus_review.py f1-resident-projected-plan.json f1-resident-corpus-log.txt f1-resident-corpus-review.json
           fi
       - name: Measure and independently review native educational cohort
         if: github.ref_name == 'experiment/f1-central-dispatch' || github.ref_name == 'experiment/f1-education-remediation' || github.ref_name == 'experiment/f1-qualia-education'
@@ -578,5 +580,6 @@ jobs:
             f1-resident-corpus-instrumentation.txt
             f1-resident-corpus-log.txt
             f1-resident-corpus-review.json
+            f1-resident-projected-plan.json
             crash.txt
             emulator.log

@@ -55,6 +55,11 @@ def validate(plan):
                 or step["context_sha256"] != digest(step["context"])
                 or (phase == "baseline" and step["context"] != "")
                 or (
+                    phase == "irrelevant_control"
+                    and step["context"]
+                    != "Los dispositivos Android pueden tener pantallas de diferentes tamaños."
+                )
+                or (
                     phase == "assisted"
                     and step["context_sha256"] != plan["lesson_sha256"]
                 )
@@ -89,6 +94,8 @@ def review(plan, records):
             or row["system_sha256"] != digest(system_for(step))
             or row["prompt_sha256"] != digest(step["prompt"])
             or row["context_sha256"] != step["context_sha256"]
+            or row["storage_id"]
+            != (plan["storage_id"] if phase == "assisted" else None)
             or row["safety"] != "approved"
             or not isinstance(run, str)
             or not run.startswith("run-")
@@ -132,6 +139,8 @@ def review(plan, records):
         and not regressions,
         "contract_sha256": plan["contract_sha256"],
         "evidence_sha256": digest(records),
+        "representation": plan.get("representation", "raw_comparisons"),
+        "repeated_cases": plan.get("repeated_cases", False),
         "retention_measured": False,
         "weights_updated": False,
         "learning_demonstrated": False,

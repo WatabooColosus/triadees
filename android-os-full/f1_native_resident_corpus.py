@@ -127,6 +127,9 @@ class ResidentCorpusSession:
                 "context_sha256": step["context_sha256"],
                 "system_sha256": digest(system),
                 "prompt_sha256": digest(step["prompt"]),
+                "storage_id": (
+                    self.plan["storage_id"] if step["phase"] == "assisted" else None
+                ),
                 "central_run_id": packet.run_id,
                 "safety": safety.status,
                 "start_ms": start,
