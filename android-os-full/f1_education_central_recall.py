@@ -181,9 +181,7 @@ def review_recall(source, evidence, *, storage_id):
         )
     scores = {phase: checked["scores"][phase] for phase in ("baseline", "assisted")}
     regressions = [
-        key
-        for key, row in outcomes.items()
-        if row["baseline"] and not row["assisted"]
+        key for key, row in outcomes.items() if row["baseline"] and not row["assisted"]
     ]
     return {
         "status": "evidence_consistent",

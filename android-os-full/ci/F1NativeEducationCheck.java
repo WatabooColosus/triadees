@@ -67,19 +67,21 @@ public final class F1NativeEducationCheck {
    return raw;
   }
  }
- public static void checkCohort(Context context)throws Exception{checkCohort(context,false);}
- public static void checkRemediation(Context context)throws Exception{checkCohort(context,true);}
- private static void checkCohort(Context context,boolean remediation)throws Exception{
-  String prefix=remediation?"F1_REMEDIATION":"F1_COHORT";
-  int expected=remediation?18:10;
+ public static void checkCohort(Context context)throws Exception{checkCohort(context,0);}
+ public static void checkRemediation(Context context)throws Exception{checkCohort(context,1);}
+ public static void checkRecall(Context context)throws Exception{checkCohort(context,2);}
+ private static void checkCohort(Context context,int mode)throws Exception{
+  String prefix=mode==2?"F1_RECALL":mode==1?"F1_REMEDIATION":"F1_COHORT";
+  int expected=mode==2?16:mode==1?18:10;
   com.chaquo.python.PyObject session=Python.getInstance()
-   .getModule(remediation?"f1_native_remediation_session":"f1_native_cohort_session")
-   .callAttr(remediation?"RemediationSession":"CohortSession",context.getCacheDir().getAbsolutePath(),SystemClock.elapsedRealtime());
+   .getModule(mode==2?"f1_native_recall_session":mode==1?"f1_native_remediation_session":"f1_native_cohort_session")
+   .callAttr(mode==2?"RecallSession":mode==1?"RemediationSession":"CohortSession",context.getCacheDir().getAbsolutePath(),SystemClock.elapsedRealtime());
   try{
    JSONObject manifest=new JSONObject(session.callAttr("manifest_json").toString());
    int total=manifest.getJSONArray("steps").length();
    if(total!=expected)throw new IllegalStateException("unexpected cohort size");
    android.util.Log.i("TriadeNomicCI",prefix+"_MANIFEST "+manifest.getString("contract_sha256"));
+   if(mode==2)android.util.Log.i("TriadeNomicCI","F1_RECALL_PROVENANCE "+session.callAttr("provenance_json").toString());
    for(int i=0;i<total;i++){
     long deadline=SystemClock.elapsedRealtime()+180000L;
     while(true){
