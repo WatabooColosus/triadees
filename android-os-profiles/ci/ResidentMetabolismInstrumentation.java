@@ -190,12 +190,18 @@ public final class ResidentMetabolismInstrumentation {
    if(!"BLOCKED".equals(denied.optString("status"))||denied.has("task_id"))
     throw new IllegalStateException("Stale canonical mission admitted");
    host=new Monitor.MaintenanceHost(service,token,epoch,canonicalReading(activity));
-   JSONObject first=canonicalStep(module,root,cycle,host);
+   JSONObject first=new JSONObject(Monitor.snapshot).getJSONObject("canonicalMaintenance");
    if(!"PASS".equals(first.optString("status"))||!first.getBoolean("mission_verified")||
+      !first.getBoolean("automatic_preview")||first.getInt("cycle_id")!=cycle||
+      !"foreground_supervisor".equals(first.optString("source"))||
       first.getBoolean("reused")||first.getBoolean("production_activated")||first.getBoolean("full_worker_loop")||
       !"canonical_resident_ledger_verification".equals(first.optString("scope"))||
       !first.getString("central_run_id").startsWith("run-"))
     throw new IllegalStateException("Canonical mission not verified: "+first);
+   JSONObject same=canonicalStep(module,root,cycle,host);
+   if(!"PASS".equals(same.optString("status"))||!same.getBoolean("reused")||
+      !first.getString("task_id").equals(same.optString("task_id")))
+    throw new IllegalStateException("Automatic mission was not persisted: "+same);
    Monitor.revokeBodega();
    denied=canonicalStep(module,root,cycle,host);
    if(!"BLOCKED".equals(denied.optString("status"))||denied.has("task_id"))
@@ -209,7 +215,7 @@ public final class ResidentMetabolismInstrumentation {
       !first.getString("central_run_id").equals(repeat.optString("central_run_id"))||
       !first.getString("receipt_id").equals(repeat.optString("receipt_id")))
     throw new IllegalStateException("Canonical mission duplicated or lost: "+repeat);
-   android.util.Log.i("TriadeNomicCI","F1_CANONICAL_RESIDENT_PASS real_ledger=verified duplicate=denied revoked=denied stale=denied cross_thread=denied automatic=false");
+   android.util.Log.i("TriadeNomicCI","F1_CANONICAL_RESIDENT_PASS real_ledger=verified duplicate=denied revoked=denied stale=denied cross_thread=denied automatic_preview=true");
   }finally{Monitor.profileLock.unlock();}
  }
  private static void checkBodega(Instrumentation test,Activity activity)throws Exception{
@@ -287,6 +293,8 @@ public final class ResidentMetabolismInstrumentation {
    if(!"PAUSED".equals(firstSnapshot.getJSONObject("bodega").optString("status")))
     throw new IllegalStateException("Resident Bodega ran without profile token");
    JSONObject unauthenticatedMission=firstSnapshot.getJSONObject("mission");
+   if("PASS".equals(firstSnapshot.optJSONObject("canonicalMaintenance")==null?"":firstSnapshot.getJSONObject("canonicalMaintenance").optString("status")))
+    throw new IllegalStateException("Canonical preview escaped profile authority");
    if("PASS".equals(unauthenticatedMission.optString("status"))||
       unauthenticatedMission.has("task_id")||
       "PASS".equals(firstSnapshot.getJSONObject("qualia").optString("status"))||

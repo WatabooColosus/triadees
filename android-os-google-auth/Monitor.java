@@ -19,6 +19,8 @@ public final class Monitor extends Service {
  private JSONObject metabolic=new JSONObject();
  private JSONObject governor=new JSONObject();
  private JSONObject mission=new JSONObject();
+ private static final boolean CANONICAL_MAINTENANCE_PREVIEW=false;
+ private JSONObject canonicalPreview=new JSONObject();
  private JSONObject qualia=new JSONObject();
  private JSONObject life=new JSONObject();
  private JSONObject workerObservation=new JSONObject();
@@ -33,6 +35,7 @@ public final class Monitor extends Service {
   JSONObject paused=new JSONObject().put("status","PAUSED").put("reason","session_changed");
   metabolic=new JSONObject(paused.toString());governor=new JSONObject(paused.toString());
   mission=new JSONObject(paused.toString());qualia=new JSONObject(paused.toString());
+  canonicalPreview=new JSONObject(paused.toString());
   life=new JSONObject(paused.toString());bodega=new JSONObject(paused.toString());
   workerObservation=new JSONObject(paused.toString());lastWorkerAttempt=-60000L;
   runnerObservation=new JSONObject(paused.toString());lastRunnerAttempt=-60000L;
@@ -405,6 +408,41 @@ public final class Monitor extends Service {
    return new JSONObject().put("status","BLOCKED").put("reason",e.getClass().getSimpleName());
   }finally{profileLock.unlock();}
  }
+ // CI opt-in only. Fresh native samples, same fair profile gate and epoch.
+ private JSONObject canonicalMaintenancePreview(int cycle,long epoch,String token)throws JSONException{
+  if(!CANONICAL_MAINTENANCE_PREVIEW)
+   return new JSONObject().put("status","PAUSED").put("reason","preview_disabled");
+  if(!tryResidentProfileTurn())
+   return new JSONObject().put("status","PAUSED").put("reason","interactive_priority");
+  try{
+   JSONObject reading=new JSONObject().put("elapsed",SystemClock.elapsedRealtime());
+   ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();
+   getSystemService(ActivityManager.class).getMemoryInfo(memory);
+   PowerManager power=getSystemService(PowerManager.class);
+   Intent battery=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+   int level=battery==null?-1:battery.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);
+   int scale=battery==null?-1:battery.getIntExtra(BatteryManager.EXTRA_SCALE,-1);
+   int plugged=battery==null?-1:battery.getIntExtra(BatteryManager.EXTRA_PLUGGED,-1);
+   reading.put("ramMiB",memory.availMem/1048576).put("lowMemory",memory.lowMemory)
+    .put("diskGiB",getFilesDir().getUsableSpace()/1073741824.0)
+    .put("thermal",Build.VERSION.SDK_INT>=29?power.getCurrentThermalStatus():-1)
+    .put("powerSave",power.isPowerSaveMode()).put("cpuCount",Runtime.getRuntime().availableProcessors())
+    .put("batteryPercent",level>=0&&scale>0?100.0*level/scale:-1)
+    .put("charging",plugged<0?JSONObject.NULL:plugged>0);
+   MaintenanceHost host=new MaintenanceHost(this,token,epoch,reading);
+   if(!host.allowed()||host.foregroundPending())
+    return new JSONObject().put("status","PAUSED").put("reason","authorization_or_priority");
+   String root=new java.io.File(getFilesDir(),"resident-metabolism-v1").getCanonicalPath();
+   String raw=com.chaquo.python.Python.getInstance().getModule("canonical_resident_maintenance")
+    .callAttr("step_json",root,cycle,host).toString();
+   if(!host.allowed()||host.foregroundPending())
+    return new JSONObject().put("status","PAUSED").put("reason","authorization_or_priority_changed");
+   return new JSONObject(raw).put("cycle_id",cycle).put("source","foreground_supervisor")
+    .put("automatic_preview",true).put("observed_at_ms",System.currentTimeMillis());
+  }catch(Exception|LinkageError e){
+   return new JSONObject().put("status","BLOCKED").put("reason",e.getClass().getSimpleName());
+  }finally{profileLock.unlock();}
+ }
  // Re-acquire fair profile admission per downstream stage; do not carry a lock
  // across independent observations. Publication uses the native session lock
  // and an atomic same-filesystem move; staged computation stays outside it.
@@ -536,6 +574,7 @@ public final class Monitor extends Service {
      if("PASS".equals(mission.optString("status"))&&mission.optBoolean("mission_verified",false)){
       qualia=observeVerifiedMission("resident_qualia",j,mission,sampleEpoch,sampleToken);
       life="PASS".equals(qualia.optString("status"))?observeVerifiedMission("resident_life",j,mission,sampleEpoch,sampleToken):new JSONObject().put("status","BLOCKED").put("reason","qualia_not_verified");
+      if(CANONICAL_MAINTENANCE_PREVIEW)canonicalPreview=canonicalMaintenancePreview(metabolic.getInt("cycle_id"),sampleEpoch,sampleToken);
      }else{
       qualia=new JSONObject().put("status","PAUSED").put("reason","mission_not_verified");
       life=new JSONObject().put("status","PAUSED").put("reason","mission_not_verified");
@@ -577,6 +616,7 @@ public final class Monitor extends Service {
    j.put("metabolic",metabolic);
    j.put("governor",governor);
    j.put("mission",authorizedInProcess?mission:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
+   j.put("canonicalMaintenance",authorizedInProcess&&!sampleToken.isEmpty()&&CANONICAL_MAINTENANCE_PREVIEW?canonicalPreview:new JSONObject().put("status","PAUSED").put("reason","preview_disabled_or_unauthorized"));
    j.put("qualia",authorizedInProcess?qualia:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
    j.put("life",authorizedInProcess?life:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));
    j.put("workerObservation",authorizedInProcess&&!sampleToken.isEmpty()?workerObservation:new JSONObject().put("status","PAUSED").put("reason","session_not_restored"));

@@ -236,3 +236,8 @@ def _execute(store, queue, db, task, host, base):
     finally:
         if stage.exists():
             bundle.quarantine(stage, queue / "quarantine")
+
+
+def step_json(directory, cycle_id, host):
+    """Native supervisor boundary; no user-provided task or model call."""
+    return json.dumps(step(directory, cycle_id, host), sort_keys=True)

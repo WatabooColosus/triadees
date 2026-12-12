@@ -182,6 +182,12 @@ jobs:
           bash ../android-os-profiles/bootstrap.sh
           printf '%s\n' 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' > gradle.properties
           TRIADE_GOOGLE_CONFIG="$CFG" bash ../android-os-google-auth/bootstrap.sh
+          if [ "$GITHUB_REF_NAME" = 'experiment/f1-production-convergence' ]; then
+            monitor=app/src/main/java/co/wataboo/triade/Monitor.java
+            test "$(grep -c 'CANONICAL_MAINTENANCE_PREVIEW=false;' "$monitor")" = 1
+            sed -i 's/CANONICAL_MAINTENANCE_PREVIEW=false;/CANONICAL_MAINTENANCE_PREVIEW=true;/' "$monitor"
+            grep -F 'CANONICAL_MAINTENANCE_PREVIEW=true;' "$monitor"
+          fi
           unset TRIADE_ADMIN_EMAIL
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-profiles" -p test_profiles.py -v)
           (cd /tmp && PYTHONPATH="$GITHUB_WORKSPACE/android-native/app/src/main/python" python3.13 -S -m unittest discover -s "$GITHUB_WORKSPACE/android-os-google-auth" -p test_google_profiles.py -v)
@@ -396,7 +402,7 @@ jobs:
           fi
           if [ "$GITHUB_REF_NAME" = 'experiment/f1-production-convergence' ]; then
             adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_DEFAULT_NATIVE_IMPORT_PASS canonical=4 experimental=absent'
-            adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CANONICAL_RESIDENT_PASS real_ledger=verified duplicate=denied revoked=denied stale=denied cross_thread=denied automatic=false'
+            adb logcat -d -s TriadeNomicCI:I | grep -F 'F1_CANONICAL_RESIDENT_PASS real_ledger=verified duplicate=denied revoked=denied stale=denied cross_thread=denied automatic_preview=true'
           fi
           adb logcat -d -s TriadeNomicCI:I | grep -F 'NATIVE_GOVERNOR_DECISION '
           adb logcat -d -s TriadeNomicCI:I | grep -F 'GOVERNED_RESIDENT_MISSION '
