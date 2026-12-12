@@ -628,13 +628,26 @@ public final class Monitor extends Service {
          canonicalFormation=observeCanonicalPreview("canonical_resident_formation",canonicalPreview,sampleEpoch,sampleToken);
         if("PASS".equals(canonicalFormation.optString("status")))
          canonicalFormationBodega=observeCanonicalPreview("canonical_formation_bodega",canonicalPreview,sampleEpoch,sampleToken);
-        else if("PASS".equals(canonicalLife.optString("status")))
-         canonicalFormationBodega=observeCanonicalPreview("canonical_formation_bodega",null,sampleEpoch,sampleToken);
+
        }
       }
      }else{
       qualia=new JSONObject().put("status","PAUSED").put("reason","mission_not_verified");
       life=new JSONObject().put("status","PAUSED").put("reason","mission_not_verified");
+     }
+    }
+    // Historical archive recovery follows the 60s metabolic heartbeat, not
+    // the 300s mission dispatch cadence. No new mission or lesson is issued.
+    if(CANONICAL_MAINTENANCE_PREVIEW&&"PASS".equals(governor.optString("status"))&&
+       "PASS".equals(metabolic.optString("status"))){
+     JSONObject origin=canonicalFormationBodega.optJSONObject("origin");
+     int currentCycle=metabolic.getInt("cycle_id");
+     if(!"PASS".equals(canonicalFormationBodega.optString("status"))||
+        origin==null||origin.optInt("cycle_id")!=currentCycle){
+      java.io.File candidate=new java.io.File(getFilesDir(),"resident-metabolism-v1/formation-observations/candidate-v1.sqlite3");
+      if(candidate.isFile())
+       canonicalFormationBodega=observeCanonicalPreview("canonical_formation_bodega",null,sampleEpoch,sampleToken)
+        .put("recovery_cycle_id",currentCycle);
      }
     }
    }

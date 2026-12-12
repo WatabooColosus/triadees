@@ -298,19 +298,22 @@ public final class ResidentMetabolismInstrumentation {
   JSONObject snapshot=new JSONObject(Monitor.snapshot);
   JSONObject archive=snapshot.getJSONObject("canonicalFormationBodega");
   JSONObject original=initial.getJSONObject("canonicalFormationBodega");
-  JSONObject mission=snapshot.getJSONObject("canonicalMaintenance");
-  if(!"PASS".equals(mission.optString("status"))||mission.getInt("cycle_id")!=laterCycle||
+  JSONObject metabolic=snapshot.getJSONObject("metabolic");
+  if(!"PASS".equals(metabolic.optString("status"))||metabolic.getInt("cycle_id")!=laterCycle||
+     archive.optInt("recovery_cycle_id")!=laterCycle||
      laterCycle<=originalCycle||!"PASS".equals(archive.optString("status"))||
      !archive.getBoolean("historical_origin")||!archive.getBoolean("automatic_preview")||
      !archive.getBoolean("reused")||archive.has("lesson")||archive.getBoolean("promotion_allowed")||
      archive.getBoolean("learning_demonstrated")||archive.getBoolean("semantic_influence_allowed")||
      archive.getJSONObject("origin").getInt("cycle_id")!=originalCycle||
-     mission.optString("task_id").equals(archive.getJSONObject("origin").optString("task_id"))||
+     !original.getJSONObject("origin").getString("task_id").equals(archive.getJSONObject("origin").optString("task_id"))||
      !original.getString("archive_sha256").equals(archive.optString("archive_sha256"))||
      !original.getString("candidate_sha256").equals(archive.optString("candidate_sha256"))||
      !original.getString("storage_id").equals(archive.optString("storage_id"))||
      !original.getString("packet_id").equals(archive.optString("packet_id")))
-   throw new IllegalStateException("Historical formation continuity not verified: "+archive.optString("status"));
+   throw new IllegalStateException("Historical formation continuity not verified: status="+archive.optString("status")+
+    " reason="+archive.optString("reason")+" original="+originalCycle+" later="+laterCycle+
+    " recovery="+archive.optInt("recovery_cycle_id")+" governor="+snapshot.optJSONObject("governor"));
   android.util.Log.i("TriadeNomicCI","F1_CANONICAL_HISTORICAL_BODEGA_PASS later_cycle=verified original_identity=preserved archive=unchanged lesson_excluded=true promotion=false");
  }
  private static void checkBodega(Instrumentation test,Activity activity)throws Exception{
